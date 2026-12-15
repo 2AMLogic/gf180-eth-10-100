@@ -1,3 +1,16 @@
 # spec
 
-Ratified specification and decision records. Empty until issue #1 closes.
+- [`target-spec.md`](target-spec.md) — the target specification: one row per
+  parameter, each with its test condition, external model, corner binding and
+  basis. `README.md` mirrors its table row for row.
+- [`decision-records/`](decision-records/) — numbered decision records
+  (`DR-NNNN`). [`DR-0001-target-spec.md`](decision-records/DR-0001-target-spec.md)
+  sets every row and records the topology, device and sibling decisions behind
+  it.
+
+A decision record is required whenever a value or approach in the target
+table is set, changed or scoped. A ratified record is never rewritten or
+deleted: supersede it with a new record. Changing a spec row or bound needs an
+EE review and a market review; a process record (no spec row or bound) needs
+only the EE review. The reviewers must be distinct, and neither may have
+authored the PR or the design (`CLAUDE.md`).
