@@ -1,0 +1,15 @@
+{
+  "schema_version": 2,
+  "kind": "t1-attestation-inventory",
+  "t1_item": 10,
+  "description": "Repo-owned hygiene evidence: the README, the LICENSE, the CI workflow and the hygiene checker that workflow runs. Vendored tool files (.loom, .claude, .codex, .agents) are deliberately not inventoried.",
+  "hygiene": [
+    "LICENSE",
+    { "path": "README.md", "attest": "presence" },
+    ".github/workflows/ci.yml",
+    "tools/check_repo_hygiene.py"
+  ],
+  "checks": [
+    { "name": "repo-hygiene", "argv": ["python3", "tools/check_repo_hygiene.py", "--hygiene-only"] }
+  ]
+}

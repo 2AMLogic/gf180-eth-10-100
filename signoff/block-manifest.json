@@ -1,0 +1,15 @@
+{
+  "block": "gf180-eth-10-100",
+  "kind": "mixed-signal",
+  "pdk": "gf180mcu",
+  "partition_boundary": {
+    "analog": "10/100BASE-TX transmit line driver and receive front-end on the external 1:1 transformer side, and the analog half of clock generation and clock/data recovery; gf180mcuD 3.3 V devices, drawn as xschem schematics under design/ and simulated by the testbenches under sim/. Nets, pins and cells are named here as each schematic lands.",
+    "digital": "PCS and MAC-interface logic: 4B/5B coding, the MLT-3 and Manchester symbol encoding, the RMII/MII interface, and the digital half of clock/data recovery; Verilog under rtl/ (place-and-route toplevel eth_10_100_pcs), verified by the cocotb testbenches under verification/ and synthesized by flow/."
+  },
+  "evidence": {
+    "10": {
+      "file": "signoff/item-10.attest.json",
+      "content_hash": "sha256:d1eff71ff67260b61e43cb44b916aa793798484256f365cdf59866a8be5b0d37"
+    }
+  }
+}

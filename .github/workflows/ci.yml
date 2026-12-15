@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Repo hygiene and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Python syntax
+        run: >
+          git ls-files -z -- '*.py'
+          ':!:.loom' ':!:.claude' ':!:.codex' ':!:.agents'
+          | xargs -0 -r python3 -m compileall -q
+      - name: Unit tests
+        run: python3 -m unittest discover -s . -t . -p 'test_*.py'
+      - name: Repo hygiene
+        run: python3 tools/check_repo_hygiene.py
