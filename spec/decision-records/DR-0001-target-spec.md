@@ -1,6 +1,11 @@
 # DR-0001: Target specification — topology, devices and sibling decisions behind the 10/100BASE-TX PHY
 
-- **Status**: proposed
+- **Status**: RATIFIED — by the two-key ceremony at the head of the pull
+  request that carries this record: the non-author EE and market key reviews
+  of that head, the operator's green `2am/ratification` check on it, and the
+  pull request's merge as the record. The record opened at `Status:
+  proposed`; the status lines, the README heading and its ratification
+  sentence are the only changes between the two commits.
 - **Date**: 2026-12-15
 - **Decided by**: Builder agent, issue #1 (this proposal). Ratification is
   the pair of non-author key reviews — one EE, one market — recorded against

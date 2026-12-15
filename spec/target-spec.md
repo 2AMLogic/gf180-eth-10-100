@@ -1,8 +1,8 @@
 # Target specification: 10/100BASE-TX Ethernet PHY (gf180mcu)
 
-- **Status**: PROPOSED — not yet binding. [`DR-0001`](decision-records/DR-0001-target-spec.md)
-  carries `Status: proposed` and the `README.md` table keeps its `DRAFT` heading until
-  this record is ratified.
+- **Status**: RATIFIED — with [`DR-0001`](decision-records/DR-0001-target-spec.md),
+  by the two-key reviews at the head of the pull request that carries this
+  file and that pull request's merge (issue #1).
 - **Date**: 2026-12-15 (issue #1)
 - **PDK**: gf180mcu, open_pdks `f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7` (variant
   `gf180mcuD`) for every device figure quoted here

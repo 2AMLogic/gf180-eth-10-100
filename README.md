@@ -50,14 +50,14 @@ result. Where the agents hit friction with the open-source tooling — most ofte
 filed as a public issue against the tool itself, so the fix benefits everyone
 using gf180mcu, not just this repo.
 
-## Target specification (DRAFT — engineering to ratify, see issue #1)
+## Target specification (RATIFIED via DR-0001, see issue #1)
 
 The full specification is [`spec/target-spec.md`](spec/target-spec.md): every
 row's test condition, external model, corner binding and basis, and the
 verification method behind it. This table mirrors it row for row. The
 reasoning behind each row is
 [`spec/decision-records/DR-0001-target-spec.md`](spec/decision-records/DR-0001-target-spec.md)
-(`Status: proposed` until this pull request is ratified).
+(`Status: RATIFIED`).
 
 | Row | Parameter | Target | Stretch |
 |---|---|---|---|
@@ -89,8 +89,9 @@ reasoning behind each row is
 | 26 | Device terminal voltages | Every 3.3 V-device terminal ≤ 3.63 V and every 6 V-device terminal ≤ 6.6 V, in every transient of the test condition | — |
 | 27 | Electromigration | Every current path within the PDK's 125 °C limits: Metal1–Metal5 0.67 mA/µm unidirectional and 1.0 mA/µm bidirectional; contact and via 0.18 mA and 0.28 mA; MetalTop 5.37 mA/µm and 8.06 mA/µm | — |
 
-Issue #1 takes this target spec through review. A separate EE reviewer and a
-separate market reviewer, neither the author of the PR or of the design, read centrally pinned
+Ratified with DR-0001 on the merge of the issue #1 pull request. Ratification
+is a merged PR: a separate EE reviewer and a separate market reviewer,
+neither the author of the PR or of the design, read centrally pinned
 neither the author of the PR or of the design, read centrally pinned
 instructions and record their reviews against the PR's current head; the
 operator then ratifies, and the `2am/ratification` status turns green. The
