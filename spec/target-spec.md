@@ -155,7 +155,7 @@ integrator's. Test conditions name the external model of §4 and the method of
 | 5 | MAC interface | RMII Rev 1.2: 2-bit data, one 50 MHz REF_CLK, CRS_DV | MII pin-mux (16 signals) | Row 22's benches | — | *standard-derived*: RMII carries 2 bits per 50 MHz cycle on 7 signals versus MII's 16 (TI AN-1405 SNLA076A) |
 | 6 | Management interface | MDC/MDIO, IEEE 802.3 Clause 22 (registers 0–6) | — | Row 22's benches; MDC 2.5–20 MHz | — | *standard-derived*: SMI compatible with Clause 22 (DP83822 §7.2); MDC range per DP83825I T4. Needed by row 7 |
 | 7 | Auto-Negotiation | IEEE 802.3 Clause 28: FLP transmit and receive, base page, parallel detection; advertises 10BASE-T and 100BASE-TX, half and full duplex | — | Row 22's benches with the Clause 28 timers of §6.4 | — | *standard-derived*: Clause 28 is where twisted-pair auto-negotiation is defined (Wikipedia, Autonegotiation). Promoted from the draft's stretch column: [`DR-0001`](decision-records/DR-0001-target-spec.md) D5 |
-| 8 | Reference clock | 50 MHz ± 50 ppm REF_CLK input, duty 35–65 % | 25 MHz reference input with a 50 MHz RMII clock output | Ideal CMOS source for every on-chip row (§4.5) | — | *standard-derived*: REF_CLK shall be 50 MHz ± 50 ppm, duty 35–65 % (AN-1405); ±50 ppm input tolerance (DP83825I). [`DR-0001`](decision-records/DR-0001-target-spec.md) D6 |
+| 8 | Reference clock | 50 MHz ± 50 ppm REF_CLK input, duty 35–65 % | 25 MHz reference input with a 50 MHz RMII clock output | §4.5 clock-input test at both frequency and duty-cycle endpoints, with and without injected jitter | — | *standard-derived*: REF_CLK shall be 50 MHz ± 50 ppm, duty 35–65 % (AN-1405); ±50 ppm input tolerance (DP83825I). [`DR-0001`](decision-records/DR-0001-target-spec.md) D6 |
 | 9 | 100BASE-TX TX differential peak voltage | 0.95–1.05 V peak (1.90–2.10 Vpp for symmetric levels) at the MDI into 100 Ω from the first transmission | 0.98–1.02 V peak | Both polarities in scrambled IDLE (§2.4); §4.2–§4.3 and row 10's provisioned code | M81 + mismatch MC | *standard-derived*: DP83848 VTPTD_100, DP83822 VOD and LAN8720A Table 5-5. [`DR-0001`](decision-records/DR-0001-target-spec.md) D2 |
 | 10 | TX amplitude trim | Two independent monotonic 6-bit codes; correction range ≥ ±40 % of nominal and step ≤ 1.6 % of nominal in each mode; TX disabled until provisioned | — | Sweep all codes into the nominal §4.2 load, then qualify the same provisioned pair over §6.3; check reset and first transmission | M81 + mismatch MC | *engineering target*: an 80 % span over 63 intervals averages 1.270 %; range and provisioning in DR-0001 D8 |
 | 11 | 100BASE-TX TX voltage symmetry | 98–102 % (magnitude of +1 level over magnitude of −1 level) | 99–101 % | Symbol amplitude, IDLE traffic | M45 + mismatch MC | *standard-derived*: ±2 % (DP83848 VTPTDsym); 98/100/102 % (DP83822 VODsym) |
@@ -193,9 +193,12 @@ The network is the one TI publishes for its 10/100 twisted-pair interface
 (DP83822 SNLS505H, Figure 9-2): two 1:1 transformers, one for TX and one for
 RX; a 49.9 Ω ± 1 % resistor from each device-side line pin to that
 transformer's device-side center tap; both center taps tied to the analog
-supply with 0.1 µF at each. **The MDI termination is external.** This block
-puts no termination resistor on chip: the kit's unsalicided poly resistors
-spread ±20 %, which cannot hold a 100 Ω termination.
+supply with 0.1 µF at each. **The MDI termination is external.** The ±1 %
+external resistors follow the published reference network and set a known
+resistive load for the broadband powered-port Sdd11 test in row 16. A purely
+resistive 80 Ω termination against 100 Ω gives 19.1 dB return loss at DC.
+Broadband return loss also depends on the die and package parasitics and
+the transformer (DR-0001 D9).
 
 ### 4.2 TX test loads and MDI probe (rows 9–16)
 
@@ -264,13 +267,27 @@ Bench scoring uses the full model.
 
 ### 4.5 Reference clock source
 
-An ideal 50 MHz CMOS source with 35–65 % duty for on-chip rows. These
-rows do not exercise row 8's tolerance. Row 8's tolerance is a separate
-clock-input test: displace each REF_CLK edge linearly by up to 1.75 ns over
-a 100,000-cycle window (the ±50 ppm extreme, DP83825I input clock tolerance),
-repeat at both frequency signs and at 35 % and 65 % duty, and observe RMII
-output timing (row 22), the CDR lock of row 20 and zero errors in 2¹⁵ payload
-bits. Until that bench exists, row 8's tolerance is unexercised.
+For other on-chip benches, use an ideal 50 MHz CMOS source with duty in the
+35–65 % range unless the test specifies otherwise.
+
+For row 8, drive REF_CLK at 49.9975 MHz and 50.0025 MHz (−50 and +50 ppm),
+each at 35 % and 65 % duty. Run each combination with a clean clock and
+with sinusoidal jitter. For cycle index k starting at zero and endpoint
+frequency f, set the rising edge to k/f + 0.875 ns × sin(2πk/100,000).
+Place the falling edge at the specified duty fraction of the interval to
+the next rising edge. Measure rising edges at 50 % input swing. Over
+100,000 consecutive cycles, subtract k/f from each rising-edge time and
+take the maximum residual minus the minimum. The resulting 1.75 ns
+peak-to-peak time-interval error is an engineering stimulus based on the
+DP83825I input jitter tolerance.
+
+Start each run with the selected clock applied. In both Ethernet modes,
+check row 22's RMII timing against the applied REF_CLK edges and compare
+at least 2¹⁵ RMII payload bits after link acquisition, with zero wrong,
+missing or extra bits. Observe at least 100,000 cycles after acquisition
+in every run. In 100BASE-TX, also apply row 20's lock criterion and check
+for loss of lock during observation. Until that bench exists, row 8's
+tolerance remains unexercised.
 
 ## 5. Interface
 
