@@ -225,8 +225,13 @@ across its stated operating range.
 ### D9 — Receive front end: external termination, continuous-time equalizer
 
 - **External termination.** The 100 Ω MDI termination is the reference
-  network's two 49.9 Ω ± 1 % resistors per pair, not an on-chip resistor:
-  ±20 % on chip cannot hold a return loss.
+  network's two 49.9 Ω ± 1 % resistors per pair, not an on-chip resistor.
+  The DC tolerance alone would not forbid on-chip termination: an 80 Ω
+  termination (−20 %) against 100 Ω gives 19.1 dB return loss, and row 16's
+  12 dB admits 59.8–167.1 Ω. The reason is that the external 1 % network is
+  the public reference circuit, and that broadband powered-port Sdd11, with
+  die-side parasitics and package, is not predictable from a DC resistor
+  value; an on-chip resistor adds that uncertainty to the bound.
 - **Equalizer then two thresholds.** The 100 m channel removes 11 dB at the
   fundamental. A continuous-time equalizer with digitally adapted boost
   precedes two MLT-3 slicing thresholds and a separate 10BASE-T squelch
@@ -404,9 +409,10 @@ directly as a functional consistency check alongside the estimate.
   regulated alternative adds a regulator and potentially a board capacitor.
 - **External 1 % bias resistor instead of the on-chip trim.** Rejected: one
   more pin and one more component on the integrator's board, against per-mode 6-bit ladders and a host-side production record.
-- **On-chip MDI termination** (as DP83825I integrates). Rejected: ±20 %
-  resistors cannot hold the return loss of row 16, and the external 1 %
-  network is already the public reference circuit.
+- **On-chip MDI termination** (as DP83825I integrates). Rejected: the
+  external 1 % network is already the public reference circuit and keeps
+  broadband Sdd11 with parasitics out of the on-chip tolerance. A ±20 %
+  resistor alone would still clear row 16's 12 dB (≥ 19 dB).
 - **AREA stretch at the draft's 0.75 mm².** Rejected: it would leave the
   digital half about 0.20 mm², 40 % of its budget, for the same gate count
   with auto-negotiation included.
@@ -439,6 +445,24 @@ directly as a functional consistency check alongside the estimate.
 - **Conformance evidence still needs the Clause 14 and TP-PMD test
   fixtures and masks.** Characterize the chosen magnetics, the resistor
   mismatch envelope and digital timing at both supply endpoints.
+- **Accepted open gap: planning area 1.24 mm² against row 24's 1.20 mm².**
+  The record proposes a bound its own budget misses by 0.04 mm². Position:
+  keep the bound; the gap is accepted as open until a routed driver
+  floorplan or a digital/clock reduction closes it (the driver fits at
+  0.173 mm² or less if other allocations hold).
+- **Position on row 16 (return loss).** Row 16 stays a screening limit of
+  ≥ 12 dB over 1–31.25 MHz, looser than the ≥ 16 dB over 2–30 MHz (tested to
+  80 MHz) in a published comparable guide. It is retained because no
+  complete Clause 14/TP-PMD mask has been verified and the 12 dB bound
+  needs the extracted powered-port Sdd11 to be scored. It is not claimed
+  competitive. Binding the full per-mode, per-pair mask, or tightening to
+  16 dB, is a decision for the operator after the first extracted Sdd11.
+- **Position on row 10 (TX provisioning).** The chosen path is host-side
+  factory calibration (D8, §6.3), not a reset-strap default. Its production
+  cost (one fixture pass, host NVM, two codes re-written after each reset)
+  is accepted for a first silicon-class canary block; it is uncompetitive
+  against strap-startup parts, and a qualified default startup path is not
+  in this record's scope.
 - **The area and power budgets are first-order estimates** from cell areas,
   gate counts and driver current. Device sizing and a routed driver
   floorplan will determine whether the area gap can be closed.

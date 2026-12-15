@@ -155,7 +155,7 @@ integrator's. Test conditions name the external model of §4 and the method of
 | 5 | MAC interface | RMII Rev 1.2: 2-bit data, one 50 MHz REF_CLK, CRS_DV | MII pin-mux (16 signals) | Row 22's benches | — | *standard-derived*: RMII carries 2 bits per 50 MHz cycle on 7 signals versus MII's 16 (TI AN-1405 SNLA076A) |
 | 6 | Management interface | MDC/MDIO, IEEE 802.3 Clause 22 (registers 0–6) | — | Row 22's benches; MDC 2.5–20 MHz | — | *standard-derived*: SMI compatible with Clause 22 (DP83822 §7.2); MDC range per DP83825I T4. Needed by row 7 |
 | 7 | Auto-Negotiation | IEEE 802.3 Clause 28: FLP transmit and receive, base page, parallel detection; advertises 10BASE-T and 100BASE-TX, half and full duplex | — | Row 22's benches with the Clause 28 timers of §6.4 | — | *standard-derived*: Clause 28 is where twisted-pair auto-negotiation is defined (Wikipedia, Autonegotiation). Promoted from the draft's stretch column: [`DR-0001`](decision-records/DR-0001-target-spec.md) D5 |
-| 8 | Reference clock | 50 MHz ± 50 ppm REF_CLK input, duty 35–65 % | 25 MHz reference input with a 50 MHz RMII clock output | Ideal CMOS source for every on-chip row (§4.6) | — | *standard-derived*: REF_CLK shall be 50 MHz ± 50 ppm, duty 35–65 % (AN-1405); ±50 ppm input tolerance (DP83825I). [`DR-0001`](decision-records/DR-0001-target-spec.md) D6 |
+| 8 | Reference clock | 50 MHz ± 50 ppm REF_CLK input, duty 35–65 % | 25 MHz reference input with a 50 MHz RMII clock output | Ideal CMOS source for every on-chip row (§4.5) | — | *standard-derived*: REF_CLK shall be 50 MHz ± 50 ppm, duty 35–65 % (AN-1405); ±50 ppm input tolerance (DP83825I). [`DR-0001`](decision-records/DR-0001-target-spec.md) D6 |
 | 9 | 100BASE-TX TX differential peak voltage | 0.95–1.05 V peak (1.90–2.10 Vpp for symmetric levels) at the MDI into 100 Ω from the first transmission | 0.98–1.02 V peak | Both polarities in scrambled IDLE (§2.4); §4.2–§4.3 and row 10's provisioned code | M81 + mismatch MC | *standard-derived*: DP83848 VTPTD_100, DP83822 VOD and LAN8720A Table 5-5. [`DR-0001`](decision-records/DR-0001-target-spec.md) D2 |
 | 10 | TX amplitude trim | Two independent monotonic 6-bit codes; correction range ≥ ±40 % of nominal and step ≤ 1.6 % of nominal in each mode; TX disabled until provisioned | — | Sweep all codes into the nominal §4.2 load, then qualify the same provisioned pair over §6.3; check reset and first transmission | M81 + mismatch MC | *engineering target*: an 80 % span over 63 intervals averages 1.270 %; range and provisioning in DR-0001 D8 |
 | 11 | 100BASE-TX TX voltage symmetry | 98–102 % (magnitude of +1 level over magnitude of −1 level) | 99–101 % | Symbol amplitude, IDLE traffic | M45 + mismatch MC | *standard-derived*: ±2 % (DP83848 VTPTDsym); 98/100/102 % (DP83822 VODsym) |
@@ -262,11 +262,15 @@ Bench scoring uses the full model.
   edges. The direct-pin threshold tests in rows 18–19 bypass the channel
   and magnetics and use the RX pin voltage itself as the stimulus reference.
 
-### 4.6 Reference clock source
+### 4.5 Reference clock source
 
-An ideal 50 MHz CMOS source with 35–65 % duty for on-chip rows. The reference
-the block must tolerate is ±50 ppm with 1.75 ns jitter accumulated over
-100,000 cycles (DP83825I input clock tolerance).
+An ideal 50 MHz CMOS source with 35–65 % duty for on-chip rows. These
+rows do not exercise row 8's tolerance. Row 8's tolerance is a separate
+clock-input test: displace each REF_CLK edge linearly by up to 1.75 ns over
+a 100,000-cycle window (the ±50 ppm extreme, DP83825I input clock tolerance),
+repeat at both frequency signs and at 35 % and 65 % duty, and observe RMII
+output timing (row 22), the CDR lock of row 20 and zero errors in 2¹⁵ payload
+bits. Until that bench exists, row 8's tolerance is unexercised.
 
 ## 5. Interface
 
