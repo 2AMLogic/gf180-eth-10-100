@@ -1,22 +1,11 @@
 # DR-0001: Target specification — topology, devices and sibling decisions behind the 10/100BASE-TX PHY
 
-- **Status**: RATIFIED — by the two-key ceremony at the head of the pull
-  request that carries this record: the non-author EE and market key reviews
-  of that head, the operator's green `2am/ratification` check on it, and the
-  pull request's merge as the record. The record opened at `Status:
-  proposed`; the status lines, the README heading and its ratification
-  sentence are the only changes between the two commits.
+- **Status**: proposed — technical revisions awaiting EE and market review.
 - **Date**: 2026-12-15
-- **Decided by**: Builder agent, issue #1 (this proposal). Ratification is
-  the pair of non-author key reviews — one EE, one market — recorded against
-  the head of the pull request that carries this record, the operator's green
-  `2am/ratification` check on that head, and that pull request's merge as the
-  record. The reviewers follow centrally pinned instructions that are not
-  stored in this repository.
-- **Supersedes**: none — first record for this decision
-- **Superseded by**: (none while this record stands)
-- **Related**: issue #1; [`spec/target-spec.md`](../target-spec.md) (every row
-  this record sets); `README.md` (the mirrored table)
+- **Proposed in**: issue #1. This decision is ratified on merge of its
+  ratifying PR, after current-head reviews from two distinct non-authors
+  (EE and market), operator approval and a green `2am/ratification` check.
+- **Related**: [`spec/target-spec.md`](../target-spec.md) and the [README table](../../README.md).
 
 ## Context
 
@@ -50,7 +39,7 @@ Three things forced a correction rather than a restatement of the draft:
 The draft's area row (≤ 1.20 mm², stretch ≤ 0.75 mm²) was never derived from
 anything; sibling experience (gf180-pll's area record, gf180-bandgap's two
 area amendments) shows an underived number gets amended later. This record
-derives it.
+gives a planning estimate and the remaining area gap.
 
 Every sibling was read live at its `main` on 2026-12-15 at the commits named
 in D12. The PDK figures are from the public `google/gf180mcu-pdk`
@@ -70,17 +59,18 @@ documentation and the installed model kit at open_pdks
 | Reference network | 2 × 49.9 Ω ± 1 % per pair to the center tap | Magnetics table | Figure 9-2 | Transformer table | — |
 | Reference clock | 50 MHz ± 50 ppm, duty 35–65 % | 25 MHz crystal ± 50 ppm; RMII 50 MHz | 25 MHz or 50 MHz | ±50 ppm; 1.75 ns jitter tolerance | AN-1405 |
 | Signal detect (100BASE-TX) | 1 ms assert, 350 µs de-assert, 0.2 Vpp de-assert threshold | 1000 mVpp on, 200 mVpp off; 1 ms, 350 µs | — | — | — |
-| 10BASE-T receive threshold | 585 mV upper point | 585 mV | — | 200–600 mV, programmable | — |
-| Power, 100BASE-TX | ≤ 150 mW typical | 81 mA = 267 mW | — | 37.5 + 7.5 mA = 148.5 mW | — |
+| 10BASE-T receive threshold | Reject ≤ 300 mV magnitude; valid Manchester recognized at ≥ 585 mV magnitude | 585 mV differential at PMD pins | — | 200–600 mV, programmable | LAN8720A §3.1.4.1 and Table 5-6 |
+| Power, 100BASE-TX | ≤ 150 mW typical, including center-tap feeds | 81 mA = 267 mW; different workload | — | 37.5 + 3.5 mA = 135.3 mW at 3.3 V, 50 % traffic, power-optimized RMII follower | — |
 | Management, auto-negotiation | Clause 22, Clause 28 | yes | yes | yes | Clause 28 (Wikipedia) |
 | Transformer | 1:1 ± 2 % | 1:1 ± 2 %, insertion loss −1 dB | Table 9-6 | Table 8-5 | — |
 | Channel | 100 m Cat 5, 11.0 dB at 31.25 MHz | — | — | — | Draka Cat 5e datasheet |
 
-The three TI datasheets are the comparables because they are the only 10/100
-twisted-pair PHY datasheets that could be fetched in this pass; a competitor's
-part was refused to an automated download. All three implement the same
-electrical rows, which is the evidence that the rows above are the standard's
-and not one vendor's choice.
+The TI devices and [Microchip LAN8720A](https://ww1.microchip.com/downloads/en/DeviceDoc/00002165B.pdf)
+provide public loaded-amplitude and protocol comparables. The 10BASE-T
+waveform mask, complete port return-loss mask, CDR acquisition and jitter
+curve, and padless macro area lack like-for-like verified comparables.
+Clause 14 and TP-PMD references remain requirements to confirm with the
+corresponding test fixture and procedure.
 
 ## Decision summary
 
@@ -96,10 +86,10 @@ and not one vendor's choice.
 | D8 | The line driver is a current-mode MLT-3 stage with a center-tapped primary and an on-chip amplitude trim | 9–15 |
 | D9 | MDI termination is external; the receive front end is a continuous-time equalizer with two slicing thresholds | 16–19 |
 | D10 | Devices and metals: 3.3 V FETs, 6 V FETs only on kicked terminals, the GF 5 V library at its 3.3 V corners for digital, poly resistors in ratios only | 26, 27 |
-| D11 | Area and power budgets: AREA 1.20 mm² derived, AREA-EFF per the fleet convention, power 150 mW | 23–25 |
+| D11 | Area and power budgets: AREA 1.20 mm² design goal, AREA-EFF per the fleet convention, power 150 mW | 23–25 |
 | D12 | Sibling decisions: bandgap adopted; PLL, comparator and LDO not adopted, each with its reason; the USB PHY's harness structure adopted | — |
 | D13 | External models: TI's reference network, a four-element transformer model, a datasheet-fitted Cat 5 channel | 9–21 |
-| D14 | BER is a semi-analytic figure with a direct-count consistency check | 17 |
+| D14 | BER is a joint timing-and-voltage estimate with a direct-count consistency check | 17 |
 
 ## Decision
 
@@ -114,22 +104,23 @@ operating range and the verification range**; 3.0–3.6 V is not adopted.
   sweeping less.
 - The harness default already sweeps ±10 % (`sim/harness/corners.py`), and
   the standard-cell library's 3.3 V timing corners are 3.00, 3.30 and 3.60 V
-  — the closest characterization points inside the wider range.
-- The PDK grades its 3.3 V FET by Ioff at |Vds| = 3.63 V, so the upper edge
-  of the wider range is the device's own specified limit (D10 and row 26).
+  — the closest characterization points inside the wider range. Section 2.1
+  requires endpoint characterization or validated early/late bounds and
+  setup/hold STA before a timing pass.
+- The PDK characterizes 3.3 V FET leakage at |Vds| = 3.63 V. Terminal
+  stress uses D10's per-device reliability limits.
 
 ### D2 — Amplitude convention, and the missing 10BASE-T rows
 
-**Peak, not peak-to-peak.** Row 9 is 0.95–1.05 V *peak* at the MDI. §2.4 of
-the specification defines where and how: the MDI probe across the 100 Ω test
-load, the symbol amplitude sampled mid-symbol, edges measured 10 %–90 % on
-adjacent-level steps, the transformer's turns-ratio tolerance excluded from
-the on-chip row.
+Row 9 uses 0.95–1.05 V differential peak at the MDI into 100 Ω.
+Section 2.4 of the spec defines the sampling window and edge convention.
+The loaded measurement includes the turns-ratio and component tolerances
+of §4.2–§4.3.
 
-**10BASE-T transmits 2.2–2.8 V peak** (row 14), for data and for link
-pulses, and its edge and jitter limits are row 15. Row 15's numbers are
-engineering targets flagged for confirmation against the Clause 14 text: no
-public datasheet fetched states them.
+Row 14 uses 2.2–2.8 V differential peak at the MDI. Manchester half-bit
+windows and NLP/FLP windows are scored independently. Row 15 sets the
+proposed edge and jitter screening bounds. The full Clause 14 waveform
+mask and fixture remain a conformance dependency.
 
 ### D3 — MAC interface: RMII, with MII as the stretch
 
@@ -180,36 +171,56 @@ digital logic. A clock and data recovery loop needs transitions from the
 data before it is locked, so the slicer runs free-running and its output is
 sampled, never triggered by a recovered clock. Row 20 states what the loop
 must do — lock unaided within ±100 ppm (a ±50 ppm reference at each end of
-the link), tolerate the worst compliant transmitter's jitter, and hold a
+the link), track the specified 1.4 ns sinusoidal jitter sweep and hold a
 zero-error stream — and leaves the phase count and loop constants to the
 CDR's own record.
 
 ### D8 — Line driver: current mode, center-tapped primary, on-chip trim
 
-The driver sinks a controlled current alternately from the two device-side
-pins of a primary whose center tap is at the 3.3 V rail, behind the external
-49.9 Ω resistors of the reference network. This is the topology the public
-datasheets describe and it is the only one of the three considered that
-reaches both amplitude ranges from one 3.3 V rail:
 
-| Topology | 100BASE-TX, 1.0 V peak | 10BASE-T, 2.2–2.8 V peak | Amplitude control | Terminal voltages |
-|---|---|---|---|---|
-| Current mode, center tap at the rail (chosen) | I ≈ 10 mA through 2 × 49.9 Ω | I ≈ 25 mA | Current set by a trimmed reference: independent of supply | Idle pin rises to VDD + V_OD / 2: 4.16 V and 5.03 V worst case |
-| Voltage-mode bridge from the rail | 3.30 V × 100 Ω / 199.8 Ω = 1.65 V through the reference network: needs about 115 Ω more series resistance per side and its own termination scheme | 2.97 V × 100 Ω / 199.8 Ω = 1.49 V: cannot reach 2.2 V | Proportional to supply: ±10 % against a ±5 % window | Within the rails |
-| Voltage-mode bridge on a regulated rail | Feasible only with a different termination network | Needs a rail above 2.6 V | Set by the regulator | Within the rails |
+The current-mode driver sinks current at one primary pin at a time with
+the center tap held at the rail. For a first-order steady-symbol
+calculation, let R_back = 99.8 Ω, R_load = 100 Ω and n = V_MDI/V_primary.
+The reflected load is R_load/n² and parallels R_back. The voltage across
+the driven half-winding is V_primary/2, so the active output pin sinks
 
-- The idle-side kick is inherent: the center-tapped autotransformer moves the
-  non-driven pin by the same amount as the driven pin, in the other direction.
-  **The output switches are therefore 6 V FETs** (D10): a 3.3 V FET is
-  specified to 3.63 V and the idle pin sits at 4.16 V (100BASE-TX) or 5.03 V
-  (10BASE-T) at the top of the range. Row 26 makes this a verified row.
-- **Amplitude is trimmed on chip** (row 10). The current
-  reference needs an absolute resistance, and the kit's poly resistors spread
-  ±20 %. A 5-bit trim over ±25 % in 1.56 % steps covers that spread and the
-  reference's ±2 %. The alternative — an external 1 % bias resistor — is the
-  commercial answer, and it is rejected here because it would add a pin and
-  a component to the integrator's bill of materials for a function the PDK
-  can trim on chip.
+```text
+I_pin = (2 × |V_MDI| / n) × (1/R_back + n²/R_load)
+```
+
+With ideal coupling at n = 1, the effective differential load is
+49.95 Ω. A 1.0 V 100BASE-TX symbol requires 40.0 mA and a 2.5 V 10BASE-T
+symbol requires 100.1 mA. The ideal floors at the maximum swings are
+42.0 and 112.1 mA respectively. For initial sizing, reserve 50 mA for
+100BASE-TX and 130 mA for 10BASE-T. The reserve approximates the ideal
+corner with ±1 % terminations, then allows about 1 dB additional loss.
+Transient and fault current require separate waveform checks. The §4
+transformer bench must verify compliance current at the 2.97 V endpoint,
+where the ideal 2.8 V secondary peak leaves about 1.57 V at the driven
+pin for the current sink and switch. Size the transistors at actual
+VGS, available VDS and worst process and temperature.
+
+The floating end of the primary rises by half the differential primary
+voltage in the ideal case, reaching about 4.16 V in 100BASE-TX and 5.03 V
+in 10BASE-T at the high rail and maximum swing. Leakage and load
+transients can add overshoot. The output switches use the 6 V devices
+and must meet the signed terminal and junction checks of D10.
+
+Each mode has a monotonic 6-bit ladder with at least ±40 % correction
+around nominal. Its 64 codes form 63 intervals, so the minimum span
+requires an average step of 80/63 = 1.270 %. The 1.6 % maximum is checked
+per interval. As a first-order range check, +20 % resistance, −2 %
+reference, a 1 % load factor and 1 dB loss require a correction factor
+of about 1.39. The reverse resistance/reference corner with a 1 % load
+factor needs about 0.78. These estimates support the proposed range.
+Production guard bands and fixed-code validity require the §6.3 bench.
+
+Use two factory-measured codes stored in the host's nonvolatile
+calibration record for the assembled PHY and magnetics. Clause 22
+vendor registers load and commit the pair before the first normal
+transmission. This requires production fixture time and a provisioning
+step in the host. The analog driver must keep the same qualified codes
+across its stated operating range.
 
 ### D9 — Receive front end: external termination, continuous-time equalizer
 
@@ -227,11 +238,35 @@ reaches both amplitude ranges from one 3.3 V rail:
 | Use | Choice | Why |
 |---|---|---|
 | Analog signal path | `nfet_03v3`, `pfet_03v3` | VT0 0.53–0.73 V / −0.85 to −0.61 V; 430–590 µA/µm at 3.3 V; specified to 3.63 V. The 3.3 V flavor every same-PDK sibling uses |
-| TX driver output switches and anything else above 3.63 V | `nfet_06v0`, `pfet_06v0` | 0.7 / 0.55 µm gate, specified to 6.6 V, gate oxide rated 12 V. The only FET in the open kit above 3.3 V: the design manual lists 5 V devices but the model kit ships none |
+| TX driver output switches and anything else above 3.63 V | `nfet_06v0`, `pfet_06v0` | 0.7 / 0.55 µm gate, specified to 6.6 V for the drain-bias screening ceiling; 6.0 V gate-node operating ceiling per the design manual |
 | Digital | `gf180mcu_fd_sc_mcu9t5v0` at `tt_025C_3v30`, `ff_n40C_3v60`, `ff_125C_3v60`, `ss_n40C_3v00`, `ss_125C_3v00` | The only library with slow and fast timing models at 3.3 V: the OSU 3.3 V libraries ship one typical model. Same choice as gf180-usb2-phy's digital half |
-| Resistors | `ppolyf_u` and its 1 kΩ, 2 kΩ, 3 kΩ sheet variants | Ratios only; never an absolute value without the trim of D8. The kit models no resistor mismatch (§2.2 of the specification), so ratio matching is an assumption that any record states |
+| Resistors | `ppolyf_u` and its 1 kΩ, 2 kΩ, 3 kΩ sheet variants | Ratios only; never an absolute value without the trim of D8. The kit omits resistor mismatch. Apply the supported deterministic ratio envelope from spec §2.2 |
 | Capacitors | `cap_mim_2f0_m3m4` (2.0 fF/µm², up to 6 V) | Densest per area; the DRC deck's MIM option is pinned with the first layout run — gf180-pll's issue #753 shows the two options are not interchangeable |
-| Current-carrying metal | Metal1–Metal5 at 0.28 µm minimum width; MetalTop where the driver current needs it | Row 27: the 25 mA 10BASE-T current needs ≥ 25 µm of Metal1–5 at the 125 °C bidirectional limit, or ≥ 4.7 µm of MetalTop, and about 90 contacts or vias per pin |
+| Current-carrying metal | Metal1–Metal4 and 11 kÅ Metal5 (MetalTop) in gf180mcuD | Use the branch current and direction from row 27 with DRM Tables 14.3 and 14.4 |
+
+For terminal stress record signed VGS, VGD, VGB and VDS, and both
+junction biases relative to their wells or substrates over the row 26
+fault matrix. Apply the lower applicable device-specific limit. Use
+|gate-to-node| ≤ 3.63 V for thin oxide and ≤ 6.0 V for the 6 V thick oxide
+throughout the waveform (DRM §14.1.4.2). Screen |VDS| at 3.63/6.6 V by
+device grade and check both junctions against their reverse limits and
+forward-injection limits, with no forward conduction beyond characterized
+safe bias, current and duration. The Ioff characterization and oxide
+breakdown figures are different from the terminal operating envelope.
+
+For a 130 mA continuous sizing check, the output sink, common supply and
+return segments use unidirectional limits. At 125 °C this implies at
+least 194.1 µm aggregate Metal1–Metal4 width (0.67 mA/µm), or 86.7 µm
+of 11 kÅ MetalTop (1.50 mA/µm), and at least 723 COMP contacts or vias
+per full-current level (0.18 mA each). Even sharing is an assumption of
+these entry calculations. For a confirmed reversing branch use its
+PDK directional average; at the same 130 mA it would require 130 µm
+on the lower metals, 59.1 µm on MetalTop (2.20 mA/µm), or 465 cuts
+at 0.28 mA each. Use the applicable POLY2 contact ratings separately
+(0.14/0.21 mA). Record each branch's current direction, extracted sharing,
+temperature and peak-current/IR-drop checks. The 11 kÅ option follows the
+[pinned gf180mcuD build definition](https://github.com/RTimothyEdwards/open_pdks/blob/f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7/gf180mcu/Makefile.in)
+and the [GF180MCU EM tables](https://gf180mcu-pdk.readthedocs.io/en/latest/physical_verification/design_manual/drm_14_2.html).
 
 The starter `flow/request-par.json` already names this library; its corner
 field says `tt_025C_1v80`, which is the 1.8 V point and must become
@@ -239,27 +274,29 @@ field says `tt_025C_1v80`, which is the 1.8 V point and must become
 
 ### D11 — Area and power budgets
 
-**AREA ≤ 1.20 mm² (row 24), stretch ≤ 0.95 mm².** The draft's target is kept
-and is now derived; the draft's stretch (0.75 mm²) is not supported and is
-replaced. Bottom-up, on the same PDK:
+**AREA ≤ 1.20 mm² (row 24), stretch ≤ 0.95 mm².** These are design
+goals. The padless planning budget uses the same PDK:
 
 | Sub-block | Basis | mm² |
 |---|---|---|
 | Clock multiplier: single band, N = 5, 125 MHz | ring of delay stages, phase-frequency detector and charge pump, loop filter; gf180-pll's `pfd_cp` cell alone measures 0.0256 mm² | 0.12 |
 | Digital: PCS, PMA, CDR logic, auto-negotiation, management, RMII | about 9,500 gates, 1,800 flip-flops, in `gf180mcu_fd_sc_mcu9t5v0` (`nand2_1` 14.1 µm², `xor2_1` 33.9 µm², `dffnq_1` 84.7 µm² drawn): about 0.30 mm² of cells near 65 % utilization | 0.50 |
 | Voltage reference: gf180-bandgap, adopted (D12) | its ratified row, < 0.066 mm² | 0.07 |
-| TX line driver | 6 V output devices for 25 mA at 3.3 V gate drive, with the metal widths of D10 | 0.04 |
+| TX line driver | Planning proxy: scale the original 0.04 mm² allowance by 130/25, then verify sizing with the D8 gate-drive/headroom and D10 routing constraints | 0.21 |
 | Receive front end | equalizer, two thresholds, squelch, signal detect | 0.06 |
 | CDR analog | phase generation and interpolation | 0.10 |
 | Bias generation | from the reference | 0.02 |
-| Top level | guard rings, decoupling, supply rails and inter-block routing, 15 % of the sum | 0.14 |
-| **Sum** | | **1.05** |
+| Top level | guard rings, decoupling, supply rails and inter-block routing, 15 % of the 1.08 mm² subtotal | 0.16 |
+| **Sum** | | **1.24** |
 
-1.05 mm² against 1.20 mm² is 14 % margin for a first layout in a 5.04 µm
-standard-cell row. The stretch needs the digital half near 0.40 mm² and the
-clock multiplier near 0.08 mm². Adopting gf180-pll instead of the local
-multiplier (D12) would add 0.29 mm² and put the budget at 1.34 mm², over the
-target.
+
+The revised estimate is 0.04 mm² above the target. The driver would need
+about 0.173 mm² or less if the other allocations hold. Verify that
+allocation with a device sweep and a routed driver floorplan; first-pass
+closure can also come from reducing the digital or clock allocation.
+The 0.95 mm² stretch needs further reductions across multiple sub-blocks.
+A 0.29 mm² larger PLL would raise the planning total to about 1.57 mm²
+with overhead. No comparable public padless macro footprint was verified.
 
 **AREA-EFF (row 25)** follows the klayout-tools convention: three hard bounds
 on unambiguous waste (`bbox_tightness` 1.0, dead margins ≤ 10 µm, largest
@@ -268,12 +305,30 @@ low end of that document's 0.40–0.65 range for mixed-signal top levels, not
 its digital 0.70 — and the economy-review verdict as the judgment layer for
 what a number cannot see.
 
-**Power ≤ 150 mW typical (row 23).** First-order budget at nominal: driver
-and network 14 mW (10 mA at 2.8 V during the half of symbols at ±1), receive
-front end 8 mW, clock multiplier 3 mW, CDR 5 mW, digital 20 mW, reference and
-bias 1 mW: about 51 mW. The target leaves about three times margin and the
-95 mW stretch about two; the figure that matters commercially is that 150 mW
-matches DP83825I's 148.5 mW and beats DP83848's 267 mW.
+
+**Power (row 23).** Include both die rails and both external center-tap
+feeds in the system measurement. Use the 50 % offered full-duplex traffic
+workload, with the PHY in RMII follower mode. The 100BASE-TX target is
+150 mW at nominal conditions, with a 95 mW stretch. Use 37 mW as a rough
+starting allowance for the RX front end (8), PLL (3), CDR (5), digital
+(20), and reference/bias (1). At 3.3 V, the first-order contribution of
+the TX center tap is about 66 mW for 40 mA active current and 50 % MLT-3
+nonzero occupancy, or 74 mW for a 45 mA nominal loss allowance. Total
+planning power is about 103–111 mW; measure symbol occupancy, static
+driver bias and switching current in the bench. The resulting estimate is
+above the 95 mW stretch.
+
+In 10BASE-T, continuous Manchester data drives one polarity nearly the
+whole time. At nominal launch the TX center tap requires about 330 mW
+for 100 mA, or about 370 mW for 112 mA with a nominal loss allowance.
+Using the same rough other-block budget gives about 367–407 mW during
+a continuous frame stream. At 50 % offered load with a quiet interframe
+gap, the corresponding first-order values are 202–222 mW, before link
+pulse and dynamic overhead. Report both the measured 50 %-traffic result
+and continuous-data thermal load. DP83825I's 135.3 mW is for 100BASE-TX
+in power-optimized RMII follower mode at 50 % traffic, at 3.3 V for both
+supplies (37.5 mA AVDD3 + 3.5 mA VDDIO). Its 10BASE-Te numbers apply to
+a lower launch amplitude.
 
 ### D12 — Sibling adopt-or-keep decisions
 
@@ -306,31 +361,36 @@ are not rediscovered:
   (DP83822 Figure 9-2), the only complete public network found: two 1:1
   transformers, 49.9 Ω ± 1 % from each pin to the center tap, center taps at
   the analog supply. It fixes the termination question for every bench.
-- **Transformer:** ideal 1:1 plus 350 µH magnetizing, 0.2 µH leakage, 50 pF
-  inter-winding, 0.7 Ω per winding. The turns-ratio tolerance is the
-  datasheet's (±2 %). The four element values are representative of the parts
-  TI lists and are flagged for confirmation against the chosen part's
-  datasheet, which the vendors serve only through a script-rendered page.
-- **Channel:** 100 m Cat 5 with the datasheet's impedance, delay, capacitance
-  and loop resistance, and a two-coefficient attenuation law fitted to its
-  published points. It is reproducible from one public document.
-- **Source:** an ideal 1.0 V peak MLT-3 source with 3–5 ns edges behind 100 Ω.
+
+- **Transformer:** §4.3 specifies the turns-ratio tolerance and the
+  provisional ranges for magnetizing inductance, leakage, capacitance and
+  winding resistance. Use that same model at the TX MDI and qualify the
+  production part. The transformer return-loss table alone cannot
+  establish the powered PHY port's Clause 14 or TP-PMD return loss.
+- **Channel:** 100 m Cat 5 with the datasheet's impedance, delay,
+  capacitance, loop resistance and attenuation fit. Connector and
+  crosstalk effects are outside the modeled BER.
+- **Sources:** distinct MLT-3 and Manchester/pulse waveforms calibrated
+  into 100 Ω at the far-end MDI. The Thevenin open-circuit voltage is
+  twice the loaded voltage. Use direct-pin stimuli for signal detect and
+  squelch to make the amplitude reference unambiguous.
 
 ### D14 — BER method
 
-The draft's “< 10⁻¹⁰ simulated BER” cannot be produced by simulation alone:
-80 s of simulated time per corner. Row 17 is scored as a semi-analytic
-estimate from the simulated eye and the simulated noise (pass at an
-eye-to-noise ratio of 6.36 or more at every corner), with a 32,768-bit direct
-count as the consistency check and its 95 % upper bound of 9 × 10⁻⁵ stated so
-that no record reads the count as the 10⁻¹⁰ claim.
+At the recovered phase, integrate the joint timing-offset and slicer
+noise distribution against the simulated waveform and thresholds. Use
+the resulting decision-error probabilities and a conservative recovery
+analysis through the line decoder, descrambler, PCS and RMII
+(§6.1). Include a bound for slips, lost frames and acquisition losses
+or leave the BER target open. Check 32,768 transmitted payload bits
+directly as a functional consistency check alongside the estimate.
 
 ## Alternatives considered
 
 - **Adopt gf180-pll as the clock multiplier.** Rejected for the reasons in
   D12: area 3.4× this block's share, lock across PVT not yet shown, and a
   trim configuration a fixed-frequency consumer does not want. Adopting it
-  would also push the area budget to 1.34 mm² and force the AREA row up
+  would also push the area budget to about 1.57 mm² and force the AREA row up
   before a single transistor is drawn.
 - **Keep auto-negotiation as a stretch (the draft).** Rejected: it leaves the
   block's second speed usable only when forced, for the sake of about 2,000
@@ -339,13 +399,11 @@ that no record reads the count as the 10⁻¹⁰ claim.
   functional gain, and the RMII reference clock already provides the divided
   domains.
 - **Voltage-mode line driver, from the rail or from a regulated rail.**
-  Rejected: from the rail it cannot reach the 10BASE-T minimum from 2.97 V
-  through the external termination and its amplitude follows the ±10 % supply;
-  regulated, it needs a rail this PDK's LDO sibling does not provide and an
-  external capacitor.
+  A voltage-mode stage would need a separate termination design and a
+  supply/ratiometric amplitude scheme to hit both ranges. The local
+  regulated alternative adds a regulator and potentially a board capacitor.
 - **External 1 % bias resistor instead of the on-chip trim.** Rejected: one
-  more pin and one more component on the integrator's board, against a 5-bit
-  register and a ratio-defined ladder on chip.
+  more pin and one more component on the integrator's board, against per-mode 6-bit ladders and a host-side production record.
 - **On-chip MDI termination** (as DP83825I integrates). Rejected: ±20 %
   resistors cannot hold the return loss of row 16, and the external 1 %
   network is already the public reference circuit.
@@ -358,8 +416,9 @@ that no record reads the count as the 10⁻¹⁰ claim.
 
 ## Consequences
 
-- **Design may lock to §3 of the specification.** Each row's verification
-  issue knows its matrix, its external model and its pass criterion.
+- **Section 3 defines the proposed design bounds.** The operator must
+  decide whether to ratify design targets before DUT-backed evidence exists.
+  DUT, bench and measurement evidence are needed to score each row.
 - **The binding rows are known in advance.** TX jitter (row 13) and the 100 m
   BER (row 17) constrain the clock multiplier's phase noise and the slicer's
   offset and noise. They are addressed first.
@@ -377,13 +436,12 @@ that no record reads the count as the 10⁻¹⁰ claim.
 - **The integrator's bill of materials carries the network:** two
   transformers, four 49.9 Ω resistors in all (one per line pin) and the
   center-tap capacitors.
-- **Values flagged for confirmation** (rows 13, 15, 16, 19 and the transformer
-  elements) bind as written. If the standard text disagrees, the correction is
-  a superseding record, never an edit to a passing result.
-- **The area and power budgets are first-order estimates** from library cell
-  areas and gate counts. They set targets; the first layout and the first
-  power simulation will show where they were wrong, and the AREA row will be
-  revisited by a record at that point if the layout measures over it.
+- **Conformance evidence still needs the Clause 14 and TP-PMD test
+  fixtures and masks.** Characterize the chosen magnetics, the resistor
+  mismatch envelope and digital timing at both supply endpoints.
+- **The area and power budgets are first-order estimates** from cell areas,
+  gate counts and driver current. Device sizing and a routed driver
+  floorplan will determine whether the area gap can be closed.
 
 ## Spec lines affected
 
@@ -400,5 +458,4 @@ Every line is new: no specification existed before this record.
   electromigration — new (D10)
 - `spec/target-spec.md` §4 — external models — new (D13)
 - `spec/target-spec.md` §6.1 — BER method — new (D14)
-- `README.md` — the draft table is replaced by the mirrored table under its
-  `RATIFIED` heading (the heading carried `DRAFT` in the `proposed` commit)
+- `README.md` — the draft heading accompanies the mirrored target table
