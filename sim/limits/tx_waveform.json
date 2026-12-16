@@ -1,0 +1,29 @@
+{
+  "_comment": [
+    "Thresholds the differential transmit waveform grader applies",
+    "(sim/measure/tx_waveform.py, Limits.load). They live here, not in code, so the",
+    "ratified bounds replace them by editing this file.",
+    "  status         travels with every verdict: 'draft' means the numbers are the",
+    "                 README's DRAFT target row, not the ratified spec (issue #1). A",
+    "                 pass against draft limits is not a pass against the spec.",
+    "  source         where the numbers came from.",
+    "  vpp            volts, differential, peak to peak, into 100 ohm via a 1:1",
+    "                 transformer (min / max inclusive).",
+    "  rise_s, fall_s seconds; every rising / falling edge's duration must lie within",
+    "                 min .. max (inclusive).",
+    "  edge           how an edge is measured: between low_pct and high_pct of the",
+    "                 edge's own amplitude, across `levels` nominal signal levels",
+    "                 (3 = MLT-3 -A/0/+A, 2 = two-level), with a sample 'at' a level",
+    "                 when within `band` of one level step of it. The draft row does",
+    "                 not fix the window; the ratified spec must.",
+    "  min_edges      a waveform with fewer edges than this fails ungraded (a flat or",
+    "                 truncated trace never passes vacuously)."
+  ],
+  "status": "draft",
+  "source": "README.md 'Target specification (DRAFT -- engineering to ratify, see issue #1)', row '100BASE-TX TX differential swing & rise/fall': 1.0 Vpp +/- 5 % into 100 ohm via 1:1 transformer, 3.0-5.0 ns",
+  "vpp": { "min": 0.95, "max": 1.05 },
+  "rise_s": { "min": 3.0e-9, "max": 5.0e-9 },
+  "fall_s": { "min": 3.0e-9, "max": 5.0e-9 },
+  "edge": { "low_pct": 0.1, "high_pct": 0.9, "levels": 3, "band": 0.1 },
+  "min_edges": 1
+}

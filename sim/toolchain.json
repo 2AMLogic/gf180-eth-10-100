@@ -1,0 +1,16 @@
+{
+  "_comment": [
+    "Toolchain pins, checked before any sim/ point runs (sim/harness/toolchain.py).",
+    "A run against a different PDK revision or an older simulator is refused, never",
+    "recorded, because its numbers would not be comparable with the other records.",
+    "  pdk_version        the open_pdks revision recorded on the first line of",
+    "                     <variant>/SOURCES (Pdk.version); the revision every sim/",
+    "                     record is taken against",
+    "  ngspice_min_major  floor for the ngspice major version; the harness core's",
+    "                     exit-code and measurement parsing were verified against 46",
+    "  python_min         floor for the Python interpreter the harness runs on"
+  ],
+  "pdk_version": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+  "ngspice_min_major": 46,
+  "python_min": "3.11"
+}

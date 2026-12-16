@@ -86,6 +86,17 @@ fields and the supported keys. A block that deliberately extends the loader
 passes ``load(dir, extra_keys=("my_key",))``; otherwise put block data in
 ``evidence``.
 
+SHARED SUBCIRCUITS: because the fragment cannot ``.include``, a testbench
+that instantiates a committed shared subcircuit (this block's
+``sim/common/channel_100basetx.spice``) names it in the optional ``subckts``
+array -- file paths relative to the testbench directory. Each must be an
+existing file with a basename unique among the frozen inputs; the bytes are
+captured once at load, hashed into the record's provenance, frozen beside
+the manifest and fragment by :func:`freeze`, and included ahead of the
+fragment by ``runner.compose_deck``. Their text obeys the same ownership
+rules as the fragment (no harness-owned directives, no top-level assignment
+to a reserved PVT name).
+
 Booleans, strings, null, NaN and +/-Infinity are rejected; JSON ``NaN`` /
 ``Infinity`` constants are refused when the manifest is parsed. So is an
 object that declares the same key twice -- at the top level, in a
@@ -212,6 +223,7 @@ CHECK_KEYS = (
 MANIFEST_KEYS = (
     "name",
     "netlist",
+    "subckts",
     "description",
     "claim",
     "netlist_provenance",
@@ -466,10 +478,16 @@ class Testbench:
     #: the live file.
     manifest_bytes: bytes | None = field(default=None, repr=False, compare=False)
     netlist_bytes: bytes | None = field(default=None, repr=False, compare=False)
+    #: Shared subcircuit files the manifest names (``sim/common/*.spice`` --
+    #: a channel fixture, a package model), included ahead of the fragment
+    #: and frozen and hashed with the run exactly like the fragment.
+    subckts: tuple[Path, ...] = ()
+    subckt_bytes: tuple[bytes, ...] = field(default=(), repr=False, compare=False)
     #: Run-owned immutable copies written by :func:`freeze`; ``None`` until
     #: then. When set, composed decks include ``frozen_netlist``.
     frozen_netlist: Path | None = field(default=None, repr=False, compare=False)
     frozen_manifest: Path | None = field(default=None, repr=False, compare=False)
+    frozen_subckts: tuple[Path, ...] | None = field(default=None, repr=False, compare=False)
 
     @property
     def experiment(self) -> str:
@@ -507,6 +525,22 @@ class Testbench:
     def manifest_sha256(self) -> str:
         return hashlib.sha256(self.captured_manifest()).hexdigest()
 
+    def captured_subckts(self) -> tuple[bytes, ...]:
+        """The shared-subcircuit bytes this testbench was validated against,
+        one per :attr:`subckts` entry. A hand-built Testbench that captured
+        none reads the live files, as :meth:`captured_netlist` does."""
+        if not self.subckt_bytes:
+            return tuple(path.read_bytes() for path in self.subckts)
+        return self.subckt_bytes
+
+    @property
+    def subckt_paths(self) -> tuple[Path, ...]:
+        """What composed decks ``.include`` for the shared subcircuits: the
+        frozen copies once :func:`freeze` has run, else the live files."""
+        if self.frozen_subckts is not None:
+            return self.frozen_subckts
+        return self.subckts
+
     def _frozen_ref(self, path: Path | None) -> str:
         """``path`` relative to the experiment directory (POSIX form), or
         ``""`` if there is no frozen copy or it lies outside that directory
@@ -528,7 +562,7 @@ class Testbench:
         netlist_ref = self._frozen_ref(self.frozen_netlist)
         if manifest_ref and netlist_ref:
             frozen = {"frozen_manifest": manifest_ref, "frozen_netlist": netlist_ref}
-        return {
+        record = {
             **frozen,
             "name": self.name,
             "description": self.description,
@@ -542,6 +576,12 @@ class Testbench:
             "nominal_supply_v": self.nominal_supply_v,
             "supply_tolerance": self.supply_tolerance,
         }
+        if self.subckts:
+            record["subckts"] = [
+                {"path": path.name, "sha256": hashlib.sha256(data).hexdigest()}
+                for path, data in zip(self.subckts, self.captured_subckts(), strict=True)
+            ]
+        return record
 
 
 def _require(manifest: dict, key: str, path: Path):
@@ -660,6 +700,58 @@ def _require_executable_limits(checks: dict, path: Path) -> None:
     )
 
 
+def _manifest_subckts(
+    manifest: dict, path: Path, directory: Path, netlist_name: str
+) -> tuple[tuple[Path, ...], tuple[bytes, ...]]:
+    """The manifest's shared-subcircuit files, resolved and captured.
+
+    ``subckts`` is optional. Present, it must be a non-empty JSON array of
+    non-blank file paths, each resolved against the testbench directory (a
+    fragment cannot ``.include`` them itself: ``.include`` is one of the
+    directives the harness owns), and each must name an existing regular
+    file -- a directory, a missing file or a repeated entry is refused here,
+    before anything is frozen, reserved or launched. Basenames must be
+    unique and differ from the fragment's and from ``tb.json``, because
+    :func:`freeze` copies every input into one directory by basename.
+    Returns the paths and the bytes read once, so every hash and frozen
+    copy derives from them (the fragment's product#229 rule, applied to the
+    shared files).
+    """
+    if "subckts" not in manifest:
+        return (), ()
+    entries = manifest["subckts"]
+    where = f"{path}: 'subckts'"
+    if not isinstance(entries, list):
+        raise ValueError(f"{where} must be a JSON array of file paths, got {type(entries).__name__}")
+    if not entries:
+        raise ValueError(f"{where} is empty; omit it when the testbench needs no shared subcircuit")
+    paths: list[Path] = []
+    blobs: list[bytes] = []
+    taken = {netlist_name, MANIFEST_NAME}
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, str) or not entry.strip():
+            raise ValueError(f"{where}[{index}] must be a non-blank file path, got {entry!r}")
+        candidate = Path(os.path.expanduser(os.path.expandvars(entry.strip())))
+        if not candidate.is_absolute():
+            candidate = directory / candidate
+        candidate = Path(os.path.normpath(candidate))
+        if not candidate.is_file():
+            raise FileNotFoundError(
+                f"{where}[{index}]: {entry!r} does not name a file (resolved to {candidate})"
+            )
+        if candidate in paths:
+            raise ValueError(f"{where}[{index}]: {entry!r} is listed more than once")
+        if candidate.name in taken:
+            raise ValueError(
+                f"{where}[{index}]: {entry!r} shares the basename {candidate.name!r} with "
+                "another frozen input; frozen inputs are copied by basename into one directory"
+            )
+        taken.add(candidate.name)
+        paths.append(candidate)
+        blobs.append(candidate.read_bytes())
+    return tuple(paths), tuple(blobs)
+
+
 def _manifest_corners(manifest: dict, path: Path) -> tuple[str, ...]:
     """The manifest's corner selection, shape-checked.
 
@@ -768,6 +860,7 @@ def load(directory: str | Path, extra_keys: tuple[str, ...] = ()) -> Testbench:
     if not netlist.is_file():
         raise FileNotFoundError(f"{manifest_path}: netlist {netlist} does not exist")
     netlist_bytes = netlist.read_bytes()
+    subckts, subckt_bytes = _manifest_subckts(manifest, manifest_path, directory, netlist.name)
 
     raw_measure = _require(manifest, "measure", manifest_path)
     if not isinstance(raw_measure, dict):
@@ -836,6 +929,8 @@ def load(directory: str | Path, extra_keys: tuple[str, ...] = ()) -> Testbench:
         evidence=extensions,
         manifest_bytes=manifest_bytes,
         netlist_bytes=netlist_bytes,
+        subckts=subckts,
+        subckt_bytes=subckt_bytes,
     )
     validate_netlist(tb)
     return tb
@@ -854,10 +949,11 @@ def _write_frozen(path: Path, data: bytes) -> None:
 
 
 def freeze(tb: Testbench, directory: str | Path) -> Path:
-    """Write the captured manifest and netlist fragment into ``directory``
-    (created if missing; files are created exclusively, never overwritten) and
-    point ``tb`` at them: every deck composed afterwards includes the frozen
-    fragment, so editing the original files mid-run changes nothing.
+    """Write the captured manifest, netlist fragment and shared subcircuit
+    files into ``directory`` (created if missing; files are created
+    exclusively, never overwritten) and point ``tb`` at them: every deck
+    composed afterwards includes the frozen fragment and the frozen shared
+    subcircuits, so editing the original files mid-run changes nothing.
 
     Call before launching any point. A recorded run freezes into its reserved
     evidence bundle (``corners/<record-id>/frozen/``); a disposable run into
@@ -870,11 +966,53 @@ def freeze(tb: Testbench, directory: str | Path) -> Path:
     manifest_dst = out / MANIFEST_NAME
     if netlist_dst == manifest_dst:  # a fragment literally named tb.json
         raise OSError(f"{tb.netlist}: fragment name collides with {MANIFEST_NAME}")
+    subckt_dsts = tuple(out / path.name for path in tb.subckts)
     _write_frozen(manifest_dst, tb.captured_manifest())
     _write_frozen(netlist_dst, tb.captured_netlist())
+    for dst, data in zip(subckt_dsts, tb.captured_subckts(), strict=True):
+        _write_frozen(dst, data)
     tb.frozen_manifest = manifest_dst
     tb.frozen_netlist = netlist_dst
+    tb.frozen_subckts = subckt_dsts
     return out
+
+
+def _forbidden_directive_problems(text: str) -> list[str]:
+    """``line N: <directive>`` for every harness-owned directive in ``text``,
+    matched by the spellings ngspice honors (:func:`directive_kind`), in any
+    letter case: ``.inc`` is ``.include``, ``.library`` is ``.lib``,
+    ``.temperature`` is ``.temp``. The legal subcircuit terminators
+    ``.ends`` / ``.eom`` are not ``.end``."""
+    problems: list[str] = []
+    for lineno, raw in enumerate(text.splitlines(), start=1):
+        line = raw.strip()
+        if not line.startswith("."):
+            continue
+        if directive_kind(line.split()[0]) in FORBIDDEN_DIRECTIVES:
+            problems.append(f"  line {lineno}: {line}")
+    return problems
+
+
+def _reject_harness_owned(name, text: str, what: str) -> None:
+    """Refuse a netlist text that carries a harness-owned directive or a
+    top-level ``.param`` assignment to a reserved PVT name, naming ``name``
+    and every offending line."""
+    problems = _forbidden_directive_problems(text)
+    if problems:
+        raise ValueError(
+            f"{name}: {what} must not contain "
+            f"{', '.join(FORBIDDEN_DIRECTIVES)} (in any spelling ngspice accepts, "
+            "e.g. .inc, .library, .temperature) -- the harness supplies the models, "
+            "corner libs, temperature and control block:\n" + "\n".join(problems)
+        )
+    reserved = reserved_fragment_param_assignments(text)
+    if reserved:
+        detail = "\n".join(f"  line {line}: assigns {param!r}" for line, param in reserved)
+        raise ValueError(
+            f"{name}: {what} must not assign the harness-owned PVT parameters "
+            f"({', '.join(RESERVED_PVT_PARAMS)}) at the top level -- they are defined per "
+            "PVT point ahead of every netlist the harness includes:\n" + detail
+        )
 
 
 def validate_netlist(tb: Testbench) -> None:
@@ -885,29 +1023,17 @@ def validate_netlist(tb: Testbench) -> None:
     room temperature. The same goes for a top-level ``.param`` assignment
     to a reserved PVT name (see :func:`validate_fragment_param_ownership`
     for the scope rule): load runs this before anything is frozen,
-    reserved or launched.
-
-    Directives are matched by the spellings ngspice honors
-    (:func:`directive_kind`), in any letter case: ``.inc`` is ``.include``,
-    ``.library`` is ``.lib``, ``.temperature`` is ``.temp``. The legal
-    subcircuit terminators ``.ends`` / ``.eom`` are not ``.end``.
+    reserved or launched. The manifest's shared subcircuit files
+    (``subckts``) are held to the same rule -- they are included at the
+    deck's top level too.
     """
-    problems: list[str] = []
-    text = tb.captured_netlist().decode("utf-8")  # the captured bytes, not the live file
-    for lineno, raw in enumerate(text.splitlines(), start=1):
-        line = raw.strip()
-        if not line.startswith("."):
-            continue
-        if directive_kind(line.split()[0]) in FORBIDDEN_DIRECTIVES:
-            problems.append(f"  line {lineno}: {line}")
-    if problems:
-        raise ValueError(
-            f"{tb.netlist}: netlist fragments must not contain "
-            f"{', '.join(FORBIDDEN_DIRECTIVES)} (in any spelling ngspice accepts, "
-            "e.g. .inc, .library, .temperature) -- the harness supplies the models, "
-            "corner libs, temperature and control block:\n" + "\n".join(problems)
-        )
-    validate_fragment_param_ownership(tb)
+    _reject_harness_owned(
+        tb.netlist,
+        tb.captured_netlist().decode("utf-8"),  # the captured bytes, not the live file
+        "netlist fragments",
+    )
+    for path, blob in zip(tb.subckts, tb.captured_subckts(), strict=True):
+        _reject_harness_owned(path, blob.decode("utf-8"), "shared subcircuit files")
 
 
 def discover(root: str | Path) -> list[Path]:

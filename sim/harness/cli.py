@@ -496,8 +496,12 @@ def cmd_selftest(args: argparse.Namespace) -> int:
         return 1
     if not _freeze_inputs(tb, workdir / FROZEN_DIRNAME):
         return 1
-    normal_results = run_grid(tb, pdk, normal_points, workdir / "normal", jobs=args.jobs)
-    sabotaged_results = run_grid(tb, pdk, sabotaged_points, workdir / "sabotaged", jobs=args.jobs)
+    normal_results = run_grid(
+        tb, pdk, normal_points, workdir / "normal", jobs=args.jobs, num_threads=args.num_threads
+    )
+    sabotaged_results = run_grid(
+        tb, pdk, sabotaged_points, workdir / "sabotaged", jobs=args.jobs, num_threads=args.num_threads
+    )
 
     measure_names = list(tb.measure)
     # Simulator failure is not a collapsed sensitivity: both grids must be
@@ -597,6 +601,9 @@ def build_parser() -> argparse.ArgumentParser:
                             help="comma-separated corner or corner-set names; overrides the "
                                  "manifest's 'corners' (default: the manifest's selection)")
     p_selftest.add_argument("--jobs", type=_int_at_least(1), default=1)
+    p_selftest.add_argument("--num-threads", type=_int_at_least(0), default=0,
+                            help="ngspice OpenMP threads per point (0 = ngspice's default); "
+                                 "1 is usually fastest on a shared host")
     p_selftest.add_argument("--workdir", default="",
                             help="parent directory for this selftest's own scratch "
                                  "workspace (default: sim/<slug>/_selftest/)")
