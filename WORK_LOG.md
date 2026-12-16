@@ -12,6 +12,8 @@ _None yet._
 
 ### 2026-12-16
 
+- **PR #11**: fix: run all pytest suites in CI and fail on an empty test suite
+- **Issue #6** (closed): CI unit-test discovery never descends into sim/, verification/ or views/
 - **PR #8**: feat: add analog channel and digital verification harness layers
 - **Issue #3** (closed): Bootstrap block-specific simulation and verification harness extensions
 - **PR #5**: chore: add signoff manifest, repo hygiene checks and CI workflow
