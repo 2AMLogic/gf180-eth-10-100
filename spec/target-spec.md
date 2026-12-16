@@ -1,6 +1,6 @@
 # Target specification: 10/100BASE-TX Ethernet PHY (gf180mcu)
 
-- **Status**: proposed — design targets awaiting EE and market review.
+- **Status**: proposed — DUT-backed evidence pending.
 - **Date**: 2026-12-15 (issue #1)
 - **PDK**: gf180mcu, open_pdks `f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7` (variant
   `gf180mcuD`) for every device figure quoted here
@@ -9,10 +9,9 @@
   first commit (per-row disposition in §8)
 
 These are proposed design targets. The block has a harness and a pinned PDK.
-Verification needs a DUT, runnable benches and recorded results. Section 6.5
-defines the evidence needed to score a row. Ratification requires two
-independent reviews at the PR head, the operator's approval and a green
-`2am/ratification` check before the ratifying PR merges.
+Collect the DUT-backed evidence in §6.5 before preparing the ratifying
+commit. That commit requires independent EE and market reviews, operator
+approval and a green `2am/ratification` check before merge.
 
 **How to read a Basis cell.** Every value carries one of three grades:
 
@@ -173,7 +172,7 @@ integrator's. Test conditions name the external model of §4 and the method of
 | 23 | Active system power | 100BASE-TX ≤ 150 mW typical at 3.3 V; report 10BASE-T power at the same supply | 100BASE-TX ≤ 95 mW | tt, 27 °C, 3.30 V; negotiated full duplex, RMII follower, 50 % offered traffic in each direction including IDLE between frames. Sum both die rails and both transformer center-tap supply branches without double counting; also report linked idle and worst M45 power in both modes | Nominal bound; all M45 corners reported | *engineering target*: DP83825I §5.5 has 135.3 mW at 50 % traffic in its power-optimized follower mode with 3.3 V I/O. DR-0001 D11 gives both budgets |
 | 24 | AREA | ≤ 1.20 mm² (top-cell bounding box) | ≤ 0.95 mm² | `klt economy` `bbox_area_mm2` on the DRC-clean, LVS-matched top-level GDS; hierarchical geometry bounding box of the top cell, every drawn layer, excluding text, pad ring and sealring | — | *engineering target*: D11 gives a first-order budget and outstanding area gap. No comparable public padless macro footprint verified |
 | 25 | AREA-EFF | `bbox_tightness` = 1.0; dead margins ≤ 10 µm per edge; largest empty region ≤ 10 % of the bounding box; utilization ≥ 0.40; economy-review verdict `pass` | Utilization ≥ 0.50 | One command on the same GDS: `klt economy --area-eff-require-bbox-tightness --area-eff-max-dead-margin-um 10 --area-eff-max-empty-region-fraction 0.10 --area-eff-min-utilization 0.40` | — | *engineering target* on the klayout-tools AREA-EFF convention: hard bounds on unambiguous waste, a calibrated utilization floor (0.40 is the low end of its 0.40–0.65 mixed-signal top-level range), and the judgment layer. [`DR-0001`](decision-records/DR-0001-target-spec.md) D11 |
-| 26 | Device terminal voltages and junction bias | Signed VGS, VGD, VGB, VDS, source/body and drain/body biases stay within each device's applicable PDK operating and reliability limits | — | §4.2–§4.3 with both modes, both polarities, maximum launch, reset and power sequence; line side nominal, open, shorted and ±20 % load. Record extrema, excursion duration and junction current | M81 | *PDK*: design manual §14.1 and per-device electrical specs. D10 defines conservative gate and drain limits |
+| 26 | Device terminal voltages and junction bias | Signed VGS, VGD, VGB, VDS, source/body and drain/body biases stay within each device's applicable PDK operating and reliability limits | — | TX fault and reset cases plus the powered RX maximum-launch short-link test in §6.6. Record signed extrema, excursion duration and junction current | M81 | *PDK*: design manual §14.1 and per-device electrical specs. D10 defines conservative gate and drain limits |
 | 27 | Electromigration | Every current path within its PDK 125 °C limit for metal thickness, contact/via type and current direction | — | `klt power` plus a branch-by-branch check using extracted current waveforms in both modes, including load faults and the maximum allowed trim | 125 °C junction; worst current over supply, process and §4 network | *PDK*: DRM tables 14.3 and 14.4; D10 gives the 130 mA provisional sizing check |
 
 **Rows that bind the design.** Rows 12, 13 and 17 are expected to be the
@@ -413,6 +412,34 @@ mismatch results, digital function and endpoint STA reports, and layout
 metrics against their DUT commits. The IEEE waveform and return-loss masks,
 production magnetics and resistor mismatch envelope need supporting records
 before their dependent conformance or signoff claims are made.
+
+### 6.6 Device terminal stress (row 26)
+
+- **TX fixture.** Use §§4.2–4.3 at maximum launch in both modes and
+  polarities, including reset and power sequencing. Exercise the nominal,
+  open, shorted and ±20 % line-side load cases.
+- **RX fixture.** Power the receive front end with its §4.1 center tap at
+  AVDD. Calibrate the §4.4 far-end source into 100 Ω at the far-end
+  MDI to 1.05 V differential peak for 100BASE-TX and 2.80 V for 10BASE-T.
+  Replace the calibration load with an electrically short, lossless
+  100 Ω link feeding the DUT's RX transformer and 49.9 Ω pair.
+  Test both polarities of MLT-3 and Manchester data and both polarities
+  of the separate NLP/FLP pulse templates. Capture the first pulse,
+  settled signaling and transition overshoot. At 3.63 V, an ideal
+  center-tapped 1:1 transformer gives pin extrema of 2.23 V and 5.03 V
+  for the 2.80 V peak input. Use the loaded circuit waveforms to score
+  the row. Across M81, sweep nominal and independent endpoint
+  combinations of the §4.3 magnetics and §4.1 termination resistors.
+  Include any interior worst cases found in sensitivity analysis.
+- **Pass criterion.** On the extracted DUT, identify each device and
+  terminal connected directly to RXP or RXN (DR-0001 D9–D10). Probe the
+  pin-facing devices and the downstream stage receiving the shifted
+  signal. For both fixtures, record signed VGS, VGD, VGB, VDS,
+  source-to-well and drain-to-well voltages, any applicable well-to-substrate
+  bias, and junction currents. Report extrema, time at stress and margins
+  against the device-specific PDK operating and reliability limits for
+  voltage, injection current and duration. Row 26 passes when all limits
+  hold across M81 and the specified fixture cases.
 
 ## 7. Public sources and comparables
 

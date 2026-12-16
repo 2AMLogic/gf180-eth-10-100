@@ -1,10 +1,9 @@
 # DR-0001: Target specification — topology, devices and sibling decisions behind the 10/100BASE-TX PHY
 
-- **Status**: proposed — technical revisions awaiting EE and market review.
+- **Status**: proposed — DUT-backed evidence pending.
 - **Date**: 2026-12-15
-- **Proposed in**: issue #1. This decision is ratified on merge of its
-  ratifying PR, after current-head reviews from two distinct non-authors
-  (EE and market), operator approval and a green `2am/ratification` check.
+- **Proposed in**: issue #1. Keep issue #1 open through evidence collection
+  and close it on the ratifying merge.
 - **Related**: [`spec/target-spec.md`](../target-spec.md) and the [README table](../../README.md).
 
 ## Context
@@ -85,7 +84,7 @@ corresponding test fixture and procedure.
 | D7 | The CDR is a phase-picking digital loop | 20, 21 |
 | D8 | The line driver is a current-mode MLT-3 stage with a center-tapped primary and an on-chip amplitude trim | 9–15 |
 | D9 | MDI termination is external; the receive front end is a continuous-time equalizer with two slicing thresholds | 16–19 |
-| D10 | Devices and metals: 3.3 V FETs, 6 V FETs only on kicked terminals, the GF 5 V library at its 3.3 V corners for digital, poly resistors in ratios only | 26, 27 |
+| D10 | Devices and metals: 3.3 V FETs, 6 V FETs on the TX outputs and RX input stage, the GF 5 V library at its 3.3 V corners for digital, poly resistors in ratios only | 26, 27 |
 | D11 | Area and power budgets: AREA 1.20 mm² design goal, AREA-EFF per the fleet convention, power 150 mW | 23–25 |
 | D12 | Sibling decisions: bandgap adopted; PLL, comparator and LDO not adopted, each with its reason; the USB PHY's harness structure adopted | — |
 | D13 | External models: TI's reference network, a four-element transformer model, a datasheet-fitted Cat 5 channel | 9–21 |
@@ -237,13 +236,21 @@ across its stated operating range.
   precedes two MLT-3 slicing thresholds and a separate 10BASE-T squelch
   comparator. The equalizer and slicers are *this block's* design; D12 says
   why the sibling comparator is not taken.
+- **Pin-facing devices.** Use 6 V thick-oxide MOS gate inputs
+  (`nfet_06v0` or `pfet_06v0`, selected for the input bias) at RXP/RXN
+  in the first equalizer stage. Use the same device grade for any
+  signal-detect or squelch branch connected directly to either pin.
+  Shift the signal into the 3.3 V operating envelope before it reaches
+  thin-oxide devices. The rail-biased input can rise to 5.03 V in the
+  ideal short-link case. Qualify the device and well connections with
+  the loaded maximum-launch test in spec §6.6.
 
 ### D10 — Devices and metals
 
 | Use | Choice | Why |
 |---|---|---|
 | Analog signal path | `nfet_03v3`, `pfet_03v3` | VT0 0.53–0.73 V / −0.85 to −0.61 V; 430–590 µA/µm at 3.3 V; specified to 3.63 V. The 3.3 V flavor every same-PDK sibling uses |
-| TX driver output switches and anything else above 3.63 V | `nfet_06v0`, `pfet_06v0` | 0.7 / 0.55 µm gate, specified to 6.6 V for the drain-bias screening ceiling; 6.0 V gate-node operating ceiling per the design manual |
+| TX driver output switches and directly connected RXP/RXN MOS inputs | `nfet_06v0`, `pfet_06v0` | 0.7 / 0.55 µm gate, specified to 6.6 V for the drain-bias screening ceiling; 6.0 V gate-node operating ceiling per the design manual |
 | Digital | `gf180mcu_fd_sc_mcu9t5v0` at `tt_025C_3v30`, `ff_n40C_3v60`, `ff_125C_3v60`, `ss_n40C_3v00`, `ss_125C_3v00` | The only library with slow and fast timing models at 3.3 V: the OSU 3.3 V libraries ship one typical model. Same choice as gf180-usb2-phy's digital half |
 | Resistors | `ppolyf_u` and its 1 kΩ, 2 kΩ, 3 kΩ sheet variants | Ratios only; never an absolute value without the trim of D8. The kit omits resistor mismatch. Apply the supported deterministic ratio envelope from spec §2.2 |
 | Capacitors | `cap_mim_2f0_m3m4` (2.0 fF/µm², up to 6 V) | Densest per area; the DRC deck's MIM option is pinned with the first layout run — gf180-pll's issue #753 shows the two options are not interchangeable |
@@ -251,7 +258,7 @@ across its stated operating range.
 
 For terminal stress record signed VGS, VGD, VGB and VDS, and both
 junction biases relative to their wells or substrates over the row 26
-fault matrix. Apply the lower applicable device-specific limit. Use
+TX and RX fixtures. Apply the lower applicable device-specific limit. Use
 |gate-to-node| ≤ 3.63 V for thin oxide and ≤ 6.0 V for the 6 V thick oxide
 throughout the waveform (DRM §14.1.4.2). Screen |VDS| at 3.63/6.6 V by
 device grade and check both junctions against their reverse limits and
@@ -422,9 +429,16 @@ directly as a functional consistency check alongside the estimate.
 
 ## Consequences
 
-- **Section 3 defines the proposed design bounds.** The operator must
-  decide whether to ratify design targets before DUT-backed evidence exists.
-  DUT, bench and measurement evidence are needed to score each row.
+- **Review DUT evidence before ratification.** The [recorded sequencing
+  decision](https://github.com/2AMLogic/gf180-eth-10-100/pull/7#issuecomment-7759595962)
+  allows design and bench work against the proposal. Keep the status
+  proposed and the README marked DRAFT while collecting the §6.5 evidence
+  against pinned DUT commits. When the evidence is ready, set the status
+  to RATIFIED and update the README on the intended ratifying commit.
+  Obtain fresh EE and market reviews at that head from two distinct
+  non-authors, followed by operator approval and a green
+  `2am/ratification` check. Repeat applicable reviews after any further
+  push. Merge and close issue #1 only after those steps.
 - **The binding rows are known in advance.** TX jitter (row 13) and the 100 m
   BER (row 17) constrain the clock multiplier's phase noise and the slicer's
   offset and noise. They are addressed first.
@@ -432,11 +446,10 @@ directly as a functional consistency check alongside the estimate.
   multiplier, the line driver, the receive front end and the slicers are
   designed here. This record is the written keep decision for each; a
   `reuse.lock.json` ledger opens with the first adopted artifact.
-- **The driver's pins sit above the 3.3 V device limit in normal operation.**
-  Any test, probe card or integration that assumes rail-limited pins must
-  read row 26. The 6 V FETs cost area and, at a 3.3 V gate drive, deliver a
-  fraction of their specified current: the driver is larger than its current
-  alone suggests.
+- **TX and RX pins can exceed the supply in normal operation.** Test both
+  paths under row 26. The 6 V TX FETs cost area and, at a 3.3 V gate drive,
+  deliver a fraction of their specified current: the driver is larger than
+  its current alone suggests.
 - **Auto-negotiation and management add about 2,500 gates and the Clause 22
   and Clause 28 verification campaigns** to the digital plan.
 - **The integrator's bill of materials carries the network:** two
