@@ -18,17 +18,24 @@ jobs:
     name: Repo hygiene and unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      UNIT_TEST_SUITES: tools/tests sim/tests verification/tests flow/tests
+      UNIT_TEST_MARKER: not simulator
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install pytest
+        run: python3 -m pip install --disable-pip-version-check "pytest==9.2.0"
       - name: Python syntax
         run: >
           git ls-files -z -- '*.py'
           ':!:.loom' ':!:.claude' ':!:.codex' ':!:.agents'
           | xargs -0 -r python3 -m compileall -q
       - name: Unit tests
-        run: python3 -m unittest discover -s . -t . -p 'test_*.py'
+        run: python3 -m pytest -q -m "$UNIT_TEST_MARKER" $UNIT_TEST_SUITES
+      - name: Test collection
+        run: python3 tools/check_test_collection.py -m "$UNIT_TEST_MARKER" $UNIT_TEST_SUITES
       - name: Repo hygiene
         run: python3 tools/check_repo_hygiene.py
