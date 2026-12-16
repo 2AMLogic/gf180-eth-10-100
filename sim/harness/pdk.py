@@ -47,12 +47,30 @@ pair its MIM capacitor model sits between -- adds them by subclassing
 :class:`Pdk` or wrapping :func:`find_pdk`'s result, not by editing this
 module. That is exactly the kind of block-specific derived data this core
 has no way to know in advance.
+
+THIS BLOCK -- gf180mcuD, the 3.3 V mixed-signal variant (CLAUDE.md: 3.3 V /
+5 V / 6 V devices, no 1.8 V core FETs). ``sim/pdk.json`` carries the
+configuration above verbatim, so ``find_pdk()`` resolves ``gf180mcuD`` from
+``GF180_PDK_PATH``, ``PDK_ROOT``/``PDK``, ``sim/pdk.local.json`` or a search
+root, and the deck includes the variant's ``design.ngspice`` ahead of the
+model library's corner sections. Two things this PDK's install layout
+settled, both kept generic here because no other PDK is affected:
+
+- :meth:`Pdk.version` returns the *revision alone* when ``SOURCES`` records
+  it the way a volare / ciel install does (``open_pdks <revision>`` on the
+  first line), so ``sim/toolchain.json``'s ``pdk_version`` pin names just
+  the revision. Any other first line is returned as written.
+- :meth:`Pdk.lib_sections` lists the top-level ``.lib`` section names of the
+  model library, so a corner set can be checked against the library that is
+  actually installed (gf180mcuD spells several sections in upper case,
+  ``.LIB typical``; the match is case-insensitive) before a grid runs.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,6 +91,12 @@ BUILTIN_SEARCH_ROOTS: tuple[str, ...] = (
     "~/share/pdk",
     "/opt/pdk",
 )
+
+#: A top-level ``.lib <section>`` line (no file argument), in any letter
+#: case and at the start of the line -- the sections a deck can select with
+#: ``.lib <library> <section>``. Nested ``.lib 'file' section`` lines carry
+#: a file argument and, in the PDK's own libraries, leading whitespace.
+_TOP_LEVEL_LIB_RE = re.compile(r"^\.lib\s+([A-Za-z_]\w*)\s*$", re.IGNORECASE | re.MULTILINE)
 
 INSTALL_HINT = """\
 PDK not found (or sim/pdk.json is not configured yet).
@@ -129,13 +153,41 @@ class Pdk:
 
     @property
     def version(self) -> str:
-        """Best-effort install revision, if the PDK records one in SOURCES."""
+        """Best-effort install revision, if the PDK records one in SOURCES.
+
+        A volare / ciel install writes ``open_pdks <revision>`` on the first
+        line; the revision alone is returned, so ``sim/toolchain.json``'s
+        ``pdk_version`` pin names just the revision. Any other first line is
+        returned as written (see the module docstring, THIS BLOCK).
+        """
         sources = self.path / "SOURCES"
         if sources.is_file():
             text = sources.read_text().strip()
             if text:
-                return text.splitlines()[0].strip()
+                first = text.splitlines()[0].strip()
+                parts = first.split()
+                if len(parts) >= 2 and parts[0] == "open_pdks":
+                    return parts[1]
+                return first
         return "unknown"
+
+    def lib_sections(self) -> frozenset[str]:
+        """Top-level ``.lib`` section names of :attr:`model_lib`, lower-cased.
+
+        These are the names a deck may select with ``.lib <file> <section>``
+        at the library's top level (``.lib typical`` / ``.LIB typical``);
+        sections nested inside another ``.lib`` block are indented in the
+        PDK's own files and are not listed. A missing or unreadable library
+        is an empty set, so the caller turns it into its own diagnostic.
+        """
+        try:
+            text = self.model_lib.read_text(errors="replace")
+        except OSError:
+            return frozenset()
+        return frozenset(
+            match.group(1).lower()
+            for match in _TOP_LEVEL_LIB_RE.finditer(text)
+        )
 
     def provenance(self) -> dict:
         return {

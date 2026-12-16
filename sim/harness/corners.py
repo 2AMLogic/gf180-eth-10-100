@@ -1,38 +1,52 @@
-"""Process / voltage / temperature corner definitions and PVT grid mechanics.
+"""Process / voltage / temperature corner definitions for gf180mcuD, and
+the PVT grid mechanics.
 
-GENERIC CORE:
+GENERIC CORE, as the scaffold shipped it: :class:`Corner`, :class:`PvtPoint`,
+:func:`build_grid`, :func:`supply_points`, :func:`resolve_corners`,
+:func:`select_corner_names`, :func:`parse_corner_list`,
+:func:`register_corner`, :func:`register_corner_set`,
+:class:`CornerSelectionError`, :func:`sabotage`, :func:`check_unique_artifact_ids`
+-- the PVT-grid arithmetic (a corner x temperature x supply full factorial,
+in a stable order), the corner-selection precedence (an explicit ``--corners``
+override, else the testbench manifest's ``corners``, else
+:data:`DEFAULT_CORNER_SET`; an empty or unknown selection is a
+:class:`CornerSelectionError`, never a silent fallback), and the ``sabotage``
+negative control that forces every corner's sections to typical so a
+corner-runner self-test can prove corner switching takes effect.
 
-- The classic five-corner MOS process sweep (``tt``, ``ff``, ``ss``, ``fs``,
-  ``sf``) most open PDKs ship a ``.lib`` section for, registered below as the
-  default ``CORNER_SETS["mos"]``. ``CORNER_SETS["tt"]`` is the reduced,
-  single-corner smoke-test set (not a valid evidence matrix on its own).
-- :class:`Corner`, :class:`PvtPoint`, :func:`build_grid`, :func:`supply_points`,
-  :func:`resolve_corners` -- the PVT-grid arithmetic itself (a corner ×
-  temperature × supply full factorial, in a stable order).
-- :func:`select_corner_names` -- which selection a run uses: an explicit
-  ``--corners`` override, else the testbench manifest's ``corners``, else
-  :data:`DEFAULT_CORNER_SET`. Empty or unknown selections are a
-  :class:`CornerSelectionError`, never a silent fallback.
-- :func:`sabotage` -- the harness's negative control: forces every corner's
-  sections to typical so a corner-runner self-test can prove that switching
-  corners actually changes what gets simulated, rather than silently
-  simulating typical everywhere no matter what was asked for.
+THIS BLOCK -- the corner *sections*. gf180mcuD's ngspice model library
+(``libs.tech/ngspice/sm141064.ngspice`` of the ``gf180mcuD`` variant this
+block is designed in) has no single ``ss`` switch that skews every device;
+each device family carries its own ``.lib`` section:
 
-EXTENSION POINT -- corner sections don't generalize across PDKs (a PDK's
-``.lib`` section names for "fast", "slow", or a device family other than MOS
-are PDK-specific), and *which* additional corners matter is block-specific
-(a SAR ADC cares about CDAC capacitor corners; a bandgap cares about
-resistor and BJT corners; plenty of blocks need only the five MOS corners
-as-is). Two ways to extend:
+    MOS (3.3 V)   typical | ff | ss | fs | sf
+    resistor      res_typical | res_ff | res_ss
+    BJT           bjt_typical | bjt_ff | bjt_ss
+    diode         diode_typical | diode_ff | diode_ss
+    MOS cap       moscap_typical | moscap_ff | moscap_ss
+    MIM cap       mimcap_typical | mimcap_ff | mimcap_ss
 
-1. Edit the ``sections`` tuple on the built-in :data:`CORNERS` entries if
-   this PDK's model library uses different section names than the
-   ``tt``/``ff``/``ss``/``fs``/``sf`` default (most open PDKs use exactly
-   these names; if not, this is the one edit new to this PDK).
-2. Call :func:`register_corner` (and optionally :func:`register_corner_set`)
-   to add block-specific corners on top -- see
-   ``gf180-sar-adc/sim/harness/corners.py`` for a worked example that adds
-   MiM/MOS-cap-dominated corners for a CDAC-heavy block.
+A named corner is therefore a bundle of sections, one per entry in
+:data:`FAMILIES` in that order -- the same bundle scheme as the sibling
+mixed-signal transceiver canary ``2AMLogic/gf180-usb2-phy`` (CLAUDE.md
+"Harness bootstrap"). ``ff`` and ``ss`` skew every family together; ``fs``
+and ``sf`` skew only the MOS family and leave the passives at typical. The
+five MOS corners are the default set (``CORNER_SETS["mos"]``);
+``CORNER_SETS["tt"]`` is the reduced single-corner smoke set, not a valid
+evidence matrix on its own. ``design.ngspice`` is always included ahead of
+the sections by ``runner.compose_deck``, because it defines the global
+switch parameters (``sw_stat_global``, ``mc_skew``, ...) the sections use.
+
+The PVT axes are the block's: a 3.3 V nominal supply (the ``gf180mcuD`` 3.3 V
+device family) at +/-10 %, and -40 / 27 / 125 C. The ratified spec (issue #1)
+owns those numbers; until it lands they are the defaults named here, and
+:func:`default_pvt_grid` is the one call that expands a corner selection over
+them (five corners x three temperatures x three supplies = 45 points).
+
+EXTENSION POINT -- a block-specific corner that this PHY later needs (a
+termination-resistor skew, a MIM-cap decoupling corner) is added with
+:func:`register_corner` / :func:`register_corner_set`, never by forking the
+mechanics below.
 """
 
 from __future__ import annotations
@@ -45,13 +59,12 @@ from dataclasses import dataclass, field
 # from, not a substitute for that statement.
 DEFAULT_TEMPERATURES_C: tuple[float, ...] = (-40.0, 27.0, 125.0)
 DEFAULT_SUPPLY_TOLERANCE: float = 0.10  # +/-10 %
-DEFAULT_NOMINAL_SUPPLY_V: float = 3.3
+DEFAULT_NOMINAL_SUPPLY_V: float = 3.3   # gf180mcuD 3.3 V device family
 
 #: Device families in the order their ``.lib`` sections are included in the
-#: generated deck (see runner.compose_deck). The generic core sweeps only
-#: "mos" by default; a block adds families (and per-corner sections for them)
-#: as it needs them.
-FAMILIES: tuple[str, ...] = ("mos",)
+#: generated deck (see runner.compose_deck). Every entry of :data:`CORNERS`
+#: carries exactly one section per family, in this order.
+FAMILIES: tuple[str, ...] = ("mos", "res", "bjt", "diode", "moscap", "mimcap")
 
 
 @dataclass(frozen=True)
@@ -64,16 +77,63 @@ class Corner:
     description: str = ""
 
 
-#: The classic five MOS corners. Section names match FAMILIES = ("mos",);
-#: most open PDKs use exactly these strings as their `.lib` section names --
-#: if this PDK's model library uses different ones, edit the tuples below
-#: rather than the surrounding mechanics.
+def _bundle(
+    mos: str, res: str, bjt: str, diode: str, moscap: str, mimcap: str
+) -> tuple[str, ...]:
+    """One section per :data:`FAMILIES`, in order."""
+    return (mos, res, bjt, diode, moscap, mimcap)
+
+
+_TYPICAL = _bundle(
+    mos="typical",
+    res="res_typical",
+    bjt="bjt_typical",
+    diode="diode_typical",
+    moscap="moscap_typical",
+    mimcap="mimcap_typical",
+)
+
+
+def _all(skew: str, description: str) -> Corner:
+    """Global corner: every device family skewed the same direction."""
+    return Corner(
+        name=skew,
+        sections=_bundle(
+            mos=skew,
+            res=f"res_{skew}",
+            bjt=f"bjt_{skew}",
+            diode=f"diode_{skew}",
+            moscap=f"moscap_{skew}",
+            mimcap=f"mimcap_{skew}",
+        ),
+        description=description,
+    )
+
+
+def _mos_only(name: str, mos_section: str, description: str) -> Corner:
+    """MOS skewed, passives at typical."""
+    return Corner(name=name, sections=(mos_section,) + _TYPICAL[1:], description=description)
+
+
+def _passive_only(name: str, family: str, section: str, description: str) -> Corner:
+    """One passive family skewed, MOS and the other passives at typical."""
+    sections = list(_TYPICAL)
+    sections[FAMILIES.index(family)] = section
+    return Corner(name=name, sections=tuple(sections), description=description)
+
+
+#: The five classic MOS corners over the six gf180mcuD families, plus the
+#: passive-only corners a bias network or a terminated input depends on.
 CORNERS: dict[str, Corner] = {
-    "tt": Corner("tt", ("tt",), "typical NMOS / typical PMOS"),
-    "ff": Corner("ff", ("ff",), "fast NMOS / fast PMOS"),
-    "ss": Corner("ss", ("ss",), "slow NMOS / slow PMOS"),
-    "fs": Corner("fs", ("fs",), "fast NMOS / slow PMOS"),
-    "sf": Corner("sf", ("sf",), "slow NMOS / fast PMOS"),
+    "tt": Corner("tt", _TYPICAL, "all device families typical"),
+    "ff": _all("ff", "all device families fast"),
+    "ss": _all("ss", "all device families slow"),
+    "fs": _mos_only("fs", "fs", "fast NMOS / slow PMOS, passives typical"),
+    "sf": _mos_only("sf", "sf", "slow NMOS / fast PMOS, passives typical"),
+    "res_ff": _passive_only("res_ff", "res", "res_ff", "resistors fast (low rho), rest typical"),
+    "res_ss": _passive_only("res_ss", "res", "res_ss", "resistors slow (high rho), rest typical"),
+    "bjt_ff": _passive_only("bjt_ff", "bjt", "bjt_ff", "BJTs fast, rest typical"),
+    "bjt_ss": _passive_only("bjt_ss", "bjt", "bjt_ss", "BJTs slow, rest typical"),
 }
 
 CORNER_SETS: dict[str, tuple[str, ...]] = {
@@ -81,6 +141,8 @@ CORNER_SETS: dict[str, tuple[str, ...]] = {
     "tt": ("tt",),
     # The five classic MOS corners -- the default.
     "mos": ("tt", "ff", "ss", "fs", "sf"),
+    # Everything: the MOS corners plus the resistor / BJT skews.
+    "full": ("tt", "ff", "ss", "fs", "sf", "res_ff", "res_ss", "bjt_ff", "bjt_ss"),
 }
 DEFAULT_CORNER_SET = "mos"
 
@@ -301,3 +363,25 @@ def build_grid(
             itertools.product(corners, temperatures, supplies)
         )
     ]
+
+
+def default_pvt_grid(
+    corner_names: list[str] | tuple[str, ...] | None = None,
+    nominal_v: float = DEFAULT_NOMINAL_SUPPLY_V,
+    tolerance: float = DEFAULT_SUPPLY_TOLERANCE,
+    temperatures: list[float] | tuple[float, ...] = DEFAULT_TEMPERATURES_C,
+) -> list[PvtPoint]:
+    """This block's corner x supply x temperature grid in one call.
+
+    ``corner_names`` selects corners or corner sets exactly as ``--corners``
+    does (``None`` is :data:`DEFAULT_CORNER_SET`, the five MOS corners), and
+    the axes default to the 3.3 V +/-10 % supply and the -40/27/125 C
+    temperatures named at the top of this module. With the defaults the grid
+    is the mandated 5 x 3 x 3 = 45 points, in :func:`build_grid`'s stable
+    order; ``cli run`` composes the same grid from the testbench manifest.
+    A bare string is a ``--corners``-style comma-separated selection.
+    """
+    if isinstance(corner_names, str):
+        corner_names = parse_corner_list(corner_names)
+    corners = resolve_corners(corner_names)
+    return build_grid(corners, list(temperatures), supply_points(nominal_v, tolerance))
