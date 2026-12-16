@@ -1,0 +1,47 @@
+* smoke-tx-channel -- harness acceptance testbench (NOT a PHY sub-block)
+*
+* Netlist FRAGMENT. The harness supplies the title, the gf180mcuD models and
+* corner sections, the shared subcircuit (sim/common/channel_100basetx.spice,
+* named in tb.json's "subckts"), .temp, the .control block and .end.
+* Parameters provided by the harness: vdd_val, vdd_nom, temp_c; by tb.json:
+* chan_len_m.
+*
+* Two independent legs, each driving its own instance of the off-chip
+* fixture (1:1 pulse transformer -> RLGC twisted-pair ladder -> receiver-end
+* 100 ohm termination), so a driver is exercised through the magnetics and
+* the channel rather than into an ideal resistive load alone:
+*
+*   leg A  an ideal 0 -> 2 V pulse (unipolar, so no DC current ever flows in
+*          the winding) drives the PHY-side winding. The leg has no PDK
+*          device, so its measurements are the fixture's own physics at every
+*          PVT point: the 2 V step appears at the MDI scaled only by the
+*          winding resistance, no DC crosses the transformer (the step
+*          response decays with lm / 100 ohm ~ 1 us), and the far end sees
+*          the step len_m * sqrt(l_per_m * c_per_m) later.
+*
+*   leg B  a complementary push-pull pair built from nfet_03v3 / pfet_03v3
+*          drives a second instance through a DC-blocking capacitor (the
+*          usual voltage-mode driver coupling). This is the PVT probe: its
+*          MDI swing depends on the MOS on-resistance, so it must move with
+*          the process corner, supply and temperature -- which is what
+*          `selftest` checks with its sabotaged control run.
+*
+* It is deliberately throwaway smoke-test infrastructure: rail-to-rail
+* inverters are not the 100BASE-TX line driver, and nothing here is a spec
+* claim (design/ has no schematics yet).
+
+* ---- leg A: ideal source -> fixture ------------------------------------
+Vdrv drv_p 0 PULSE(0 2 20n 1n 1n 40n 2)
+Xch_a drv_p 0 mdi_a rx_a channel_100basetx len_m={chan_len_m}
+
+* ---- leg B: CMOS push-pull driver -> DC block -> fixture ---------------
+Vsup vdd 0 dc {vdd_val}
+Vin  in  0 PULSE(0 {vdd_val} 20n 1n 1n 40n 2)
+XNp out_p in 0   0   nfet_03v3 w=40u l=0.28u
+XPp out_p in vdd vdd pfet_03v3 w=80u l=0.28u
+XNq nq    in 0   0   nfet_03v3 w=2u  l=0.28u
+XPq nq    in vdd vdd pfet_03v3 w=4u  l=0.28u
+XNm out_m nq 0   0   nfet_03v3 w=40u l=0.28u
+XPm out_m nq vdd vdd pfet_03v3 w=80u l=0.28u
+Cblk out_p txb_p 100n
+Xch_b txb_p out_m mdi_b rx_b channel_100basetx len_m={chan_len_m}

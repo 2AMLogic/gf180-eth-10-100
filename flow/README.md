@@ -42,3 +42,17 @@ is wired up; the `power` block itself needs no per-block edits. Gates 2
 and 3 still need their own requests — a `klt lvs` request with
 `reference.form: "gate-level-verilog"` and `options.power_connectivity`,
 and a `klt erc` supply spec — once there is a routed layout to check.
+
+## Checking the starter request offline
+
+`python3 flow/validate_request.py flow/request-par.json` checks that the
+starter is a structurally valid `klt.place_and_route.request/1` document
+with the Python standard library alone — the schema identifier, the required
+fields and their types, the closed set of top-level keys (a misspelt key
+would otherwise be dropped silently), the `power` block gate 1 above needs,
+and that the netlist stem names `hdl_toplevel`. It resolves no PDK and no
+path, so a PDK-free CI leg can run it (`flow/tests/test_request_par.py`
+does, with a planted fault for every field it checks). `klt
+place-and-route` runs the authoritative validation when it executes; the
+test repeats that through klt's own request loader wherever `klt` is
+installed.

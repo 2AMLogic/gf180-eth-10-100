@@ -1,0 +1,19 @@
+{
+  "_comment": [
+    "Committed PDK defaults for this repo, read by sim/harness/pdk.py. Environment",
+    "variables win over this file, and sim/pdk.local.json (git-ignored) wins over both.",
+    "  name             drives the <NAME>_PDK_PATH override, e.g. GF180_PDK_PATH",
+    "  default_variant  gf180mcu flavour directory: gf180mcuD is the 3.3 V mixed-signal",
+    "                   variant this block is designed in (3.3 V / 5 V / 6 V devices,",
+    "                   no 1.8 V core FETs -- see CLAUDE.md)",
+    "  model_lib        the .lib file whose sections sim/harness/corners.py selects per corner",
+    "  design_include   global switches/params, included ahead of the model library",
+    "  search_roots     extra directories that CONTAIN variant dirs, searched before the",
+    "                   built-in list (~/.volare, ~/.ciel, /usr/share/pdk, ...)"
+  ],
+  "name": "gf180",
+  "default_variant": "gf180mcuD",
+  "model_lib": "libs.tech/ngspice/sm141064.ngspice",
+  "design_include": "libs.tech/ngspice/design.ngspice",
+  "search_roots": []
+}

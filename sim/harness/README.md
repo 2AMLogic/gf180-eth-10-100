@@ -43,7 +43,21 @@ This core deliberately does not know:
   open PDKs' ngspice model libraries use exactly these section names for the
   MOS family; if this PDK's do not, edit the `sections` tuples on
   `corners.CORNERS`' built-in entries — that is the one PDK-specific edit
-  most blocks need before their first run.
+  most blocks need before their first run. **This block has made it for
+  gf180mcuD**: its library has no `tt` section (the typical MOS bundle is
+  `typical`) and no single switch that skews every device, so each built-in
+  corner is a bundle of one section per family in `corners.FAMILIES`
+  (MOS, resistor, BJT, diode, MOS cap, MIM cap). The simulator tests use
+  `Pdk.lib_sections()` to check that the installed library contains every
+  section named by these bundles.
+  `corners.default_pvt_grid()` expands a corner selection over this block's
+  axes (3.3 V +/-10 %, -40/27/125 C) in one call.
+- **Shared subcircuits a fragment instantiates.** The fragment cannot
+  `.include` (see below), so a testbench that uses a committed shared
+  subcircuit — this block's `sim/common/channel_100basetx.spice` — names it
+  in the manifest's `subckts` array. The harness resolves, captures, hashes
+  and freezes those files exactly like the fragment, and includes them
+  between the models and the fragment.
 - **Block-specific corners.** A capacitor-dominated block (e.g. a SAR ADC's
   CDAC) or a resistor/BJT-dominated one (e.g. a bandgap) needs corners this
   core does not define. Call `corners.register_corner()` /
@@ -88,6 +102,12 @@ every limit met. A mismatch prints its problems and sample identities to
 stderr and exits 1. A recorded run still writes its error record first.
 
 ## Configuration this core reads (block-authored, not shipped here)
+
+This block's three files are committed: `sim/pdk.json` resolves the
+`gf180mcuD` variant (3.3 V devices) at `libs.tech/ngspice/sm141064.ngspice`
+with `design.ngspice` ahead of it, `sim/toolchain.json` pins the PDK's
+`open_pdks` revision and the ngspice / Python floors, and
+`sim/<experiment-slug>/testbench/tb.json` exists per experiment.
 
 - `sim/pdk.json` — required. `{"name": ..., "default_variant": ...,
   "model_lib": "path/relative/to/variant/dir", "design_include": "...",
@@ -141,6 +161,17 @@ stderr and exits 1. A recorded run still writes its error record first.
   silently fall back to a default. Block-specific data goes in the `evidence`
   block (`evidence.from_manifest`); a block that deliberately reads extra
   top-level keys passes `testbench.load(dir, extra_keys=("my_key",))`.
+
+  `subckts` (optional) is a non-empty array of shared subcircuit files the
+  fragment instantiates but cannot `.include` itself, each path relative to
+  the testbench directory: `"subckts": ["../../common/channel_100basetx.spice"]`.
+  Every entry must name an existing file whose basename is unique among the
+  frozen inputs. The bytes are captured once at load, hashed into the
+  record's `testbench.subckts` provenance, frozen beside the manifest and
+  fragment (`corners/<record-id>/frozen/`), and included by the composed
+  deck between the PDK models and the fragment. Their text follows the same
+  ownership rules as the fragment: no `.include`/`.lib`/`.temp`/`.control`/
+  `.end`, and no top-level `.param` assignment to a reserved PVT name.
 
   The netlist fragment keeps its own `.param` support under a **scope
   rule** (product#287): a *top-level* assignment to one of the three

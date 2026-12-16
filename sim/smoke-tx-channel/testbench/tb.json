@@ -1,0 +1,75 @@
+{
+  "name": "smoke-tx-channel",
+  "description": "Harness acceptance test: an ideal source and a CMOS push-pull pair each drive the committed off-chip fixture (1:1 pulse transformer, parameterized RLGC twisted-pair channel, receiver-end 100 ohm termination). Not a PHY sub-block.",
+  "claim": "None -- harness self-verification, not a spec claim. Proves the PVT plumbing (parameter substitution, gf180mcuD corner bundles, .temp) takes effect and that the off-chip fixture behaves as its own physics says on gf180mcuD, so later records against ratified spec lines can be trusted.",
+  "netlist": "smoke_tx_channel.spice",
+  "subckts": [
+    "../../common/channel_100basetx.spice"
+  ],
+  "netlist_provenance": "schematic",
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "mos"
+  ],
+  "params": {
+    "chan_len_m": 100
+  },
+  "analyses": [
+    "tran 0.2n 4u",
+    "meas tran d_mdi TRIG v(drv_p) VAL=1 RISE=1 TARG v(mdi_a) VAL=0.5 RISE=1",
+    "meas tran d_rx TRIG v(drv_p) VAL=1 RISE=1 TARG v(rx_a) VAL=0.5 RISE=1",
+    "meas tran a_mdi_top AVG v(mdi_a) FROM=36n TO=58n",
+    "meas tran a_rx_top AVG v(rx_a) FROM=550n TO=575n",
+    "meas tran b_mdi_top AVG v(mdi_b) FROM=36n TO=58n"
+  ],
+  "options": [
+    "method=gear",
+    "abstol=1e-10"
+  ],
+  "measure": {
+    "mdi_a_top": "a_mdi_top",
+    "mdi_a_end": "v(mdi_a)[length(v(mdi_a))-1]",
+    "rx_a_ratio": "a_rx_top / a_mdi_top",
+    "delay_a": "d_rx - d_mdi",
+    "mdi_b_top": "b_mdi_top",
+    "isup_peak_b": "vecmax(abs(i(vsup)))"
+  },
+  "checks": {
+    "mdi_a_top": {
+      "min": 1.88,
+      "max": 2.0,
+      "description": "mean MDI voltage over the settled top of the pulse (36-58 ns): the 2 V step through the 1:1 transformer scaled only by its winding resistance (100 / (100 + 2 rw) ~ 0.99) and the ~4 % droop of lm against 100 ohm"
+    },
+    "mdi_a_end": {
+      "min": -0.1,
+      "max": 0.1,
+      "description": "no DC crosses the transformer: the step response has decayed (lm / 100 ohm ~ 1 us) by the end of the 4 us transient"
+    },
+    "rx_a_ratio": {
+      "min": 0.8,
+      "max": 1.05,
+      "description": "far-end pulse top over near-end pulse top: a 100 m channel with r_per_m * len_m ~ 19 ohm in series and a matched far end delivers most of the launched pulse (not shorted, not open)"
+    },
+    "delay_a": {
+      "min": 4.8e-07,
+      "max": 5.6e-07,
+      "description": "far-end minus near-end 50 % crossing equals chan_len_m * sqrt(l_per_m * c_per_m) = 520 ns within 8 %: the ladder's L and C per metre are wired as documented"
+    },
+    "mdi_b_top": {
+      "min": -3.0,
+      "max": -1.0,
+      "description": "the CMOS pair launches a negative pulse into the channel through the DC block and the transformer (magnitude set by inverter drive into 100 ohm; a harness probe, not a spec value) -- the measurement that must move with process, supply and temperature"
+    },
+    "isup_peak_b": {
+      "min": 0.0,
+      "max": 0.5,
+      "description": "the push-pull pair's peak supply current stays below half an ampere at every PVT point (a shorted fixture would not)"
+    }
+  }
+}
