@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "kind": "generic",
+  "status": "pass",
+  "t1_item": 10,
+  "summary": "T1 item 10 (Repo hygiene): 5/5 attestation checks passed (klt signoff --attest)",
+  "source": "signoff/item-10.inventory.json",
+  "attestation": {
+    "producer": "klt signoff --attest",
+    "inventory_schema_version": 2,
+    "hash_algorithm": "sha256-raw-bytes",
+    "check_count": 5,
+    "passed_count": 5,
+    "checks": [
+      {
+        "check": "present",
+        "role": "hygiene",
+        "path": ".github/workflows/ci.yml",
+        "passed": true,
+        "content_hash": "sha256:99671cfe0e87d4509f85ba9e59d4732561ec387647693498c940e370ad66413b"
+      },
+      {
+        "check": "present",
+        "role": "hygiene",
+        "path": "LICENSE",
+        "passed": true,
+        "content_hash": "sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      },
+      {
+        "check": "present",
+        "role": "hygiene",
+        "path": "README.md",
+        "passed": true,
+        "attest": "presence"
+      },
+      {
+        "check": "present",
+        "role": "hygiene",
+        "path": "tools/check_repo_hygiene.py",
+        "passed": true,
+        "content_hash": "sha256:a719e804bac7a0eced2d089f3067ae25e998349b0e744c0233f88834edc4e6da"
+      },
+      {
+        "check": "command",
+        "role": "audit",
+        "name": "repo-hygiene",
+        "argv": [
+          "python3",
+          "tools/check_repo_hygiene.py",
+          "--hygiene-only"
+        ],
+        "cwd": ".",
+        "exit_status": 0,
+        "passed": true
+      }
+    ],
+    "description": "Repo-owned hygiene evidence: the README, the LICENSE, the CI workflow and the hygiene checker that workflow runs. Vendored tool files (.loom, .claude, .codex, .agents) are deliberately not inventoried."
+  },
+  "provenance": {
+    "klt_version": "0.10.6.dev29+gbc7d44747585",
+    "klt_git_commit": "bc7d4474758573c199aac4cc596043df30feb824",
+    "klt_reinstall_spec": "klayout-tools @ git+https://github.com/2AMLogic/klayout-tools@bc7d4474758573c199aac4cc596043df30feb824",
+    "klayout_version": "0.30.14",
+    "pdk": null,
+    "deck": null,
+    "input": {
+      "path": {
+        "path": "signoff/item-10.inventory.json",
+        "scope": "repo"
+      },
+      "content_hash": "sha256:d1eff71ff67260b61e43cb44b916aa793798484256f365cdf59866a8be5b0d37"
+    }
+  }
+}
