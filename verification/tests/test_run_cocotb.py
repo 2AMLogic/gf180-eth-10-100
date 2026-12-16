@@ -1,0 +1,247 @@
+"""Tests for the digital harness runner (``verification/run_cocotb.py``).
+
+Hermetic: the committed request loads, malformed requests are refused, the
+verdict is read from ``results.xml`` (a passing run, a planted failure, an
+all-skipped and an empty regression), and a missing prerequisite is a skip,
+never a pass or a crash.
+
+Simulator-backed (``-m simulator``, skipped with the reason otherwise): the
+committed PCS loopback request runs clean through cocotb + Icarus, a planted
+failing testbench is reported as a failure, and -- where ``klt`` is
+installed -- the same request passes through ``klt functional-verification``.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import run_cocotb as rc
+
+VERIFICATION = Path(__file__).resolve().parents[1]
+REPO_ROOT = VERIFICATION.parent
+REQUEST = VERIFICATION / "request-pcs-loopback.json"
+
+
+def write_request(tmp_path: Path, **overrides) -> Path:
+    """A request in its own directory, beside copies of the testbench module
+    and its golden model (a request resolves them against its own directory)."""
+    directory = tmp_path / f"request-{len(list(tmp_path.iterdir()))}"
+    directory.mkdir()
+    for name in ("test_pcs_loopback.py", "pcs_code_groups.py"):
+        shutil.copy(VERIFICATION / name, directory / name)
+    doc = json.loads(REQUEST.read_text())
+    doc["sources"] = [str(REPO_ROOT / "rtl" / "eth_10_100_pcs.v")]
+    doc["testbench"] = {"module": "test_pcs_loopback", "testcase": None}
+    doc.update(overrides)
+    path = directory / "request.json"
+    path.write_text(json.dumps(doc))
+    return path
+
+
+def results_xml(*cases: tuple[str, str]) -> str:
+    body = "".join(
+        f'<testcase classname="tb" name="{name}">'
+        + {"passed": "", "failed": "<failure message=\"x\">x</failure>",
+           "error": "<error>x</error>", "skipped": "<skipped/>"}[status]
+        + "</testcase>"
+        for name, status in cases
+    )
+    return f'<testsuites><testsuite name="cocotb" tests="{len(cases)}">{body}</testsuite></testsuites>'
+
+
+class TestRequest:
+    def test_the_committed_request_loads_and_points_at_real_files(self):
+        request = rc.load_request(REQUEST)
+        assert rc.load_request() == request
+        assert request.path == REQUEST.resolve()
+        assert request.sources == (REPO_ROOT / "rtl" / "eth_10_100_pcs.v",)
+        assert request.hdl_toplevel == "eth_10_100_pcs"
+        assert request.test_module == "test_pcs_loopback"
+        assert request.testcase is None
+        assert request.timescale == ("1ns", "1ps")
+        assert request.random_seed == 20261216
+        assert (request.base_dir / "test_pcs_loopback.py").is_file()
+        text = REQUEST.read_text()
+        assert '"schema": "klt.functional_verification.request/1"' in text
+        assert '"schema"' in text and text.count('"schema"') == 1
+        rtl = (REPO_ROOT / "rtl" / "eth_10_100_pcs.v").read_text()
+        assert f"module {request.hdl_toplevel} (" in rtl
+        assert '"name": "iverilog"' in text
+
+    def test_testcase_forms_and_seed(self, tmp_path):
+        for testcase in ("one", ["one", "two"]):
+            path = write_request(tmp_path, testbench={"module": "test_pcs_loopback", "testcase": testcase})
+            wanted = (testcase,) if isinstance(testcase, str) else tuple(testcase)
+            assert rc.load_request(path).testcase == wanted
+        path = write_request(tmp_path, options={"random_seed": None, "timescale": ["10ns", "1ps"]})
+        request = rc.load_request(path)
+        assert request.random_seed is None and request.timescale == ("10ns", "1ps")
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"schema": "klt.functional_verification.request/2"},
+            {"engine": "verilator"},
+            {"sources": []},
+            {"sources": "eth.v"},
+            {"sources": ["   "]},
+            {"sources": [3]},
+            {"sources": ["../rtl/absent.v"]},
+            {"hdl_toplevel": " "},
+            {"testbench": "test_pcs_loopback"},
+            {"testbench": {"module": "no_such_module"}},
+            {"testbench": {"module": "test_pcs_loopback", "testcase": ""}},
+            {"testbench": {"module": "test_pcs_loopback", "testcase": [1]}},
+            {"options": {"timescale": ["1ns"]}},
+            {"options": {"timescale": ["1ns", ""]}},
+            {"options": {"random_seed": True}},
+            {"options": {"random_seed": "1"}},
+            {"options": []},
+        ],
+    )
+    def test_malformed_requests_are_refused_naming_the_field(self, tmp_path, overrides):
+        path = write_request(tmp_path, **overrides)
+        with pytest.raises(rc.RequestError) as info:
+            rc.load_request(path)
+        assert str(info.value).startswith(str(path))
+
+    def test_unreadable_invalid_and_duplicate_key_requests(self, tmp_path):
+        with pytest.raises(rc.RequestError, match="cannot be read"):
+            rc.load_request(tmp_path / "absent.json")
+        (tmp_path / "broken.json").write_text("{")
+        with pytest.raises(rc.RequestError, match="not valid JSON"):
+            rc.load_request(tmp_path / "broken.json")
+        (tmp_path / "array.json").write_text("[]")
+        with pytest.raises(rc.RequestError, match="JSON object"):
+            rc.load_request(tmp_path / "array.json")
+        path = write_request(tmp_path)
+        text = path.read_text().replace('"engine"', '"engine": "icarus", "engine"', 1)
+        path.write_text(text)
+        with pytest.raises(rc.RequestError, match="duplicate JSON object key 'engine'"):
+            rc.load_request(path)
+
+
+class TestVerdict:
+    def test_results_xml_statuses(self, tmp_path):
+        path = tmp_path / "results.xml"
+        path.write_text(results_xml(("t_pass", "passed"), ("t_fail", "failed"), ("t_err", "error"), ("t_skip", "skipped")))
+        report = rc.parse_results(path)
+        assert report.tests == (
+            ("tb::t_pass", "passed"), ("tb::t_fail", "failed"), ("tb::t_err", "failed"), ("tb::t_skip", "skipped"),
+        )
+        assert (report.passed, report.failed, report.skipped) == (1, 2, 1)
+        assert report.exit_code == 1
+        assert report.describe().splitlines() == [
+            " passed  tb::t_pass", " failed  tb::t_fail", " failed  tb::t_err", "skipped  tb::t_skip",
+            "1 passed, 2 failed, 1 skipped",
+        ]
+
+    def test_only_a_run_with_a_passing_test_and_no_failure_passes(self, tmp_path):
+        path = tmp_path / "results.xml"
+        path.write_text(results_xml(("a", "passed"), ("b", "passed"), ("c", "skipped")))
+        assert rc.parse_results(path).exit_code == 0
+        path.write_text(results_xml(("a", "skipped"), ("b", "skipped")))
+        assert rc.parse_results(path).exit_code == 1
+        path.write_text(results_xml())
+        assert rc.parse_results(path).exit_code == 1
+        assert rc.parse_results(path).tests == ()
+
+    def test_a_missing_results_xml_is_an_error(self, tmp_path):
+        with pytest.raises(rc.RequestError, match="cannot be read"):
+            rc.parse_results(tmp_path / "absent.xml")
+        (tmp_path / "bad.xml").write_text("<testsuite>")
+        with pytest.raises(rc.RequestError, match="cannot be read"):
+            rc.parse_results(tmp_path / "bad.xml")
+
+
+class TestSkip:
+    def test_a_missing_prerequisite_is_a_skip_with_the_reason(self, monkeypatch, capsys):
+        monkeypatch.setattr(rc.shutil, "which", lambda tool: None)
+        monkeypatch.setattr(rc.importlib.util, "find_spec", lambda name: None)
+        assert rc.missing_prerequisites() == [
+            "iverilog is not on PATH", "vvp is not on PATH",
+            "the cocotb Python package is not importable (pip install cocotb)",
+            "the cocotb_tools Python package is not importable (pip install cocotb)",
+        ]
+        assert rc.main(["--request", str(REQUEST)]) == rc.SKIP_EXIT
+        err = capsys.readouterr().err
+        assert err.startswith("SKIP: iverilog is not on PATH; vvp is not on PATH")
+        assert rc.main(["--request", str(REQUEST), "--check"]) == rc.SKIP_EXIT
+        out = capsys.readouterr().out
+        assert out.endswith("SKIP: prerequisites missing\n")
+
+    def test_present_prerequisites_report_nothing_missing(self, monkeypatch):
+        monkeypatch.setattr(rc.shutil, "which", lambda tool: f"/usr/bin/{tool}")
+        monkeypatch.setattr(rc.importlib.util, "find_spec", lambda name: object())
+        assert rc.missing_prerequisites() == []
+
+    def test_a_bad_request_is_an_error_even_when_prerequisites_are_missing(self, tmp_path, capsys):
+        assert rc.main(["--request", str(tmp_path / "absent.json")]) == 1
+        assert "cannot be read" in capsys.readouterr().err
+
+
+class TestSimulatorRun:
+    pytestmark = pytest.mark.simulator
+
+    def require(self):
+        missing = rc.missing_prerequisites()
+        if missing:
+            pytest.skip("; ".join(missing))
+        wanted = re.search(r'"name": "iverilog", "version": "([^"]+)"', REQUEST.read_text()).group(1)
+        banner = subprocess.run(["iverilog", "-V"], capture_output=True, text=True, check=False)
+        if f"Icarus Verilog version {wanted}" not in banner.stdout + banner.stderr:
+            pytest.skip(f"iverilog does not match the request's pin {wanted}: "
+                        f"{(banner.stdout + banner.stderr).splitlines()[0]}")
+
+    def test_the_committed_loopback_runs_clean(self, tmp_path):
+        self.require()
+        work = tmp_path / "run"
+        assert rc.main(["--build-dir", str(work), "--test-dir", str(work)]) == 0
+        report = rc.parse_results(work / "results.xml")
+        assert report.passed == 5 and report.failed == 0 and report.skipped == 0
+        assert [name.split("::")[1] for name, _ in report.tests] == [
+            "test_tx_emits_the_standard_data_code_groups",
+            "test_loopback_round_trips_a_random_nibble_stream",
+            "test_loopback_is_a_mux_not_a_short",
+            "test_external_control_and_invalid_code_groups",
+            "test_reset_clears_every_output_register",
+        ]
+        assert (work / "sim.vvp").is_file() and (work / "results.xml").is_file()
+
+    def test_a_planted_failing_testbench_is_reported_as_a_failure(self, tmp_path, capsys):
+        self.require()
+        path = write_request(tmp_path, testbench={"module": "test_pcs_planted"})
+        (path.parent / "test_pcs_planted.py").write_text(
+            "import cocotb\n\n\n"
+            "@cocotb.test()\nasync def test_passes(dut):\n    assert True\n\n\n"
+            "@cocotb.test()\nasync def test_planted_failure(dut):\n    assert False, 'planted failure'\n"
+        )
+        work = tmp_path / "run"
+        assert rc.main(["--request", str(path), "--build-dir", str(work), "--test-dir", str(work)]) == 1
+        out = capsys.readouterr().out
+        assert " passed  test_pcs_planted::test_passes" in out
+        assert " failed  test_pcs_planted::test_planted_failure" in out
+        assert "1 passed, 1 failed, 0 skipped" in out
+
+    def test_the_request_also_passes_through_klt(self, tmp_path):
+        self.require()
+        klt = shutil.which("klt")
+        if klt is None:
+            pytest.skip("klt is not on PATH")
+        proc = subprocess.run(
+            [klt, "functional-verification", str(REQUEST), "--format", "json", "-o", str(tmp_path / "klt")],
+            capture_output=True, text=True, check=False, timeout=600,
+        )
+        assert proc.returncode == 0, proc.stderr[-2000:]
+        report = json.loads(proc.stdout)
+        assert report["status"] == "pass"
+        assert (report["passed_count"], report["failed_count"], report["skipped_count"]) == (5, 0, 0)
+        assert report["hdl_toplevel"] == "eth_10_100_pcs" and report["testbench"] == "test_pcs_loopback"
+        assert report["environment"]["random_seed"] == 20261216
+        assert report["environment"]["engine_version"] == "13.0"
