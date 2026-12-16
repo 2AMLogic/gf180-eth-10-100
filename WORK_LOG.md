@@ -14,3 +14,5 @@ _None yet._
 
 - **PR #8**: feat: add analog channel and digital verification harness layers
 - **Issue #3** (closed): Bootstrap block-specific simulation and verification harness extensions
+- **PR #5**: chore: add signoff manifest, repo hygiene checks and CI workflow
+- **Issue #2** (closed): Bootstrap T1 item 10 signoff manifest and CI workflow
