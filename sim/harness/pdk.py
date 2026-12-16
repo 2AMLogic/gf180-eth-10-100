@@ -60,10 +60,9 @@ settled, both kept generic here because no other PDK is affected:
   it the way a volare / ciel install does (``open_pdks <revision>`` on the
   first line), so ``sim/toolchain.json``'s ``pdk_version`` pin names just
   the revision. Any other first line is returned as written.
-- :meth:`Pdk.lib_sections` lists the top-level ``.lib`` section names of the
-  model library, so a corner set can be checked against the library that is
-  actually installed (gf180mcuD spells several sections in upper case,
-  ``.LIB typical``; the match is case-insensitive) before a grid runs.
+- :meth:`Pdk.lib_sections` lists the model library's top-level ``.lib`` names,
+  including upper-case declarations such as ``.LIB typical``. The simulator
+  tests use it to check that the installed library contains every corner section.
 """
 
 from __future__ import annotations

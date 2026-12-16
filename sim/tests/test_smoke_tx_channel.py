@@ -70,6 +70,17 @@ def reduced_experiment(tmp_path: Path, drop_leg_b: bool = False) -> Path:
     return directory.parent
 
 
+def test_pinned_pdk_has_the_design_include_and_every_corner_section():
+    found = require_tools()
+    assert found.variant == "gf180mcuD"
+    assert found.design_include == found.path / "libs.tech" / "ngspice" / "design.ngspice"
+    assert found.design_include.is_file() and found.model_lib.is_file()
+    sections = found.lib_sections()
+    missing = {s for c in corners.CORNERS.values() for s in c.sections} - sections
+    assert not missing, sorted(missing)
+    assert {"typical", "ff", "ss", "fs", "sf"} <= sections
+
+
 def test_run_of_the_committed_deck_passes_at_every_temperature_and_supply(tmp_path, capsys):
     require_tools()
     rc = cli.main(["run", str(EXPERIMENT), "--corners", "tt", "--no-write",

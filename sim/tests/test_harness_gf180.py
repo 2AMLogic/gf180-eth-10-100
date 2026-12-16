@@ -1,8 +1,7 @@
 """Hermetic tests for this block's gf180mcuD extensions of the generic PVT
 harness (``sim/harness/``): corner bundles, PDK resolution and revision,
 toolchain pins, the manifest's shared-subcircuit inputs, and deck
-composition. No PDK and no ngspice are required; the two tests that read the
-installed library skip, with the reason, when gf180mcuD is absent.
+composition. PDK discovery uses a temporary model library.
 
 Run: ``python3 -m pytest sim/tests/test_harness_gf180.py`` from the repo root.
 """
@@ -36,13 +35,6 @@ def fake_pdk(root: Path, sources: str | None = "open_pdks deadbeef\n") -> Pdk:
         model_lib_rel="libs.tech/ngspice/sm141064.ngspice",
         design_include_rel="libs.tech/ngspice/design.ngspice",
     )
-
-
-def installed_pdk():
-    try:
-        return pdk.find_pdk()
-    except (PdkNotFound, pdk.PdkConfigError) as exc:
-        pytest.skip(f"gf180mcuD is not installed: {exc}")
 
 
 def write_experiment(root: Path, manifest: dict, fragment: str = "V1 in 0 1\n", subckts=None):
@@ -201,23 +193,20 @@ class TestPdkResolution:
         assert config["default_variant"] == "gf180mcuD"
         assert config["model_lib"] == "libs.tech/ngspice/sm141064.ngspice"
         assert config["design_include"] == "libs.tech/ngspice/design.ngspice"
-        found = installed_pdk()
-        assert found.variant == "gf180mcuD"
-        assert found.design_include == found.path / "libs.tech" / "ngspice" / "design.ngspice"
-        assert found.design_include.is_file() and found.model_lib.is_file()
-        assert re.fullmatch(r"[0-9a-f]{40}", found.version)
 
     def test_environment_overrides_win_over_the_committed_config(self, tmp_path, monkeypatch):
         fake = fake_pdk(tmp_path / "elsewhere" / "gf180mcuD", "open_pdks feedface\n")
+        (tmp_path / "pdk.json").write_bytes((SIM_DIR / "pdk.json").read_bytes())
+        monkeypatch.delenv("PDK", raising=False)
         monkeypatch.setenv("GF180_PDK_PATH", str(fake.path))
-        found = installed_pdk()
+        found = pdk.find_pdk(tmp_path)
         assert found.path == fake.path and found.source == "GF180_PDK_PATH" and found.version == "feedface"
         monkeypatch.setenv("PDK_ROOT", str(tmp_path / "elsewhere"))
         monkeypatch.setenv("GF180_PDK_PATH", str(tmp_path / "nope"))
         with pytest.raises(PdkNotFound, match="does not look like a gf180 variant"):
-            pdk.find_pdk()
+            pdk.find_pdk(tmp_path)
         monkeypatch.delenv("GF180_PDK_PATH")
-        found = installed_pdk()
+        found = pdk.find_pdk(tmp_path)
         assert found.path == fake.path and found.source == "PDK_ROOT"
 
     def test_a_missing_config_names_the_required_key(self, tmp_path):
@@ -227,24 +216,18 @@ class TestPdkResolution:
         with pytest.raises(pdk.PdkConfigError, match="not valid JSON"):
             pdk.find_pdk(tmp_path)
 
-    def test_installed_library_has_every_corner_section(self):
-        sections = installed_pdk().lib_sections()
-        missing = sorted({s for c in corners.CORNERS.values() for s in c.sections} - sections)
-        assert missing == [], missing
-        assert {"typical", "ff", "ss", "fs", "sf"} <= sections
-
 
 class TestToolchainPins:
-    def test_committed_pins_are_well_formed_and_satisfied_here(self):
+    def test_committed_pins_accept_matching_versions_and_report_drift(self):
         pins = toolchain.load_pins()
         assert set(pins) == {"pdk_version", "ngspice_min_major", "python_min"}
         assert re.fullmatch(r"[0-9a-f]{40}", pins["pdk_version"])
         assert isinstance(pins["ngspice_min_major"], int) and pins["ngspice_min_major"] >= 1
-        found = installed_pdk()
-        assert toolchain.check(found.version, f"ngspice-{pins['ngspice_min_major']}", pins["python_min"], pins) == []
+        ngspice = f"ngspice-{pins['ngspice_min_major']}"
+        assert toolchain.check(pins["pdk_version"], ngspice, pins["python_min"], pins) == []
         drifts = toolchain.check("feedface", f"ngspice-{pins['ngspice_min_major'] - 1}", "3.0", pins)
         assert [d.tool for d in drifts] == ["pdk", "ngspice", "python"]
-        assert [d.tool for d in toolchain.check("unknown", f"ngspice-{pins['ngspice_min_major']}", pins["python_min"], pins)] == ["pdk"]
+        assert [d.tool for d in toolchain.check("unknown", ngspice, pins["python_min"], pins)] == ["pdk"]
 
     def test_malformed_pins_are_refused(self, tmp_path, monkeypatch):
         path = tmp_path / "toolchain.json"

@@ -47,9 +47,9 @@ This core deliberately does not know:
   gf180mcuD**: its library has no `tt` section (the typical MOS bundle is
   `typical`) and no single switch that skews every device, so each built-in
   corner is a bundle of one section per family in `corners.FAMILIES`
-  (MOS, resistor, BJT, diode, MOS cap, MIM cap), and `Pdk.lib_sections()`
-  (`pdk.py`) on a resolved PDK lists the sections the installed library
-  actually has, so a corner set can be checked before a grid runs.
+  (MOS, resistor, BJT, diode, MOS cap, MIM cap). The simulator tests use
+  `Pdk.lib_sections()` to check that the installed library contains every
+  section named by these bundles.
   `corners.default_pvt_grid()` expands a corner selection over this block's
   axes (3.3 V +/-10 %, -40/27/125 C) in one call.
 - **Shared subcircuits a fragment instantiates.** The fragment cannot
