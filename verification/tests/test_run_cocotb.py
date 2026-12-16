@@ -14,7 +14,6 @@ installed -- the same request passes through ``klt functional-verification``.
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -72,7 +71,7 @@ class TestRequest:
         assert '"schema"' in text and text.count('"schema"') == 1
         rtl = (REPO_ROOT / "rtl" / "eth_10_100_pcs.v").read_text()
         assert f"module {request.hdl_toplevel} (" in rtl
-        assert '"name": "iverilog"' in text
+        assert request.iverilog_version == "13.0"
 
     def test_testcase_forms_and_seed(self, tmp_path):
         for testcase in ("one", ["one", "two"]):
@@ -103,6 +102,9 @@ class TestRequest:
             {"options": {"random_seed": True}},
             {"options": {"random_seed": "1"}},
             {"options": []},
+            {"requires_tools": {}},
+            {"requires_tools": ["iverilog"]},
+            {"requires_tools": [{"name": "iverilog", "version": 13}]},
         ],
     )
     def test_malformed_requests_are_refused_naming_the_field(self, tmp_path, overrides):
@@ -161,6 +163,23 @@ class TestVerdict:
 
 
 class TestSkip:
+    @pytest.mark.parametrize("flags", [["--check"], []], ids=["check", "run"])
+    def test_version_mismatch_skips_before_simulation(self, tmp_path, monkeypatch, capsys, flags):
+        path = write_request(tmp_path, requires_tools=[{"name": "iverilog", "version": "99.0"}])
+        monkeypatch.setattr(rc.shutil, "which", lambda tool: f"/usr/bin/{tool}")
+        monkeypatch.setattr(rc.importlib.util, "find_spec", lambda name: object())
+
+        def version_probe(args, **kwargs):
+            assert args == ["/usr/bin/iverilog", "-V"]
+            return subprocess.CompletedProcess(args, 0, "", "Icarus Verilog version 13.0 (stable)\n")
+
+        monkeypatch.setattr(subprocess, "run", version_probe)
+        monkeypatch.setattr(rc, "run", lambda *args: pytest.fail("simulation started on a mismatched tool"))
+        assert rc.main(["--request", str(path), *flags]) == rc.SKIP_EXIT
+        out, err = capsys.readouterr()
+        diagnostic = out if flags else err
+        assert all(word in diagnostic for word in ("SKIP", "iverilog", "99.0", "13.0"))
+
     def test_a_missing_prerequisite_is_a_skip_with_the_reason(self, monkeypatch, capsys):
         monkeypatch.setattr(rc.shutil, "which", lambda tool: None)
         monkeypatch.setattr(rc.importlib.util, "find_spec", lambda name: None)
@@ -179,7 +198,10 @@ class TestSkip:
     def test_present_prerequisites_report_nothing_missing(self, monkeypatch):
         monkeypatch.setattr(rc.shutil, "which", lambda tool: f"/usr/bin/{tool}")
         monkeypatch.setattr(rc.importlib.util, "find_spec", lambda name: object())
+        monkeypatch.setattr(subprocess, "run", lambda args, **kwargs: subprocess.CompletedProcess(
+            args, 0, "Icarus Verilog version 13.0 (stable)\n", ""))
         assert rc.missing_prerequisites() == []
+        assert rc.main(["--check"]) == 0
 
     def test_a_bad_request_is_an_error_even_when_prerequisites_are_missing(self, tmp_path, capsys):
         assert rc.main(["--request", str(tmp_path / "absent.json")]) == 1
@@ -190,14 +212,9 @@ class TestSimulatorRun:
     pytestmark = pytest.mark.simulator
 
     def require(self):
-        missing = rc.missing_prerequisites()
+        missing = rc.missing_prerequisites(rc.load_request(REQUEST).iverilog_version)
         if missing:
             pytest.skip("; ".join(missing))
-        wanted = re.search(r'"name": "iverilog", "version": "([^"]+)"', REQUEST.read_text()).group(1)
-        banner = subprocess.run(["iverilog", "-V"], capture_output=True, text=True, check=False)
-        if f"Icarus Verilog version {wanted}" not in banner.stdout + banner.stderr:
-            pytest.skip(f"iverilog does not match the request's pin {wanted}: "
-                        f"{(banner.stdout + banner.stderr).splitlines()[0]}")
 
     def test_the_committed_loopback_runs_clean(self, tmp_path):
         self.require()

@@ -83,14 +83,26 @@ def test_pinned_pdk_has_the_design_include_and_every_corner_section():
 
 def test_run_of_the_committed_deck_passes_at_every_temperature_and_supply(tmp_path, capsys):
     require_tools()
-    rc = cli.main(["run", str(EXPERIMENT), "--corners", "tt", "--no-write",
+    experiment = tmp_path / EXPERIMENT.name
+    shutil.copytree(EXPERIMENT / "testbench", experiment / "testbench")
+    (tmp_path / "common").mkdir()
+    shutil.copy(CHANNEL, tmp_path / "common")
+    prior_bundle = experiment / "corners" / "previous"
+    prior_bundle.mkdir(parents=True)
+    prior_record = experiment / "records" / "previous.md"
+    prior_record.parent.mkdir()
+    prior_record.write_text("previous result\n")
+
+    rc = cli.main(["run", str(experiment), "--corners", "tt", "--no-write",
                    "--workdir", str(tmp_path / "scratch"), *RUN_FLAGS])
     out, err = capsys.readouterr()
     assert rc == 0, err
     assert "9/9 points ok" in out
     assert "FAIL" not in err and "ERROR" not in err
     assert "nothing recorded" in out
-    assert list(EXPERIMENT.glob("corners/*")) == [] and list(EXPERIMENT.glob("records/*")) == []
+    assert list(experiment.glob("corners/**/*")) == [prior_bundle]
+    assert list(experiment.glob("records/**/*")) == [prior_record]
+    assert prior_record.read_text() == "previous result\n"
 
 
 def test_a_failed_check_fails_the_run_and_names_the_measurement(tmp_path, capsys):
@@ -150,7 +162,10 @@ def test_the_waveform_grader_reads_a_real_ngspice_dump(tmp_path):
     assert near.edges[0].rising and near.edges[1].falling
 
     t, v = load_wrdata(tmp_path / "point" / "rx_a.dat")
-    far = measure(t, v, levels=2, band=0.2)
-    assert far.edges[0].rising
-    assert far.edges[0].t_high - near.edges[0].t_high == pytest.approx(530e-9, abs=15e-9)
-    assert far.edges[0].duration > 10 * near.edges[0].duration
+    # Measure the arriving pulse from its baseline to its peak. The later
+    # undershoot puts 10% of the full trace's range below the starting voltage.
+    peak = v.index(max(v))
+    (far_rise,) = measure(t[:peak + 1], v[:peak + 1], levels=2).edges
+    assert far_rise.rising
+    assert far_rise.t_high - near.edges[0].t_high == pytest.approx(530e-9, abs=15e-9)
+    assert far_rise.duration > 10 * near.edges[0].duration

@@ -24,11 +24,14 @@ than editing it.
     document for `klt functional-verification` (the sibling canary's runner,
     which yields the evidence envelope).
   - `run_cocotb.py` -- the runner that needs no `klt` and no PDK: it reads
-    the same request, builds with Icarus and runs cocotb's first-party
+    the same request, checks its optional `iverilog` version with
+    `iverilog -V`, builds with Icarus and runs cocotb's first-party
     `Runner` API, and derives the verdict from the run's `results.xml`,
     never from the simulator's exit code. Exit `0` pass, `1` fail or could
-    not run, `77` skipped (a prerequisite is missing; the reason is printed
-    as a `SKIP:` line).
+    not run, `77` skipped when a prerequisite is missing or the installed
+    version differs from the requested version. Both `--check` and the
+    simulation report the reason. The standalone runner accepts
+    `requires_tools` entries with an `iverilog` name and an optional version.
 - `tests/` -- the pytest suite. Hermetic: the golden table, request
   validation, the verdict read from `results.xml` (a passing run, a planted
   failure, an all-skipped and an empty regression) and the skip path.

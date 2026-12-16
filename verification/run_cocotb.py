@@ -30,7 +30,9 @@ import argparse
 import importlib.util
 import json
 import os
+import re
 import shutil
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
@@ -58,6 +60,7 @@ class Request:
     testcase: tuple[str, ...] | None
     timescale: tuple[str, str]
     random_seed: int | None
+    iverilog_version: str | None = None
 
 
 def _no_duplicate_keys(pairs):
@@ -74,6 +77,26 @@ def _non_blank(doc: dict, key: str, where: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise RequestError(f"{where}: {key!r} must be a non-blank string, got {value!r}")
     return value.strip()
+
+
+def _iverilog_pin(entries, where: str) -> str | None:
+    if entries is None:
+        return None
+    if not isinstance(entries, list):
+        raise RequestError(f"{where}: 'requires_tools' must be an array")
+    pin = None
+    for index, entry in enumerate(entries):
+        field = f"{where}: requires_tools[{index}]"
+        if not isinstance(entry, dict) or entry.get("name") != "iverilog":
+            raise RequestError(f"{field}: the standalone runner supports an iverilog requirement")
+        if entry.keys() - {"name", "version"}:
+            raise RequestError(f"{field}: the standalone runner supports only 'name' and 'version'")
+        if entry.get("version") is not None:
+            version = _non_blank(entry, "version", field)
+            if pin is not None and pin != version:
+                raise RequestError(f"{field}: conflicting iverilog versions {pin!r} and {version!r}")
+            pin = version
+    return pin
 
 
 def load_request(path: str | Path = DEFAULT_REQUEST) -> Request:
@@ -145,6 +168,7 @@ def load_request(path: str | Path = DEFAULT_REQUEST) -> Request:
         hdl_toplevel=_non_blank(doc, "hdl_toplevel", where),
         test_module=module, testcase=testcase,
         timescale=(timescale[0].strip(), timescale[1].strip()), random_seed=random_seed,
+        iverilog_version=_iverilog_pin(doc.get("requires_tools"), where),
     )
 
 
@@ -153,9 +177,25 @@ def _expand(text: str) -> str:
     return os.path.expandvars(os.path.expanduser(text))
 
 
-def missing_prerequisites() -> list[str]:
-    """What the run needs and cannot find: the Icarus binaries and cocotb."""
-    missing = [f"{tool} is not on PATH" for tool in ("iverilog", "vvp") if shutil.which(tool) is None]
+def missing_prerequisites(iverilog_version: str | None = None) -> list[str]:
+    """Check the Icarus binaries, any requested compiler version, and cocotb."""
+    missing = []
+    compiler = shutil.which("iverilog")
+    if compiler is None:
+        missing.append("iverilog is not on PATH")
+    elif iverilog_version is not None:
+        try:
+            probe = subprocess.run([compiler, "-V"], capture_output=True, text=True,
+                                   errors="replace", timeout=10, check=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            missing.append(f"iverilog {iverilog_version} required, version probe failed: {exc}")
+        else:
+            banner = re.search(r"^Icarus Verilog version (\S+)", probe.stdout + "\n" + probe.stderr, re.MULTILINE)
+            found = banner.group(1) if banner else "unknown"
+            if banner is None or found != iverilog_version:
+                missing.append(f"iverilog {iverilog_version} required, found {found}")
+    if shutil.which("vvp") is None:
+        missing.append("vvp is not on PATH")
     for module in ("cocotb", "cocotb_tools"):
         if importlib.util.find_spec(module) is None:
             missing.append(f"the {module} Python package is not importable (pip install cocotb)")
@@ -275,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
     except RequestError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
-    missing = missing_prerequisites()
+    missing = missing_prerequisites(request.iverilog_version)
     if args.check:
         for line in missing:
             print(f"missing: {line}")

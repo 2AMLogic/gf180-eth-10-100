@@ -26,6 +26,7 @@ import json
 import math
 import os
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 
 #: The committed thresholds, relative to this file: ``sim/limits/tx_waveform.json``.
@@ -157,17 +158,34 @@ def nominal_levels(v, levels: int = 3) -> list[float]:
     return [lo + k * step for k in range(levels)]
 
 
-def _crossing(t, v, start: int, target: float, upward: bool) -> float:
-    """First time after index ``start`` at which ``v`` crosses ``target``
-    (``>=`` when ``upward``, else ``<=``), linearly interpolated."""
-    for j in range(start + 1, len(v)):
-        reached = v[j] >= target if upward else v[j] <= target
-        if reached:
-            v0 = v[j - 1]
-            if v[j] == v0:
-                return t[j]
-            return t[j - 1] + (target - v0) * (t[j] - t[j - 1]) / (v[j] - v0)
-    raise WaveformError(f"no crossing of {target!r} after t={t[start]!r}")
+def _crossing(t, v, start: int, stop: int, target: float, upward: bool) -> tuple[int, float]:
+    """Return the first crossing's left sample index and interpolated time."""
+    if v[start] == target:
+        return start, t[start]
+    for j in range(start + 1, stop + 1):
+        v0, v1 = v[j - 1], v[j]
+        bracketed = v0 < target <= v1 if upward else v0 > target >= v1
+        if bracketed:
+            when = t[j - 1] + (target - v0) * (t[j] - t[j - 1]) / (v1 - v0)
+            return j - 1, when
+    raise WaveformError(f"no crossing of {target!r} between t={t[start]!r} and t={t[stop]!r}")
+
+
+def _level_visits(v, levels, tolerance):
+    """Yield the level, first and last in-band sample for each successive visit."""
+    current = None
+    first = last = 0
+    for i, value in enumerate(v):
+        level = next((level for level in levels if abs(value - level) <= tolerance), None)
+        if level is None:
+            continue
+        if level != current:
+            if current is not None:
+                yield current, first, last
+            current, first = level, i
+        last = i
+    if current is not None:
+        yield current, first, last
 
 
 def find_edges(
@@ -183,7 +201,8 @@ def find_edges(
     select the two fractions of the edge's own amplitude that bound its
     duration. A transition that lands a sample inside an *intermediate*
     level's band is reported as two edges, which is what an MLT-3 stream
-    (adjacent levels only) never does.
+    (adjacent levels only) never does. An edge without samples bracketing
+    the requested crossings raises :class:`WaveformError`.
     """
     _check_waveform("waveform", t, v)
     if not 0 <= low_pct < high_pct <= 1:
@@ -194,42 +213,21 @@ def find_edges(
     step = lv[1] - lv[0]
     if step == 0:
         return []
-    tol = band * step
-
-    def at(x: float):
-        for k, level in enumerate(lv):
-            if abs(x - level) <= tol:
-                return k
-        return None
-
     edges: list[Edge] = []
-    current = at(v[0])
-    last = 0
-    for i in range(1, len(v)):
-        state = at(v[i])
-        if state is None:
-            continue
-        if current is not None and state != current:
-            v_from, v_to = lv[current], lv[state]
-            upward = v_to > v_from
-            t_low = _crossing(t, v, last, v_from + low_pct * (v_to - v_from), upward)
-            j = max(0, min(len(t) - 1, _index_at_or_after(t, t_low)))
-            t_high = _crossing(t, v, j, v_from + high_pct * (v_to - v_from), upward)
-            edges.append(Edge(v_from, v_to, t[last], t[i], t_low, t_high))
-        current, last = state, i
+    for source, destination in pairwise(_level_visits(v, lv, band * step)):
+        v_from, first, departure = source
+        v_to, arrival, stop = destination
+        upward = v_to > v_from
+        low = v_from + low_pct * (v_to - v_from)
+        high = v_from + high_pct * (v_to - v_from)
+        # A wide source band may contain the low crossing.
+        start = departure
+        while start > first and (v[start] > low if upward else v[start] < low):
+            start -= 1
+        segment, t_low = _crossing(t, v, start, stop, low, upward)
+        _, t_high = _crossing(t, v, segment, stop, high, upward)
+        edges.append(Edge(v_from, v_to, t[departure], t[arrival], t_low, t_high))
     return edges
-
-
-def _index_at_or_after(t, when: float) -> int:
-    """Index of the first sample at or after ``when`` (binary search)."""
-    lo, hi = 0, len(t)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if t[mid] < when:
-            lo = mid + 1
-        else:
-            hi = mid
-    return lo
 
 
 @dataclass

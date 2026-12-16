@@ -126,6 +126,15 @@ class TestMeasurements:
         assert find_edges(t, v) == []
         assert measure(t, v).vpp == 0.0
 
+    @pytest.mark.parametrize("polarity", [1, -1])
+    @pytest.mark.parametrize("first_edge", [(0.15, 0.5, 1.0), (0.0, 0.5, 0.85)],
+                             ids=["missing-low", "missing-high"])
+    def test_unbracketed_crossing_is_not_borrowed_from_a_later_edge(self, polarity, first_edge):
+        # The first edge reaches the 20% level bands but misses one threshold.
+        v = [polarity * x for x in (*first_edge, 0.0, 1.0)]
+        with pytest.raises(WaveformError, match="no crossing"):
+            find_edges(range(len(v)), v, levels=2, band=0.2)
+
     def test_a_truncated_last_edge_is_not_counted(self):
         whole = level_stream([-1, 1, -1], ui=8e-9, edge_total=5e-9, tail=4e-9)
         cut = whole[:4] + [(14e-9, 0.5)]
@@ -249,6 +258,18 @@ class TestGrading:
         verdict = grade_waveform(t, v, limits)
         assert not verdict.passed
         assert all(f.startswith(("rise time 1.6 ns", "fall time 1.6 ns")) for f in verdict.failures)
+
+    @pytest.mark.parametrize("dt_ns", [4, 0.25], ids=["one-segment", "with-midpoints"])
+    def test_short_edges_fail_at_both_sample_densities(self, dt_ns):
+        # Each 0.5 ns transition has a 0.4 ns 10–90% duration. The plateau
+        # after it must never contribute to the measured rise or fall time.
+        points = [(0, -0.5), (0.5, 0), (4.05, 0), (4.55, 0.5), (8.1, 0.5),
+                  (8.6, 0), (12.15, 0), (12.65, -0.5), (16.2, -0.5)]
+        t_ns, v = render(points, dt_ns)
+        verdict = grade_waveform([t * 1e-9 for t in t_ns], v, Limits.load())
+        assert verdict.metrics.rises == pytest.approx([0.4e-9] * 2, abs=1e-15)
+        assert verdict.metrics.falls == pytest.approx([0.4e-9] * 2, abs=1e-15)
+        assert not verdict.passed and len(verdict.failures) == 4
 
     def test_planted_slow_fall_only_fails_the_falls(self):
         limits, _, _ = passing()
