@@ -10,6 +10,15 @@ _None yet._
 
 ## Entries
 
+### 2026-12-18
+
+- **PR #7**: docs: propose the 10/100BASE-TX target spec and DR-0001
+- **Issue #1** (closed): Draft and ratify the target spec
+
+### 2026-12-17
+
+- **PR #13**: Bump Repo Skills 0.29.15 -> 0.29.20
+
 ### 2026-12-16
 
 - **PR #11**: fix: run all pytest suites in CI and fail on an empty test suite
