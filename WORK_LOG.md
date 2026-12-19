@@ -12,6 +12,8 @@ _None yet._
 
 ### 2026-12-19
 
+- **PR #22**: feat: add the spec section 4 external models under sim/models
+- **Issue #17** (closed): Commit the spec section 4 external models under sim/models/ (reference network, center-tapped transformer, Cat 5 channel with loss fit, Thevenin launch)
 - **PR #20**: fix: grade the TX waveform on peak levels, symmetry and edge mismatch
 - **Issue #16** (closed): Re-source the TX waveform limits and grader from proposed spec rows 9, 11 and 12 (peak amplitude, symmetry, edge mismatch)
 
