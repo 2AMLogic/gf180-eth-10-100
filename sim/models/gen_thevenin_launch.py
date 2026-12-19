@@ -103,15 +103,14 @@ DEFAULT_OUTPUT = Path(__file__).resolve().with_name("thevenin_launch.spice")
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     output = DEFAULT_OUTPUT
-    text = render()
+    expected = render().encode("utf-8")
     if "--check" in args:
-        current = output.read_text() if output.is_file() else ""
-        if current == text:
+        if output.is_file() and output.read_bytes() == expected:
             print(f"{output} is up to date")
             return 0
         print(f"{output} differs from gen_thevenin_launch.py's output; regenerate it")
         return 1
-    output.write_text(text)
+    output.write_bytes(expected)
     print(f"wrote {output}")
     return 0
 

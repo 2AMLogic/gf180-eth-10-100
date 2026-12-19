@@ -332,6 +332,33 @@ XFMR = "eth_xfmr_ct"
 
 
 class TestTransformer:
+    def test_rx_gain_is_symmetric_when_secondary_pins_are_swapped(self, tmp_path):
+        require_ngspice()
+
+        def rx_amplitude(secondary: str) -> float:
+            text = f"""* Single-ended RX drive with the primary center tap at AC ground
+{include(TRANSFORMER)}
+Vsrc src 0 ac 1
+Rsrc src line 100
+Xrx p m 0 {secondary} {XFMR}
+Rp p 0 49.9
+Rm m 0 49.9
+.control
+ac lin 1 100meg 100meg
+let m_rx = mag(v(p)-v(m))
+print m_rx
+quit
+.endc
+.end
+"""
+            measured, _, _ = run_deck(tmp_path, text)
+            return measured["rx"]
+
+        forward = rx_amplitude("line 0")
+        reverse = rx_amplitude("0 line")
+        assert forward > 0.1
+        assert reverse == pytest.approx(forward, rel=1e-5)
+
     def test_open_circuit_inductances_and_turns_ratio(self, tmp_path):
         """Full primary ``lm + llk``, half winding ``lm/4 + llk/2``, and the
         secondary-to-primary voltage ratio with the secondary open."""
@@ -460,6 +487,33 @@ quit
 # ---------------------------------------------------------------------------
 
 class TestReferenceNetwork:
+    @pytest.mark.parametrize("p_tol", [-0.01, 0.01])
+    @pytest.mark.parametrize("m_tol", [-0.01, 0.01])
+    def test_public_fixtures_apply_termination_corners(self, tmp_path, p_tol, m_tol):
+        require_ngspice()
+        offsets = f"r_p_tol={p_tol} r_m_tol={m_tol}"
+        text = f"""* Section 4.2 back-termination endpoints
+{include(NETWORK, TRANSFORMER)}
+Xload lp lm 0 ls lt eth_tx_testload {offsets}
+Xnet tp tm rp rm 0 ts tt rs rt eth_ref_network {offsets}
+.control
+op
+let m_load_p = @r.xload.xterm.rterm_p[resistance]
+let m_load_m = @r.xload.xterm.rterm_m[resistance]
+let m_tx_p = @r.xnet.xtx_term.rterm_p[resistance]
+let m_tx_m = @r.xnet.xtx_term.rterm_m[resistance]
+let m_rx_p = @r.xnet.xrx_term.rterm_p[resistance]
+let m_rx_m = @r.xnet.xrx_term.rterm_m[resistance]
+print m_load_p m_load_m m_tx_p m_tx_m m_rx_p m_rx_m
+quit
+.endc
+.end
+"""
+        measured, _, _ = run_deck(tmp_path, text)
+        for pair in ("load", "tx", "rx"):
+            assert measured[f"{pair}_p"] == pytest.approx(gen_ref_network.R_TERM_OHM * (1 + p_tol))
+            assert measured[f"{pair}_m"] == pytest.approx(gen_ref_network.R_TERM_OHM * (1 + m_tol))
+
     def test_termination_resistors_and_bypass(self, tmp_path):
         """49.9 ohm from each pin to the center tap; 0.1 uF from the tap to
         the return, open at DC."""

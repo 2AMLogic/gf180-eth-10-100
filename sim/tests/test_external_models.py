@@ -97,19 +97,25 @@ class TestGenerators:
     @pytest.mark.parametrize("generator", GENERATORS, ids=lambda g: g.__name__)
     def test_the_committed_file_is_the_generators_output(self, generator):
         assert GENERATED[generator].is_file()
-        assert GENERATED[generator].read_text() == generator.render()
+        assert GENERATED[generator].read_bytes() == generator.render().encode("utf-8")
         assert generator.main(["--check"]) == 0
 
     @pytest.mark.parametrize("generator", GENERATORS, ids=lambda g: g.__name__)
-    def test_check_reports_drift_and_a_write_repairs_it(self, generator, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("drift", ["added_comment", "crlf"])
+    def test_check_reports_drift_and_a_write_repairs_it(self, generator, drift, tmp_path, monkeypatch):
         target = tmp_path / GENERATED[generator].name
         monkeypatch.setattr(generator, "DEFAULT_OUTPUT", target)
         assert generator.main(["--check"]) == 1
         assert generator.main([]) == 0
-        assert target.read_text() == generator.render() == GENERATED[generator].read_text()
-        target.write_text(target.read_text() + "* drifted\n")
+        expected = GENERATED[generator].read_bytes()
+        assert target.read_bytes() == expected
+        if drift == "crlf":
+            target.write_bytes(expected.replace(b"\n", b"\r\n"))
+        else:
+            target.write_bytes(expected + b"* drifted\n")
         assert generator.main(["--check"]) == 1
         assert generator.main([]) == 0
+        assert target.read_bytes() == expected
         assert generator.main(["--check"]) == 0
 
     @pytest.mark.parametrize("generator", GENERATORS, ids=lambda g: g.__name__)
@@ -198,10 +204,10 @@ class TestSpecValues:
             "Fmmf1 ma1 core Vsp1 0.5",
             "Fmmf2 ma1 core Vsp2 0.5",
             "Fmmf3 ma1 core Vsec {n}",
-            "Cw1 pa1 sa1 {cw/2}",
-            "Cw2 ma1 ta {cw/2}",
-            "Riso1 pa1 sa1 {r_iso}",
-            "Riso2 ma1 ta {r_iso}",
+            "Cw1 pax sa {cw/2}",
+            "Cw2 max ta {cw/2}",
+            "Riso1 pax sa {r_iso}",
+            "Riso2 max ta {r_iso}",
             ".ends eth_xfmr_ct",
         ]
 

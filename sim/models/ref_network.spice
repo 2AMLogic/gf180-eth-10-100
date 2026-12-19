@@ -39,9 +39,8 @@
 *   r_p_tol, r_m_tol   0      per-resistor offsets of r_term: a corner sweep
 *                          endpoints the two back-termination resistors of a
 *                          pair independently with +r_term_tol / -r_term_tol
-* A sweep of independent endpoints (section 4.2) passes these per pair and
-* the transformer's values per transformer, so each eth_ct_termination and
-* eth_xfmr_ct instance carries its own corner.
+* eth_ref_network applies the same r_p_tol and r_m_tol to both pairs.
+* To set different corners on TX and RX, instantiate the per-pair blocks.
 *
 * What it leaves out: the board (traces, the RJ45, the Bob Smith termination
 *   on a line-side center tap, the surge network), the supply's own
@@ -53,7 +52,7 @@
 *   Xload txp txm avdd mdi_p mdi_m eth_tx_testload
 *   Xnet  txp txm rxp rxm avdd mdi_tx_p mdi_tx_m mdi_rx_p mdi_rx_m eth_ref_network
 *   Xterm rxp rxm avdd eth_ct_termination r_p_tol=0.01 r_m_tol=-0.01
-*   Xload txp txm avdd mdi_p mdi_m eth_tx_testload lm=280u llk=300n rw=1
+*   Xload txp txm avdd mdi_p mdi_m eth_tx_testload r_p_tol=0.01 r_m_tol=-0.01
 *   Xload txp txm avdd mdi_p mdi_m eth_tx_testload lm=280u llk=300n rw=1
 .subckt eth_ct_termination p m ct params: r_term=49.9 r_term_tol=0.01 c_bypass=0.1u r_p_tol=0 r_m_tol=0
 Rterm_p p ct {r_term*(1+r_p_tol)}
@@ -62,14 +61,14 @@ Cbyp ct 0 {c_bypass}
 .ends eth_ct_termination
 
 .subckt eth_tx_testload txp txm avdd mdi_p mdi_m params: r_term=49.9 r_term_tol=0.01 c_bypass=0.1u r_p_tol=0 r_m_tol=0 line_load=100 line_load_tol=0.01 n=1.00 n_min=0.98 n_max=1.02 lm=350u lm_min=280u lm_max=500u llk=0.2u llk_min=0.1u llk_max=0.3u cw=50p cw_min=25p cw_max=75p rw=0.7 rw_min=0.4 rw_max=1.0 r_iso=1e+09
-Xterm txp txm avdd eth_ct_termination r_term={r_term} c_bypass={c_bypass}
+Xterm txp txm avdd eth_ct_termination r_term={r_term} c_bypass={c_bypass} r_p_tol={r_p_tol} r_m_tol={r_m_tol}
 Xfmr txp txm avdd mdi_p mdi_m eth_xfmr_ct n={n} lm={lm} llk={llk} cw={cw} rw={rw} r_iso={r_iso}
 Rload mdi_p mdi_m {line_load}
 .ends eth_tx_testload
 
 .subckt eth_ref_network txp txm rxp rxm avdd mdi_tx_p mdi_tx_m mdi_rx_p mdi_rx_m params: r_term=49.9 r_term_tol=0.01 c_bypass=0.1u r_p_tol=0 r_m_tol=0 n=1.00 n_min=0.98 n_max=1.02 lm=350u lm_min=280u lm_max=500u llk=0.2u llk_min=0.1u llk_max=0.3u cw=50p cw_min=25p cw_max=75p rw=0.7 rw_min=0.4 rw_max=1.0 r_iso=1e+09
-Xtx_term txp txm avdd eth_ct_termination r_term={r_term} c_bypass={c_bypass}
+Xtx_term txp txm avdd eth_ct_termination r_term={r_term} c_bypass={c_bypass} r_p_tol={r_p_tol} r_m_tol={r_m_tol}
 Xtx txp txm avdd mdi_tx_p mdi_tx_m eth_xfmr_ct n={n} lm={lm} llk={llk} cw={cw} rw={rw} r_iso={r_iso}
-Xrx_term rxp rxm avdd eth_ct_termination r_term={r_term} c_bypass={c_bypass}
+Xrx_term rxp rxm avdd eth_ct_termination r_term={r_term} c_bypass={c_bypass} r_p_tol={r_p_tol} r_m_tol={r_m_tol}
 Xrx rxp rxm avdd mdi_rx_p mdi_rx_m eth_xfmr_ct n={n} lm={lm} llk={llk} cw={cw} rw={rw} r_iso={r_iso}
 .ends eth_ref_network

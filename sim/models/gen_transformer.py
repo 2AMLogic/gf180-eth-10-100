@@ -70,7 +70,9 @@ HEADER = """* transformer_ct.spice -- spec section 4.3 transformer: center-tappe
 * sources around node ``core``): the center tap is the exact electrical
 * midpoint, the secondary-to-primary voltage ratio is n, and the current
 * through lm is the sum of the ampere-turns -- each half winding weighted
-* 1/2 (a current into ct counts half), the secondary weighted n.
+* 1/2 (a current into ct counts half), the secondary weighted n. The
+* interwinding capacitors and isolation resistors connect outside the current
+* sensors so only winding current contributes to the core's ampere-turns.
 *
 * Parameters (the section 4.3 table; *_min and *_max are its verification
 * limits, for a bench to pass as its corner values):
@@ -92,8 +94,8 @@ HEADER = """* transformer_ct.spice -- spec section 4.3 transformer: center-tappe
 *   DC resistance p-m and s-t              rw = 0.7 ohm
 *   interwinding capacitance, windings shorted   cw = 50 pF
 *   loaded 100 ohm source, 100 ohm load:  -3 dB corner near the first-order
-*     50 ohm / (2 pi lm) = 22.7 kHz estimate; midband gain
-*     100 / (100 + 2 rw + 100) = 0.993
+*     50 ohm / (2 pi lm) = 22.7 kHz estimate. Relative to the open-circuit
+*     source voltage, the midband gain is 100 / (100 + 2 rw + 100) = 0.4965.
 *
 * What it leaves out: core loss (no parallel resistance across lm), saturation
 *   and the current that causes it, permeability that falls with frequency or
@@ -131,10 +133,10 @@ Lmag core ma1 {{lm}}
 Fmmf1 ma1 core Vsp1 0.5
 Fmmf2 ma1 core Vsp2 0.5
 Fmmf3 ma1 core Vsec {{n}}
-Cw1 pa1 sa1 {{cw/2}}
-Cw2 ma1 ta {{cw/2}}
-Riso1 pa1 sa1 {{r_iso}}
-Riso2 ma1 ta {{r_iso}}
+Cw1 pax sa {{cw/2}}
+Cw2 max ta {{cw/2}}
+Riso1 pax sa {{r_iso}}
+Riso2 max ta {{r_iso}}
 .ends eth_xfmr_ct
 """
 
@@ -150,15 +152,14 @@ DEFAULT_OUTPUT = Path(__file__).resolve().with_name("transformer_ct.spice")
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     output = DEFAULT_OUTPUT
-    text = render()
+    expected = render().encode("utf-8")
     if "--check" in args:
-        current = output.read_text() if output.is_file() else ""
-        if current == text:
+        if output.is_file() and output.read_bytes() == expected:
             print(f"{output} is up to date")
             return 0
         print(f"{output} differs from gen_transformer.py's output; regenerate it")
         return 1
-    output.write_text(text)
+    output.write_bytes(expected)
     print(f"wrote {output}")
     return 0
 

@@ -546,15 +546,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  lext: {derived.l_ext!r}")
         print("  accuracy:", accuracy(derived))
         return 0 if same else 1
-    text = render()
+    expected = render().encode("utf-8")
     if "--check" in args:
-        current = output.read_text() if output.is_file() else ""
-        if current == text:
+        if output.is_file() and output.read_bytes() == expected:
             print(f"{output} is up to date")
             return 0
         print(f"{output} differs from gen_channel_cat5.py's output; regenerate it")
         return 1
-    output.write_text(text)
+    output.write_bytes(expected)
     print(f"wrote {output}")
     return 0
 

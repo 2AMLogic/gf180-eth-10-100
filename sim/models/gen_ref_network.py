@@ -57,6 +57,7 @@ def _params(extra: tuple[tuple[str, str], ...], transformer: bool = True) -> str
     return "params: " + " ".join(parts)
 
 
+TERM_PASS = "r_term={r_term} c_bypass={c_bypass} r_p_tol={r_p_tol} r_m_tol={r_m_tol}"
 XFMR_PASS = "n={n} lm={lm} llk={llk} cw={cw} rw={rw} r_iso={r_iso}"
 
 HEADER = """* ref_network.spice -- spec section 4.1 reference network and section 4.2 TX
@@ -100,9 +101,8 @@ HEADER = """* ref_network.spice -- spec section 4.1 reference network and sectio
 *   r_p_tol, r_m_tol   0      per-resistor offsets of r_term: a corner sweep
 *                          endpoints the two back-termination resistors of a
 *                          pair independently with +r_term_tol / -r_term_tol
-* A sweep of independent endpoints (section 4.2) passes these per pair and
-* the transformer's values per transformer, so each eth_ct_termination and
-* eth_xfmr_ct instance carries its own corner.
+* eth_ref_network applies the same r_p_tol and r_m_tol to both pairs.
+* To set different corners on TX and RX, instantiate the per-pair blocks.
 *
 * What it leaves out: the board (traces, the RJ45, the Bob Smith termination
 *   on a line-side center tap, the surge network), the supply's own
@@ -114,7 +114,7 @@ HEADER = """* ref_network.spice -- spec section 4.1 reference network and sectio
 *   Xload txp txm avdd mdi_p mdi_m eth_tx_testload
 *   Xnet  txp txm rxp rxm avdd mdi_tx_p mdi_tx_m mdi_rx_p mdi_rx_m eth_ref_network
 *   Xterm rxp rxm avdd eth_ct_termination r_p_tol=0.01 r_m_tol=-0.01
-*   Xload txp txm avdd mdi_p mdi_m eth_tx_testload lm=280u llk=300n rw=1
+*   Xload txp txm avdd mdi_p mdi_m eth_tx_testload r_p_tol=0.01 r_m_tol=-0.01
 *   Xload txp txm avdd mdi_p mdi_m eth_tx_testload lm=280u llk=300n rw=1
 """
 
@@ -125,15 +125,15 @@ Cbyp ct 0 {{c_bypass}}
 .ends eth_ct_termination
 
 .subckt eth_tx_testload txp txm avdd mdi_p mdi_m {load}
-Xterm txp txm avdd eth_ct_termination r_term={{r_term}} c_bypass={{c_bypass}}
+Xterm txp txm avdd eth_ct_termination {term}
 Xfmr txp txm avdd mdi_p mdi_m eth_xfmr_ct {xfmr}
 Rload mdi_p mdi_m {{line_load}}
 .ends eth_tx_testload
 
 .subckt eth_ref_network txp txm rxp rxm avdd mdi_tx_p mdi_tx_m mdi_rx_p mdi_rx_m {network}
-Xtx_term txp txm avdd eth_ct_termination r_term={{r_term}} c_bypass={{c_bypass}}
+Xtx_term txp txm avdd eth_ct_termination {term}
 Xtx txp txm avdd mdi_tx_p mdi_tx_m eth_xfmr_ct {xfmr}
-Xrx_term rxp rxm avdd eth_ct_termination r_term={{r_term}} c_bypass={{c_bypass}}
+Xrx_term rxp rxm avdd eth_ct_termination {term}
 Xrx rxp rxm avdd mdi_rx_p mdi_rx_m eth_xfmr_ct {xfmr}
 .ends eth_ref_network
 """
@@ -145,6 +145,7 @@ def render() -> str:
         termination=_params(TERMINATION_PARAMS, transformer=False),
         network=_params(TERMINATION_PARAMS),
         load=_params(LOAD_PARAMS),
+        term=TERM_PASS,
         xfmr=XFMR_PASS,
     )
     return HEADER + netlist
@@ -156,15 +157,14 @@ DEFAULT_OUTPUT = Path(__file__).resolve().with_name("ref_network.spice")
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     output = DEFAULT_OUTPUT
-    text = render()
+    expected = render().encode("utf-8")
     if "--check" in args:
-        current = output.read_text() if output.is_file() else ""
-        if current == text:
+        if output.is_file() and output.read_bytes() == expected:
             print(f"{output} is up to date")
             return 0
         print(f"{output} differs from gen_ref_network.py's output; regenerate it")
         return 1
-    output.write_text(text)
+    output.write_bytes(expected)
     print(f"wrote {output}")
     return 0
 
