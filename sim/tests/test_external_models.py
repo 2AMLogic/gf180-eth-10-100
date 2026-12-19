@@ -114,7 +114,7 @@ class TestSpiceValue:
     @pytest.mark.parametrize("case", (str.lower, str.upper), ids=("lower", "upper"))
     @pytest.mark.parametrize("suffix, factor", NGSPICE_SCALE)
     def test_each_supported_suffix_scales_as_ngspice_does(self, suffix, factor, case):
-        assert spice_value("2.5" + case(suffix)) == pytest.approx(2.5 * factor, rel=1e-12)
+        assert spice_value("2.5" + case(suffix)) == pytest.approx(2.5 * factor, rel=1e-12, abs=0.0)
 
     def test_milli_is_not_mega(self):
         assert spice_value("49.9m") == pytest.approx(49.9e-3)
