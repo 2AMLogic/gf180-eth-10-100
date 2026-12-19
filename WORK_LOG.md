@@ -10,6 +10,11 @@ _None yet._
 
 ## Entries
 
+### 2026-12-19
+
+- **PR #20**: fix: grade the TX waveform on peak levels, symmetry and edge mismatch
+- **Issue #16** (closed): Re-source the TX waveform limits and grader from proposed spec rows 9, 11 and 12 (peak amplitude, symmetry, edge mismatch)
+
 ### 2026-12-18
 
 - **PR #7**: docs: propose the 10/100BASE-TX target spec and DR-0001
