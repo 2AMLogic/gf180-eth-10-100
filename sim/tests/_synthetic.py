@@ -4,8 +4,8 @@ Pure functions over plain lists, with shapes chosen so the quantity under
 test has a closed form: a linear edge of total duration ``T`` has a
 10 %-90 % time of ``0.8 T``, and an exponential edge has
 ``ln(9) * tau``. A planted fault is a parameter change -- a smaller swing, a
-slower or faster edge, a flat trace, a trace cut mid-edge -- never a
-hand-written expected value.
+slower or faster edge, an asymmetric level, a flat trace, a trace cut
+mid-edge -- never a hand-written expected value.
 """
 
 from __future__ import annotations
@@ -34,21 +34,38 @@ def render(breakpoints, dt: float):
     return times, values
 
 
-def level_stream(levels, ui: float, edge_total: float, amplitude: float = 1.0, tail: float = 0.0):
+def level_stream(
+    levels, ui: float, edge_total: float, amplitude: float = 1.0, tail: float = 0.0,
+    *, volts=None, ramps=None,
+):
     """A multi-level stream: each entry of ``levels`` (``-1``, ``0``, ``1``)
     is settled at the start of its ``ui``-second symbol, holds for
     ``ui - edge_total``, then transitions linearly into the next level over
     ``edge_total`` seconds (so ``0.8 * edge_total`` between 10 % and 90 %).
-    ``tail`` seconds of the final level follow the last symbol."""
-    if edge_total >= ui:
-        raise ValueError("edge_total must be shorter than ui")
-    breakpoints = [(0.0, levels[0] * amplitude)]
+    ``tail`` seconds of the final level follow the last symbol.
+
+    ``amplitude`` scales every symbol; ``volts``, if given, maps each symbol
+    to its own voltage instead. ``edge_total`` is every transition's ramp;
+    ``ramps``, if given, maps a transition -- a ``(from, to)`` symbol pair,
+    or the direction ``'rise'`` / ``'fall'`` -- to its own ramp."""
+    volts = volts if volts is not None else {symbol: symbol * amplitude for symbol in (-1, 0, 1)}
+
+    def ramp(previous, following):
+        direction = "rise" if following > previous else "fall"
+        if not ramps:
+            return edge_total
+        return ramps.get((previous, following), ramps.get(direction, edge_total))
+
+    breakpoints = [(0.0, volts[levels[0]])]
     for index, (previous, following) in enumerate(zip(levels, levels[1:], strict=False)):
+        edge = ramp(previous, following)
+        if edge >= ui:
+            raise ValueError(f"the {previous} -> {following} ramp must be shorter than ui")
         start = index * ui
-        breakpoints.append((start + ui - edge_total, previous * amplitude))
-        breakpoints.append((start + ui, following * amplitude))
+        breakpoints.append((start + ui - edge, volts[previous]))
+        breakpoints.append((start + ui, volts[following]))
     if tail > 0:
-        breakpoints.append(((len(levels) - 1) * ui + tail, levels[-1] * amplitude))
+        breakpoints.append(((len(levels) - 1) * ui + tail, volts[levels[-1]]))
     return breakpoints
 
 
@@ -66,3 +83,5 @@ def exponential_edge(tau: float, v_from: float, v_to: float, t0: float, t1: floa
 
 
 MLT3_LEVELS = [-1, 0, 1, 0, -1, 0, 1, 1, 0, -1]
+
+MLT3_HOLDS = [0, -1, -1, -1, 0, 1, 1, 1, 0, -1, 0, 1, 1, 1, 0, -1, -1, -1, 0, 1, 0, -1, 0]

@@ -18,11 +18,17 @@ the record it supersedes rather than editing it.
   external-transformer discipline"). Its header states every default and
   what the model leaves out.
 - `measure/` — the block-specific measurement layer, standard library only.
-  `tx_waveform.py` measures a differential transmit waveform (peak-to-peak
-  swing, every edge's rise / fall time between two fractions of the edge's
-  own amplitude) and grades it against `limits/tx_waveform.json`, which is
-  where the thresholds live -- marked `draft` until the spec is ratified
-  (issue #1), and carried into every verdict as `limits_status`.
+  `tx_waveform.py` measures a differential transmit waveform: peak-to-peak
+  swing; the +1 and −1 levels, each sampled at the midpoint of the third UI
+  of a hold that lasts at least three UIs, and their ratio; and every edge's
+  rise / fall time between two fractions of the edge's own amplitude, with
+  the max − min mismatch across the pattern. It grades them against
+  `limits/tx_waveform.json`, which is where the thresholds live: the file
+  restates `spec/target-spec.md` rows 9, 11 and 12 with the §2.4 measurement
+  conventions, and is marked `proposed` because that spec is proposed, not
+  ratified. The status travels with every verdict as `limits_status`, and
+  every failure line names the row it violates. The limits grade; no row is
+  claimed met, since no line driver exists yet.
 - `smoke-tx-channel/` — the harness acceptance experiment: an ideal source
   and a CMOS push-pull pair each drive the channel fixture. Not a PHY
   sub-block and not a spec claim; it proves the corner plumbing and the

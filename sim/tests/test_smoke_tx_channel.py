@@ -161,6 +161,15 @@ def test_the_waveform_grader_reads_a_real_ngspice_dump(tmp_path):
     ]
     assert near.edges[0].rising and near.edges[1].falling
 
+    settled = measure(t, v, levels=2, ui=8e-9)
+    (pulse,) = settled.holds
+    assert (pulse.level, pulse.t_sample, pulse.value) == (
+        pytest.approx(2.07, abs=0.03),
+        pytest.approx(near.edges[0].t_mid + 20e-9, abs=1e-12),
+        pytest.approx(1.94, abs=0.03),
+    )
+    assert (settled.peak_pos, settled.peak_neg, settled.symmetry_pct) == (pulse.value, None, None)
+
     t, v = load_wrdata(tmp_path / "point" / "rx_a.dat")
     # Measure the arriving pulse from its baseline to its peak. The later
     # undershoot puts 10% of the full trace's range below the starting voltage.
