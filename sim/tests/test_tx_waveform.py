@@ -2,16 +2,18 @@
 (``sim/measure/tx_waveform.py``): no PDK, no ngspice.
 
 Every grading test runs a passing synthetic waveform and a planted negative
-control, and checks that the failure names what was planted.
+control, and checks that the failure names what was planted and the spec row
+it violates.
 """
 
 from __future__ import annotations
 
+import copy
 import math
 
 import pytest
 
-from _synthetic import MLT3_LEVELS, exponential_edge, level_stream, render
+from _synthetic import MLT3_HOLDS, MLT3_LEVELS, exponential_edge, level_stream, render
 from measure.tx_waveform import (
     DEFAULT_LIMITS_PATH,
     Limits,
@@ -19,6 +21,7 @@ from measure.tx_waveform import (
     WaveformError,
     differential,
     find_edges,
+    find_holds,
     grade_waveform,
     load_wrdata,
     measure,
@@ -27,13 +30,43 @@ from measure.tx_waveform import (
 )
 
 DT = 0.01e-9
+UI = 8e-9
+ROWS = {"peak": 9, "symmetry": 11, "rise_fall": 12}
+
+FULL = {
+    "peak_v": {"min": 0.95, "max": 1.05},
+    "vpp": {"min": 1.9, "max": 2.1},
+    "symmetry_pct": {"min": 98, "max": 102},
+    "rise_s": {"min": 3e-9, "max": 5e-9},
+    "fall_s": {"min": 3e-9, "max": 5e-9},
+    "edge_mismatch_s": {"max": 0.5e-9},
+    "amplitude": {"ui_s": 8e-9, "hold_uis": 3},
+    "edge": {"low_pct": 0.1, "high_pct": 0.9, "levels": 3, "band": 0.1},
+    "rows": {"peak": 9, "symmetry": 11, "rise_fall": 12},
+}
 
 
-def passing():
-    limits = Limits(vpp_min=0.95, vpp_max=1.05, rise_min_s=3e-9, rise_max_s=5e-9,
-                    fall_min_s=3e-9, fall_max_s=5e-9, status="test")
-    t, v = render(level_stream(MLT3_LEVELS, ui=8e-9, edge_total=5e-9, amplitude=0.5, tail=4e-9), DT)
-    return limits, t, v
+def limits(**overrides):
+    """The row 9, 11 and 12 bounds, without the committed file's provenance."""
+    fields = dict(
+        peak_min_v=0.95, peak_max_v=1.05, symmetry_min_pct=98.0, symmetry_max_pct=102.0,
+        rise_min_s=3e-9, rise_max_s=5e-9, fall_min_s=3e-9, fall_max_s=5e-9,
+        mismatch_max_s=0.5e-9, ui_s=UI, rows=ROWS, status="test",
+    )
+    return Limits(**{**fields, **overrides})
+
+
+def idle(edge_total=5e-9, **stream):
+    """A 1.00 V peak MLT-3 stream with 4 ns edges (5 ns full ramps), both
+    polarities held for three UIs twice each."""
+    return render(level_stream(MLT3_HOLDS, ui=UI, edge_total=edge_total, tail=4e-9, **stream), DT)
+
+
+UNMEASURED = [
+    "row 9: +1 peak not measured: no +1 level held for at least 3 UI (24 ns) between two edges",
+    "row 9: -1 peak not measured: no -1 level held for at least 3 UI (24 ns) between two edges",
+    "row 11: symmetry not measured: needs a +1 and a -1 peak",
+]
 
 
 class TestWaveformInput:
@@ -104,6 +137,7 @@ class TestMeasurements:
         assert edge.rising and not edge.falling
         assert edge.t_low == pytest.approx(3.5e-9, abs=1e-12)
         assert edge.t_high == pytest.approx(7.5e-9, abs=1e-12)
+        assert edge.t_mid == pytest.approx(5.5e-9, abs=1e-12)
         assert edge.t_start == pytest.approx(3.5e-9, abs=DT)
         assert edge.t_end == pytest.approx(7.5e-9, abs=DT)
 
@@ -156,46 +190,141 @@ class TestMeasurements:
         with pytest.raises(WaveformError):
             measure([0.0, 1.0, 1.0], [0.0, 1.0, 2.0])
 
+    def test_each_polarity_is_sampled_at_the_midpoint_of_its_third_ui(self):
+        metrics = measure(*idle(), ui=UI)
+        assert [(h.level, h.t_sample, h.value) for h in metrics.holds] == [
+            (-1.0, pytest.approx(25.5e-9, abs=1e-12), -1.0),
+            (1.0, pytest.approx(57.5e-9, abs=1e-12), 1.0),
+            (1.0, pytest.approx(105.5e-9, abs=1e-12), 1.0),
+            (-1.0, pytest.approx(137.5e-9, abs=1e-12), -1.0),
+        ]
+        assert all(h.duration == pytest.approx(3 * UI, abs=1e-12) for h in metrics.holds)
+        assert metrics.peak_pos == pytest.approx(1.0)
+        assert metrics.peak_neg == pytest.approx(1.0)
+        assert metrics.symmetry_pct == pytest.approx(100.0)
+        assert metrics.edge_mismatch == pytest.approx(0.0, abs=1e-12)
+
+    @pytest.mark.parametrize("dt", [1e-9, 0.7e-9])
+    def test_a_hold_is_sampled_without_a_sample_at_the_midpoint(self, dt):
+        t, v = render(level_stream(MLT3_HOLDS, ui=UI, edge_total=5e-9, tail=4e-9), dt)
+        assert not any(abs(x - 25.5e-9) < 1e-15 for x in t)
+        assert [h.value for h in measure(t, v, ui=UI).holds] == [-1.0, 1.0, 1.0, -1.0]
+
+    def test_the_levels_are_measured_separately_and_as_a_ratio(self):
+        metrics = measure(*idle(volts={-1: -1.0, 0: 0.0, 1: 1.03}), ui=UI)
+        assert metrics.peak_pos == pytest.approx(1.03)
+        assert metrics.peak_neg == pytest.approx(1.0)
+        assert metrics.symmetry_pct == pytest.approx(103.0)
+
+    def test_short_holds_and_the_trace_ends_are_not_sampled(self):
+        """-1 is settled from t=0 and +1 stays to the end of the trace: neither
+        has an edge on both sides to show how long it was held."""
+        stream = level_stream([-1, 0, 1, 0, -1, 0, 1, 1, 1], ui=UI, edge_total=5e-9, tail=40e-9)
+        metrics = measure(*render(stream, DT), ui=UI)
+        assert metrics.n_edges == 6
+        assert metrics.holds == []
+        assert (metrics.peak_pos, metrics.peak_neg, metrics.symmetry_pct) == (None, None, None)
+        assert measure(*idle()).holds == []
+
+    def test_the_edge_mismatch_spans_rises_and_falls(self):
+        metrics = measure(*idle(ramps={"rise": 5e-9, "fall": 5.75e-9}), ui=UI)
+        assert metrics.rises == pytest.approx([4e-9] * 7)
+        assert metrics.falls == pytest.approx([4.6e-9] * 7)
+        assert metrics.edge_mismatch == pytest.approx(0.6e-9, abs=1e-12)
+
+    def test_edge_mismatch_is_undefined_without_an_edge(self):
+        assert measure(*render([(0.0, 0.0), (10e-9, 0.0)], DT)).edge_mismatch is None
+
+    def test_hold_settings_are_checked(self):
+        stream = level_stream([-1, 1, 1, 1, -1, -1, -1], ui=UI, edge_total=5e-9, tail=4e-9)
+        t, v = render(stream, DT)
+        edges = find_edges(t, v, levels=2)
+        assert [h.value for h in find_holds(t, v, edges, ui=UI)] == [1.0]
+        assert find_holds(t, v, edges[:1], ui=UI) == []
+        with pytest.raises(WaveformError):
+            find_holds(t, v, edges, ui=0.0)
+        with pytest.raises(WaveformError):
+            find_holds(t, v, edges, ui=UI, hold_uis=1)
+
 
 class TestLimits:
-    def test_the_committed_file_loads_and_declares_itself_draft(self):
+    def test_the_committed_file_restates_proposed_rows_9_11_and_12(self):
         limits = Limits.load()
         assert Limits.load(DEFAULT_LIMITS_PATH) == limits
-        assert limits.status == "draft"
-        assert "issue #1" in limits.source
-        assert (limits.vpp_min, limits.vpp_max) == (0.95, 1.05)
+        assert limits.status == "proposed"
+        assert "spec/target-spec.md" in limits.source
+        for row in ("row 9", "row 11", "row 12", "not ratified"):
+            assert row in limits.source
+        assert limits.rows == ROWS
+        assert (limits.peak_min_v, limits.peak_max_v) == (0.95, 1.05)
+        assert (limits.symmetry_min_pct, limits.symmetry_max_pct) == (98, 102)
         assert (limits.rise_min_s, limits.rise_max_s) == (3e-9, 5e-9)
         assert (limits.fall_min_s, limits.fall_max_s) == (3e-9, 5e-9)
+        assert limits.mismatch_max_s == 0.5e-9
+        assert (limits.ui_s, limits.hold_uis) == (8e-9, 3)
         assert (limits.low_pct, limits.high_pct, limits.levels) == (0.1, 0.9, 3)
         assert limits.min_edges == 1
 
+    def test_nothing_under_sim_cites_the_readme_draft_table(self):
+        sim = DEFAULT_LIMITS_PATH.parent.parent
+        culprits = [
+            str(path.relative_to(sim))
+            for path in sorted(sim.rglob("*"))
+            if path.suffix in {".py", ".json", ".md", ".spice"}
+            and "Target specification (DR" + "AFT" in path.read_text()
+        ]
+        assert culprits == []
+
+    def test_a_complete_document_loads(self):
+        limits = Limits.from_dict(copy.deepcopy(FULL))
+        assert limits.rows == ROWS and (limits.ui_s, limits.hold_uis) == (8e-9, 3)
+        assert (limits.peak_min_v, limits.mismatch_max_s) == (0.95, 0.5e-9)
+        assert Limits.from_dict({**FULL, "amplitude": {"ui_s": 8e-9}}).hold_uis == 3
+
     @pytest.mark.parametrize(
-        "doc",
+        "field, bad",
         [
-            {},
-            {"vpp": {"min": 0.95}, "rise_s": {"min": 3e-9, "max": 5e-9},
-             "fall_s": {"min": 3e-9, "max": 5e-9}, "edge": {}},
-            {"vpp": {"min": 1.05, "max": 0.95}, "rise_s": {"min": 3e-9, "max": 5e-9},
-             "fall_s": {"min": 3e-9, "max": 5e-9}, "edge": {}},
-            {"vpp": {"min": True, "max": 1.05}, "rise_s": {"min": 3e-9, "max": 5e-9},
-             "fall_s": {"min": 3e-9, "max": 5e-9}, "edge": {}},
-            {"vpp": [0.95, 1.05], "rise_s": {"min": 3e-9, "max": 5e-9},
-             "fall_s": {"min": 3e-9, "max": 5e-9}, "edge": {}},
-            {"vpp": {"min": 0.95, "max": 1.05}, "rise_s": {"min": 3e-9, "max": 5e-9},
-             "fall_s": {"min": 3e-9, "max": 5e-9}, "edge": {"low_pct": 0.9, "high_pct": 0.9}},
-            {"vpp": {"min": 0.95, "max": 1.05}, "rise_s": {"min": 3e-9, "max": 5e-9},
-             "fall_s": {"min": 3e-9, "max": 5e-9},
-             "edge": {"low_pct": 0.1, "high_pct": 0.9, "levels": 1, "band": 0.1}},
-            {"vpp": {"min": 0.95, "max": 1.05}, "rise_s": {"min": 3e-9, "max": 5e-9},
-             "fall_s": {"min": 3e-9, "max": 5e-9},
-             "edge": {"low_pct": 0.1, "high_pct": 0.9, "band": 0.0}, "min_edges": -1},
-            {"vpp": {"min": 0.95, "max": 1.05}, "rise_s": {"min": 3e-9, "max": 5e-9},
-             "fall_s": {"min": 3e-9, "max": 5e-9}, "edge": {}, "status": "  "},
-            {"vpp": {"min": 0.95, "max": 1.05}, "rise_s": {"min": 3e-9, "max": 5e-9},
-             "fall_s": {"min": 3e-9, "max": 5e-9}, "edge": {}, "source": 7},
+            ((), {}),
+            (("peak_v",), {"min": 0.95}),
+            (("peak_v",), [0.95, 1.05]),
+            (("peak_v",), {"min": 1.05, "max": 0.95}),
+            (("peak_v", "min"), True),
+            (("vpp",), {"min": 1.0, "max": 2.1}),
+            (("vpp",), {"max": 2.1}),
+            (("symmetry_pct",), 98),
+            (("symmetry_pct",), {"min": 102, "max": 98}),
+            (("rise_s",), {"min": 3e-9}),
+            (("fall_s", "max"), "5e-9"),
+            (("edge_mismatch_s",), 0.5e-9),
+            (("edge_mismatch_s",), {"min": 0.0}),
+            (("edge_mismatch_s",), {"max": -1.0}),
+            (("edge_mismatch_s", "max"), float("nan")),
+            (("amplitude", "ui_s"), 0),
+            (("amplitude", "ui_s"), "8e-9"),
+            (("amplitude", "hold_uis"), 1),
+            (("amplitude", "hold_uis"), 2.5),
+            (("amplitude", "hold_uis"), True),
+            (("edge",), []),
+            (("edge", "high_pct"), 0.1),
+            (("edge", "levels"), 1),
+            (("edge", "band"), 0.0),
+            (("rows",), {"peak": 9}),
+            (("rows", "symmetry"), "11"),
+            (("rows",), {"peak": 0, "symmetry": 11, "rise_fall": 12}),
+            (("min_edges",), -1),
+            (("status",), "  "),
+            (("source",), 7),
         ],
     )
-    def test_every_malformed_limits_document_is_refused(self, doc):
+    def test_every_malformed_limits_document_is_refused(self, field, bad):
+        doc = copy.deepcopy(FULL)
+        if not field:
+            doc = bad
+        else:
+            target = doc
+            for key in field[:-1]:
+                target = target[key]
+            target[field[-1]] = bad
         with pytest.raises(WaveformError):
             Limits.from_dict(doc)
 
@@ -212,52 +341,99 @@ class TestLimits:
 
 class TestGrading:
     def test_a_conforming_waveform_passes_and_carries_the_limits_status(self):
-        limits, t, v = passing()
-        verdict = grade_waveform(t, v, limits)
+        verdict = grade_waveform(*idle(), limits())
         assert isinstance(verdict, Verdict)
         assert verdict.passed and verdict.failures == []
         assert verdict.limits_status == "test"
-        assert verdict.as_dict()["metrics"]["vpp"] == pytest.approx(1.0)
-        assert len(verdict.metrics.rises) == 4 and len(verdict.metrics.falls) == 4
+        metrics = verdict.metrics
+        assert metrics.vpp == pytest.approx(2.0)
+        assert len(metrics.rises) == 7 and len(metrics.falls) == 7
+        assert verdict.as_dict() == {
+            "passed": True,
+            "failures": [],
+            "limits_status": "test",
+            "metrics": {
+                "vpp": pytest.approx(2.0),
+                "samples": metrics.samples,
+                "t_start": 0.0,
+                "t_end": pytest.approx(180e-9),
+                "rises": pytest.approx([4e-9] * 7),
+                "falls": pytest.approx([4e-9] * 7),
+                "edge_mismatch": pytest.approx(0.0, abs=1e-12),
+                "levels": [-1.0, 0.0, 1.0],
+                "holds": [
+                    {"level": -1.0, "t_sample": pytest.approx(25.5e-9), "value": -1.0},
+                    {"level": 1.0, "t_sample": pytest.approx(57.5e-9), "value": 1.0},
+                    {"level": 1.0, "t_sample": pytest.approx(105.5e-9), "value": 1.0},
+                    {"level": -1.0, "t_sample": pytest.approx(137.5e-9), "value": -1.0},
+                ],
+                "peak_pos": pytest.approx(1.0),
+                "peak_neg": pytest.approx(1.0),
+                "symmetry_pct": pytest.approx(100.0),
+            },
+        }
 
-    def test_the_committed_draft_limits_grade_a_one_volt_stream(self):
-        limits = Limits.load()
-        t, v = render(level_stream(MLT3_LEVELS, ui=8e-9, edge_total=5e-9, amplitude=0.5), DT)
-        verdict = grade_waveform(t, v, limits)
+    def test_the_committed_proposed_limits_pass_a_one_volt_peak_stream(self):
+        verdict = grade_waveform(*idle(), Limits.load())
         assert verdict.passed, verdict.failures
-        assert verdict.limits_status == "draft"
+        assert verdict.limits_status == "proposed"
+        assert verdict.as_dict()["limits_status"] == "proposed"
 
-    def test_planted_small_swing_fails_naming_vpp(self):
-        limits, t, v = passing()
-        t, v = render(level_stream(MLT3_LEVELS, ui=8e-9, edge_total=5e-9, amplitude=0.45), DT)
-        verdict = grade_waveform(t, v, limits)
-        assert not verdict.passed
-        assert len(verdict.failures) == 1
-        assert verdict.failures[0].startswith("vpp 0.9 V outside [0.95, 1.05] V")
+    def test_planted_half_volt_peak_fails_row_9_for_every_sample(self):
+        verdict = grade_waveform(*idle(amplitude=0.5), limits())
+        assert len(verdict.failures) == len(verdict.metrics.holds) == 4
+        assert all(
+            f.startswith(("row 9: +1 peak 0.5 V at t=", "row 9: -1 peak 0.5 V at t="))
+            and f.endswith("outside [0.95, 1.05] V")
+            for f in verdict.failures
+        )
 
-    def test_planted_large_swing_fails_naming_vpp(self):
-        limits, t, v = passing()
-        t, v = render(level_stream(MLT3_LEVELS, ui=8e-9, edge_total=5e-9, amplitude=0.6), DT)
-        verdict = grade_waveform(t, v, limits)
-        assert not verdict.passed
-        assert any(f.startswith("vpp 1.2 V outside") for f in verdict.failures)
+    def test_planted_large_peak_fails_row_9(self):
+        verdict = grade_waveform(*idle(amplitude=1.1), limits())
+        assert len(verdict.failures) == 4
+        assert all(f.startswith("row 9: ") and "peak 1.1 V at t=" in f for f in verdict.failures)
+
+    def test_planted_asymmetric_levels_fail_row_11_only(self):
+        verdict = grade_waveform(*idle(volts={-1: -1.0, 0: 0.0, 1: 1.03}), limits())
+        assert verdict.failures == [
+            "row 11: symmetry 103 % (+1 peak 1.03 V over -1 peak 1 V) outside [98, 102] %"
+        ]
+
+    def test_planted_short_edge_fails_row_12_edge_by_edge(self):
+        verdict = grade_waveform(*idle(ramps={(0, 1): 3.125e-9}), limits())
+        assert [f.startswith("row 12: rise time 2.5 ns at t=") for f in verdict.failures] == [
+            True, True, True, False,
+        ]
+        assert all(f.endswith("outside [3 ns, 5 ns]") for f in verdict.failures[:3])
+        assert verdict.failures[3] == (
+            "row 12: rise/fall mismatch 1.5 ns (max 4 ns, min 2.5 ns) outside [0 ns, 0.5 ns]"
+        )
+
+    def test_planted_rise_fall_mismatch_fails_row_12_once(self):
+        verdict = grade_waveform(*idle(ramps={"rise": 5e-9, "fall": 5.75e-9}), limits())
+        assert len(verdict.metrics.rises) == len(verdict.metrics.falls) == 7
+        assert verdict.failures == [
+            "row 12: rise/fall mismatch 0.6 ns (max 4.6 ns, min 4 ns) outside [0 ns, 0.5 ns]"
+        ]
 
     def test_planted_slow_edges_fail_every_rise_and_fall(self):
-        limits, t, v = passing()
-        t, v = render(level_stream(MLT3_LEVELS, ui=12e-9, edge_total=8e-9, amplitude=0.5), DT)
-        verdict = grade_waveform(t, v, limits)
-        assert not verdict.passed
-        assert len(verdict.failures) == verdict.metrics.n_edges == 8
-        assert all("outside [3 ns, 5 ns]" in f for f in verdict.failures)
-        assert sum(f.startswith("rise time 6.4 ns") for f in verdict.failures) == 4
-        assert sum(f.startswith("fall time 6.4 ns") for f in verdict.failures) == 4
+        t, v = render(level_stream(MLT3_HOLDS, ui=UI, edge_total=7e-9, tail=4e-9), DT)
+        verdict = grade_waveform(t, v, limits())
+        assert len(verdict.failures) == verdict.metrics.n_edges == 14
+        assert all(
+            f.startswith("row 12: ") and f.endswith("outside [3 ns, 5 ns]")
+            for f in verdict.failures
+        )
+        assert sum("rise time 5.6 ns" in f for f in verdict.failures) == 7
+        assert sum("fall time 5.6 ns" in f for f in verdict.failures) == 7
 
     def test_planted_fast_edges_fail_the_minimum(self):
-        limits, t, v = passing()
-        t, v = render(level_stream(MLT3_LEVELS, ui=8e-9, edge_total=2e-9, amplitude=0.5), DT)
-        verdict = grade_waveform(t, v, limits)
-        assert not verdict.passed
-        assert all(f.startswith(("rise time 1.6 ns", "fall time 1.6 ns")) for f in verdict.failures)
+        verdict = grade_waveform(*idle(edge_total=2e-9), limits())
+        assert len(verdict.failures) == 14
+        assert all(
+            f.startswith(("row 12: rise time 1.6 ns", "row 12: fall time 1.6 ns"))
+            for f in verdict.failures
+        )
 
     @pytest.mark.parametrize("dt_ns", [4, 0.25], ids=["one-segment", "with-midpoints"])
     def test_short_edges_fail_at_both_sample_densities(self, dt_ns):
@@ -266,45 +442,59 @@ class TestGrading:
         points = [(0, -0.5), (0.5, 0), (4.05, 0), (4.55, 0.5), (8.1, 0.5),
                   (8.6, 0), (12.15, 0), (12.65, -0.5), (16.2, -0.5)]
         t_ns, v = render(points, dt_ns)
-        verdict = grade_waveform([t * 1e-9 for t in t_ns], v, Limits.load())
+        verdict = grade_waveform([t * 1e-9 for t in t_ns], v, limits())
         assert verdict.metrics.rises == pytest.approx([0.4e-9] * 2, abs=1e-15)
         assert verdict.metrics.falls == pytest.approx([0.4e-9] * 2, abs=1e-15)
-        assert not verdict.passed and len(verdict.failures) == 4
+        edges = [f for f in verdict.failures if "rise time" in f or "fall time" in f]
+        assert len(edges) == 4 and all(f.startswith("row 12: ") for f in edges)
 
-    def test_planted_slow_fall_only_fails_the_falls(self):
-        limits, _, _ = passing()
-        limits = Limits(**{**limits.__dict__, "levels": 2})
-        breakpoints = [(0.0, -0.5), (8e-9, -0.5), (13e-9, 0.5), (24e-9, 0.5), (32e-9, -0.5), (40e-9, -0.5)]
-        t, v = render(breakpoints, DT)
-        verdict = grade_waveform(t, v, limits)
-        assert not verdict.passed
-        assert len(verdict.failures) == 1
-        assert verdict.failures[0].startswith("fall time 6.4 ns at t=24.8 ns outside [3 ns, 5 ns]")
-        assert verdict.metrics.rises == [pytest.approx(4e-9, abs=1e-12)]
+    def test_planted_slow_falls_fail_every_fall_and_the_mismatch(self):
+        verdict = grade_waveform(*idle(ramps={"fall": 7.5e-9}), limits())
+        falls = [f for f in verdict.failures if "fall time" in f]
+        assert len(falls) == 7
+        assert all(f.startswith("row 12: fall time 6 ns at t=") for f in falls)
+        assert not any("rise time" in f for f in verdict.failures)
+        assert (
+            "row 12: rise/fall mismatch 2 ns (max 6 ns, min 4 ns) outside [0 ns, 0.5 ns]"
+            in verdict.failures
+        )
+
+    def test_a_two_level_stream_of_plus_and_minus_one_volt_passes(self):
+        stream = level_stream(
+            [-1, -1, -1, 1, 1, 1, -1, -1, -1, 1, 1, 1, -1], ui=UI, edge_total=5e-9
+        )
+        verdict = grade_waveform(*render(stream, DT), limits(levels=2))
+        assert verdict.passed, verdict.failures
+        assert [h.value for h in verdict.metrics.holds] == [1.0, -1.0, 1.0]
+        assert verdict.metrics.symmetry_pct == pytest.approx(100.0)
+
+    def test_a_polarity_without_a_three_ui_hold_fails_as_not_measured(self):
+        t, v = render(level_stream(MLT3_LEVELS, ui=8e-9, edge_total=5e-9, tail=4e-9), DT)
+        verdict = grade_waveform(t, v, limits())
+        assert verdict.failures == UNMEASURED
 
     def test_flat_waveform_fails_with_no_edges(self):
-        limits, t, v = passing()
         t, v = render([(0.0, 0.0), (20e-9, 0.0)], DT)
-        verdict = grade_waveform(t, v, limits)
-        assert not verdict.passed
-        assert verdict.failures[0] == "only 0 edge(s) found, at least 1 expected (flat or truncated waveform)"
-        assert any(f.startswith("vpp 0 V outside") for f in verdict.failures)
+        verdict = grade_waveform(t, v, limits())
+        assert verdict.failures == [
+            "only 0 edge(s) found, at least 1 expected (flat or truncated waveform)",
+            *UNMEASURED,
+        ]
 
     def test_truncated_trace_fails_the_edge_count(self):
-        limits, _, _ = passing()
-        limits = Limits(**{**limits.__dict__, "min_edges": 2, "levels": 2})
-        whole = level_stream([-1, 1, -1], ui=8e-9, edge_total=5e-9, amplitude=0.5, tail=4e-9)
+        whole = level_stream([-1, 1, -1], ui=8e-9, edge_total=5e-9, tail=4e-9)
         t, v = render(whole[:4] + [(14e-9, 0.25)], DT)
-        verdict = grade_waveform(t, v, limits)
-        assert not verdict.passed
-        assert verdict.failures == ["only 1 edge(s) found, at least 2 expected (flat or truncated waveform)"]
+        verdict = grade_waveform(t, v, limits(min_edges=2, levels=2))
+        assert verdict.failures == [
+            "only 1 edge(s) found, at least 2 expected (flat or truncated waveform)",
+            *UNMEASURED,
+        ]
 
     def test_grade_of_a_waveform_file(self, tmp_path):
-        limits, t, v = passing()
+        t, v = idle()
         path = tmp_path / "mdi.dat"
         path.write_text("".join(f"{ti:.12g} {vi:.12g}\n" for ti, vi in zip(t, v, strict=True)))
-        loaded_t, loaded_v = load_wrdata(path)
-        assert grade_waveform(loaded_t, loaded_v, limits).passed
+        assert grade_waveform(*load_wrdata(path), limits()).passed
 
     def test_verdict_without_limits_reports_unspecified_status(self):
         assert Verdict(passed=True).limits_status == "unspecified"

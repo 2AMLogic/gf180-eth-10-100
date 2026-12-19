@@ -5,16 +5,18 @@ BLOCK-SPECIFIC MEASUREMENT LAYER. The harness records scalar ngspice
 expressions; this module takes the waveform itself -- ``(time, voltage)``
 samples of the *differential* voltage, from :func:`load_wrdata` on an ngspice
 ``wrdata`` dump or built in Python -- and measures what the transmit spec
-rows talk about: peak-to-peak swing, and the rise / fall time of every
-level-to-level transition measured between two fractions of that
-transition's own amplitude. :func:`grade` compares the measurements with a
-:class:`Limits` object.
+rows talk about: the +1 and -1 peak levels, each sampled on a hold that
+lasted long enough to be settled; their symmetry; and the rise / fall time
+of every level-to-level transition, measured between two fractions of that
+transition's own amplitude, with the pattern-wide mismatch between those
+times. :func:`grade` compares the measurements with a :class:`Limits`
+object and names the spec row each violation falls under.
 
 THRESHOLDS ARE CONFIG, NOT LITERALS. :func:`Limits.load` reads them from a
 JSON file (:data:`DEFAULT_LIMITS_PATH`, ``sim/limits/tx_waveform.json``).
 Nothing in this module knows a spec number; the file carries a ``status``
-so a verdict can say it was taken against draft limits, never against the
-ratified spec, until issue #1 lands.
+so a verdict can say it was taken against proposed limits, never against
+the ratified spec, until the spec is ratified.
 
 Pure standard library: no numpy, so it imports the same way in a bare agent
 container as on a developer box.
@@ -22,6 +24,7 @@ container as on a developer box.
 
 from __future__ import annotations
 
+import bisect
 import json
 import math
 import os
@@ -124,7 +127,8 @@ class Edge:
     signal crosses ``v_from + low_pct * (v_to - v_from)`` and the same with
     ``high_pct`` -- for a rise the 10 % and 90 % points, for a fall the 90 %
     and 10 % points -- and :attr:`duration` is their difference, the edge's
-    rise or fall time.
+    rise or fall time. ``t_mid`` is the interpolated crossing of the step's
+    midpoint.
     """
 
     v_from: float
@@ -133,6 +137,7 @@ class Edge:
     t_end: float
     t_low: float
     t_high: float
+    t_mid: float
 
     @property
     def rising(self) -> bool:
@@ -226,19 +231,90 @@ def find_edges(
             start -= 1
         segment, t_low = _crossing(t, v, start, stop, low, upward)
         _, t_high = _crossing(t, v, segment, stop, high, upward)
-        edges.append(Edge(v_from, v_to, t[departure], t[arrival], t_low, t_high))
+        _, t_mid = _crossing(t, v, segment, stop, v_from + 0.5 * (v_to - v_from), upward)
+        edges.append(Edge(v_from, v_to, t[departure], t[arrival], t_low, t_high, t_mid))
     return edges
+
+
+@dataclass(frozen=True)
+class Hold:
+    """One visit to a level that lasted long enough to be sampled.
+
+    ``level`` is the nominal level visited (see :func:`find_holds`),
+    ``t_enter`` / ``t_leave`` the 50 % crossings of the edges that entered
+    and left it, ``t_sample`` the midpoint of the hold's third UI and
+    ``value`` the interpolated voltage there.
+    """
+
+    level: float
+    t_enter: float
+    t_leave: float
+    t_sample: float
+    value: float
+
+    @property
+    def duration(self) -> float:
+        return self.t_leave - self.t_enter
+
+
+def _value_at(t, v, when: float) -> float:
+    """The voltage at ``when``, linear between the samples that bracket it."""
+    i = bisect.bisect_left(t, when)
+    if i < len(t) and t[i] == when:
+        return v[i]
+    if i == 0 or i == len(t):
+        raise WaveformError(f"t={when!r} is outside the waveform (t[0]={t[0]!r}, t[-1]={t[-1]!r})")
+    return v[i - 1] + (when - t[i - 1]) * (v[i] - v[i - 1]) / (t[i] - t[i - 1])
+
+
+def find_holds(
+    t, v, edges: list[Edge], *, ui: float, levels: int = 3, hold_uis: int = 3, band: float = 0.1
+) -> list[Hold]:
+    """The visits to a level that were held for at least ``hold_uis`` UI.
+
+    A hold is the time between two consecutive edges, both of which bound a
+    visit to one level. It qualifies when the edges' 50 % crossings are at
+    least ``hold_uis - 0.5`` UI apart -- a hold one UI shorter never is --
+    and the signal is still inside the level's band at the midpoint of the
+    hold's ``hold_uis``-th UI, counted from the entering edge. That midpoint
+    is where the level is sampled. A visit that begins or ends with the
+    trace is not a hold: nothing shows how long the level was held.
+    """
+    if not math.isfinite(ui) or ui <= 0:
+        raise WaveformError(f"ui must be above 0, got {ui!r}")
+    if isinstance(hold_uis, bool) or not isinstance(hold_uis, int) or hold_uis < 2:
+        raise WaveformError(f"hold_uis must be an integer >= 2, got {hold_uis!r}")
+    lv = nominal_levels(v, levels)
+    tolerance = band * (lv[1] - lv[0])
+    holds: list[Hold] = []
+    for entering, leaving in pairwise(edges):
+        t_enter = entering.t_mid
+        if leaving.t_mid - t_enter < (hold_uis - 0.5) * ui:
+            continue
+        t_sample = t_enter + (hold_uis - 0.5) * ui
+        value = _value_at(t, v, t_sample)
+        if abs(value - leaving.v_from) <= tolerance:
+            holds.append(Hold(leaving.v_from, t_enter, leaving.t_mid, t_sample, value))
+    return holds
 
 
 @dataclass
 class Metrics:
-    """What :func:`measure` found in a waveform."""
+    """What :func:`measure` found in a waveform.
+
+    ``levels`` are the nominal levels the edges and holds were found
+    against; with three they are the -1, 0 and +1 of MLT-3, with two the
+    bottom and top level of a two-level stream. The peak properties speak
+    of the +1 and -1 level and mean the top and bottom one.
+    """
 
     vpp: float
     edges: list[Edge]
     samples: int
     t_start: float
     t_end: float
+    levels: list[float] = field(default_factory=list)
+    holds: list[Hold] = field(default_factory=list)
 
     @property
     def rises(self) -> list[float]:
@@ -252,17 +328,63 @@ class Metrics:
     def n_edges(self) -> int:
         return len(self.edges)
 
+    @property
+    def edge_mismatch(self) -> float | None:
+        """``max - min`` over the duration of every edge in the waveform;
+        ``None`` when there is no edge."""
+        durations = [e.duration for e in self.edges]
+        return max(durations) - min(durations) if durations else None
+
+    @property
+    def peak_pos(self) -> float | None:
+        """Mean magnitude of the +1 level's samples; ``None`` if it was
+        never held long enough to sample."""
+        return self._peak(-1)
+
+    @property
+    def peak_neg(self) -> float | None:
+        """Mean magnitude of the -1 level's samples; ``None`` if it was
+        never held long enough to sample."""
+        return self._peak(0)
+
+    def _peak(self, index: int) -> float | None:
+        if not self.levels:
+            return None
+        return _mean(abs(h.value) for h in self.holds if h.level == self.levels[index])
+
+    @property
+    def symmetry_pct(self) -> float | None:
+        """100 times the +1 peak over the -1 peak, or ``None`` when either
+        is unmeasured or the -1 peak is zero."""
+        peak_pos, peak_neg = self.peak_pos, self.peak_neg
+        if peak_pos is None or not peak_neg:
+            return None
+        return 100.0 * peak_pos / peak_neg
+
+
+def _mean(values) -> float | None:
+    values = list(values)
+    return sum(values) / len(values) if values else None
+
 
 def measure(
-    t, v, *, levels: int = 3, band: float = 0.1, low_pct: float = 0.1, high_pct: float = 0.9
+    t, v, *, levels: int = 3, band: float = 0.1, low_pct: float = 0.1, high_pct: float = 0.9,
+    ui: float | None = None, hold_uis: int = 3,
 ) -> Metrics:
-    """Swing and edges of one differential waveform (see :func:`find_edges`)."""
+    """Swing, edges and (when ``ui`` is given) sampled levels of one
+    differential waveform (see :func:`find_edges` and :func:`find_holds`)."""
+    edges = find_edges(t, v, levels=levels, band=band, low_pct=low_pct, high_pct=high_pct)
     return Metrics(
         vpp=vpp(v),
-        edges=find_edges(t, v, levels=levels, band=band, low_pct=low_pct, high_pct=high_pct),
+        edges=edges,
         samples=len(t),
         t_start=t[0],
         t_end=t[-1],
+        levels=nominal_levels(v, levels),
+        holds=(
+            [] if ui is None
+            else find_holds(t, v, edges, ui=ui, levels=levels, hold_uis=hold_uis, band=band)
+        ),
     )
 
 
@@ -274,28 +396,45 @@ def measure(
 class Limits:
     """Thresholds read from a JSON config (see :func:`Limits.load`).
 
-    ``vpp_min`` / ``vpp_max`` bound the differential peak-to-peak swing in
-    volts; ``rise_min_s`` .. ``fall_max_s`` bound every edge's duration in
-    seconds; ``edge`` carries how an edge is measured; ``min_edges`` is how
-    many edges a waveform must have before it is graded at all (a flat or
-    truncated trace fails here rather than passing vacuously). ``status``
-    and ``source`` travel with every verdict taken against these limits.
+    ``peak_min_v`` / ``peak_max_v`` bound the magnitude of the +1 and of the
+    -1 level in volts, every sampled hold on its own; ``symmetry_min_pct`` ..
+    ``symmetry_max_pct`` bound 100 times one over the other.
+    ``rise_min_s`` .. ``fall_max_s`` bound every edge's duration in seconds
+    and ``mismatch_max_s`` the difference between the longest and the
+    shortest. ``ui_s`` is one unit interval and ``hold_uis`` how many UIs a
+    level must be held to be sampled; ``edge`` carries how an edge is
+    measured; ``min_edges`` is how many edges a waveform must have before
+    it is graded at all (a flat or truncated trace fails here rather than
+    passing vacuously). ``rows`` names, per check, the spec table row it
+    grades. ``status`` and ``source`` travel with every verdict taken
+    against these limits.
     """
 
-    vpp_min: float
-    vpp_max: float
+    peak_min_v: float
+    peak_max_v: float
+    symmetry_min_pct: float
+    symmetry_max_pct: float
     rise_min_s: float
     rise_max_s: float
     fall_min_s: float
     fall_max_s: float
+    mismatch_max_s: float
+    ui_s: float
+    hold_uis: int = 3
     low_pct: float = 0.1
     high_pct: float = 0.9
     levels: int = 3
     band: float = 0.1
     min_edges: int = 1
+    rows: dict[str, int] = field(default_factory=dict)
     status: str = "unspecified"
     source: str = ""
     path: str = ""
+
+    def row(self, check: str) -> int:
+        """The spec table row the named check (``peak``, ``symmetry``,
+        ``rise_fall``) grades."""
+        return self.rows[check]
 
     @classmethod
     def load(cls, path: str | os.PathLike[str] | None = None) -> "Limits":
@@ -317,12 +456,30 @@ class Limits:
         if not isinstance(doc, dict):
             raise WaveformError(f"{where}: limits must be a JSON object, got {type(doc).__name__}")
         where = f"{where}: "
+        peak = _span(doc, "peak_v", where, "V")
         vpp = _span(doc, "vpp", where, "V")
+        if not all(math.isclose(2 * bound, swing) for bound, swing in zip(peak, vpp, strict=True)):
+            raise WaveformError(
+                f"{where}'vpp' restates 'peak_v' for symmetric levels and must be twice it, "
+                f"got {vpp} for {peak}"
+            )
+        symmetry = _span(doc, "symmetry_pct", where, "%")
         rise = _span(doc, "rise_s", where, "s")
         fall = _span(doc, "fall_s", where, "s")
-        edge = doc.get("edge", {})
-        if not isinstance(edge, dict):
-            raise WaveformError(f"{where}'edge' must be an object, got {type(edge).__name__}")
+        mismatch_at = where + "'edge_mismatch_s': "
+        mismatch = _number(
+            _object(doc, "edge_mismatch_s", where), "max", mismatch_at, 0.0, math.inf
+        )
+        amplitude = _object(doc, "amplitude", where)
+        ui_s = _number(amplitude, "ui_s", where + "'amplitude': ", 0.0, math.inf)
+        if ui_s == 0.0:
+            raise WaveformError(f"{where}'amplitude.ui_s' must be above 0")
+        hold_uis = amplitude.get("hold_uis", 3)
+        if isinstance(hold_uis, bool) or not isinstance(hold_uis, int) or hold_uis < 2:
+            raise WaveformError(
+                f"{where}'amplitude.hold_uis' must be an integer >= 2, got {hold_uis!r}"
+            )
+        edge = _object(doc, "edge", where)
         low_pct = _number(edge, "low_pct", where + "'edge': ", 0.0, 1.0)
         high_pct = _number(edge, "high_pct", where + "'edge': ", 0.0, 1.0)
         if not low_pct < high_pct:
@@ -336,6 +493,15 @@ class Limits:
         min_edges = doc.get("min_edges", 1)
         if isinstance(min_edges, bool) or not isinstance(min_edges, int) or min_edges < 0:
             raise WaveformError(f"{where}'min_edges' must be an integer >= 0, got {min_edges!r}")
+        rows = _object(doc, "rows", where)
+        table = {}
+        for check in ("peak", "symmetry", "rise_fall"):
+            number = rows.get(check)
+            if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+                raise WaveformError(
+                    f"{where}'rows.{check}' must be an integer >= 1, got {number!r}"
+                )
+            table[check] = number
         status = doc.get("status", "unspecified")
         if not isinstance(status, str) or not status.strip():
             raise WaveformError(f"{where}'status' must be a non-blank string, got {status!r}")
@@ -343,12 +509,21 @@ class Limits:
         if not isinstance(source, str):
             raise WaveformError(f"{where}'source' must be a string, got {type(source).__name__}")
         return cls(
-            vpp_min=vpp[0], vpp_max=vpp[1],
+            peak_min_v=peak[0], peak_max_v=peak[1],
+            symmetry_min_pct=symmetry[0], symmetry_max_pct=symmetry[1],
             rise_min_s=rise[0], rise_max_s=rise[1],
             fall_min_s=fall[0], fall_max_s=fall[1],
+            mismatch_max_s=mismatch, ui_s=ui_s, hold_uis=hold_uis,
             low_pct=low_pct, high_pct=high_pct, levels=levels, band=band,
-            min_edges=min_edges, status=status.strip(), source=source, path=path,
+            min_edges=min_edges, rows=table, status=status.strip(), source=source, path=path,
         )
+
+
+def _object(doc: dict, key: str, where: str) -> dict:
+    value = doc.get(key)
+    if not isinstance(value, dict):
+        raise WaveformError(f"{where}{key!r} must be an object, got {type(value).__name__}")
+    return value
 
 
 def _number(doc: dict, key: str, where: str, lo: float, hi: float) -> float:
@@ -399,8 +574,17 @@ class Verdict:
                 "samples": metrics.samples,
                 "t_start": metrics.t_start,
                 "t_end": metrics.t_end,
+                "levels": list(metrics.levels),
+                "holds": [
+                    {"level": h.level, "t_sample": h.t_sample, "value": h.value}
+                    for h in metrics.holds
+                ],
+                "peak_pos": metrics.peak_pos,
+                "peak_neg": metrics.peak_neg,
+                "symmetry_pct": metrics.symmetry_pct,
                 "rises": metrics.rises,
                 "falls": metrics.falls,
+                "edge_mismatch": metrics.edge_mismatch,
             },
         }
 
@@ -409,30 +593,78 @@ def _fmt_seconds(value: float) -> str:
     return f"{value * 1e9:.4g} ns"
 
 
+def _fmt_volts(value: float) -> str:
+    return f"{value:.6g} V"
+
+
 def grade(metrics: Metrics, limits: Limits) -> Verdict:
-    """Compare ``metrics`` with ``limits``; every violation is one failure line."""
+    """Compare ``metrics`` with ``limits``; every violation is one failure
+    line naming the spec row it falls under."""
     failures: list[str] = []
     if metrics.n_edges < limits.min_edges:
         failures.append(
             f"only {metrics.n_edges} edge(s) found, at least {limits.min_edges} expected "
             "(flat or truncated waveform)"
         )
-    if not limits.vpp_min <= metrics.vpp <= limits.vpp_max:
+    for name, level in (("+1", metrics.levels[-1]), ("-1", metrics.levels[0])):
+        failures += _peak_failures(metrics, name, level, limits)
+    failures += _symmetry_failures(metrics, limits)
+    rise_fall = f"row {limits.row('rise_fall')}: "
+    failures += _edge_failures(
+        [e for e in metrics.edges if e.rising], "rise", limits.rise_min_s, limits.rise_max_s,
+        rise_fall,
+    )
+    failures += _edge_failures(
+        [e for e in metrics.edges if e.falling], "fall", limits.fall_min_s, limits.fall_max_s,
+        rise_fall,
+    )
+    mismatch = metrics.edge_mismatch
+    if mismatch is not None and mismatch > limits.mismatch_max_s:
+        durations = [e.duration for e in metrics.edges]
         failures.append(
-            f"vpp {metrics.vpp:.6g} V outside [{limits.vpp_min:g}, {limits.vpp_max:g}] V"
+            f"{rise_fall}rise/fall mismatch {_fmt_seconds(mismatch)} "
+            f"(max {_fmt_seconds(max(durations))}, min {_fmt_seconds(min(durations))}) "
+            f"outside [0 ns, {_fmt_seconds(limits.mismatch_max_s)}]"
         )
-    failures += _edge_failures(
-        [e for e in metrics.edges if e.rising], "rise", limits.rise_min_s, limits.rise_max_s
-    )
-    failures += _edge_failures(
-        [e for e in metrics.edges if e.falling], "fall", limits.fall_min_s, limits.fall_max_s
-    )
     return Verdict(passed=not failures, failures=failures, metrics=metrics, limits=limits)
 
 
-def _edge_failures(edges: list[Edge], kind: str, lo: float, hi: float) -> list[str]:
+def _peak_failures(metrics: Metrics, name: str, level: float, limits: Limits) -> list[str]:
+    """Failures of one polarity's sampled holds: the absence of any, or
+    every sample outside the peak window on its own."""
+    row = f"row {limits.row('peak')}: "
+    holds = [hold for hold in metrics.holds if hold.level == level]
+    if not holds:
+        return [
+            f"{row}{name} peak not measured: no {name} level held for at least "
+            f"{limits.hold_uis} UI "
+            f"({_fmt_seconds(limits.hold_uis * limits.ui_s)}) between two edges"
+        ]
     return [
-        f"{kind} time {_fmt_seconds(e.duration)} at t={_fmt_seconds(e.t_low)} "
+        f"{row}{name} peak {_fmt_volts(abs(hold.value))} at t={_fmt_seconds(hold.t_sample)} "
+        f"outside [{limits.peak_min_v:g}, {limits.peak_max_v:g}] V"
+        for hold in holds
+        if not limits.peak_min_v <= abs(hold.value) <= limits.peak_max_v
+    ]
+
+
+def _symmetry_failures(metrics: Metrics, limits: Limits) -> list[str]:
+    row = f"row {limits.row('symmetry')}: "
+    symmetry = metrics.symmetry_pct
+    if symmetry is None:
+        return [f"{row}symmetry not measured: needs a +1 and a -1 peak"]
+    if limits.symmetry_min_pct <= symmetry <= limits.symmetry_max_pct:
+        return []
+    return [
+        f"{row}symmetry {symmetry:.4g} % (+1 peak {_fmt_volts(metrics.peak_pos)} over "
+        f"-1 peak {_fmt_volts(metrics.peak_neg)}) "
+        f"outside [{limits.symmetry_min_pct:g}, {limits.symmetry_max_pct:g}] %"
+    ]
+
+
+def _edge_failures(edges: list[Edge], kind: str, lo: float, hi: float, row: str) -> list[str]:
+    return [
+        f"{row}{kind} time {_fmt_seconds(e.duration)} at t={_fmt_seconds(e.t_low)} "
         f"outside [{_fmt_seconds(lo)}, {_fmt_seconds(hi)}]"
         for e in edges
         if not lo <= e.duration <= hi
@@ -440,8 +672,10 @@ def _edge_failures(edges: list[Edge], kind: str, lo: float, hi: float) -> list[s
 
 
 def grade_waveform(t, v, limits: Limits) -> Verdict:
-    """:func:`grade` of :func:`measure`, measuring the edge the way ``limits`` says."""
+    """:func:`grade` of :func:`measure`, measuring the edges and sampling the
+    levels the way ``limits`` says."""
     metrics = measure(
-        t, v, levels=limits.levels, band=limits.band, low_pct=limits.low_pct, high_pct=limits.high_pct
+        t, v, levels=limits.levels, band=limits.band, low_pct=limits.low_pct,
+        high_pct=limits.high_pct, ui=limits.ui_s, hold_uis=limits.hold_uis,
     )
     return grade(metrics, limits)
