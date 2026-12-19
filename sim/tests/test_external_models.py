@@ -76,7 +76,9 @@ def spice_value(text: str) -> float:
     """A SPICE number: ``530n``, ``0.2u``, ``1.00``, ``1e+09``."""
     match = re.fullmatch(r"([-+]?[0-9.]+(?:[eE][-+]?[0-9]+)?)([a-z]*)", text.lower())
     assert match, text
-    return float(match.group(1)) * _SCALE.get(match.group(2), 1.0)
+    mantissa, suffix = match.groups()
+    assert not suffix or suffix in _SCALE, text
+    return float(mantissa) * (_SCALE[suffix] if suffix else 1.0)
 
 
 def subckts(text: str) -> dict[str, dict[str, float]]:
@@ -121,6 +123,24 @@ class TestSpiceValue:
         assert spice_value("49.9M") == pytest.approx(49.9e-3)
         assert spice_value("49.9meg") == pytest.approx(49.9e6)
         assert spice_value("49.9MEG") == pytest.approx(49.9e6)
+
+    @pytest.mark.parametrize("text", ("1kohm", "49.9ohm", "5mil", "1x"))
+    def test_an_unsupported_suffix_is_rejected(self, text):
+        with pytest.raises(AssertionError):
+            spice_value(text)
+
+    @pytest.mark.parametrize(
+        "text, value",
+        (
+            ("530n", 530e-9),
+            ("0.2u", 0.2e-6),
+            ("1.00", 1.00),
+            ("1e+09", 1e9),
+            ("1meg", 1e6),
+        ),
+    )
+    def test_a_plain_number_or_supported_suffix_parses_unchanged(self, text, value):
+        assert spice_value(text) == value
 
 
 class TestGenerators:
