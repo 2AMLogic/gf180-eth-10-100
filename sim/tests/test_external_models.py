@@ -69,7 +69,7 @@ SPEC_LAUNCH = {
     "amp_10m_max": 2.80,
 }
 
-_SCALE = {"t": 1e-3, "g": 1e-9, "meg": 1e6, "k": 1e3, "m": 1e-3, "u": 1e-6, "n": 1e-9, "p": 1e-12, "f": 1e-15}
+_SCALE = {"t": 1e12, "g": 1e9, "meg": 1e6, "k": 1e3, "m": 1e-3, "u": 1e-6, "n": 1e-9, "p": 1e-12, "f": 1e-15}
 
 
 def spice_value(text: str) -> float:
@@ -91,6 +91,36 @@ def subckts(text: str) -> dict[str, dict[str, float]]:
                     for key, value in (item.split("=", 1) for item in fields[fields.index("params:") + 1:])
                 }
     return found
+
+
+#: What ngspice-47 applies to each supported suffix, in either case (measured
+#: with a suffixed current source into 1 ohm; a 1 f ohm resistor would sit
+#: under ngspice's resistor floor). Written out by hand so the regression never
+#: reads the implementation's own table back to itself.
+NGSPICE_SCALE = (
+    ("t", 1e12),
+    ("g", 1e9),
+    ("meg", 1e6),
+    ("k", 1e3),
+    ("m", 1e-3),
+    ("u", 1e-6),
+    ("n", 1e-9),
+    ("p", 1e-12),
+    ("f", 1e-15),
+)
+
+
+class TestSpiceValue:
+    @pytest.mark.parametrize("case", (str.lower, str.upper), ids=("lower", "upper"))
+    @pytest.mark.parametrize("suffix, factor", NGSPICE_SCALE)
+    def test_each_supported_suffix_scales_as_ngspice_does(self, suffix, factor, case):
+        assert spice_value("2.5" + case(suffix)) == pytest.approx(2.5 * factor, rel=1e-12)
+
+    def test_milli_is_not_mega(self):
+        assert spice_value("49.9m") == pytest.approx(49.9e-3)
+        assert spice_value("49.9M") == pytest.approx(49.9e-3)
+        assert spice_value("49.9meg") == pytest.approx(49.9e6)
+        assert spice_value("49.9MEG") == pytest.approx(49.9e6)
 
 
 class TestGenerators:
