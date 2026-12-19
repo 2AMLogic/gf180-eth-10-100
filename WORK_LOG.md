@@ -12,6 +12,10 @@ _None yet._
 
 ### 2026-12-19
 
+- **PR #27**: fix: reject unsupported suffixes in the SPICE value helper
+- **Issue #26** (closed): spice_value silently reads an unsupported SPICE suffix as no suffix
+- **PR #24**: fix: correct tera and giga multipliers in SPICE value helper
+- **Issue #23** (closed): Fix giga and tera multipliers in external-model SPICE value tests
 - **PR #22**: feat: add the spec section 4 external models under sim/models
 - **Issue #17** (closed): Commit the spec section 4 external models under sim/models/ (reference network, center-tapped transformer, Cat 5 channel with loss fit, Thevenin launch)
 - **PR #20**: fix: grade the TX waveform on peak levels, symmetry and edge mismatch
