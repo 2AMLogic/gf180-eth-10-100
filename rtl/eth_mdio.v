@@ -79,8 +79,13 @@
 // restart request is one clk pulse.
 //
 // The port list is provisional until the spec is ratified (issue #1).
+// The latch-high event inputs (remote_fault, jabber_detect,
+// parallel_detect_fault, page_received) are sampled on MDC through two
+// stages, so each must be held for at least two MDC rising edges (up to
+// 800 ns at 2.5 MHz, and indefinitely while MDC is stopped); a one-clk
+// pulse can be dropped.
 // Integration into a top level, the pad (the pull-up, the tristate cell)
-// and the Clause 28 state machine that would driving the status inputs are
+// and the Clause 28 state machine that would drive the status inputs are
 // not modelled here.
 
 `default_nettype none

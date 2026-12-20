@@ -66,9 +66,11 @@ than editing it.
     from (Clause 22 as the datasheets the spec's row 6 cites tabulate it:
     DP83822 SNLS505H Tables 8-1 to 8-7, DP83848C SNLS266E Tables 6-9 to
     6-16, and the SMI protocol table). Pure standard library.
-  - `mdio_tb.v` -- the test-only top: the standalone runner and `klt` take
-    no parameter overrides, and the slave refuses to elaborate without its
-    PHY address and identifier, so both are given here as fixtures of the
+  - `mdio_tb.v` -- the test-only top: the standalone runner takes no
+    parameter overrides (`klt functional-verification` does accept
+    `request.parameters`, but the two runners share one request), and the
+    slave refuses to elaborate without its PHY address and identifier, so
+    both are given here as fixtures of the
     bench (address 3, identifier `0x0BADC0DE`: neither half a palindrome,
     so a LSB-first read cannot pass for an MSB-first one).
   - `test_mdio.py` -- the cocotb testbench. The station drives MDIO on the

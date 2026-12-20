@@ -11,7 +11,7 @@ request and the committed Clause 22 management request run clean through
 cocotb + Icarus, a planted failing testbench is reported as a failure, a
 planted fault in each line-coding stage (scrambler tap, NRZI polarity,
 MLT-3 state) fails the line bench, a planted fault in the management slave
-(wrong turnaround drive, LSB-first read data, a ignored PHY address, a
+(wrong turnaround drive, LSB-first read data, an ignored PHY address, a
 31-bit preamble) fails the management bench on the tests that bite, the
 slave refuses to elaborate without its PHY address and identifier, and --
 where ``klt`` is installed -- every request passes through ``klt

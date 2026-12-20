@@ -1,10 +1,11 @@
 // mdio_tb.v -- test-only top for the cocotb bench of rtl/eth_mdio.v.
 //
 // The bench's request names this module as its hdl_toplevel because the
-// standalone runner (verification/run_cocotb.py) and `klt
-// functional-verification` take no parameter overrides: the Clause 22 slave
-// refuses to elaborate without its PHY address and identifier, so they are
-// given here, explicitly. Both values are fixtures of the bench, not the
+// standalone runner (verification/run_cocotb.py) takes no parameter
+// overrides: the Clause 22 slave refuses to elaborate without its PHY
+// address and identifier, so they are given here, explicitly. (`klt
+// functional-verification` does accept `request.parameters`, but the two
+// runners share one request.) Both values are fixtures of the bench, not the
 // PHY's: the address is whatever the board straps, and the identifier is
 // assigned when the design has one. The ports are the slave's own, passed
 // through unchanged; the status inputs are the block's (synchronous to clk).
