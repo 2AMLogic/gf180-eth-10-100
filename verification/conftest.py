@@ -1,1 +1,1 @@
-collect_ignore = ["test_pcs_loopback.py"]
+collect_ignore = ["test_pcs_loopback.py", "test_pcs_line.py"]

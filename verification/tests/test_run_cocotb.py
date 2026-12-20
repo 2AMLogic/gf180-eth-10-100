@@ -6,9 +6,11 @@ all-skipped and an empty regression), and a missing prerequisite is a skip,
 never a pass or a crash.
 
 Simulator-backed (``-m simulator``, skipped with the reason otherwise): the
-committed PCS loopback request runs clean through cocotb + Icarus, a planted
-failing testbench is reported as a failure, and -- where ``klt`` is
-installed -- the same request passes through ``klt functional-verification``.
+committed PCS loopback request and the committed 100BASE-TX line-coding
+request run clean through cocotb + Icarus, a planted failing testbench is
+reported as a failure, a planted fault in each line-coding stage (scrambler
+tap, NRZI polarity, MLT-3 state) fails the line bench, and -- where ``klt``
+is installed -- both requests pass through ``klt functional-verification``.
 """
 
 from __future__ import annotations
@@ -25,6 +27,37 @@ import run_cocotb as rc
 VERIFICATION = Path(__file__).resolve().parents[1]
 REPO_ROOT = VERIFICATION.parent
 REQUEST = VERIFICATION / "request-pcs-loopback.json"
+LINE_REQUEST = VERIFICATION / "request-pcs-line.json"
+LINE_RTL = REPO_ROOT / "rtl" / "eth_100basetx_line.v"
+LINE_TX_WIRE_ORDER = "test_tx_uses_clause_24_wire_order"
+LINE_TESTCASES = [
+    "test_scrambled_idle_matches_the_golden_model_bit_for_bit",
+    "test_framed_traffic_matches_the_golden_model_bit_for_bit",
+    LINE_TX_WIRE_ORDER,
+    "test_loopback_recovers_frames_after_descrambler_lock",
+    "test_external_rx_acquires_from_independent_scrambler_phases",
+    "test_external_rx_decodes_clause_24_wire_order",
+    "test_external_rx_reacquires_after_locking_on_payload",
+    "test_external_rx_flags_a_corrupt_code_group",
+    "test_reset_clears_every_register_and_restarts_the_chain",
+]
+#: These tests compare all three transmit stages. The literal TX wire test
+#: reads only the scrambled bit, and the external RX tests exercise RX alone.
+LINE_ALL_TX_STAGES = [
+    name for name in LINE_TESTCASES if name != LINE_TX_WIRE_ORDER and not name.startswith("test_external_rx")
+]
+#: (stage, text to replace, planted fault, first differing interval, wire bit changes)
+LINE_PLANTED_FAULTS = [
+    ("scrambler tap r8 -> r7",
+     "wire tx_scr_out = tx_lfsr[10] ^ tx_lfsr[8];",
+     "wire tx_scr_out = tx_lfsr[10] ^ tx_lfsr[7];", 8, True),
+    ("NRZI toggles on 0",
+     "wire tx_nrzi_next   = tx_nrzi_level ^ tx_scr;",
+     "wire tx_nrzi_next   = tx_nrzi_level ^ ~tx_scr;", 0, False),
+    ("MLT-3 steps +1 -> -1",
+     "      2'd1:    tx_mlt3_next = 2'd2;",
+     "      2'd1:    tx_mlt3_next = 2'd3;", 1, False),
+]
 
 
 def write_request(tmp_path: Path, **overrides) -> Path:
@@ -41,6 +74,29 @@ def write_request(tmp_path: Path, **overrides) -> Path:
     path = directory / "request.json"
     path.write_text(json.dumps(doc))
     return path
+
+
+def write_line_request(tmp_path: Path, rtl: Path) -> Path:
+    """The line-coding request pointed at ``rtl``, beside copies of its
+    testbench and models."""
+    directory = tmp_path / f"line-{len(list(tmp_path.iterdir()))}"
+    directory.mkdir()
+    for name in ("test_pcs_line.py", "pcs_line_model.py", "pcs_code_groups.py"):
+        shutil.copy(VERIFICATION / name, directory / name)
+    doc = json.loads(LINE_REQUEST.read_text())
+    doc["sources"] = [str(rtl)]
+    path = directory / "request.json"
+    path.write_text(json.dumps(doc))
+    return path
+
+
+def line_report(tmp_path: Path, request: Path, capfd) -> tuple[int, object, str]:
+    """Run ``request`` through the runner in its own scratch directory and
+    return its exit code, the parsed report and everything it printed."""
+    work = tmp_path / f"run-{len(list(tmp_path.iterdir()))}"
+    code = rc.main(["--request", str(request), "--build-dir", str(work), "--test-dir", str(work)])
+    out = "".join(capfd.readouterr())
+    return code, rc.parse_results(work / "results.xml"), out
 
 
 def results_xml(*cases: tuple[str, str]) -> str:
@@ -72,6 +128,23 @@ class TestRequest:
         rtl = (REPO_ROOT / "rtl" / "eth_10_100_pcs.v").read_text()
         assert f"module {request.hdl_toplevel} (" in rtl
         assert request.iverilog_version == "13.0"
+
+    def test_the_committed_line_request_loads_and_points_at_real_files(self):
+        request = rc.load_request(LINE_REQUEST)
+        assert request.path == LINE_REQUEST.resolve()
+        assert request.sources == (LINE_RTL.resolve(),)
+        assert request.hdl_toplevel == "eth_100basetx_line"
+        assert request.test_module == "test_pcs_line"
+        assert request.testcase is None
+        assert request.timescale == ("1ns", "1ps")
+        assert request.iverilog_version == "13.0"
+        assert (request.base_dir / "test_pcs_line.py").is_file()
+        assert (request.base_dir / "pcs_line_model.py").is_file()
+        rtl = LINE_RTL.read_text()
+        assert f"module {request.hdl_toplevel} (" in rtl
+        # The default request stays the smoke stub's; the line bench is a
+        # separate request so the two simulations stay reproducible apart.
+        assert rc.DEFAULT_REQUEST == REQUEST
 
     def test_testcase_forms_and_seed(self, tmp_path):
         for testcase in ("one", ["one", "two"]):
@@ -262,3 +335,80 @@ class TestSimulatorRun:
         assert report["hdl_toplevel"] == "eth_10_100_pcs" and report["testbench"] == "test_pcs_loopback"
         assert report["environment"]["random_seed"] == 20261216
         assert report["environment"]["engine_version"] == "13.0"
+
+
+class TestPcsLineRegressions:
+    """The 100BASE-TX line-coding request through cocotb + Icarus and klt,
+    and the planted faults its bench must refuse."""
+
+    pytestmark = pytest.mark.simulator
+
+    def require(self):
+        missing = rc.missing_prerequisites(rc.load_request(LINE_REQUEST).iverilog_version)
+        if missing:
+            pytest.skip("; ".join(missing))
+
+    def test_the_committed_line_request_runs_clean(self, tmp_path):
+        self.require()
+        work = tmp_path / "run"
+        assert rc.main(["--request", str(LINE_REQUEST), "--build-dir", str(work), "--test-dir", str(work)]) == 0
+        report = rc.parse_results(work / "results.xml")
+        assert report.passed == len(LINE_TESTCASES) and report.failed == 0 and report.skipped == 0
+        assert [name.split("::")[1] for name, _ in report.tests] == LINE_TESTCASES
+        assert (work / "sim.vvp").is_file() and (work / "results.xml").is_file()
+
+    @pytest.mark.parametrize(
+        "stage, needle, fault, first_interval, wire_bit_changes", LINE_PLANTED_FAULTS,
+        ids=[fault[0] for fault in LINE_PLANTED_FAULTS],
+    )
+    def test_a_planted_fault_in_each_line_stage_fails_the_bench(
+        self, tmp_path, capfd, stage, needle, fault, first_interval, wire_bit_changes,
+    ):
+        """A temporary mutation of the scrambler tap, the NRZI polarity or the
+        MLT-3 cycle makes the runner exit 1 with the transmit comparisons
+        failing at the first unit interval that differs; the receive half,
+        driven from the model, is untouched and still passes."""
+        self.require()
+        rtl = LINE_RTL.read_text()
+        assert rtl.count(needle) == 1, f"the {stage} mutation no longer applies"
+        mutated = tmp_path / "eth_100basetx_line.v"
+        mutated.write_text(rtl.replace(needle, fault))
+        code, report, out = line_report(tmp_path, write_line_request(tmp_path, mutated), capfd)
+        assert code == 1
+        expected_failures = set(LINE_ALL_TX_STAGES)
+        if wire_bit_changes:
+            expected_failures.add(LINE_TX_WIRE_ORDER)
+        assert [name for name, status in report.tests if status == "failed"] == [
+            f"test_pcs_line::{name}" for name in LINE_TESTCASES if name in expected_failures
+        ]
+        assert [name for name, status in report.tests if status == "passed"] == [
+            f"test_pcs_line::{name}" for name in LINE_TESTCASES if name not in expected_failures
+        ]
+        assert f"unit interval {first_interval}: RTL (scrambled, NRZI, MLT-3)" in out
+        assert report.skipped == 0
+
+    def test_the_clean_line_rtl_passes_where_the_mutations_fail(self, tmp_path, capfd):
+        """The same scratch path with the unmodified RTL: exit 0, every
+        comparison passes -- the mutations, not the harness, cause the
+        failures above."""
+        self.require()
+        code, report, _ = line_report(tmp_path, write_line_request(tmp_path, LINE_RTL), capfd)
+        assert code == 0 and report.passed == len(LINE_TESTCASES) and report.failed == 0
+
+    def test_the_line_request_also_passes_through_klt(self, tmp_path):
+        self.require()
+        klt = shutil.which("klt")
+        if klt is None:
+            pytest.skip("klt is not on PATH")
+        proc = subprocess.run(
+            [klt, "functional-verification", str(LINE_REQUEST), "--format", "json", "-o", str(tmp_path / "klt")],
+            capture_output=True, text=True, check=False, timeout=900,
+        )
+        assert proc.returncode == 0, proc.stderr[-2000:]
+        report = json.loads(proc.stdout)
+        assert report["status"] == "pass"
+        assert (report["passed_count"], report["failed_count"], report["skipped_count"]) == (len(LINE_TESTCASES), 0, 0)
+        assert report["hdl_toplevel"] == "eth_100basetx_line" and report["testbench"] == "test_pcs_line"
+        assert report["environment"]["random_seed"] == 20261219
+        assert report["environment"]["engine_version"] == "13.0"
+
