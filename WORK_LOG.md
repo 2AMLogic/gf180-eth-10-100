@@ -10,6 +10,11 @@ _None yet._
 
 ## Entries
 
+### 2026-12-20
+
+- **PR #29**: feat: add the 100BASE-TX line-coding chain with its golden model and bench
+- **Issue #18** (closed): 100BASE-TX line coding chain: golden model, RTL and cocotb bench for scrambler, NRZI and MLT-3 (spec row 22, section 6.4)
+
 ### 2026-12-19
 
 - **PR #27**: fix: reject unsupported suffixes in the SPICE value helper
