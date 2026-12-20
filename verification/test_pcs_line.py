@@ -15,6 +15,8 @@ no structure with the RTL -- at every stage, not only end to end:
   an external line the model drives from scrambler phases and line levels
   of its own, which also measures descrambler acquisition against the 88-bit
   window the target spec cites;
+- literal wire vectors check both directions, including recovery after a
+  false lock during payload;
 - a corrupt code group pulses ``rx_error`` where the model says, and the
   receiver recovers on the next frame;
 - reset clears every register and the chain restarts from its reset state.
@@ -201,11 +203,11 @@ def check_tx(index, seen, step):
 
 
 def check_rx(index, seen, event):
-    assert (seen.valid, seen.nibble if seen.valid else 0, seen.eop, seen.error, seen.in_frame) == (
-        event.valid, event.nibble, event.eop, event.error, event.in_frame
+    assert (seen.valid, seen.nibble if seen.valid else 0, seen.eop, seen.error, seen.in_frame, seen.locked) == (
+        event.valid, event.nibble, event.eop, event.error, event.in_frame, event.locked
     ), (
-        f"unit interval {index}: RTL (valid, nibble, eop, error, in_frame) = "
-        f"({seen.valid}, {seen.nibble}, {seen.eop}, {seen.error}, {seen.in_frame}), model {event}"
+        f"unit interval {index}: RTL (valid, nibble, eop, error, in_frame, locked) = "
+        f"({seen.valid}, {seen.nibble}, {seen.eop}, {seen.error}, {seen.in_frame}, {seen.locked}), model {event}"
     )
 
 
@@ -242,6 +244,18 @@ async def test_framed_traffic_matches_the_golden_model_bit_for_bit(dut):
     await line.start()
     for index, step in enumerate(steps):
         check_tx(index, await line.ui(), step)
+
+
+@cocotb.test()
+async def test_tx_uses_clause_24_wire_order(dut):
+    """Remove the scrambler sequence and check the literal /I/J/K/1/2/T/R/."""
+    wire_bits = [int(bit) for bit in "11111 11000 10001 01001 10100 01101 00111".replace(" ", "")]
+    mask, _ = model.scramble([0] * len(wire_bits))
+    line = Line(dut, [frame([1, 2])])
+    await line.start()
+    for index, (expected, scrambler_bit) in enumerate(zip(wire_bits, mask)):
+        seen = await line.ui()
+        assert seen.scr ^ scrambler_bit == expected, f"wrong 4B/5B wire bit at interval {index}"
 
 
 @cocotb.test()
@@ -324,6 +338,52 @@ async def test_external_rx_acquires_from_independent_scrambler_phases(dut):
 
 
 @cocotb.test()
+async def test_external_rx_decodes_clause_24_wire_order(dut):
+    """Use the literal /J/K/1/2/T/R/ wire bits as the receive input."""
+    wire_bits = [1] * 120 + [int(bit) for bit in "11000 10001 01001 10100 01101 00111".replace(" ", "")]
+    scrambled, _ = model.scramble(wire_bits)
+    levels, _ = model.mlt3_encode(scrambled)
+    line = Line(dut, levels=[model.level_code(level) for level in levels], loopback=False)
+    await line.start()
+    samples = [await line.ui() for _ in wire_bits]
+    assert [(index, sample.nibble) for index, sample in enumerate(samples) if sample.valid] == [(134, 1), (139, 2)]
+    assert [index for index, sample in enumerate(samples) if sample.eop] == [144]
+    assert not any(sample.error for sample in samples)
+    assert not samples[-1].in_frame
+
+
+@cocotb.test()
+async def test_external_rx_reacquires_after_locking_on_payload(dut):
+    """Reset the receiver in payload that initially looks like scrambled IDLE."""
+    # The second payload also produces a candidate /J/ /K/ spanning the
+    # false lock boundary. Bits received before lock cannot start a frame.
+    payloads = (
+        "01010 10111 01111 11010 10111 10111 11010",  # 4 B 7 C B B C
+        "01011 10111 11101 01011 11011 11101 10110",  # 5 B F 5 D F A
+    )
+    frame_bits = [int(bit) for bit in "11000 10001 01001 01101 00111".replace(" ", "")]
+    for payload in payloads:
+        tail = [int(bit) for bit in (payload + " 01101 00111").replace(" ", "")]
+        wire_bits = tail + [1] * 120 + frame_bits
+        scrambled, _ = model.scramble(wire_bits)
+        levels, _ = model.mlt3_encode(scrambled)
+        line = Line(dut, levels=[model.level_code(level) for level in levels], loopback=False)
+        await line.start()
+        samples = [await line.ui() for _ in wire_bits]
+        for index, (sample, event) in enumerate(zip(samples, model.parse_stream(scrambled).events)):
+            check_rx(index, sample, event)
+        assert samples[32].locked, "the payload vector did not produce a false lock"
+        unlocked = next((index for index, sample in enumerate(samples[33:], 33) if not sample.locked), None)
+        assert unlocked is not None, "the receiver kept the false lock throughout IDLE"
+        relocked = next((index for index in range(unlocked + 1, len(samples)) if samples[index].locked), None)
+        assert relocked is not None and len(tail) <= relocked < len(tail) + model.SYNC_WINDOW_BITS
+        start = len(tail) + 120
+        assert [(index, sample.nibble) for index, sample in enumerate(samples) if sample.valid] == [(start + 14, 1)]
+        assert [index for index, sample in enumerate(samples) if sample.eop] == [start + 19]
+        assert not any(sample.error for sample in samples)
+
+
+@cocotb.test()
 async def test_external_rx_flags_a_corrupt_code_group(dut):
     """A frame with an invalid code group, one with /H/ inside it and one
     whose end delimiter is broken: each pulses rx_error on the interval the
@@ -334,7 +394,7 @@ async def test_external_rx_flags_a_corrupt_code_group(dut):
         ["J", "K", 0x1, 0x2, model.Group(0b00000), 0x3, "T", "R"],
         ["J", "K", 0x4, 0x5, "H", 0x6, "T", "R"],
         model.frame_symbols([0x9, 0xA]),
-        ["J", "K", 0x7, 0x8, "T", "I"],
+        ["J", "K", 0x7, 0x8, "T", 0x2],
         model.frame_symbols([0xB, 0xC]),
     ]
     for symbols in plan:

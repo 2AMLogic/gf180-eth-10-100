@@ -30,7 +30,7 @@
 //           that interval samples tx_valid and tx_nibble; a nibble offered
 //           with tx_valid is sent, and none offered ends the frame with
 //           /T/ /R/.
-//   Serial  Least significant bit of each code group first.
+//   Serial  Code groups leave in Clause 24 table order, leftmost bit first.
 //   Scrmblr Side-stream, x^11 + x^9 + 1: output r10 ^ r8, shifted every
 //           interval, reset value all ones.
 //   NRZI    A scrambled 1 toggles tx_nrzi_level; the level is 0 after reset.
@@ -41,11 +41,11 @@
 //           register from the last 11 bits received, inverted, and locks
 //           after 22 consecutive bits that descramble to 1; 11 + 22 bits,
 //           well inside the 88-bit window the target spec's row 22 cites.
-//           Code groups are then aligned on /J/ /K/. /T/ ends a frame (rx_eop
-//           pulse), /R/ must follow it, and any other group inside a frame
-//           pulses rx_error and returns the receiver to the hunt. rx_locked
-//           holds until reset. rx_valid is a one-interval pulse per data
-//           nibble, on the interval after the nibble's fifth bit arrived.
+//           While hunting for /J/ /K/, a fresh run of scrambled IDLE in a
+//           different scrambler phase drops rx_locked and restarts acquisition.
+//           /T/ ends a frame (rx_eop pulse) and /R/ must follow it. Other
+//           unexpected groups pulse rx_error and return RX to the hunt.
+//           rx_valid pulses for a data group's fifth bit inside a frame.
 //
 // The port list is provisional until the spec is ratified (issue #1). The
 // RMII/MII interface, the 10BASE-T and auto-negotiation modes, the CDR, the
@@ -126,7 +126,7 @@ module eth_100basetx_line (
 
   reg [2:0]  tx_state;
   reg [2:0]  tx_bit_cnt;      // 0..4 within the code group being serialised
-  reg [4:0]  tx_shift;        // the code group being serialised, bit 0 first
+  reg [4:0]  tx_shift;        // the code group being serialised, bit 4 first
   reg [10:0] tx_lfsr;         // scrambler register, r0 = bit 0
   reg [3:0]  tx_hold;         // the nibble that started the frame, sent after /J/ /K/
   reg [1:0]  tx_mlt3_state;   // cycle position
@@ -136,7 +136,7 @@ module eth_100basetx_line (
 
   // Scrambler: the output is r10 ^ r8, taken before the register shifts.
   wire tx_scr_out = tx_lfsr[10] ^ tx_lfsr[8];
-  wire tx_scr     = tx_shift[0] ^ tx_scr_out;
+  wire tx_scr     = tx_shift[4] ^ tx_scr_out;
 
   // NRZI: a scrambled 1 toggles the level (tx_nrzi_level is the register).
   wire tx_nrzi_next   = tx_nrzi_level ^ tx_scr;
@@ -215,7 +215,7 @@ module eth_100basetx_line (
       tx_nrzi_level  <= 1'b0;
       tx_level       <= 2'b00;
     end else begin
-      // The unit interval that is ending carries tx_shift[0].
+      // The unit interval that is ending carries tx_shift[4].
       tx_scr_bit     <= tx_scr;
       tx_nrzi_level  <= tx_nrzi_next;
       tx_mlt3_state  <= tx_mlt3_step;
@@ -230,7 +230,7 @@ module eth_100basetx_line (
         end
       end else begin
         tx_bit_cnt   <= tx_bit_cnt + 3'd1;
-        tx_shift     <= {1'b0, tx_shift[4:1]};
+        tx_shift     <= {tx_shift[3:0], 1'b0};
       end
     end
   end
@@ -241,9 +241,8 @@ module eth_100basetx_line (
   localparam [2:0] RX_DATA = 3'd1;   // inside a frame's data code groups
   localparam [2:0] RX_ESD  = 3'd2;   // /T/ seen, /R/ due
 
-  // /J/ then /K/ in serial order as the window holds it: bit 9 the newest
-  // bit (/K/ bit 4), bit 0 the oldest (/J/ bit 0).
-  localparam [9:0] SSD_PATTERN = 10'b1000111000;
+  // /J/ then /K/ in wire order, with the newest bit in bit 0.
+  localparam [9:0] SSD_PATTERN = {CODE_J, CODE_K};
   // Consecutive bits descrambling to 1 that declare lock.
   localparam [4:0] LOCK_RUN = 5'd22;
 
@@ -262,18 +261,24 @@ module eth_100basetx_line (
   reg  [10:0] rx_lfsr;
   wire        rx_scr_out     = rx_lfsr[10] ^ rx_lfsr[8];
   wire        rx_descrambled = rx_bit ^ rx_scr_out;
+  // A separate IDLE test uses the received history even while the LFSR
+  // free-runs. Inverting both taps leaves their XOR unchanged.
+  wire        rx_idle_bit = rx_hist_vouched && (rx_bit ^ rx_hist[10] ^ rx_hist[8]);
   reg  [4:0]  rx_run;
-  wire        rx_run_now  = rx_descrambled && rx_hist_vouched;
-  wire        rx_lock_now = rx_run_now && (rx_run == LOCK_RUN - 5'd1);
+  wire        rx_idle_run = rx_idle_bit && (rx_run >= LOCK_RUN - 5'd1);
 
   reg  [9:0]  rx_ssd_win;
-  wire [9:0]  rx_ssd_now = {rx_descrambled, rx_ssd_win[9:1]};
+  wire [9:0]  rx_ssd_now = {rx_ssd_win[8:0], rx_descrambled};
 
   reg  [2:0]  rx_state;
+  // A run found while hunting can disprove a lock acquired during payload.
+  // Leave the running phase alone while receiving an aligned frame.
+  wire        rx_lose_lock = rx_locked && (rx_state == RX_HUNT) &&
+                             rx_idle_run && (rx_lfsr != ~rx_hist);
   reg  [2:0]  rx_bit_cnt;
-  reg  [4:0]  rx_group;      // the four bits of the group so far, oldest in bit 4
+  reg  [4:0]  rx_group;      // the group bits received so far, newest in bit 0
   wire        rx_group_end = (rx_bit_cnt == 3'd4);
-  wire [4:0]  rx_code = {rx_descrambled, rx_group[4:1]};
+  wire [4:0]  rx_code = {rx_group[3:0], rx_descrambled};
 
   reg [3:0] rx_decoded;
   reg       rx_is_data;
@@ -327,21 +332,21 @@ module eth_100basetx_line (
     end else begin
       rx_prev_level <= rx_level;
       rx_hist       <= rx_hist_next;
-      rx_ssd_win    <= rx_ssd_now;
+      rx_ssd_win    <= (rx_locked && !rx_lose_lock) ? rx_ssd_now : 10'd0;
       if (!rx_hist_vouched) begin
         rx_hist_cnt <= rx_hist_cnt + 4'd1;
       end
 
-      // Descrambler: unlocked, the register is the last 11 bits inverted and
-      // a run of bits descrambling to 1 locks it; locked, it free-runs.
-      if (rx_locked) begin
-        rx_lfsr <= {rx_lfsr[9:0], rx_scr_out};
-      end else begin
-        rx_lfsr   <= ~rx_hist_next;
-        rx_run    <= rx_run_now ? (rx_run + 5'd1) : 5'd0;
-        if (rx_lock_now) begin
-          rx_locked <= 1'b1;
-        end
+      rx_lfsr <= (rx_locked && !rx_lose_lock) ? {rx_lfsr[9:0], rx_scr_out} : ~rx_hist_next;
+      if (!rx_idle_bit || rx_lose_lock) begin
+        rx_run <= 5'd0;
+      end else if (rx_run < LOCK_RUN) begin
+        rx_run <= rx_run + 5'd1;
+      end
+      if (rx_lose_lock) begin
+        rx_locked <= 1'b0;
+      end else if (rx_idle_run) begin
+        rx_locked <= 1'b1;
       end
 
       // Code-group alignment and 4B/5B decode.
@@ -351,7 +356,7 @@ module eth_100basetx_line (
       case (rx_state)
         RX_HUNT: begin
           rx_in_frame <= 1'b0;
-          if (rx_locked && (rx_ssd_now == SSD_PATTERN)) begin
+          if (rx_locked && !rx_lose_lock && (rx_ssd_now == SSD_PATTERN)) begin
             rx_state    <= RX_DATA;
             rx_bit_cnt  <= 3'd0;
             rx_group    <= 5'd0;
@@ -362,11 +367,10 @@ module eth_100basetx_line (
           rx_group <= rx_code;
           if (rx_group_end) begin
             rx_bit_cnt <= 3'd0;
-            rx_nibble  <= rx_decoded;
-            rx_valid   <= rx_is_data;
+            rx_nibble  <= (rx_state == RX_DATA) ? rx_decoded : 4'h0;
             if (rx_state == RX_DATA) begin
               if (rx_is_data) begin
-                // stay in the frame
+                rx_valid <= 1'b1;
               end else if (rx_is_t) begin
                 rx_eop   <= 1'b1;
                 rx_state <= RX_ESD;

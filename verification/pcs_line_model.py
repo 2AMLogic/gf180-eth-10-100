@@ -11,8 +11,8 @@ standard library: importable inside and outside the simulator.
 
 Conventions, fixed here so a bit-exact comparison is reproducible:
 
-* **Serial order.** A code group leaves least significant bit first: /J/
-  (``11000``) goes out as 0, 0, 0, 1, 1. A frame is /J/, /K/, the data code
+* **Serial order.** A code group leaves in Clause 24 table order: /J/
+  (``11000``) goes out as 1, 1, 0, 0, 0. A frame is /J/, /K/, the data code
   groups of its nibbles in transmission order, /T/, then /R/; /I/ fills the
   time between frames. /S/ and /H/ are code groups with no place in a frame.
 * **Scrambler.** A side-stream 11-bit register for x^11 + x^9 + 1, stepped
@@ -35,9 +35,9 @@ Conventions, fixed here so a bit-exact comparison is reproducible:
   counts the bits that then descramble to 1; 22 in a row -- two register
   lengths -- declare lock, after which the register free-runs. That takes
   11 + 22 bits, well inside the 88-bit window the target spec cites for
-  row 22. Code groups are aligned on the /J/ /K/ start delimiter once
-  locked; /T/ ends a frame, /R/ must follow it, and any other group inside
-  a frame is an error that returns the receiver to the delimiter hunt.
+  row 22. While hunting for /J/ /K/, a fresh run of scrambled IDLE in a
+  different phase drops lock and restarts acquisition. /T/ ends a frame,
+  /R/ must follow it, and unexpected groups return the receiver to the hunt.
 """
 
 from __future__ import annotations
@@ -69,7 +69,7 @@ MIN_IPG_GROUPS = 24
 SSD = ("J", "K")
 ESD = ("T", "R")
 #: the start delimiter as it leaves the transmitter, oldest bit first
-SSD_BITS = [0, 0, 0, 1, 1, 1, 0, 0, 0, 1]
+SSD_BITS = [1, 1, 0, 0, 0, 1, 0, 0, 0, 1]
 
 
 @dataclass(frozen=True)
@@ -95,7 +95,7 @@ def symbol_bits(symbol: Symbol) -> list[int]:
         group = code.CONTROL_CODES[symbol]
     else:
         group = code.encode(symbol)
-    return [(group >> shift) & 1 for shift in range(GROUP_BITS)]
+    return [(group >> shift) & 1 for shift in reversed(range(GROUP_BITS))]
 
 
 def frame_symbols(nibbles) -> list[Symbol]:
@@ -279,9 +279,9 @@ class Descrambler:
     received, inverted; a bit that then descrambles to 1 is "idle-consistent"
     (a scrambled /I/ bit always is), and ``LOCK_RUN_BITS`` of those in a row
     declare lock. The register it locks on is formed from the 11 bits ending
-    with the one that declared lock, and it free-runs from there. Its own
-    initial state never comes into play: a receiver starts from any register
-    and acquires the transmitter's phase from the bits alone.
+    with the one that declared lock. It free-runs during frames. During the
+    delimiter hunt, another idle-consistent run that implies a different
+    phase drops lock and starts a fresh acquisition.
     """
 
     def __init__(self, initial_state: int = 0):
@@ -293,24 +293,32 @@ class Descrambler:
         self.run = 0
         self.locked = False
 
-    def feed(self, bit: int) -> tuple[int, bool]:
-        """Take one received (scrambled) bit; returns its descrambled value
-        and whether the descrambler is locked after it."""
+    def feed(self, bit: int, *, hunting: bool = False) -> tuple[int, bool]:
+        """Return the descrambled bit and the lock status after receiving it.
+
+        During the delimiter hunt, check the received history for evidence of
+        a different scrambler phase.
+        """
         if bit not in (0, 1):
             raise ValueError(f"a bit is 0 or 1, got {bit!r}")
-        vouched = len(self.history) == HISTORY_BITS
         if not self.locked:
             self.state = _history_state(self.history)
         descrambled = bit ^ lfsr_output(self.state)
+
+        # During /I/, the received bits obey the same recurrence as the
+        # scrambler sequence with one constant term for the inverted bits.
+        idle_consistent = (
+            len(self.history) == HISTORY_BITS
+            and bit == (1 ^ self.history[0] ^ self.history[2])
+        )
         self.history.append(bit)
+        self.run = min(self.run + 1, LOCK_RUN_BITS) if idle_consistent else 0
         if self.locked:
             self.state = lfsr_step(self.state)
-            return descrambled, True
-        if vouched and descrambled == 1:
-            self.run += 1
-        else:
-            self.run = 0
-        if self.run == LOCK_RUN_BITS:
+            if hunting and self.run == LOCK_RUN_BITS and self.state != _history_state(self.history):
+                self.locked = False
+                self.run = 0
+        elif self.run == LOCK_RUN_BITS:
             self.locked = True
             self.state = _history_state(self.history)
         return descrambled, self.locked
@@ -346,6 +354,7 @@ class BitEvent:
     eop: int = 0
     error: int = 0
     in_frame: int = 0
+    locked: int = 0
 
 
 @dataclass(frozen=True)
@@ -354,7 +363,7 @@ class ParseResult:
 
     frames: tuple[tuple[int, ...], ...]      #: data nibbles of each complete frame
     errors: tuple[StreamError, ...]          #: rejected code groups, in order
-    lock_index: int | None                   #: bit index of descrambler lock
+    lock_index: int | None                   #: bit index of the first descrambler lock
     events: tuple[BitEvent, ...]             #: receiver outputs, one per bit index
 
 
@@ -374,10 +383,14 @@ def parse_stream(bits, initial_state: int = 0) -> ParseResult:
     after_t = False
     lock = None
     for index, bit in enumerate(bits):
-        descrambled, locked = descrambler.feed(bit)
+        was_locked = descrambler.locked
+        descrambled, locked = descrambler.feed(bit, hunting=not in_frame)
         if locked and lock is None:
             lock = index
-        window.append(descrambled)
+        if was_locked and locked:
+            window.append(descrambled)
+        else:
+            window.clear()
         valid = eop = error = 0
         decoded = 0
         if not in_frame:
@@ -386,7 +399,7 @@ def parse_stream(bits, initial_state: int = 0) -> ParseResult:
         else:
             group.append(descrambled)
             if len(group) == GROUP_BITS:
-                code_group = sum(shifted << position for position, shifted in enumerate(group))
+                code_group = int("".join(map(str, group)), 2)
                 kind, value = code.decode(code_group)
                 group = []
                 if after_t:
@@ -407,7 +420,7 @@ def parse_stream(bits, initial_state: int = 0) -> ParseResult:
                     errors.append(StreamError(index, code_group, f"{what} inside a frame"))
                     error, in_frame = 1, False
                     nibbles = []
-        events.append(BitEvent(valid, decoded, eop, error, int(in_frame)))
+        events.append(BitEvent(valid, decoded, eop, error, int(in_frame), int(locked)))
     return ParseResult(tuple(frames), tuple(errors), lock, tuple(events))
 
 

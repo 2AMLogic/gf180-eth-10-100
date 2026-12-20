@@ -50,15 +50,15 @@ def framed(kind, scrambler_state=model.SCRAMBLER_RESET_STATE, mlt3_state=0, seed
     return frames, model.parse_stream(bits, rng.randrange(1 << 11))
 
 
-def test_code_groups_are_serialised_least_significant_bit_first():
+def test_code_groups_are_serialised_in_clause_24_table_order():
     for nibble in range(16):
-        assert model.symbol_bits(nibble) == [(code.encode(nibble) >> shift) & 1 for shift in range(5)]
+        assert model.symbol_bits(nibble) == list(map(int, f"{code.encode(nibble):05b}"))
     for name, group in code.CONTROL_CODES.items():
-        assert model.symbol_bits(name) == [(group >> shift) & 1 for shift in range(5)]
-    assert model.symbol_bits("J") == [0, 0, 0, 1, 1]
+        assert model.symbol_bits(name) == list(map(int, f"{group:05b}"))
+    assert model.symbol_bits("J") == [1, 1, 0, 0, 0]
     assert model.symbol_bits("K") == [1, 0, 0, 0, 1]
-    assert model.symbol_bits("T") == [1, 0, 1, 1, 0]
-    assert model.symbol_bits("R") == [1, 1, 1, 0, 0]
+    assert model.symbol_bits("T") == [0, 1, 1, 0, 1]
+    assert model.symbol_bits("R") == [0, 0, 1, 1, 1]
     assert model.symbol_bits("I") == [1, 1, 1, 1, 1]
     assert model.symbol_bits("H") == [0, 0, 1, 0, 0]
     assert model.symbol_bits(model.Group(0b00000)) == [0, 0, 0, 0, 0]
@@ -131,14 +131,15 @@ def error_index(parsed):
 def test_a_broken_end_delimiter_is_an_error_after_the_frame_completes():
     transmitter = model.Transmitter()
     transmitter.send_idle(model.MIN_IPG_GROUPS)
-    transmitter.send_symbols(["J", "K", 0x7, 0x8, "T", "I"])
+    transmitter.send_symbols(["J", "K", 0x7, 0x8, "T", 0x2])
     transmitter.send_idle(model.MIN_IPG_GROUPS)
     transmitter.send_frame([0x9])
     parsed = model.parse_stream([step.scrambled for step in transmitter.drain()])
     assert parsed.frames == ((0x7, 0x8), (0x9,))
     assert [error.reason for error in parsed.errors] == ["end delimiter is not /T/ /R/"]
     index = error_index(parsed)
-    assert parsed.events[index - 5].eop and parsed.events[index].error and not parsed.events[index].in_frame
+    assert parsed.events[index - 5].eop and parsed.events[index].error
+    assert not parsed.events[index].in_frame and not parsed.events[index].valid
 
 
 def test_mlt3_never_steps_between_plus_one_and_minus_one():
@@ -238,13 +239,31 @@ def test_descrambled_bits_after_lock_are_the_transmitted_bits():
         assert all(bit == 1 for bit in output[parsed.lock_index:parsed.lock_index + 22])
 
 
+def test_descrambler_reacquires_after_payload_but_keeps_lock_inside_a_frame():
+    # This payload satisfies the IDLE recurrence for 22 bits from bit 11.
+    payload = [0x4, 0xB, 0x7, 0xC, 0xB, 0xB, 0xC]
+    transmitter = model.Transmitter()
+    transmitter.send_symbols([*payload, "T", "R"])
+    idle_start = len(transmitter.pending)
+    transmitter.send_idle(model.MIN_IPG_GROUPS)
+    transmitter.send_frame(payload)
+    parsed = model.parse_stream([step.scrambled for step in transmitter.drain()])
+    lock = [event.locked for event in parsed.events]
+    assert parsed.lock_index == 32
+    assert lock[32] and 0 in lock[33:idle_start + model.SYNC_WINDOW_BITS]
+    assert all(lock[idle_start + model.SYNC_WINDOW_BITS - 1:])
+    assert parsed.frames == (tuple(payload),)
+    assert not parsed.errors
+
+
 def test_the_transmitter_matches_the_stage_by_stage_functions():
     rng = random.Random(5)
     bits = [rng.randrange(2) for _ in range(3000)]
     for scrambler_state in PHASES:
         for mlt3_state in (0, 3):
             transmitter = model.Transmitter(scrambler_state=scrambler_state, nrzi_level=1, mlt3_state=mlt3_state)
-            transmitter.send_symbols([model.Group(sum(bit << shift for shift, bit in enumerate(bits[index:index + 5]))) for index in range(0, len(bits), 5)])
+            groups = (bits[index:index + 5] for index in range(0, len(bits), 5))
+            transmitter.send_symbols(model.Group(int("".join(map(str, group)), 2)) for group in groups)
             steps = transmitter.drain()
             scrambled, _ = model.scramble(bits, scrambler_state)
             nrzi, _ = model.nrzi_encode(scrambled, 1)

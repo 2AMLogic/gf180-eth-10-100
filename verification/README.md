@@ -33,11 +33,12 @@ than editing it.
     NRZI, and MLT-3 encode and decode. Plain functions and two small
     classes over bit lists, written from the coding rules with no structure
     shared with the RTL. Its docstring fixes the conventions a bit-exact
-    comparison needs: serial bit order (least significant bit of each code
-    group first), scrambler polynomial and seed, NRZI polarity, the initial
+    comparison needs: serial bit order (Clause 24 table order, leftmost bit
+    first), scrambler polynomial and seed, NRZI polarity, the initial
     MLT-3 state, the receiver's lock rule (11 bits of history and a 22-bit
-    run, inside the 88-bit window row 22 cites) and the level encoding on
-    the RTL's ports.
+    run, inside the 88-bit window row 22 cites), reacquisition when IDLE
+    reveals a different phase during the delimiter hunt, and the level
+    encoding on the RTL's ports.
   - `test_pcs_line.py` -- the cocotb testbench. The three transmit
     observables (scrambled bit, NRZI level, MLT-3 level) equal the model's
     on every unit interval over 2^14 symbols of scrambled IDLE and over
@@ -46,12 +47,12 @@ than editing it.
     the model's parse of the same stream on every unit interval, through the
     symbol loopback and from an external line the model drives from
     scrambler phases and line levels of its own (descrambler lock is
-    measured against the 88-bit window); a planted corrupt code group
-    pulses `rx_error` where the model says and the receiver recovers on the
-    next frame; reset clears every register and the chain restarts from its
-    reset state. The loopback alone could let a matching mistake in the
-    encoder and the decoder cancel, so the transmit observables are compared
-    directly and the receive side is also driven from the model.
+    measured against the 88-bit window). Literal wire vectors check transmit
+    and external receive bit order and lock recovery after starting in
+    payload. A corrupt code group pulses `rx_error` and the receiver
+    recovers on the next frame. A data group in the /R/ slot raises
+    `rx_error` without asserting `rx_valid`. Reset clears every register
+    and the chain restarts from its reset state.
   - `request-pcs-line.json` -- the request for that bench, separate from the
     smoke request so the two simulations stay reproducible apart.
   - `run_cocotb.py` -- the runner that needs no `klt` and no PDK: it reads a
