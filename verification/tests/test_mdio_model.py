@@ -82,7 +82,7 @@ class TestResponse:
         slave = m.Slave(regs)
         states = slave.run(m.write_frame(ADDR, 0, 0x5A5A), m.Status())
         assert states == [m.RELEASED] * 64
-        assert regs.value(0) == 0x5840 and regs.bmcr == 0x5840
+        assert regs.value(0) == 0x5800 and regs.bmcr == 0x5800
 
     def test_the_register_changes_only_after_the_last_data_bit(self):
         regs = self.regs()
@@ -135,7 +135,7 @@ class TestResponse:
         states = slave.run(m.read_frame(ADDR, 1, ta1=0) + m.read_frame(ADDR, 2), m.Status())
         assert states[:64] == [m.RELEASED] * 64
         assert states[64 + 46] == m.Drive(True, 0)
-        assert regs.value(1) == 0x7808, "an abandoned read does not touch the status latches"
+        assert regs.value(1) == 0x7809, "an abandoned read does not touch the status latches"
 
     def test_a_frame_is_never_found_inside_a_damaged_one(self):
         short = [1] * 31 + [0, 1, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0] + [0, 0]
@@ -147,7 +147,7 @@ class TestResponse:
     def test_back_to_back_frames_share_one_slave(self):
         slave = m.Slave(self.regs())
         states = slave.run(m.write_frame(ADDR, 0, 0x0140) + m.read_frame(ADDR, 0), m.Status())
-        assert states[64 + 46 : 64 + 63] == [m.Drive(True, b) for b in [0] + bits16(0x0140)]
+        assert states[64 + 46 : 64 + 63] == [m.Drive(True, b) for b in [0] + bits16(0x0100)]
 
     def test_an_unimplemented_address_is_answered_with_zeros(self):
         regs = self.regs()
@@ -176,7 +176,7 @@ class TestRegisterRules:
     def test_reset_values(self):
         regs = self.regs()
         assert [regs.value(a) for a in range(32)] == [
-            0x1000, 0x7808, 0xA5A5, 0x5A5A, 0x01E1, 0, 0,
+            0x1000, 0x7809, 0xA5A5, 0x5A5A, 0x01E1, 0, 0,
         ] + [0] * 25
 
     def test_the_identifier_splits_into_oui_model_and_revision(self):
@@ -190,10 +190,18 @@ class TestRegisterRules:
 
     def test_control_bits_keep_their_writes_and_reserved_bits_read_zero(self):
         regs = self.regs()
-        assert regs.write(0, 0x7DC0) == m.EVENT_NONE and regs.value(0) == 0x7DC0
-        assert regs.write(0, 0x7FFF) == m.EVENT_RESTART and regs.value(0) == 0x7DC0
+        assert regs.write(0, 0x7DC0) == m.EVENT_NONE and regs.value(0) == 0x7D80
+        assert regs.write(0, 0x7FFF) == m.EVENT_RESTART and regs.value(0) == 0x7D80
         assert regs.write(0, 0x1234) == m.EVENT_RESTART and regs.value(0) == 0x1000
-        assert regs.write(0, 0x7C40) == m.EVENT_NONE and regs.value(0) == 0x7C40
+        assert regs.write(0, 0x7C40) == m.EVENT_NONE and regs.value(0) == 0x7C00
+        assert regs.write(0, 0x0040) == m.EVENT_NONE and regs.value(0) == 0
+
+    def test_restart_requires_auto_negotiation_enabled_in_the_written_word(self):
+        regs = self.regs()
+        regs.write(0, 0)
+        assert regs.write(0, 0x0200) == m.EVENT_NONE and regs.value(0) == 0
+        assert regs.write(0, 0x1200) == m.EVENT_RESTART and regs.value(0) == 0x1000
+        assert regs.write(0, 0x0200) == m.EVENT_NONE and regs.value(0) == 0
 
     def test_the_reset_bit_restores_every_register_and_self_clears(self):
         regs = self.regs()
@@ -212,7 +220,9 @@ class TestRegisterRules:
     def test_the_advertisement_abilities_and_selector_are_writable_the_reserved_bits_are_not(self):
         regs = self.regs()
         regs.write(4, 0xFFFF)
-        assert regs.value(4) == 0xADFF
+        assert regs.value(4) == 0x2DFF
+        regs.write(4, 0x81E1)
+        assert regs.value(4) == 0x01E1 and regs.value(6) & 0x04 == 0
         regs.write(4, 0x5C00)
         assert regs.value(4) == 0x0C00
 
@@ -232,7 +242,7 @@ class TestRegisterRules:
         for _ in range(SETTLE):
             regs.tick(live)
         # link status (bit 2) is latched low since reset: no read has re-latched it
-        assert regs.value(1) == 0x7808 | 0x0032
+        assert regs.value(1) == 0x7809 | 0x0032
         assert regs.value(5) == 0xEFFF
         assert regs.value(6) == 0b11011
 
@@ -263,15 +273,18 @@ class TestRegisterRules:
 
     def test_a_link_drop_is_seen_even_if_the_link_is_back_before_the_read(self):
         regs = self.regs()
+        up = m.Status(link_up=True)
         for _ in range(SETTLE):
-            regs.tick(m.Status(link_up=True))
-        regs.read(1)
-        regs.read(1)
-        assert regs.link_up_latched
-        regs.tick(m.Status())
+            regs.tick(up)
+        regs.edge(up, ("read", 1))
+        assert regs.edge(up, ("read", 1)) & 0x04 == 0x04
+        # The PHY clock keeps sampling throughout a gap in MDC.
+        regs.phy_tick(m.Status())
+        regs.phy_tick(up)
         for _ in range(SETTLE):
-            regs.tick(m.Status(link_up=True))
-        assert regs.read(1) & 0x04 == 0
+            regs.tick(up)
+        assert regs.edge(up, ("read", 1)) & 0x04 == 0
+        assert regs.edge(up, ("read", 1)) & 0x04 == 0x04
 
     def test_fault_events_latch_high_and_clear_on_read(self):
         regs = self.regs()
@@ -331,7 +344,7 @@ class TestRegisterRules:
         regs = self.regs()
         regs.write(4, 0x8201)
         regs.write(1, 0xFFFF)
-        regs.write(0, 0x0200)
+        regs.write(0, 0x1200)
         regs.write(31, 0xFFFF)
         regs.write(0, 0x8000)
         regs.read(0)

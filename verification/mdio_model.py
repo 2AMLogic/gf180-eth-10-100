@@ -31,18 +31,18 @@ Sources for the rules, fixed here so a bit-exact comparison is reviewable:
   Preamble suppression is not supported.
 * **Register 0, control** (DP83822 Table 8-1; DP83848C SNLS266E Table 6-9).
   Bit 15 is the software reset and bit 9 the auto-negotiation restart: both
-  self-clearing, so both read 0. Bits 14 to 6 are writable. Bits 5:0 are
+  self-clearing, so both read 0. Bits 14:10 and 8:7 are writable. Bits 6:0 are
   reserved: writes ignored, read as 0. The reset value is 0x1000 -- bit 12,
   auto-negotiation enable, is the standard's reset value 1 and every other
   bit resets to 0. (The DP83822 straps bits 13, 12 and 8 instead; a strap
   belongs to the board, not to this block.) A write with bit 15 set restores
   every register to its reset value regardless of the other bits written
-  with it. A write with bit 9 set requests a restart.
+  with it. A write requests a restart only when bits 12 and 9 are both set.
 * **Register 1, status** (DP83822 Table 8-2; DP83848C Table 6-10). All bits
   read-only. Bits 14, 13, 12 and 11 are 1: 100BASE-TX and 10BASE-T, full and
-  half duplex. Bit 3 is 1: the PHY auto-negotiates. Bits 15, 10:7 and 0 are
-  0: no 100BASE-T4, no 100BASE-T2, no extended status, and the basic
-  register set only (this block implements registers 0 to 6). Bit 6 is 0:
+  half duplex. Bit 3 is 1: the PHY auto-negotiates. Bit 0 is 1 for the extended
+  registers implemented here. Bits 15 and 10:7 are 0 (no 100BASE-T4,
+  100BASE-T2 or extended status register). Bit 6 is 0:
   no preamble suppression. Bit 5, auto-negotiation complete, follows its
   input. Bit 2, link status, is latched low: a link failure clears it and it
   is set again only by a read while the link is up (DP83848C: "Once cleared,
@@ -57,9 +57,10 @@ Sources for the rules, fixed here so a bit-exact comparison is reviewable:
   number in bits 9:4 and the 4-bit revision in bits 3:0. Register 2 is bits
   31:16 and register 3 is bits 15:0.
 * **Register 4, auto-negotiation advertisement** (DP83822 Table 8-5;
-  DP83848C Table 6-13). Bits 15, 13, 11, 10, 8:5 and 4:0 are writable: next
-  page, remote fault, asymmetric pause, pause, the four 10/100 abilities and
-  the IEEE 802.3 selector. Bits 14, 12 and 9 are reserved: writes ignored,
+  DP83848C Table 6-13). Bits 13, 11, 10, 8:5 and 4:0 are writable: remote fault,
+  asymmetric pause, pause, the four 10/100 abilities and the IEEE 802.3
+  selector. This base-page-only PHY keeps next-page bit 15 clear, like the
+  LAN8720A (section 4.2.5). Bits 14, 12 and 9 are reserved: writes ignored,
   read as 0. The reset value is 0x01E1: every ability advertised and the
   selector 00001.
 * **Register 5, link partner ability** (DP83822 Table 8-6; DP83848C Table
@@ -73,7 +74,8 @@ Sources for the rules, fixed here so a bit-exact comparison is reviewable:
   is 0: this design sends no next pages.
 * **Unimplemented addresses** (7 to 31) read 0 and ignore writes.
 * **Status inputs** are resampled on MDC through two stages, so an input
-  reaches the registers two MDC rising edges after it changes.
+  reaches the registers two MDC rising edges after it changes. Link loss
+  sampled by the PHY clock is retained across gaps in MDC.
 
 Every event input has priority over the read that would clear it: an input
 still asserted at the read keeps its bit latched.
@@ -100,20 +102,21 @@ REGISTERS = 32
 
 #: register 0 after reset: auto-negotiation enabled (bit 12), nothing else
 BMCR_RESET = 0x1000
-#: register 0 bits that keep a write: 14 to 6 less the restart bit 9
-BMCR_WRITABLE = 0x7DC0
+#: register 0 bits that keep a write: 14:10 and 8:7
+BMCR_WRITABLE = 0x7D80
+BMCR_AN_ENABLE = 0x1000
 BMCR_RESET_BIT = 0x8000
 BMCR_RESTART_BIT = 0x0200
-#: register 1 bits fixed by what the PHY is: 100BASE-TX and 10BASE-T, full and half duplex, auto-negotiation able
-BMSR_ABILITIES = 0x7808
+#: 10/100 full and half duplex, auto-negotiation and the extended register set
+BMSR_ABILITIES = 0x7809
 BMSR_AN_COMPLETE = 0x0020
 BMSR_REMOTE_FAULT = 0x0010
 BMSR_LINK_UP = 0x0004
 BMSR_JABBER = 0x0002
 #: register 4 after reset: every 10/100 ability (8:5) and the IEEE 802.3 selector 00001
 ANAR_RESET = 0x01E1
-#: register 4 bits that keep a write: 15, 13, 11, 10, 8:5 and the selector
-ANAR_WRITABLE = 0xADFF
+#: register 4 bits that keep a write: 13, 11, 10, 8:5 and the selector
+ANAR_WRITABLE = 0x2DFF
 #: register 5 bit 12 is reserved
 ANLPAR_RESERVED = 0x1000
 ANER_PARALLEL_FAULT = 0x0010
@@ -228,7 +231,9 @@ class RegisterBlock:
     def __post_init__(self):
         _word(self.phy_addr, 5, "phy_addr")
         _word(self.phy_id, 32, "phy_id")
-        self._sync = deque([NO_STATUS] * STATUS_SYNC_EDGES, maxlen=STATUS_SYNC_EDGES)
+        self._link_down_seen = False
+        self._link_uninterrupted = False
+        self._sync = deque([(NO_STATUS, False)] * STATUS_SYNC_EDGES, maxlen=STATUS_SYNC_EDGES)
 
     def value(self, address: int) -> int:
         """The value a read of ``address`` returns, with no side effect."""
@@ -236,8 +241,9 @@ class RegisterBlock:
         if address == REG_BMCR:
             return self.bmcr
         if address == REG_BMSR:
+            link_ok = self.link_up_latched and self._link_uninterrupted
             return (BMSR_ABILITIES | live.an_complete * BMSR_AN_COMPLETE
-                    | self.remote_fault_latched * BMSR_REMOTE_FAULT | self.link_up_latched * BMSR_LINK_UP
+                    | self.remote_fault_latched * BMSR_REMOTE_FAULT | link_ok * BMSR_LINK_UP
                     | self.jabber_latched * BMSR_JABBER)
         if address == REG_PHYID1:
             return self.phy_id >> 16
@@ -261,6 +267,11 @@ class RegisterBlock:
         """One rising edge that completes a write frame: the effect on the
         register block and the event it raised."""
         return self.edge(NO_STATUS, ("write", address, data))
+
+    def phy_tick(self, status: Status) -> None:
+        """Capture link loss between serial samples, including while MDC is stopped."""
+        if not status.link_up:
+            self._link_down_seen = True
 
     def tick(self, status: Status = NO_STATUS) -> None:
         """One rising edge with no frame action: the status inputs are
@@ -299,15 +310,13 @@ class RegisterBlock:
                         event = EVENT_RESET
                     else:
                         self.bmcr = data & BMCR_WRITABLE
-                        if data & BMCR_RESTART_BIT:
+                        if self.bmcr & BMCR_AN_ENABLE and data & BMCR_RESTART_BIT:
                             event = EVENT_RESTART
                 elif address == REG_ANAR:
                     self.anar = data & ANAR_WRITABLE
                 self.events.append(event)
             else:
                 raise ValueError(f"unknown frame action {action!r}")
-        self._sync.append(status)
-        self.live = self._sync[0]
 
         def latched(current, asserted, cleared):
             if reset or asserted:
@@ -315,7 +324,7 @@ class RegisterBlock:
             return current and not cleared
 
         self.link_up_latched = live.link_up if reading == REG_BMSR else (
-            not reset and self.link_up_latched and live.link_up
+            not reset and self.link_up_latched and self._link_uninterrupted
         )
         self.remote_fault_latched = latched(self.remote_fault_latched, live.remote_fault, reading == REG_BMSR)
         self.jabber_latched = latched(self.jabber_latched, live.jabber, reading == REG_BMSR)
@@ -323,6 +332,12 @@ class RegisterBlock:
         self.page_received_latched = latched(self.page_received_latched, live.page_received, reading == REG_ANER)
         if reset:
             self.bmcr, self.anar = BMCR_RESET, ANAR_RESET
+        # Synchronize the live pins and whether the link stayed up throughout
+        # this interval. A recovered link can report a loss and rearm on the
+        # same read. A link that is still down cannot rearm.
+        self._sync.append((status, status.link_up and not self._link_down_seen))
+        self.live, self._link_uninterrupted = self._sync[0]
+        self._link_down_seen = False
         return result if reading is not None else (event if action is not None else None)
 
 
@@ -349,10 +364,11 @@ class Slave:
         what the station samples at the edge after ``k``."""
         states = []
         for bit in bits:
-            states.append(self._edge(bit, status))
+            states.append(self.edge(bit, status))
         return states
 
-    def _edge(self, bit, status: Status) -> Drive:
+    def edge(self, bit, status: Status) -> Drive:
+        """Sample one station bit and return the drive for the next bit time."""
         if bit is None:
             bit = 1
         elif bit not in (0, 1):

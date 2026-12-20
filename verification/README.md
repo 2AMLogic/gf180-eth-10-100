@@ -82,14 +82,15 @@ than editing it.
     At 400 ns and 50 ns MDC periods (2.5 and 20 MHz) against the spec's
     50 MHz `clk`, a random mix of writes and reads over all 32 addresses
     matches bit for bit and the `clk`-domain copy of the register block
-    follows every write with one pulse per reset or restart request.
+    follows every write with one pulse per reset or enabled restart request.
     Literal wire vectors check the frame, the turnaround zero, MSB-first
     data, the reset values and the writable masks without the model. A
     frame for another PHY address, a 31-bit preamble, start `00`, opcodes
     `00` and `11` and a read whose first turnaround bit is low are ignored
     and the next frame decodes with no reset in between; the reset bit
     restores the defaults and reads 0; read-only bits ignore writes; link
-    status latches low and the fault events latch high until read; an
+    status retains outages sampled on the PHY clock while MDC is stopped,
+    and the fault events latch high until read; an
     asynchronous reset releases the line at once; 200 idle periods draw no
     drive and a 132-one preamble decodes.
   - `request-mdio.json` -- the request for that bench, naming `mdio_tb`.

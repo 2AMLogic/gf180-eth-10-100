@@ -46,23 +46,24 @@
 // the same list.
 //
 //   0  control   Bit 15 reset and bit 9 restart auto-negotiation: writing
-//                1 acts and self-clears (reads 0). Bits 14:6 read and
-//                write. Bits 5:0 reserved: writes ignored, read 0. Reset
-//                value 0x1000 (auto-negotiation enable, the standard's
-//                reset value). A write with bit 15 set restores every
-//                register to its reset value whatever else it carries.
+//                1 self-clears (reads 0). Restart requires enable bit 12 in
+//                the same write. Bits 14:10 and 8:7 read and write. Bits
+//                6:0 are reserved and read 0. The reset value is 0x1000
+//                (auto-negotiation enabled). A write with bit 15 set
+//                restores every register regardless of the other bits.
 //   1  status    Read-only. Bits 14:11 are 1 (100BASE-TX and 10BASE-T, full
 //                and half duplex), bit 3 is 1 (auto-negotiation able),
-//                bits 15, 10:7, 6 and 0 are 0. Bit 5 follows an input. Bit
-//                2, link status, is latched low: a link failure clears it
-//                and only a read while the link is up sets it again. Bits 4
-//                (remote fault) and 1 (jabber) latch high and a read of
-//                this register clears them. A read returns the latched
-//                values and then applies these rules.
+//                and bit 0 is 1 (extended registers). Bits 15 and 10:6 are
+//                0. Bit 5 follows an input. Link status (bit 2) latches low
+//                on a link failure. A read while the link is up sets it
+//                again. Bits 4 (remote fault) and 1 (jabber) latch high
+//                and a read of this register clears them. Each read
+//                returns the latched values before updating them.
 //   2, 3         The PHY identifier, bits 31:16 and 15:0: OUI[21:0] in
 //                31:10, the 6-bit model in 9:4, the 4-bit revision in 3:0.
-//   4  AN advertisement   Bits 15, 13, 11, 10, 8:5 and 4:0 read and write;
-//                bits 14, 12, 9 read 0 and ignore writes. Reset 0x01E1.
+//   4  AN advertisement   Bits 13, 11, 10, 8:5 and 4:0 read and write.
+//                Bits 15, 14, 12 and 9 read 0 and ignore writes. This
+//                base-page-only PHY cannot advertise next pages. Reset 0x01E1.
 //   5  link partner ability   Read-only: the link code word received, bit
 //                12 forced to 0.
 //   6  AN expansion   Read-only. Bit 4 (parallel detection fault) and bit
@@ -72,11 +73,12 @@
 //
 // The status inputs cross from clk to MDC through two stages (the link
 // partner word is quasi-static: it changes only when the Clause 28
-// receiver accepts a link code word). The register block crosses back
-// through a toggle: bmcr, anar and the last write's last_event are stable from
-// the toggle's edge until the next write a whole frame later, and clk
-// captures them three edges after the toggle at the latest. Each reset or
-// restart request is one clk pulse.
+// receiver accepts a link code word). A link loss is captured on clk even
+// while MDC is stopped and transferred to the latched-low status bit.
+// The register block crosses back through a toggle. bmcr, anar and last_event
+// stay stable until the next write a whole frame later. clk captures them
+// within three edges of the toggle. Each reset or enabled restart request
+// produces one clk pulse.
 //
 // The port list is provisional until the spec is ratified (issue #1).
 // The latch-high event inputs (remote_fault, jabber_detect,
@@ -119,14 +121,14 @@ module eth_mdio #(
     output reg  [15:0] control,               // register 0
     output reg  [15:0] an_advertisement,      // register 4
     output reg         phy_reset,             // one clk pulse per 0.15 write
-    output reg         an_restart             // one clk pulse per 0.9 write
+    output reg         an_restart             // one clk pulse per enabled restart request
 );
 
   localparam [15:0] BMCR_RESET    = 16'h1000;  // auto-negotiation enabled, nothing else
-  localparam [15:0] BMCR_WRITABLE = 16'h7DC0;  // bits 14:6 less the restart bit 9
+  localparam [15:0] BMCR_WRITABLE = 16'h7D80;  // bits 14:10 and 8:7
   localparam [15:0] ANAR_RESET    = 16'h01E1;  // every 10/100 ability, selector 00001
-  localparam [15:0] ANAR_WRITABLE = 16'hADFF;  // 15, 13, 11, 10, 8:5 and the selector
-  localparam [15:0] BMSR_ABILITIES = 16'h7808; // 100BASE-TX and 10BASE-T full and half duplex, auto-negotiation able
+  localparam [15:0] ANAR_WRITABLE = 16'h2DFF;  // 13, 11, 10, 8:5 and the selector
+  localparam [15:0] BMSR_ABILITIES = 16'h7809; // 10/100 full and half duplex, auto-negotiation, extended registers
 
   localparam [1:0] HUNT  = 2'd0;   // counting the preamble
   localparam [1:0] START = 2'd1;   // the 0 of the start field arrived; its 1 is next
@@ -160,6 +162,12 @@ module eth_mdio #(
   reg  [7:0]  flags_s1, flags_s2;
   reg  [15:0] lp_s1, lp_s2;
 
+  // A clk-domain loss request stays put until MDC has sampled it. The
+  // third MDC stage acknowledges the event after it reaches the latch.
+  reg         loss_request;
+  reg [2:0]   loss_sync;
+  wire        link_ok = flags_s2[7] && (loss_sync[1] == loss_sync[2]);
+
   // The field bits with the one being sampled: the k bits received most
   // recently are rx[k-1:0], the oldest in the highest bit.
   wire [29:0] rx = {hist, mdio_in};
@@ -184,7 +192,7 @@ module eth_mdio #(
       case (address)
         5'd0:    read_value = bmcr;
         5'd1:    read_value = BMSR_ABILITIES | {10'b0, flags_s2[6], remote_fault_latched, 1'b0,
-                                               link_latched, jabber_latched, 1'b0};
+                                               (link_latched && link_ok), jabber_latched, 1'b0};
         5'd2:    read_value = PHY_ID[31:16];
         5'd3:    read_value = PHY_ID[15:0];
         5'd4:    read_value = anar;
@@ -213,6 +221,7 @@ module eth_mdio #(
       jabber_latched         <= 1'b0;
       parallel_fault_latched <= 1'b0;
       page_latched           <= 1'b0;
+      loss_sync    <= 3'b000;
       flags_s1     <= 8'd0;
       flags_s2     <= 8'd0;
       lp_s1        <= 16'd0;
@@ -222,13 +231,14 @@ module eth_mdio #(
     end else begin
       go <= 1'b0;
 
+      loss_sync <= {loss_sync[1:0], loss_request};
       flags_s1 <= flags;
       flags_s2 <= flags_s1;
       lp_s1    <= lp_ability;
       lp_s2    <= lp_s1;
 
       // The latches, from the synchronized inputs as they stand.
-      if (!flags_s2[7]) link_latched <= 1'b0;
+      if (!link_ok)     link_latched <= 1'b0;
       if (flags_s2[5])  remote_fault_latched <= 1'b1;
       if (flags_s2[4])  jabber_latched <= 1'b1;
       if (flags_s2[3])  parallel_fault_latched <= 1'b1;
@@ -292,7 +302,7 @@ module eth_mdio #(
                   page_latched           <= 1'b0;
                 end else begin
                   bmcr <= wr_data & BMCR_WRITABLE;
-                  last_event <= wr_data[9] ? EVT_RESTART : EVT_NONE;
+                  last_event <= (wr_data[12] && wr_data[9]) ? EVT_RESTART : EVT_NONE;
                 end
                 5'd4: begin
                   anar <= wr_data & ANAR_WRITABLE;
@@ -342,6 +352,32 @@ module eth_mdio #(
   assign mdio_oe = driving;
 
   // ---------------------------------------------------------------- clk domain
+
+  // Remember a falling link even when there is no MDC. Only one request
+  // crosses at a time, so two flaps between polls cannot cancel each other.
+  // A further loss during the round trip waits for the acknowledgement.
+  reg       link_was_up, loss_pending;
+  reg [1:0] loss_ack_sync;
+
+  always @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      link_was_up   <= 1'b0;
+      loss_request  <= 1'b0;
+      loss_pending  <= 1'b0;
+      loss_ack_sync <= 2'b00;
+    end else begin
+      link_was_up   <= link_up;
+      loss_ack_sync <= {loss_ack_sync[0], loss_sync[2]};
+      if ((link_was_up && !link_up) || loss_pending) begin
+        if (loss_ack_sync[1] == loss_request) begin
+          loss_request <= ~loss_request;
+          loss_pending <= 1'b0;
+        end else begin
+          loss_pending <= 1'b1;
+        end
+      end
+    end
+  end
 
   // write_toggle through two stages and a delay for the edge detect; the
   // words are stable from the toggle's edge until the next write.

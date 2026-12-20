@@ -130,8 +130,10 @@ class Station:
         cocotb.start_soon(self.mdc_clock.start())
 
     async def watch(self):
-        """Record every clk cycle in which the PHY raises a pulse."""
+        """Sample link status on clk and record reset and restart pulses."""
         while True:
+            await RisingEdge(self.dut.clk)
+            self.regs.phy_tick(self.status)
             await FallingEdge(self.dut.clk)
             reset, restart = int(self.dut.phy_reset.value), int(self.dut.an_restart.value)
             if reset or restart:
@@ -152,8 +154,7 @@ class Station:
         self.pulses = []
 
     def apply(self, status):
-        """Present ``status`` on the PHY's inputs; the model takes it from
-        the next rising edge, two edges before the registers see it."""
+        """Present the same live PHY inputs to the DUT and the model."""
         self.status = status
         for name in STATUS_PORTS:
             getattr(self.dut, name).value = int(getattr(status, "jabber" if name == "jabber_detect" else name))
@@ -183,17 +184,15 @@ class Station:
 
     async def send(self, bits):
         """One stretch of the station's bit stream, one MDC period each."""
-        states = self.slave.run(bits, self.status)
         for index, bit in enumerate(bits):
-            expected = states[index - 1] if index else self.expected
             await FallingEdge(self.dut.mdc)
             self.drive(bit)
             await Timer(1, "ns")
-            self.compare(expected, f"bit {index} after the falling edge")
+            self.compare(self.expected, f"bit {index} after the falling edge")
             await RisingEdge(self.dut.mdc)
-            self.compare(expected, f"bit {index} at the rising edge")
+            self.compare(self.expected, f"bit {index} at the rising edge")
             self.samples.append((line(self.dut), int(self.dut.mdio_oe.value)))
-        self.expected = states[-1]
+            self.expected = self.slave.edge(bit, self.status)
 
     async def idle(self, periods):
         """Release the line for ``periods`` MDC periods."""
@@ -305,15 +304,24 @@ async def test_literal_wire_vectors(dut):
     await station.show(model.write_frame(PHY_ADDR, 0, 0x7FFF, ta=(1, 0)))
     await station.idle(2)
     assert station.driven_bits(0, 64) == "1" * 32 + "01" + "01" + "00011" + "00000" + "10" + "0111111111111111"
-    assert await station.value(0) == 0x7DC0
+    assert await station.value(0) == 0x7D80
+    await station.write(0, 0x0040)
+    assert await station.value(0) == 0 and int(dut.control.value) == 0
+    pulse_count = len(station.pulses)
     await station.write(0, 0x0200)
-    assert await station.value(0) == 0x0000
+    assert len(station.pulses) == pulse_count
+    assert await station.value(0) == 0
+    await station.write(0, 0x1200)
+    assert station.pulses[pulse_count:] == [(0, 1)]
+    assert await station.value(0) == 0x1000
     await station.write(4, 0xFFFF)
-    assert await station.value(4) == 0xADFF
+    assert await station.value(4) == 0x2DFF
+    await station.write(4, 0x81E1)
+    assert await station.value(4) == 0x01E1 and int(dut.an_advertisement.value) == 0x01E1
     await station.write(0, 0xFFFF)
     assert await station.value(0) == 0x1000, "the reset bit restores the defaults and reads 0"
     assert await station.value(4) == 0x01E1
-    assert await station.value(1) == 0x7808
+    assert await station.value(1) == 0x7809
     assert await station.value(5) == 0x0000 and await station.value(6) == 0x0000
     # An unimplemented address reads 0: sixteen zeros are driven for it.
     await station.read(7)
@@ -384,15 +392,15 @@ async def test_reset_self_clears_and_read_only_bits_ignore_writes(dut):
         await station.set_period(period)
         await station.write(0, 0x7C40)
         await station.write(4, 0xA801)
-        assert await station.value(0) == 0x7C40 and await station.value(4) == 0xA801
+        assert await station.value(0) == 0x7C00 and await station.value(4) == 0x2801
         await station.write(0, 0x87C0)
         assert await station.value(0) == 0x1000, "the other bits of a reset write are not kept"
         assert await station.value(4) == 0x01E1
         await station.write(0, 0x7E40)
-        assert await station.value(0) == 0x7C40, "the restart bit self-clears"
+        assert await station.value(0) == 0x7C00, "the restart bit self-clears"
         for reg in (1, 2, 3, 5, 6, 7, 31):
             await station.write(reg, 0xFFFF)
-        assert [await station.value(reg) for reg in range(7)] == [0x7C40, 0x7808, 0x0BAD, 0xC0DE, 0x01E1, 0, 0]
+        assert [await station.value(reg) for reg in range(7)] == [0x7C00, 0x7809, 0x0BAD, 0xC0DE, 0x01E1, 0, 0]
         await station.write(0, 0x8000)
         assert await station.value(0) == 0x1000
         station.check_copy()
@@ -416,6 +424,20 @@ async def test_status_latches_follow_the_clause_22_rules(dut):
     await station.idle(2)
     assert await station.value(1) & 0x04 == 0, "a good link alone does not clear the latch"
     assert await station.value(1) & 0x04 == 0x04
+    # Stop MDC high after the idle bit. Only the PHY clock sees these outages.
+    for period, outages_ns in zip(MDC_PERIODS_NS, [(2000,), (CLK_PERIOD_NS, CLK_PERIOD_NS)], strict=True):
+        station.mdc_clock.stop()
+        station.mdc_clock = None
+        for duration in outages_ns:
+            await FallingEdge(dut.clk)
+            station.apply(model.Status())
+            await Timer(duration, unit="ns")
+            station.apply(model.Status(link_up=True))
+            await RisingEdge(dut.clk)
+        await station.set_period(period)
+        assert await station.value(0) == 0x1000, "other reads leave the outage pending"
+        assert await station.value(1) == 0x7809, "the outage survives stopped MDC"
+        assert await station.value(1) == 0x780D, "the first status read consumed it"
     events = model.Status(link_up=True, remote_fault=True, jabber=True, parallel_detect_fault=True, page_received=True)
     station.apply(events)
     await station.idle(4)
@@ -437,7 +459,7 @@ async def test_status_latches_follow_the_clause_22_rules(dut):
     live = model.Status(an_complete=True, lp_ability=0xFFFF, lp_next_page_able=True, lp_an_able=True)
     station.apply(live)
     await station.idle(2)
-    assert await station.value(1) == 0x7828
+    assert await station.value(1) == 0x7829
     assert await station.value(5) == 0xEFFF and await station.value(6) == 0x09
     # A software reset clears the latches: no read is involved.
     station.apply(model.Status(remote_fault=True))
@@ -446,7 +468,7 @@ async def test_status_latches_follow_the_clause_22_rules(dut):
     await station.idle(2)
     assert await station.value(1) & 0x10 == 0x10
     await station.write(0, 0x8000)
-    assert await station.value(1) == 0x7808
+    assert await station.value(1) == 0x7809
 
 
 @cocotb.test()
