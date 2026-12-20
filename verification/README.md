@@ -55,6 +55,45 @@ than editing it.
     and the chain restarts from its reset state.
   - `request-pcs-line.json` -- the request for that bench, separate from the
     smoke request so the two simulations stay reproducible apart.
+- `eth_mdio` Clause 22 management slave (`rtl/eth_mdio.v`), for proposed
+  spec row 6, row 22 and section 6.4 (no spec row is claimed as met):
+  - `mdio_model.py` -- the golden model of the MDC/MDIO slave: a scanner
+    over the station's bit stream that says what the PHY puts on MDIO after
+    every rising edge, and the register table of registers 0 to 6 with
+    their reset values, writable bits, latches and events. Written from
+    the frame format and the register rules with no structure shared with
+    the RTL. Its docstring records the bit-level rules and where each comes
+    from (Clause 22 as the datasheets the spec's row 6 cites tabulate it:
+    DP83822 SNLS505H Tables 8-1 to 8-7, DP83848C SNLS266E Tables 6-9 to
+    6-16, and the SMI protocol table). Pure standard library.
+  - `mdio_tb.v` -- the test-only top: the standalone runner takes no
+    parameter overrides (`klt functional-verification` does accept
+    `request.parameters`, but the two runners share one request), and the
+    slave refuses to elaborate without its PHY address and identifier, so
+    both are given here as fixtures of the
+    bench (address 3, identifier `0x0BADC0DE`: neither half a palindrome,
+    so a LSB-first read cannot pass for an MSB-first one).
+  - `test_mdio.py` -- the cocotb testbench. The station drives MDIO on the
+    falling edge of MDC and samples it on the rising edge; the PHY samples
+    on the rising edge and launches on the falling edge, and both edges of
+    every bit time are compared with the model, drive and release included
+    (`mdio_oe` as well as the line: in Icarus a testbench deposit
+    supersedes a DUT driver, so a wrongly driving PHY does not show as X).
+    At 400 ns and 50 ns MDC periods (2.5 and 20 MHz) against the spec's
+    50 MHz `clk`, a random mix of writes and reads over all 32 addresses
+    matches bit for bit and the `clk`-domain copy of the register block
+    follows every write with one pulse per reset or enabled restart request.
+    Literal wire vectors check the frame, the turnaround zero, MSB-first
+    data, the reset values and the writable masks without the model. A
+    frame for another PHY address, a 31-bit preamble, start `00`, opcodes
+    `00` and `11` and a read whose first turnaround bit is low are ignored
+    and the next frame decodes with no reset in between; the reset bit
+    restores the defaults and reads 0; read-only bits ignore writes; link
+    status retains outages sampled on the PHY clock while MDC is stopped,
+    and the fault events latch high until read; an
+    asynchronous reset releases the line at once; 200 idle periods draw no
+    drive and a 132-one preamble decodes.
+  - `request-mdio.json` -- the request for that bench, naming `mdio_tb`.
   - `run_cocotb.py` -- the runner that needs no `klt` and no PDK: it reads a
     request, checks its optional `iverilog` version with `iverilog -V`,
     builds with Icarus and runs cocotb's first-party `Runner` API, and
@@ -65,21 +104,29 @@ than editing it.
     reason. The standalone runner accepts `requires_tools` entries with an
     `iverilog` name and an optional version. It defaults to the smoke
     request; pass `--request` for the line bench.
-- `tests/` -- the pytest suite. Hermetic: both golden models (`test_pcs_code_groups.py`,
+- `tests/` -- the pytest suite. Hermetic: three golden models (`test_pcs_code_groups.py`,
   `test_pcs_line_model.py`: every data and control code group, MLT-3 output
   that never steps straight between +1 and -1, the 2047-bit minimum period of
   the scrambled IDLE bitstream against the 8188-bit period of its MLT-3
   levels, descrambler lock inside the 88-bit window from every scrambler
-  phase, frames recovered unchanged), request validation, the verdict read
+  phase, frames recovered unchanged; `test_mdio_model.py`: the frame as
+  literal bit strings, the turnaround zero and MSB-first read data, every
+  malformed frame dropped with the next one decoded, the register reset
+  values, masks, latches and events against literals from the datasheet
+  tables), request validation, the verdict read
   from `results.xml` (a passing run, a planted failure, an all-skipped and
-  an empty regression) and the skip path. Marked `simulator`: both committed
-  requests run clean through cocotb + Icarus, a planted failing testbench is
-  reported as a failure, a temporary fault in each line-coding stage
-  (scrambler tap, NRZI polarity, MLT-3 state) fails the line bench with the
-  transmit comparisons and leaves the external-line tests passing, and --
-  where `klt` is installed -- both requests pass through
-  `klt functional-verification`. These skip, with the reason, when
-  `iverilog`, `cocotb` or `klt` is absent.
+  an empty regression) and the skip path. Marked `simulator`: all three
+  committed requests run clean through cocotb + Icarus, a planted failing
+  testbench is reported as a failure, a temporary fault in each line-coding
+  stage (scrambler tap, NRZI polarity, MLT-3 state) fails the line bench
+  with the transmit comparisons and leaves the external-line tests passing,
+  a temporary fault in the management slave (a turnaround that drives 1,
+  LSB-first read data, an ignored PHY address, an accepted 31-bit preamble)
+  fails the management bench on the tests that look at that behaviour and
+  no other, the slave refuses to elaborate when its instantiation leaves
+  out the PHY address or the identifier, and -- where `klt` is installed --
+  every request passes through `klt functional-verification`. These skip,
+  with the reason, when `iverilog`, `cocotb` or `klt` is absent.
 
 The port lists are provisional: the nibble interface's width, clocking and
 rate (RMII 50 MHz vs MII 25 MHz), 10BASE-T Manchester coding, the receiver
@@ -94,12 +141,15 @@ From the repository root:
 python3 verification/run_cocotb.py --check
 python3 verification/run_cocotb.py
 python3 verification/run_cocotb.py --request verification/request-pcs-line.json --build-dir verification/_build/pcs-line
+python3 verification/run_cocotb.py --request verification/request-mdio.json --build-dir verification/_build/mdio
 klt functional-verification verification/request-pcs-loopback.json --format json
 klt functional-verification verification/request-pcs-line.json --format json
+klt functional-verification verification/request-mdio.json --format json
 pytest verification/tests -m "not simulator"
 pytest verification/tests
 ```
 
 `run_cocotb.py` writes its build and test directories under
 `verification/_build/` (git-ignored); pass `--build-dir` / `--test-dir` to
-put them elsewhere.
+put them elsewhere. The management bench needs no clock other than the
+spec's 50 MHz `clk`: the slave's serial engine is clocked by MDC.

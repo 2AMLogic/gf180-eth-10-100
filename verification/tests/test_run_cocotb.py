@@ -6,16 +6,22 @@ all-skipped and an empty regression), and a missing prerequisite is a skip,
 never a pass or a crash.
 
 Simulator-backed (``-m simulator``, skipped with the reason otherwise): the
-committed PCS loopback request and the committed 100BASE-TX line-coding
-request run clean through cocotb + Icarus, a planted failing testbench is
-reported as a failure, a planted fault in each line-coding stage (scrambler
-tap, NRZI polarity, MLT-3 state) fails the line bench, and -- where ``klt``
-is installed -- both requests pass through ``klt functional-verification``.
+committed PCS loopback request, the committed 100BASE-TX line-coding
+request and the committed Clause 22 management request run clean through
+cocotb + Icarus, a planted failing testbench is reported as a failure, a
+planted fault in each line-coding stage (scrambler tap, NRZI polarity,
+MLT-3 state) fails the line bench, a planted fault in the management slave
+(wrong turnaround drive, LSB-first read data, an ignored PHY address, a
+31-bit preamble) fails the management bench on the tests that bite, the
+slave refuses to elaborate without its PHY address and identifier, and --
+where ``klt`` is installed -- every request passes through ``klt
+functional-verification``.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -46,6 +52,43 @@ LINE_TESTCASES = [
 LINE_ALL_TX_STAGES = [
     name for name in LINE_TESTCASES if name != LINE_TX_WIRE_ORDER and not name.startswith("test_external_rx")
 ]
+MDIO_REQUEST = VERIFICATION / "request-mdio.json"
+MDIO_RTL = REPO_ROOT / "rtl" / "eth_mdio.v"
+MDIO_WRAPPER = VERIFICATION / "mdio_tb.v"
+MDIO_READS = "test_read_and_write_frames_match_the_golden_model_bit_for_bit"
+MDIO_TESTCASES = [
+    MDIO_READS,
+    "test_literal_wire_vectors",
+    "test_a_frame_for_another_phy_is_ignored",
+    "test_malformed_frames_are_ignored_and_the_next_frame_decodes",
+    "test_reset_self_clears_and_read_only_bits_ignore_writes",
+    "test_status_latches_follow_the_clause_22_rules",
+    "test_the_clk_domain_copy_follows_writes_and_reset_releases_the_line",
+    "test_the_line_is_released_while_idle_and_a_long_preamble_is_accepted",
+]
+MDIO_OTHER_PHY = "test_a_frame_for_another_phy_is_ignored"
+MDIO_MALFORMED = "test_malformed_frames_are_ignored_and_the_next_frame_decodes"
+#: (fault, text to replace, planted fault, tests that fail, a comparison message in the log)
+MDIO_PLANTED_FAULTS = [
+    ("wrong turnaround drive: the PHY drives 1",
+     "      mdio_out <= 1'b0;                // the second turnaround bit",
+     "      mdio_out <= 1'b1;                // the second turnaround bit",
+     MDIO_TESTCASES, "the model drives 0"),
+    ("read data LSB first",
+     "        mdio_out <= tx_shift[15];",
+     "        mdio_out <= tx_shift[0];",
+     MDIO_TESTCASES, "the model drives"),
+    ("PHY address compare ignored",
+     "      hit = (phyad == PHY_ADDR);",
+     "      hit = 1'b1;",
+     [MDIO_OTHER_PHY], "the model's register 0 is 0x1000"),
+    ("31-bit preamble accepted",
+     "          end else if (ones == 6'd32) begin",
+     "          end else if (ones >= 6'd31) begin",
+     [MDIO_MALFORMED], "the model drives"),
+]
+#: (parameter overrides at the instantiation, the parameter Icarus reports missing)
+MDIO_IDENTITY = [("", "PHY_ADDR"), (".PHY_ID(32'h1)", "PHY_ADDR"), (".PHY_ADDR(5'd1)", "PHY_ID")]
 #: (stage, text to replace, planted fault, first differing interval, wire bit changes)
 LINE_PLANTED_FAULTS = [
     ("scrambler tap r8 -> r7",
@@ -85,6 +128,20 @@ def write_line_request(tmp_path: Path, rtl: Path) -> Path:
         shutil.copy(VERIFICATION / name, directory / name)
     doc = json.loads(LINE_REQUEST.read_text())
     doc["sources"] = [str(rtl)]
+    path = directory / "request.json"
+    path.write_text(json.dumps(doc))
+    return path
+
+
+def write_mdio_request(tmp_path: Path, rtl: Path) -> Path:
+    """The management request pointed at ``rtl``, beside copies of its
+    testbench and model (the wrapper is named by absolute path)."""
+    directory = tmp_path / f"mdio-{len(list(tmp_path.iterdir()))}"
+    directory.mkdir()
+    for name in ("test_mdio.py", "mdio_model.py"):
+        shutil.copy(VERIFICATION / name, directory / name)
+    doc = json.loads(MDIO_REQUEST.read_text())
+    doc["sources"] = [str(rtl), str(MDIO_WRAPPER)]
     path = directory / "request.json"
     path.write_text(json.dumps(doc))
     return path
@@ -145,6 +202,32 @@ class TestRequest:
         # The default request stays the smoke stub's; the line bench is a
         # separate request so the two simulations stay reproducible apart.
         assert rc.DEFAULT_REQUEST == REQUEST
+
+    def test_the_committed_mdio_request_loads_and_points_at_real_files(self):
+        request = rc.load_request(MDIO_REQUEST)
+        assert request.path == MDIO_REQUEST.resolve()
+        assert request.sources == (MDIO_RTL.resolve(), MDIO_WRAPPER.resolve())
+        assert request.hdl_toplevel == "mdio_tb"
+        assert request.test_module == "test_mdio"
+        assert request.testcase is None
+        assert request.timescale == ("1ns", "1ps")
+        assert request.random_seed == 20261220
+        assert request.iverilog_version == "13.0"
+        assert (request.base_dir / "test_mdio.py").is_file()
+        assert (request.base_dir / "mdio_model.py").is_file()
+        assert (request.base_dir / "mdio_tb.v").is_file()
+        rtl = MDIO_RTL.read_text()
+        wrapper = MDIO_WRAPPER.read_text()
+        assert "module eth_mdio #" in rtl and "module mdio_tb (" in wrapper
+        # The wrapper is what gives the slave its identity; the slave itself
+        # has no default for either parameter.
+        assert ".PHY_ADDR (PHY_ADDR)" in wrapper and ".PHY_ID   (PHY_ID)" in wrapper
+        assert re.search(r"parameter\s+\[4:0\]\s+PHY_ADDR\s*,", rtl), "the address has a default"
+        assert re.search(r"parameter\s+\[31:0\]\s+PHY_ID\s*\)", rtl), "the identifier has a default"
+        bench = (request.base_dir / "test_mdio.py").read_text()
+        assert f"PHY_ADDR = 0b{0b00011:05b}" in bench and "PHY_ID = 0x0BADC0DE" in bench
+        assert "localparam [4:0]  PHY_ADDR = 5'b00011;" in wrapper
+        assert "localparam [31:0] PHY_ID   = 32'h0BADC0DE;" in wrapper
 
     def test_testcase_forms_and_seed(self, tmp_path):
         for testcase in ("one", ["one", "two"]):
@@ -412,3 +495,106 @@ class TestPcsLineRegressions:
         assert report["environment"]["random_seed"] == 20261219
         assert report["environment"]["engine_version"] == "13.0"
 
+
+class TestMdioRegressions:
+    """The Clause 22 management request through cocotb + Icarus and klt,
+    the planted faults its bench must refuse, and the identity the slave
+    refuses to elaborate without."""
+
+    pytestmark = pytest.mark.simulator
+
+    def require(self):
+        missing = rc.missing_prerequisites(rc.load_request(MDIO_REQUEST).iverilog_version)
+        if missing:
+            pytest.skip("; ".join(missing))
+
+    def test_the_committed_mdio_request_runs_clean(self, tmp_path):
+        self.require()
+        work = tmp_path / "run"
+        assert rc.main(["--request", str(MDIO_REQUEST), "--build-dir", str(work), "--test-dir", str(work)]) == 0
+        report = rc.parse_results(work / "results.xml")
+        assert report.passed == len(MDIO_TESTCASES) and report.failed == 0 and report.skipped == 0
+        assert [name.split("::")[1] for name, _ in report.tests] == MDIO_TESTCASES
+        assert (work / "sim.vvp").is_file() and (work / "results.xml").is_file()
+
+    @pytest.mark.parametrize(
+        "stage, needle, fault, failing, message", MDIO_PLANTED_FAULTS,
+        ids=[fault[0] for fault in MDIO_PLANTED_FAULTS],
+    )
+    def test_a_planted_fault_in_the_management_slave_fails_the_bench(
+        self, tmp_path, capfd, stage, needle, fault, failing, message,
+    ):
+        """A temporary mutation of the turnaround, the read data order, the
+        address compare or the preamble length makes the runner exit 1 with
+        exactly the tests that look at that behaviour failing on a
+        comparison with the model, and the rest passing."""
+        self.require()
+        rtl = MDIO_RTL.read_text()
+        assert rtl.count(needle) == 1, f"the {stage} mutation no longer applies"
+        mutated = tmp_path / "eth_mdio.v"
+        mutated.write_text(rtl.replace(needle, fault))
+        code, report, out = line_report(tmp_path, write_mdio_request(tmp_path, mutated), capfd)
+        assert code == 1
+        assert sorted(name.split("::")[1] for name, status in report.tests if status == "failed") == sorted(failing)
+        assert sorted(name.split("::")[1] for name, status in report.tests if status == "passed") == sorted(
+            set(MDIO_TESTCASES) - set(failing)
+        )
+        assert message in out, out[-3000:]
+        assert report.skipped == 0
+
+    def test_the_clean_management_rtl_passes_where_the_mutations_fail(self, tmp_path, capfd):
+        """The same scratch path with the unmodified RTL: exit 0, every
+        comparison passes -- the mutations, not the harness, cause the
+        failures above."""
+        self.require()
+        code, report, _ = line_report(tmp_path, write_mdio_request(tmp_path, MDIO_RTL), capfd)
+        assert code == 0 and report.passed == len(MDIO_TESTCASES) and report.failed == 0
+
+    def test_the_mdio_request_also_passes_through_klt(self, tmp_path):
+        self.require()
+        klt = shutil.which("klt")
+        if klt is None:
+            pytest.skip("klt is not on PATH")
+        proc = subprocess.run(
+            [klt, "functional-verification", str(MDIO_REQUEST), "--format", "json", "-o", str(tmp_path / "klt")],
+            capture_output=True, text=True, check=False, timeout=900,
+        )
+        assert proc.returncode == 0, proc.stderr[-2000:]
+        report = json.loads(proc.stdout)
+        assert report["status"] == "pass"
+        assert (report["passed_count"], report["failed_count"], report["skipped_count"]) == (len(MDIO_TESTCASES), 0, 0)
+        assert report["hdl_toplevel"] == "mdio_tb" and report["testbench"] == "test_mdio"
+        assert report["environment"]["random_seed"] == 20261220
+        assert report["environment"]["engine_version"] == "13.0"
+
+    @pytest.mark.parametrize("overrides, missing", MDIO_IDENTITY, ids=["neither", "address", "identifier"])
+    def test_the_slave_refuses_to_elaborate_without_its_identity(self, tmp_path, overrides, missing):
+        """``eth_mdio`` compiled by itself, with the flag the runners use:
+        an instantiation that leaves a parameter out is refused at
+        elaboration, naming it; one that gives both elaborates."""
+        iverilog = shutil.which("iverilog")
+        if iverilog is None:
+            pytest.skip("iverilog is not on PATH")
+        top = tmp_path / "top.v"
+        top.write_text(
+            "module top (input wire clk, input wire rst_n, input wire mdc, inout wire mdio);\n"
+            f"  eth_mdio #({overrides}) u (.clk(clk), .rst_n(rst_n), .mdc(mdc), .mdio(mdio));\n"
+            "endmodule\n"
+        )
+
+        def elaborate(path: Path):
+            return subprocess.run(
+                [iverilog, "-g2012", "-o", str(path), "-s", "top", str(MDIO_RTL), str(top)],
+                capture_output=True, text=True, check=False, timeout=120,
+            )
+
+        refused = elaborate(tmp_path / "refused.vvp")
+        assert refused.returncode != 0 and f"Missing value for parameter `{missing}`" in refused.stderr
+        assert not (tmp_path / "refused.vvp").exists()
+        given = top.read_text().replace("#()", "#(.PHY_ADDR(5'd3), .PHY_ID(32'h1))")
+        given = given.replace("#(.PHY_ID(32'h1))", "#(.PHY_ADDR(5'd3), .PHY_ID(32'h1))")
+        given = given.replace("#(.PHY_ADDR(5'd1))", "#(.PHY_ADDR(5'd1), .PHY_ID(32'h1))")
+        top.write_text(given)
+        accepted = elaborate(tmp_path / "accepted.vvp")
+        assert accepted.returncode == 0, accepted.stderr
+        assert (tmp_path / "accepted.vvp").is_file()
