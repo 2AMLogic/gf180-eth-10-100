@@ -15,6 +15,10 @@ marked **confirm** is taken from a public source, is recalled from the
 standard without one, or is an engineering choice, and must be checked
 against the standard before it is cited as the standard's.
 
+Numbered tests below refer to UNH-IOL's *Clause 28 Auto-Negotiation State
+Machine Base Page Exchange Test Suite*, v6.4.
+https://www.iol.unh.edu/sites/default/files/testsuites/ethernet/State_Machine_Suite/IEEE802.3_CL28_BPE_TestPlan_rev6.4.pdf
+
 * **Timing base.** ``Params`` carries the timers in nanoseconds and the
   clock period, 20 ns: the spec's 50 MHz REF_CLK (row 8), provisionally.
   At the defaults a pulse is 5 cycles, a pulse position 3125, the clock
@@ -59,10 +63,11 @@ against the standard before it is cited as the standard's.
   match``: three consecutive words equal in every bit with D14 set.
   ``consistency match``: the word of the acknowledge match equals the word
   of the ability match, D14 aside. A rejected burst between two words
-  breaks a run (**confirm**). After an acknowledge match with consistency
-  the block sends ``ack_bursts`` more whole bursts (the standard is
-  recalled to allow 6 to 8; 8 here, **confirm**); without consistency it
-  restarts.
+  breaks a run (**confirm**). UNH-IOL test 28.2.4 (p. 23) counts 6 to 8
+  additional FLP bursts sent with D14 set after entry to COMPLETE ACKNOWLEDGE.
+  The project selects ``ack_bursts`` = 8. The three received words that
+  establish the match precede this count. A consistency failure restarts
+  the exchange.
 * **Priority** (DP83848C SNLS266E, "Auto-Negotiation Priority Resolution":
   100BASE-TX full duplex, 100BASE-TX half duplex, 10BASE-T full duplex,
   10BASE-T half duplex, highest first; **confirm**). The mode is the
@@ -80,11 +85,22 @@ against the standard before it is cited as the standard's.
 * **Arbitration timers.** Section 6.4 gives none of them. Break link
   1.5 s (the standard's break_link_timer is 1200 to 1500 ms as quoted in
   the IEEE 802.3cg presentation mccarthy_3cg_01b_0519; DP83848C SNLS266E,
-  "Auto-Negotiation Restart": about 1500 ms). Autoneg wait 750 ms and link
-  fail inhibit 800 ms (recalled from the standard's timer table as 500 to
-  1000 ms and 750 to 1000 ms; no public source was found). No word for
-  64 ms ends reception (recalled as 50 to 75 ms; four burst periods). All
-  **confirm**.
+  "Auto-Negotiation Restart": about 1500 ms). All project defaults below
+  and the break link time remain **confirm**.
+
+  * ``autoneg_wait_ns`` = 750 ms. UNH-IOL test 28.3.2 (p. 46) gives 500 to
+    1000 ms for a single link to remain ready in parallel detection.
+    The block samples the 10/100 link-ready inputs at the end of the wait.
+  * ``link_fail_inhibit_ns`` = 800 ms. UNH-IOL test 28.1.6 (p. 12,
+    results a and b) gives 750 to 1000 ms for both 10BASE-T and 100BASE-TX
+    to report link ready after resolution. The block restarts on expiry
+    in LINK_CHECK if the resolved link is still down.
+  * ``rx_idle_ns`` = 64 ms. The block breaks a match run after four
+    nominal 16 ms burst periods without a valid word. UNH-IOL test
+    28.2.11 (p. 35) gives 50 to 150 ms for ``nlp_test_max_timer``, from
+    the end of one FLP burst to the start of the next. The previously
+    recalled 50 to 75 ms range has no support in that test. Timing from
+    the last decoded word and choosing four periods are project decisions.
 * **Returning from the fault and from a wait without a ready link**
   (**confirm**, an engineering choice). After a parallel detection fault
   the block stays silent for the break link time and tries again; a word

@@ -141,17 +141,28 @@ than editing it.
     over pulse times against the inclusive clock and data windows, the
     ability, acknowledge and consistency matches as functions over word
     lists, priority resolution as a scan of the priority list, and
-    parallel detection. Plain functions over lists and one parameter
-    class, written from the burst format and the negotiation rules with no
+    parallel detection. Pure standard library. Plain functions over lists
+    and one parameter class, written from the burst format and the rules with no
     structure shared with the RTL. Its docstring names the source of every
     rule and timer: the spec's section 6.4 numbers, and, marked
     **confirm**, the UNH-IOL Clause 28 knowledge base (pulse positions,
     three consecutive consistent bursts), the DP83848C datasheet (priority
     order, parallel detection, a break link time of about 1500 ms), an
     IEEE 802.3cg presentation quoting the 1200 to 1500 ms break link
-    timer, and the values recalled from the standard without a public
-    source (autoneg wait, link fail inhibit, the idle time, 6 to 8
-    acknowledge bursts). Pure standard library.
+    timer, and the [UNH-IOL Clause 28 Auto-Negotiation State Machine Base
+    Page Exchange Test Suite, v6.4](https://www.iol.unh.edu/sites/default/files/testsuites/ethernet/State_Machine_Suite/IEEE802.3_CL28_BPE_TestPlan_rev6.4.pdf).
+    The four project defaults below remain **confirm** against IEEE 802.3.
+
+    - Test 28.3.2 gives 500 to 1000 ms for a single ready link in parallel
+      detection. The block waits 750 ms before sampling the ready inputs.
+    - Test 28.1.6, results (a) and (b), gives 750 to 1000 ms for 10BASE-T
+      and 100BASE-TX. The block allows the resolved link 800 ms to come up.
+    - Test 28.2.11 gives 50 to 150 ms from one burst's end to the next
+      burst's start. The block uses a separate no-word timeout of 64 ms
+      (four nominal burst periods) to break a match run.
+    - Test 28.2.4 counts 6 to 8 additional transmitted acknowledge bursts
+      after the match. The block sends eight after receiving the three
+      matching acknowledge words.
   - `autoneg_tb.v` -- the test-only top, the bench's `hdl_toplevel`: `u_a`
     and `u_b` with shortened timers joined back to back, `u_mdio`
     (`rtl/eth_mdio.v`) as the register side of `u_a` when `mdio_sel` is 1,
