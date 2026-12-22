@@ -1,0 +1,13 @@
+{
+  "schema": "klt.functional_verification.request/1",
+  "engine": "icarus",
+  "sources": ["../rtl/eth_10baset.v", "eth_10baset_tb.v"],
+  "hdl_toplevel": "eth_10baset_tb",
+  "testbench": { "module": "test_10baset", "testcase": null },
+  "requires_tools": [ { "name": "iverilog", "version": "13.0" } ],
+  "options": {
+    "coverage": false,
+    "timescale": ["1ns", "1ps"],
+    "random_seed": 20261222
+  }
+}
