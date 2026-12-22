@@ -7,8 +7,9 @@ never a pass or a crash.
 
 Simulator-backed (``-m simulator``, skipped with the reason otherwise): the
 committed PCS loopback request, the committed 100BASE-TX line-coding
-request, the committed Clause 22 management request and the committed
-10BASE-T line-side request run clean through cocotb + Icarus, a planted
+request, the committed Clause 22 management request, the committed
+10BASE-T line-side request and the committed Clause 28 auto-negotiation
+request run clean through cocotb + Icarus, a planted
 failing testbench is reported as a failure, a planted fault in each
 line-coding stage (scrambler tap, NRZI polarity, MLT-3 state) fails the
 line bench, a planted fault in the management slave (wrong turnaround
@@ -16,9 +17,12 @@ drive, LSB-first read data, an ignored PHY address, a 31-bit preamble)
 fails the management bench on the tests that bite, a planted fault in the
 10BASE-T block (inverted Manchester polarity, a missing link pulse, a
 disabled jabber timer, an inverting decoder) fails the 10BASE-T bench on
-the tests that bite, the slave refuses to elaborate without its PHY address
-and identifier, and -- where ``klt`` is installed -- every request passes
-through ``klt functional-verification``.
+the tests that bite, a planted fault in the auto-negotiation block (an
+acknowledge after two words, a wrong priority order, data pulses in swapped
+positions) fails the auto-negotiation bench on the tests that bite, the
+slave refuses to elaborate without its PHY address and identifier, and --
+where ``klt`` is installed -- every request passes through ``klt
+functional-verification``.
 """
 
 from __future__ import annotations
@@ -129,6 +133,58 @@ TENBASET_PLANTED_FAULTS = [
      "              rx_bit  <= ~rx_first;",
      [TENBASET_DECODES, TENBASET_VIOLATIONS], "recovered"),
 ]
+AUTONEG_REQUEST = VERIFICATION / "request-autoneg.json"
+AUTONEG_RTL = REPO_ROOT / "rtl" / "eth_autoneg.v"
+AUTONEG_WRAPPER = VERIFICATION / "autoneg_tb.v"
+AUTONEG_BURSTS = "test_transmitted_bursts_match_the_model_pulse_for_pulse"
+AUTONEG_DEFAULTS = "test_the_default_timers_are_section_6_4"
+AUTONEG_WINDOWS = "test_the_receiver_takes_the_window_ends_and_rejects_the_first_time_outside"
+AUTONEG_ACKNOWLEDGE = "test_acknowledge_follows_three_identical_code_words"
+AUTONEG_PAIRS = "test_back_to_back_pairs_resolve_to_the_highest_common_mode"
+AUTONEG_PARALLEL = "test_parallel_detection_selects_half_duplex_and_two_ready_links_fault"
+AUTONEG_FAST_PULSES = "test_fast_link_pulses_are_not_taken_for_a_partner_without_negotiation"
+AUTONEG_MANAGEMENT = "test_the_management_registers_report_the_result_and_restart_negotiation"
+AUTONEG_RESTART = "test_restart_reset_and_disable_clear_every_result"
+AUTONEG_TESTCASES = [
+    AUTONEG_BURSTS,
+    AUTONEG_DEFAULTS,
+    AUTONEG_WINDOWS,
+    AUTONEG_ACKNOWLEDGE,
+    AUTONEG_PAIRS,
+    AUTONEG_PARALLEL,
+    AUTONEG_FAST_PULSES,
+    AUTONEG_MANAGEMENT,
+    AUTONEG_RESTART,
+]
+#: (fault, text to replace, planted fault, tests that fail, a message in the log).
+#: The count of three is checked wherever the bench plays the partner: in
+#: the acknowledge test, after a burst ends a parallel detection wait, and
+#: after a restart. The priority order shows only where 100BASE-TX half
+#: duplex and 10BASE-T full duplex are both common. Reversed data positions
+#: fail every test that reads the block's own bursts or joins two
+#: instances; the receiver alone and parallel detection do neither. A ready
+#: link acted on in the middle of a burst shows only where a ready level
+#: rises during one.
+AUTONEG_PLANTED_FAULTS = [
+    ("acknowledge after two words",
+     "  assign ability_match     = (same_cnt == 2'd3);",
+     "  assign ability_match     = (same_cnt >= 2'd2);",
+     [AUTONEG_ACKNOWLEDGE, AUTONEG_PARALLEL, AUTONEG_RESTART], "acknowledged after two words"),
+    ("10BASE-T full duplex above 100BASE-TX half duplex",
+     "c[8] ? 3'b111 : c[7] ? 3'b110 : c[6] ? 3'b101 : c[5] ? 3'b100 : 3'b000;",
+     "c[8] ? 3'b111 : c[6] ? 3'b101 : c[7] ? 3'b110 : c[5] ? 3'b100 : 3'b000;",
+     [AUTONEG_PAIRS], "u_a enables (10, True), the model resolves (100, False)"),
+    ("data pulses in swapped positions: D15 first",
+     "  wire tx_data_bit = tx_word[tx_pos[4:1]];",
+     "  wire tx_data_bit = tx_word[~tx_pos[4:1]];",
+     [AUTONEG_BURSTS, AUTONEG_DEFAULTS, AUTONEG_ACKNOWLEDGE, AUTONEG_PAIRS, AUTONEG_FAST_PULSES, AUTONEG_MANAGEMENT,
+      AUTONEG_RESTART],
+     "the model's schedule"),
+    ("a ready link acted on in the middle of a burst",
+     "          end else if (rx_quiet && (ready_100 || ready_10)) begin",
+     "          end else if (rx_idle && (ready_100 || ready_10)) begin",
+     [AUTONEG_FAST_PULSES], "a ready level during a burst was taken for a partner without negotiation"),
+]
 #: (stage, text to replace, planted fault, first differing interval, wire bit changes)
 LINE_PLANTED_FAULTS = [
     ("scrambler tap r8 -> r7",
@@ -196,6 +252,21 @@ def write_10baset_request(tmp_path: Path, rtl: Path) -> Path:
         shutil.copy(VERIFICATION / name, directory / name)
     doc = json.loads(TENBASET_REQUEST.read_text())
     doc["sources"] = [str(rtl), str(TENBASET_WRAPPER)]
+    path = directory / "request.json"
+    path.write_text(json.dumps(doc))
+    return path
+
+
+def write_autoneg_request(tmp_path: Path, rtl: Path) -> Path:
+    """The auto-negotiation request pointed at ``rtl``, beside copies of its
+    testbench and models (the management slave and the wrapper are named by
+    absolute path)."""
+    directory = tmp_path / f"autoneg-{len(list(tmp_path.iterdir()))}"
+    directory.mkdir()
+    for name in ("test_autoneg.py", "autoneg_model.py", "mdio_model.py"):
+        shutil.copy(VERIFICATION / name, directory / name)
+    doc = json.loads(AUTONEG_REQUEST.read_text())
+    doc["sources"] = [str(rtl), str(MDIO_RTL), str(AUTONEG_WRAPPER)]
     path = directory / "request.json"
     path.write_text(json.dumps(doc))
     return path
@@ -301,6 +372,31 @@ class TestRequest:
         # The wrapper shortens the timers the bench walks; the defaults stay the spec's.
         assert "localparam integer JABBER_CUTOFF_NS  = 20_000;" in wrapper
         assert "parameter integer JABBER_CUTOFF_NS  = 85_000_000," in TENBASET_RTL.read_text()
+
+    def test_the_committed_autoneg_request_loads_and_points_at_real_files(self):
+        request = rc.load_request(AUTONEG_REQUEST)
+        assert request.path == AUTONEG_REQUEST.resolve()
+        assert request.sources == (AUTONEG_RTL.resolve(), MDIO_RTL.resolve(), AUTONEG_WRAPPER.resolve())
+        assert request.hdl_toplevel == "autoneg_tb"
+        assert request.test_module == "test_autoneg"
+        assert request.testcase is None
+        assert request.timescale == ("1ns", "1ps")
+        assert request.random_seed == 20261223
+        assert request.iverilog_version == "13.0"
+        for name in ("test_autoneg.py", "autoneg_model.py", "mdio_model.py"):
+            assert (request.base_dir / name).is_file()
+        assert "module eth_autoneg #" in AUTONEG_RTL.read_text()
+        wrapper = AUTONEG_WRAPPER.read_text()
+        assert "module autoneg_tb (" in wrapper
+        # The wrapper generates the 50 MHz clock under the request's 1 ns
+        # timescale, and joins the block to the management slave.
+        assert "always #10 clk = ~clk;" in wrapper and ") u_mdio (" in wrapper
+        bench = (request.base_dir / "test_autoneg.py").read_text()
+        assert "CLK_NS = 20" in bench and f"PHY_ADDR = 0b{0b00011:05b}" in bench
+        assert "localparam [4:0]  PHY_ADDR = 5'b00011;" in wrapper
+        # Every planted fault still has its one place in the RTL.
+        rtl = AUTONEG_RTL.read_text()
+        assert all(rtl.count(needle) == 1 for _, needle, _, _, _ in AUTONEG_PLANTED_FAULTS)
 
     def test_testcase_forms_and_seed(self, tmp_path):
         for testcase in ("one", ["one", "two"]):
@@ -741,4 +837,76 @@ class Test10basetRegressions:
         assert (report["passed_count"], report["failed_count"], report["skipped_count"]) == (len(TENBASET_TESTCASES), 0, 0)
         assert report["hdl_toplevel"] == "eth_10baset_tb" and report["testbench"] == "test_10baset"
         assert report["environment"]["random_seed"] == 20261222
+        assert report["environment"]["engine_version"] == "13.0"
+
+
+class TestAutonegRegressions:
+    """The Clause 28 auto-negotiation request through cocotb + Icarus and
+    klt, and the planted faults its bench must refuse."""
+
+    pytestmark = pytest.mark.simulator
+
+    def require(self):
+        missing = rc.missing_prerequisites(rc.load_request(AUTONEG_REQUEST).iverilog_version)
+        if missing:
+            pytest.skip("; ".join(missing))
+
+    def test_the_committed_autoneg_request_runs_clean(self, tmp_path):
+        self.require()
+        work = tmp_path / "run"
+        assert rc.main(["--request", str(AUTONEG_REQUEST), "--build-dir", str(work), "--test-dir", str(work)]) == 0
+        report = rc.parse_results(work / "results.xml")
+        assert report.passed == len(AUTONEG_TESTCASES) and report.failed == 0 and report.skipped == 0
+        assert [name.split("::")[1] for name, _ in report.tests] == AUTONEG_TESTCASES
+        assert (work / "sim.vvp").is_file() and (work / "results.xml").is_file()
+
+    @pytest.mark.parametrize(
+        "stage, needle, fault, failing, message", AUTONEG_PLANTED_FAULTS,
+        ids=[fault[0] for fault in AUTONEG_PLANTED_FAULTS],
+    )
+    def test_a_planted_fault_in_the_autoneg_block_fails_the_bench(
+        self, tmp_path, capfd, stage, needle, fault, failing, message,
+    ):
+        """A temporary mutation of the match count, the priority order, the
+        data pulse positions or the start of parallel detection makes the
+        runner exit 1 with exactly the
+        tests that look at that behaviour failing on a comparison with the
+        model or a literal, and the rest passing."""
+        self.require()
+        rtl = AUTONEG_RTL.read_text()
+        assert rtl.count(needle) == 1, f"the {stage} mutation no longer applies"
+        mutated = tmp_path / "eth_autoneg.v"
+        mutated.write_text(rtl.replace(needle, fault))
+        code, report, out = line_report(tmp_path, write_autoneg_request(tmp_path, mutated), capfd)
+        assert code == 1
+        assert sorted(name.split("::")[1] for name, status in report.tests if status == "failed") == sorted(failing)
+        assert sorted(name.split("::")[1] for name, status in report.tests if status == "passed") == sorted(
+            set(AUTONEG_TESTCASES) - set(failing)
+        )
+        assert message in out, out[-3000:]
+        assert report.skipped == 0
+
+    def test_the_clean_autoneg_rtl_passes_where_the_mutations_fail(self, tmp_path, capfd):
+        """The same scratch path with the unmodified RTL: exit 0, every
+        comparison passes -- the mutations, not the harness, cause the
+        failures above."""
+        self.require()
+        code, report, _ = line_report(tmp_path, write_autoneg_request(tmp_path, AUTONEG_RTL), capfd)
+        assert code == 0 and report.passed == len(AUTONEG_TESTCASES) and report.failed == 0
+
+    def test_the_autoneg_request_also_passes_through_klt(self, tmp_path):
+        self.require()
+        klt = shutil.which("klt")
+        if klt is None:
+            pytest.skip("klt is not on PATH")
+        proc = subprocess.run(
+            [klt, "functional-verification", str(AUTONEG_REQUEST), "--format", "json", "-o", str(tmp_path / "klt")],
+            capture_output=True, text=True, check=False, timeout=1800,
+        )
+        assert proc.returncode == 0, proc.stderr[-2000:]
+        report = json.loads(proc.stdout)
+        assert report["status"] == "pass"
+        assert (report["passed_count"], report["failed_count"], report["skipped_count"]) == (len(AUTONEG_TESTCASES), 0, 0)
+        assert report["hdl_toplevel"] == "autoneg_tb" and report["testbench"] == "test_autoneg"
+        assert report["environment"]["random_seed"] == 20261223
         assert report["environment"]["engine_version"] == "13.0"

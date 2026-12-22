@@ -23,9 +23,65 @@ Verilog sources.
   rows 6 and 22 and section 6.4. No spec row is claimed as met by it. Yosys
   synthesizes it with only its standing tri-state notice for the `mdio`
   inout, which is the pad's tristate. Its port list is provisional until the
-  spec is ratified (issue #1); integration into a top level, the pad and
-  the Clause 28 auto-negotiation that would drive its status inputs are not
-  modelled.
+  spec is ratified (issue #1); integration into a top level and the pad are
+  not modelled. `eth_autoneg.v` drives its status inputs in that block's
+  bench only.
+- `eth_autoneg.v` -- IEEE 802.3 Clause 28 auto-negotiation: the fast link
+  pulse (FLP) burst generator (33 pulse positions: 17 clock pulses, a data
+  pulse between them for every 1 of the link code word, D0 first), an FLP
+  receiver that measures the intervals between pulses against inclusive
+  clock and data windows and rejects everything else (a normal link pulse
+  included), the base-page exchange with its three match conditions
+  (ability, acknowledge, consistency), arbitration with priority
+  resolution over 100BASE-TX and 10BASE-T at full and half duplex, and
+  parallel detection with its fault. Line side: `flp_pulse` to send and
+  `rx_pulse` from the link pulse detector, plus the `link_ready_100` and
+  `link_ready_10` status levels, so the block does not depend on the
+  10BASE-T or signal-detect blocks. Register side: the ports of
+  `eth_mdio.v` -- `control` (bit 12 enables negotiation; with it at 0 bits
+  13 and 8 force the mode), `an_advertisement`, the `phy_reset` and
+  `an_restart` pulses in, and `link_up`, `an_complete`, `lp_ability`,
+  `lp_an_able`, `lp_next_page_able`, `page_received` and
+  `parallel_detect_fault` out. `mode_valid`, `speed_100` and `full_duplex`
+  say what to enable; `an_state`, `rx_word` with `rx_word_valid` and the
+  three match conditions are there for observation. Clocking and units:
+  `clk` is provisionally the spec's 50 MHz REF_CLK (`CLK_PERIOD_NS` 20),
+  every timer parameter is in nanoseconds and a whole number of clock
+  cycles, and `ACK_BURSTS` is a count; at the defaults a pulse is 5 cycles,
+  a pulse position 3125, the clock pulse spacing 6250 and the burst period
+  800000. The section 6.4 values are defaults: 100 ns pulses, 62.5 us
+  positions, a 16 ms burst period and the 125 us +- 14 us clock window.
+  What section 6.4 does not give is marked confirm, with its source, in
+  `verification/autoneg_model.py`: the 62.5 us +- 7 us data window, the bit
+  order of the link code word, the priority order, 8 acknowledge bursts, a
+  64 ms idle time, a 1.5 s break link time, a 750 ms autoneg wait and an
+  800 ms link fail inhibit time, and the choices (only the transmit
+  windows are accepted; a rejected burst breaks a run of three; parallel
+  detection enables a half duplex mode only when it is advertised; a ready
+  link is not acted on while a burst is being received or words are
+  arriving, so a 10BASE-T link monitor that counts fast link pulses as
+  link pulses does not start a parallel detection; after a parallel
+  detection fault the block is silent for the break link time and tries
+  again). `page_received` is a level for the whole of complete
+  acknowledge (128 ms at the defaults) and `parallel_detect_fault` for the
+  break link time, long enough for `eth_mdio.v` to sample on MDC; with MDC
+  stopped for all of that time the latched bit of register 6 is not set,
+  while the result itself (`an_complete`, `lp_ability`, `lp_an_able`) is a
+  level and stays. Next pages are not exchanged: the block sends next page
+  0 and reports the partner's bit. It is instantiated by the test-only top
+  `verification/autoneg_tb.v` (the `hdl_toplevel` of
+  `verification/request-autoneg.json`): two instances with shortened
+  timers back to back, the management slave on one of them, and one
+  instance at the default section 6.4 timers;
+  `verification/test_autoneg.py` compares it against
+  `verification/autoneg_model.py` pulse for pulse and word for word, for
+  proposed spec rows 7 and 22 and section 6.4. No spec row is claimed as met
+  by it. Yosys synthesizes it without a finding (about 1050 cells, 213 of
+  them flip-flops). Its port list and timers are provisional until the spec
+  is ratified (issue #1); remote fault handling, Auto-MDIX, a 10BASE-T link
+  monitor that tells fast link pulses from normal ones, the link pulse
+  detector and the connection to the 10BASE-T and 100BASE-TX blocks in a
+  top level are not modelled.
 - `eth_100basetx_line.v` -- the 100BASE-TX line-coding chain of the IEEE 802.3
   Clause 24 PCS: 4B/5B framing with the /J/ /K/, /T/ /R/ and /I/ code groups,
   the 11-bit side-stream scrambler, NRZI and MLT-3 on the transmit side, and
