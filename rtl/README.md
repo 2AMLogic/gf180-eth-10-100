@@ -40,6 +40,40 @@ Verilog sources.
   until the spec is ratified (issue #1); the RMII/MII timing, 10BASE-T,
   auto-negotiation, the CDR, the elasticity buffer and the analog pin
   contract are not modelled.
+- `eth_10baset.v` -- the 10BASE-T digital line side of IEEE 802.3 Clause 14:
+  Manchester coding with the preamble and SFD and the start-of-idle on the
+  transmit side, an oversampling Manchester decoder with preamble
+  alignment, end-of-frame detection and a code-violation flag on the
+  receive side, normal link pulse generation and detection with a link
+  monitor, and the jabber cut-off and release timers. Its line side is a
+  two-level symbol (`tx_level`) and a drive enable (`tx_en`); the MAC side
+  is a bit stream (`tx_bit` with `tx_valid`, `rx_bit` with `rx_valid`,
+  `rx_eop` and `rx_error`); `link_up` and `jabber` are levels for the
+  `link_up` and `jabber_detect` inputs of `eth_mdio.v`. Clocking: a 10 Mb/s
+  half bit is 50 ns, 2.5 periods of the spec's 50 MHz REF_CLK, so the block
+  takes its own clock, `clk`, with `CLK_PERIOD_NS` (10 ns, 100 MHz, by
+  default) dividing 50 ns; every half bit is `50 / CLK_PERIOD_NS` cycles,
+  the transmitter's bit cells start at reset release, and the receiver
+  samples the line twice per bit, 20 ns after the transitions it locks to.
+  Generating that clock is out of scope here; the 50 MHz reference cannot
+  time this block on one edge and both its edges would place the mid-bit
+  transitions within the duty-cycle error of row 8 (up to 3 ns). The
+  timers are parameters in nanoseconds: the spec's 100 ns and 16 ms link
+  pulse, a 64 ms link failure (inside the 50-150 ms window), the
+  DP83848C's 85 ms and 500 ms jabber timers, 7 link pulses to link up, and
+  a 56-bit minimum preamble; the datasheet values are marked confirm in
+  `verification/eth_10baset_model.py`. It is the `hdl_toplevel`
+  `eth_10baset_tb` of `verification/request-10baset.json`, the test-only
+  top that shortens the timers for the bench;
+  `verification/test_10baset.py` compares the transmitter against
+  `verification/eth_10baset_model.py` on every cycle and the receiver and
+  link monitor against it frame by frame and pulse by pulse, for proposed
+  spec row 22 and section 6.4. No spec row is claimed as met by it. Yosys
+  synthesizes it without a finding. Its port list and timers are
+  provisional until the spec is ratified (issue #1); the MAC interface is a
+  bit-stream contract (not RMII or MII), and the squelch comparator,
+  polarity correction, the line driver, full-duplex carrier and collision
+  behaviour and the Clause 28 fast link pulses are not modelled.
 - `eth_10_100_pcs.v` -- the minimal PCS smoke stub the digital harness
   bootstraps against: 4B/5B encode, a loopback mux, and a decoder that flags
   invalid code groups. It is the `hdl_toplevel` of

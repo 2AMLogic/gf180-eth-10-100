@@ -94,6 +94,44 @@ than editing it.
     asynchronous reset releases the line at once; 200 idle periods draw no
     drive and a 132-one preamble decodes.
   - `request-mdio.json` -- the request for that bench, naming `mdio_tb`.
+- `eth_10baset` 10BASE-T line side (`rtl/eth_10baset.v`): Manchester coding,
+  link integrity and jabber, for proposed spec row 22 and section 6.4 (no
+  spec row is claimed as met):
+  - `eth_10baset_model.py` -- the golden model: the preamble and SFD as
+    wire-order bits, Manchester as half-bit levels, the start-of-idle, a
+    decoder that walks half-bit cells from each transition, a transmitter
+    written as a cell-level schedule builder (frames, link pulses on
+    schedule, the jabber cut-off and release) and the link monitor as a
+    per-cycle rule. Plain functions and three small classes over bit
+    lists, written from the coding and timing rules with no structure
+    shared with the RTL. Its docstring fixes the conventions a bit-exact
+    comparison needs and names the source of every timer: the spec's
+    100 ns and 16 ms link pulse and 50-150 ms link-failure window, and,
+    marked **confirm**, the DP83848C datasheet's seven link pulses to link
+    up, 85 ms and 500 ms jabber timers and 250 ns end-of-packet high time,
+    and the choices (IEEE 802.3 Manchester order, a 56-bit minimum
+    preamble, 50-200 ns pulse recognition). Pure standard library.
+  - `eth_10baset_tb.v` -- the test-only top, the bench's `hdl_toplevel`:
+    the standalone runner takes no parameter overrides, so the block's
+    spec-timed parameters (16 ms, 64 ms, 85 ms and 500 ms are millions of
+    cycles at its 100 MHz clock) are shortened here for the bench; the
+    module's own defaults are checked against the spec's numbers by the
+    hermetic suite.
+  - `test_10baset.py` -- the cocotb testbench. The transmitter's level,
+    enable and jabber flag equal the model's schedule on every cycle for
+    all-zero, all-one, alternating and pseudorandom frames offered off the
+    cell grid, with the literal preamble, SFD, start-of-idle and link
+    pulse schedule checked without the model; a frame held past the
+    cut-off is cut off, flagged as a level and released only after the
+    release time. The decoder recovers model-encoded frames bit for bit
+    and flag for flag at all ten sampling phases (the line shifted 0 to 9
+    ns against the clock), at 0 and +-100 ppm rate offset, with every
+    transition jittered by +-2 ns; a (0,0) or (1,1) cell in the payload,
+    an inverted frame, short preambles and a noise pulse do what the model
+    says. `link_up` follows seven link pulses or a frame, drops one link
+    failure time after the last activity, and ignores pulses of 20 ns and
+    300 ns and one missing pulse, within four cycles of the model's rule.
+  - `request-10baset.json` -- the request for that bench.
   - `run_cocotb.py` -- the runner that needs no `klt` and no PDK: it reads a
     request, checks its optional `iverilog` version with `iverilog -V`,
     builds with Icarus and runs cocotb's first-party `Runner` API, and
@@ -115,7 +153,14 @@ than editing it.
   values, masks, latches and events against literals from the datasheet
   tables), request validation, the verdict read
   from `results.xml` (a passing run, a planted failure, an all-skipped and
-  an empty regression) and the skip path. Marked `simulator`: all three
+  an empty regression) and the skip path; `test_10baset_model.py`: the
+  preamble and SFD and the Manchester cells as literals, the decoded bits
+  of round-tripped frames, inverted, short-preamble and violated streams,
+  the transmitter's schedule written out cycle by cycle for a small
+  configuration (link pulses, frame start off the grid, start-of-idle,
+  jabber cut-off, release and restart), the link rule's change points,
+  and the module's own parameter defaults read from the RTL's text
+  against the spec's numbers. Marked `simulator`: all four
   committed requests run clean through cocotb + Icarus, a planted failing
   testbench is reported as a failure, a temporary fault in each line-coding
   stage (scrambler tap, NRZI polarity, MLT-3 state) fails the line bench
@@ -123,15 +168,19 @@ than editing it.
   a temporary fault in the management slave (a turnaround that drives 1,
   LSB-first read data, an ignored PHY address, an accepted 31-bit preamble)
   fails the management bench on the tests that look at that behaviour and
-  no other, the slave refuses to elaborate when its instantiation leaves
+  no other, a temporary fault in the 10BASE-T block (inverted Manchester
+  polarity on the payload, every other link pulse missing, the jabber
+  timer disabled, the decoder inverting its bits) fails the 10BASE-T
+  bench on the tests that look at that behaviour and no other, the slave
+  refuses to elaborate when its instantiation leaves
   out the PHY address or the identifier, and -- where `klt` is installed --
   every request passes through `klt functional-verification`. These skip,
   with the reason, when `iverilog`, `cocotb` or `klt` is absent.
 
 The port lists are provisional: the nibble interface's width, clocking and
-rate (RMII 50 MHz vs MII 25 MHz), 10BASE-T Manchester coding, the receiver
-CDR and auto-negotiation belong to the real design and the ratified spec
-(issue #1).
+rate (RMII 50 MHz vs MII 25 MHz), the 10BASE-T block's MAC-side bit
+stream, its own 100 MHz clock, the receiver CDR and auto-negotiation belong
+to the real design and the ratified spec (issue #1).
 
 ## Running it
 
@@ -142,9 +191,11 @@ python3 verification/run_cocotb.py --check
 python3 verification/run_cocotb.py
 python3 verification/run_cocotb.py --request verification/request-pcs-line.json --build-dir verification/_build/pcs-line
 python3 verification/run_cocotb.py --request verification/request-mdio.json --build-dir verification/_build/mdio
+python3 verification/run_cocotb.py --request verification/request-10baset.json --build-dir verification/_build/10baset
 klt functional-verification verification/request-pcs-loopback.json --format json
 klt functional-verification verification/request-pcs-line.json --format json
 klt functional-verification verification/request-mdio.json --format json
+klt functional-verification verification/request-10baset.json --format json
 pytest verification/tests -m "not simulator"
 pytest verification/tests
 ```

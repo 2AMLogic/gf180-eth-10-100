@@ -7,15 +7,18 @@ never a pass or a crash.
 
 Simulator-backed (``-m simulator``, skipped with the reason otherwise): the
 committed PCS loopback request, the committed 100BASE-TX line-coding
-request and the committed Clause 22 management request run clean through
-cocotb + Icarus, a planted failing testbench is reported as a failure, a
-planted fault in each line-coding stage (scrambler tap, NRZI polarity,
-MLT-3 state) fails the line bench, a planted fault in the management slave
-(wrong turnaround drive, LSB-first read data, an ignored PHY address, a
-31-bit preamble) fails the management bench on the tests that bite, the
-slave refuses to elaborate without its PHY address and identifier, and --
-where ``klt`` is installed -- every request passes through ``klt
-functional-verification``.
+request, the committed Clause 22 management request and the committed
+10BASE-T line-side request run clean through cocotb + Icarus, a planted
+failing testbench is reported as a failure, a planted fault in each
+line-coding stage (scrambler tap, NRZI polarity, MLT-3 state) fails the
+line bench, a planted fault in the management slave (wrong turnaround
+drive, LSB-first read data, an ignored PHY address, a 31-bit preamble)
+fails the management bench on the tests that bite, a planted fault in the
+10BASE-T block (inverted Manchester polarity, a missing link pulse, a
+disabled jabber timer, an inverting decoder) fails the 10BASE-T bench on
+the tests that bite, the slave refuses to elaborate without its PHY address
+and identifier, and -- where ``klt`` is installed -- every request passes
+through ``klt functional-verification``.
 """
 
 from __future__ import annotations
@@ -89,6 +92,43 @@ MDIO_PLANTED_FAULTS = [
 ]
 #: (parameter overrides at the instantiation, the parameter Icarus reports missing)
 MDIO_IDENTITY = [("", "PHY_ADDR"), (".PHY_ID(32'h1)", "PHY_ADDR"), (".PHY_ADDR(5'd1)", "PHY_ID")]
+TENBASET_REQUEST = VERIFICATION / "request-10baset.json"
+TENBASET_RTL = REPO_ROOT / "rtl" / "eth_10baset.v"
+TENBASET_WRAPPER = VERIFICATION / "eth_10baset_tb.v"
+TENBASET_FRAMES = "test_frames_match_the_golden_model_on_every_cycle"
+TENBASET_PULSES = "test_idle_sends_link_pulses_on_schedule_and_none_in_a_frame"
+TENBASET_JABBER = "test_a_long_transmission_is_cut_off_and_released_by_the_jabber_timers"
+TENBASET_DECODES = "test_the_decoder_recovers_frames_at_every_phase_and_rate_offset"
+TENBASET_VIOLATIONS = "test_the_decoder_flags_code_violations_and_recovers"
+TENBASET_TESTCASES = [
+    TENBASET_FRAMES,
+    TENBASET_PULSES,
+    TENBASET_JABBER,
+    TENBASET_DECODES,
+    TENBASET_VIOLATIONS,
+    "test_link_integrity_follows_link_pulses_and_frames",
+    "test_reset_clears_every_output",
+]
+TENBASET_RESET = TENBASET_TESTCASES[-1]
+#: (fault, text to replace, planted fault, tests that fail, a message in the log)
+TENBASET_PLANTED_FAULTS = [
+    ("inverted Manchester polarity on the payload",
+     "                tx_cell_bit <= tx_bit;",
+     "                tx_cell_bit <= ~tx_bit;",
+     [TENBASET_FRAMES, TENBASET_PULSES, TENBASET_JABBER], "the model's schedule"),
+    ("every other link pulse missing",
+     "            end else if (tx_running && (tx_state == TX_IDLE) && (idle_cells == NLP_PERIOD_CELLS - 1)) begin",
+     "            end else if (tx_running && (tx_state == TX_IDLE) && (idle_cells == 2 * NLP_PERIOD_CELLS - 1)) begin",
+     [TENBASET_PULSES, TENBASET_JABBER, TENBASET_RESET], "the model's schedule"),
+    ("jabber timer disabled",
+     "  wire tx_cutoff   = tx_in_frame && (jab_cnt == JABBER_CUTOFF_CYCLES - 1);",
+     "  wire tx_cutoff   = 1'b0;",
+     [TENBASET_JABBER], "jabber: cycle"),
+    ("decoder inverts the bits",
+     "              rx_bit  <= rx_first;",
+     "              rx_bit  <= ~rx_first;",
+     [TENBASET_DECODES, TENBASET_VIOLATIONS], "recovered"),
+]
 #: (stage, text to replace, planted fault, first differing interval, wire bit changes)
 LINE_PLANTED_FAULTS = [
     ("scrambler tap r8 -> r7",
@@ -142,6 +182,20 @@ def write_mdio_request(tmp_path: Path, rtl: Path) -> Path:
         shutil.copy(VERIFICATION / name, directory / name)
     doc = json.loads(MDIO_REQUEST.read_text())
     doc["sources"] = [str(rtl), str(MDIO_WRAPPER)]
+    path = directory / "request.json"
+    path.write_text(json.dumps(doc))
+    return path
+
+
+def write_10baset_request(tmp_path: Path, rtl: Path) -> Path:
+    """The 10BASE-T request pointed at ``rtl``, beside copies of its
+    testbench and model (the wrapper is named by absolute path)."""
+    directory = tmp_path / f"10baset-{len(list(tmp_path.iterdir()))}"
+    directory.mkdir()
+    for name in ("test_10baset.py", "eth_10baset_model.py"):
+        shutil.copy(VERIFICATION / name, directory / name)
+    doc = json.loads(TENBASET_REQUEST.read_text())
+    doc["sources"] = [str(rtl), str(TENBASET_WRAPPER)]
     path = directory / "request.json"
     path.write_text(json.dumps(doc))
     return path
@@ -228,6 +282,25 @@ class TestRequest:
         assert f"PHY_ADDR = 0b{0b00011:05b}" in bench and "PHY_ID = 0x0BADC0DE" in bench
         assert "localparam [4:0]  PHY_ADDR = 5'b00011;" in wrapper
         assert "localparam [31:0] PHY_ID   = 32'h0BADC0DE;" in wrapper
+
+    def test_the_committed_10baset_request_loads_and_points_at_real_files(self):
+        request = rc.load_request(TENBASET_REQUEST)
+        assert request.path == TENBASET_REQUEST.resolve()
+        assert request.sources == (TENBASET_RTL.resolve(), TENBASET_WRAPPER.resolve())
+        assert request.hdl_toplevel == "eth_10baset_tb"
+        assert request.test_module == "test_10baset"
+        assert request.testcase is None
+        assert request.timescale == ("1ns", "1ps")
+        assert request.random_seed == 20261222
+        assert request.iverilog_version == "13.0"
+        assert (request.base_dir / "test_10baset.py").is_file()
+        assert (request.base_dir / "eth_10baset_model.py").is_file()
+        assert "module eth_10baset #" in TENBASET_RTL.read_text()
+        wrapper = TENBASET_WRAPPER.read_text()
+        assert "module eth_10baset_tb (" in wrapper and ".JABBER_CUTOFF_NS  (JABBER_CUTOFF_NS)" in wrapper
+        # The wrapper shortens the timers the bench walks; the defaults stay the spec's.
+        assert "localparam integer JABBER_CUTOFF_NS  = 20_000;" in wrapper
+        assert "parameter integer JABBER_CUTOFF_NS  = 85_000_000," in TENBASET_RTL.read_text()
 
     def test_testcase_forms_and_seed(self, tmp_path):
         for testcase in ("one", ["one", "two"]):
@@ -598,3 +671,74 @@ class TestMdioRegressions:
         accepted = elaborate(tmp_path / "accepted.vvp")
         assert accepted.returncode == 0, accepted.stderr
         assert (tmp_path / "accepted.vvp").is_file()
+
+
+class Test10basetRegressions:
+    """The 10BASE-T line-side request through cocotb + Icarus and klt, and
+    the planted faults its bench must refuse."""
+
+    pytestmark = pytest.mark.simulator
+
+    def require(self):
+        missing = rc.missing_prerequisites(rc.load_request(TENBASET_REQUEST).iverilog_version)
+        if missing:
+            pytest.skip("; ".join(missing))
+
+    def test_the_committed_10baset_request_runs_clean(self, tmp_path):
+        self.require()
+        work = tmp_path / "run"
+        assert rc.main(["--request", str(TENBASET_REQUEST), "--build-dir", str(work), "--test-dir", str(work)]) == 0
+        report = rc.parse_results(work / "results.xml")
+        assert report.passed == len(TENBASET_TESTCASES) and report.failed == 0 and report.skipped == 0
+        assert [name.split("::")[1] for name, _ in report.tests] == TENBASET_TESTCASES
+        assert (work / "sim.vvp").is_file() and (work / "results.xml").is_file()
+
+    @pytest.mark.parametrize(
+        "stage, needle, fault, failing, message", TENBASET_PLANTED_FAULTS,
+        ids=[fault[0] for fault in TENBASET_PLANTED_FAULTS],
+    )
+    def test_a_planted_fault_in_the_10baset_block_fails_the_bench(
+        self, tmp_path, capfd, stage, needle, fault, failing, message,
+    ):
+        """A temporary mutation of the payload polarity, the link pulse
+        schedule, the jabber cut-off or the decoder's bit makes the runner
+        exit 1 with exactly the tests that look at that behaviour failing
+        on a comparison with the model, and the rest passing."""
+        self.require()
+        rtl = TENBASET_RTL.read_text()
+        assert rtl.count(needle) == 1, f"the {stage} mutation no longer applies"
+        mutated = tmp_path / "eth_10baset.v"
+        mutated.write_text(rtl.replace(needle, fault))
+        code, report, out = line_report(tmp_path, write_10baset_request(tmp_path, mutated), capfd)
+        assert code == 1
+        assert sorted(name.split("::")[1] for name, status in report.tests if status == "failed") == sorted(failing)
+        assert sorted(name.split("::")[1] for name, status in report.tests if status == "passed") == sorted(
+            set(TENBASET_TESTCASES) - set(failing)
+        )
+        assert message in out, out[-3000:]
+        assert report.skipped == 0
+
+    def test_the_clean_10baset_rtl_passes_where_the_mutations_fail(self, tmp_path, capfd):
+        """The same scratch path with the unmodified RTL: exit 0, every
+        comparison passes -- the mutations, not the harness, cause the
+        failures above."""
+        self.require()
+        code, report, _ = line_report(tmp_path, write_10baset_request(tmp_path, TENBASET_RTL), capfd)
+        assert code == 0 and report.passed == len(TENBASET_TESTCASES) and report.failed == 0
+
+    def test_the_10baset_request_also_passes_through_klt(self, tmp_path):
+        self.require()
+        klt = shutil.which("klt")
+        if klt is None:
+            pytest.skip("klt is not on PATH")
+        proc = subprocess.run(
+            [klt, "functional-verification", str(TENBASET_REQUEST), "--format", "json", "-o", str(tmp_path / "klt")],
+            capture_output=True, text=True, check=False, timeout=1800,
+        )
+        assert proc.returncode == 0, proc.stderr[-2000:]
+        report = json.loads(proc.stdout)
+        assert report["status"] == "pass"
+        assert (report["passed_count"], report["failed_count"], report["skipped_count"]) == (len(TENBASET_TESTCASES), 0, 0)
+        assert report["hdl_toplevel"] == "eth_10baset_tb" and report["testbench"] == "test_10baset"
+        assert report["environment"]["random_seed"] == 20261222
+        assert report["environment"]["engine_version"] == "13.0"
