@@ -72,12 +72,13 @@ class TestSpecNumbers:
         assert (m.CLOCK_PULSES, m.DATA_BITS, m.POSITIONS) == (17, 16, 33)
         assert p.burst_length_ns == 2_000_000
 
-    def test_the_arbitration_timers_sit_in_the_ranges_their_sources_give(self):
+    def test_arbitration_defaults(self):
         p = m.Params()
         assert 1_200_000_000 <= p.break_link_ns <= 1_500_000_000
         assert 500_000_000 <= p.autoneg_wait_ns <= 1_000_000_000
         assert 750_000_000 <= p.link_fail_inhibit_ns <= 1_000_000_000
-        assert 50_000_000 <= p.rx_idle_ns <= 75_000_000 and p.rx_idle_ns == 4 * p.flp_burst_ns
+        # The no-word timeout is a project choice in nominal burst periods.
+        assert p.rx_idle_ns == 4 * p.flp_burst_ns == 64_000_000
         assert 6 <= p.ack_bursts <= 8
         # Each fits the block's 32-bit signed parameters.
         assert max(getattr(p, name) for name in m.TIMERS) < 2**31
