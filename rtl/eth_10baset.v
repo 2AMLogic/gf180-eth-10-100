@@ -23,8 +23,10 @@
 // line twice per bit, 20 ns after the transitions it locks to. Generating
 // this clock is out of scope here. The cell grid starts at reset release:
 // bit cells occupy cycles 2*HALF_BIT_CYCLES*m onwards, and tx_valid and
-// tx_bit are sampled at the edges that start a cell. An asynchronous
-// reset, active low, clears everything.
+// tx_bit are sampled at the edges that start a cell. A synchronous
+// reset, active low, clears everything on the rising edge of clk (note
+// that eth_mdio.v resets asynchronously; reconciling the two is for the
+// integration that joins them).
 //
 // Transmit. A frame is a run of bits offered with tx_valid; each is sent
 // as Manchester: a 1 is high then low, a 0 is low then high (IEEE 802.3
