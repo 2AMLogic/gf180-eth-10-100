@@ -12,6 +12,8 @@ _None yet._
 
 ### 2026-12-22
 
+- **PR #40**: feat(rtl): add Clause 28 auto-negotiation with FLP bursts, arbitration and parallel detection
+- **Issue #36** (closed): Add Clause 28 auto-negotiation: FLP bursts, arbitration and parallel detection
 - **PR #38**: feat(rtl): add the 10BASE-T digital line side with Manchester coding, link integrity and jabber
 - **Issue #35** (closed): Add 10BASE-T digital line side: Manchester coding, link integrity and jabber
 
