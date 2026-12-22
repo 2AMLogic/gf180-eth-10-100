@@ -10,8 +10,14 @@ _None yet._
 
 ## Entries
 
+### 2026-12-21
+
+- **PR #33**: docs: write the roadmap
+
 ### 2026-12-20
 
+- **PR #32**: feat: add the Clause 22 management slave, model and cocotb bench
+- **Issue #31** (closed): Add the Clause 22 MDC/MDIO management interface (registers 0-6) with a golden model and cocotb bench
 - **PR #29**: feat: add the 100BASE-TX line-coding chain with its golden model and bench
 - **Issue #18** (closed): 100BASE-TX line coding chain: golden model, RTL and cocotb bench for scrambler, NRZI and MLT-3 (spec row 22, section 6.4)
 
