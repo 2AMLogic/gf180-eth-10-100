@@ -31,8 +31,10 @@ Design stage: spec
      — describing what this repo has produced and recorded evidence for, never
      what it is aiming at. One token; not a range, not a hedge, not prose. -->
 
-**Just opened, specification phase.** Nothing is designed yet, nothing has been
-taped out, and nothing has been measured.
+The target specification is proposed. The 10BASE-T and 100BASE-TX line coding,
+Clause 22 management and Clause 28 auto-negotiation blocks have RTL and
+block-level testbenches. Analog schematics and full-PHY integration are pending.
+See the [RTL inventory](rtl/README.md) and [verification benches](verification/README.md).
 
 **Not being built yet:**
 - **1000BASE-T Gigabit Ethernet.** PAM-5 four-pair hybrid echo/NEXT cancellation is out of scope for this block.
