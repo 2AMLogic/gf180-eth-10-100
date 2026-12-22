@@ -10,6 +10,11 @@ _None yet._
 
 ## Entries
 
+### 2026-12-22
+
+- **PR #38**: feat(rtl): add the 10BASE-T digital line side with Manchester coding, link integrity and jabber
+- **Issue #35** (closed): Add 10BASE-T digital line side: Manchester coding, link integrity and jabber
+
 ### 2026-12-21
 
 - **PR #33**: docs: write the roadmap
