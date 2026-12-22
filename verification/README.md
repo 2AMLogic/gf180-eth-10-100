@@ -132,6 +132,83 @@ than editing it.
     failure time after the last activity, and ignores pulses of 20 ns and
     300 ns and one missing pulse, within four cycles of the model's rule.
   - `request-10baset.json` -- the request for that bench.
+- `eth_autoneg` Clause 28 auto-negotiation (`rtl/eth_autoneg.v`): FLP
+  bursts, the base-page exchange, arbitration and parallel detection, for
+  proposed spec rows 7 and 22 and section 6.4 (no spec row is claimed as
+  met):
+  - `autoneg_model.py` -- the golden model: the link code word as wire-order
+    bits, a burst as a list of pulse start times, the receiver as a walk
+    over pulse times against the inclusive clock and data windows, the
+    ability, acknowledge and consistency matches as functions over word
+    lists, priority resolution as a scan of the priority list, and
+    parallel detection. Plain functions over lists and one parameter
+    class, written from the burst format and the negotiation rules with no
+    structure shared with the RTL. Its docstring names the source of every
+    rule and timer: the spec's section 6.4 numbers, and, marked
+    **confirm**, the UNH-IOL Clause 28 knowledge base (pulse positions,
+    three consecutive consistent bursts), the DP83848C datasheet (priority
+    order, parallel detection, a break link time of about 1500 ms), an
+    IEEE 802.3cg presentation quoting the 1200 to 1500 ms break link
+    timer, and the values recalled from the standard without a public
+    source (autoneg wait, link fail inhibit, the idle time, 6 to 8
+    acknowledge bursts). Pure standard library.
+  - `autoneg_tb.v` -- the test-only top, the bench's `hdl_toplevel`: `u_a`
+    and `u_b` with shortened timers joined back to back, `u_mdio`
+    (`rtl/eth_mdio.v`) as the register side of `u_a` when `mdio_sel` is 1,
+    and `u_def`, whose section 6.4 timers are the module's defaults (only
+    the three arbitration timers section 6.4 does not give are shortened,
+    so that it starts sending within reach). It generates the 50 MHz clock
+    itself and clocks only the instances a test uses, so that 19 ms at the
+    default timers costs the bench no event per cycle; `pma_en` stands in
+    for the two technologies' link monitors (a technology is ready at both
+    ends while both enable it), and `naive_en` adds at each end a 10BASE-T
+    link monitor that counts every pulse as a link pulse, fast ones
+    included.
+  - `test_autoneg.py` -- the cocotb testbench, driven by events rather than
+    by every cycle. Transmit: every burst of one-hot, extreme and
+    pseudorandom words equals the model's schedule pulse start for pulse
+    start, with the pulse width and the burst period, and literal
+    positions. Defaults: `u_def` sends 100 ns pulses, 17 clock pulses
+    125 us apart, data pulses 62.5 us after their clock pulse, 22 and 31
+    pulses for two words and bursts 16 ms apart, all against literals, and
+    its receiver takes bursts at 111 and 139 us and at 55.5 and 69.5 us
+    and rejects a pulse 20 ns outside either window. Receive: both ends of
+    both windows are taken in every interval tried and the first
+    representable time outside is not; 16 and 18 clock pulses, a second
+    data pulse, a pulse after the last clock pulse and link pulses a burst
+    period apart are no word, and a marker burst after each case is taken.
+    Acknowledge, with no link selected: two identical words and a changed
+    third draw none, the third of three does (on the wire and on
+    `ability_match`); the acknowledge bit is ignored for that match and
+    required three times running for the next; acknowledging words that
+    differ from the word acknowledged restart the exchange; exactly eight
+    acknowledging bursts follow; a rejected burst breaks a run; a silent
+    partner restarts it after the idle time; the partner's next page bit
+    is reported and none is sent. Back to back: all 225 pairs
+    of non-empty advertisements over the four modes, the second instance
+    restarted a varying time after the first, resolve at both ends to the
+    model's mode and to literal vectors, with the other's word and a
+    link, or -- with nothing in common, or different selectors -- complete
+    the exchange, enable nothing and restart. Parallel detection: one
+    ready link gives that speed at half duplex after exactly the wait
+    time, two give the fault for the break link time, again while both
+    stay ready; an unadvertised half duplex mode gives no link and a burst
+    during the wait returns to the exchange. Fast link pulses: a ready
+    level that rises in the middle of a burst starts no parallel
+    detection and the burst's word still counts, and with a link monitor
+    that counts fast link pulses at both ends, restarted together and
+    apart, the exchanges resolve as before with no parallel detection.
+    Management: through
+    `rtl/eth_mdio.v` at 2.5 and 20 MHz MDC, registers 1, 5 and 6 read
+    nothing before the exchange, a parallel detection fault latched until
+    read, and the result with its latches after the exchange,
+    register 4 sets what the partner receives, register 0 restarts,
+    resets and disables, and with MDC stopped through an exchange only the
+    page received latch is missing. Restart, reset, the register block's
+    reset pulse and a disable each clear every result at once, and words
+    received before a restart do not count after it.
+  - `request-autoneg.json` -- the request for that bench, naming
+    `autoneg_tb`.
   - `run_cocotb.py` -- the runner that needs no `klt` and no PDK: it reads a
     request, checks its optional `iverilog` version with `iverilog -V`,
     builds with Icarus and runs cocotb's first-party `Runner` API, and
@@ -142,7 +219,7 @@ than editing it.
     reason. The standalone runner accepts `requires_tools` entries with an
     `iverilog` name and an optional version. It defaults to the smoke
     request; pass `--request` for the line bench.
-- `tests/` -- the pytest suite. Hermetic: three golden models (`test_pcs_code_groups.py`,
+- `tests/` -- the pytest suite. Hermetic: the golden models (`test_pcs_code_groups.py`,
   `test_pcs_line_model.py`: every data and control code group, MLT-3 output
   that never steps straight between +1 and -1, the 2047-bit minimum period of
   the scrambled IDLE bitstream against the 8188-bit period of its MLT-3
@@ -160,7 +237,13 @@ than editing it.
   configuration (link pulses, frame start off the grid, start-of-idle,
   jabber cut-off, release and restart), the link rule's change points,
   and the module's own parameter defaults read from the RTL's text
-  against the spec's numbers. Marked `simulator`: all four
+  against the spec's numbers; `test_autoneg_model.py`: the burst schedule
+  as literal pulse times, both ends of both receive windows and one cycle
+  outside each, bursts of the wrong length, the three match rules, all 16
+  sets of common modes against their highest, parallel detection, the
+  module's own parameter defaults read from the RTL's text against the
+  section 6.4 numbers in nanoseconds and in 50 MHz cycles, and the bench
+  top leaving those defaults alone on `u_def`. Marked `simulator`: all five
   committed requests run clean through cocotb + Icarus, a planted failing
   testbench is reported as a failure, a temporary fault in each line-coding
   stage (scrambler tap, NRZI polarity, MLT-3 state) fails the line bench
@@ -171,7 +254,12 @@ than editing it.
   no other, a temporary fault in the 10BASE-T block (inverted Manchester
   polarity on the payload, every other link pulse missing, the jabber
   timer disabled, the decoder inverting its bits) fails the 10BASE-T
-  bench on the tests that look at that behaviour and no other, the slave
+  bench on the tests that look at that behaviour and no other, a temporary
+  fault in the auto-negotiation block (an acknowledge after two words,
+  10BASE-T full duplex ranked above 100BASE-TX half duplex, data pulses in
+  swapped positions, a ready link acted on in the middle of a burst) fails
+  the auto-negotiation bench on the tests that look at that behaviour and
+  no other, the slave
   refuses to elaborate when its instantiation leaves
   out the PHY address or the identifier, and -- where `klt` is installed --
   every request passes through `klt functional-verification`. These skip,
@@ -179,8 +267,9 @@ than editing it.
 
 The port lists are provisional: the nibble interface's width, clocking and
 rate (RMII 50 MHz vs MII 25 MHz), the 10BASE-T block's MAC-side bit
-stream, its own 100 MHz clock, the receiver CDR and auto-negotiation belong
-to the real design and the ratified spec (issue #1).
+stream, its own 100 MHz clock, the receiver CDR and the auto-negotiation
+block's clock, timers and line-side pulse and link-ready ports belong to
+the real design and the ratified spec (issue #1).
 
 ## Running it
 
@@ -192,10 +281,12 @@ python3 verification/run_cocotb.py
 python3 verification/run_cocotb.py --request verification/request-pcs-line.json --build-dir verification/_build/pcs-line
 python3 verification/run_cocotb.py --request verification/request-mdio.json --build-dir verification/_build/mdio
 python3 verification/run_cocotb.py --request verification/request-10baset.json --build-dir verification/_build/10baset
+python3 verification/run_cocotb.py --request verification/request-autoneg.json --build-dir verification/_build/autoneg
 klt functional-verification verification/request-pcs-loopback.json --format json
 klt functional-verification verification/request-pcs-line.json --format json
 klt functional-verification verification/request-mdio.json --format json
 klt functional-verification verification/request-10baset.json --format json
+klt functional-verification verification/request-autoneg.json --format json
 pytest verification/tests -m "not simulator"
 pytest verification/tests
 ```
@@ -203,4 +294,7 @@ pytest verification/tests
 `run_cocotb.py` writes its build and test directories under
 `verification/_build/` (git-ignored); pass `--build-dir` / `--test-dir` to
 put them elsewhere. The management bench needs no clock other than the
-spec's 50 MHz `clk`: the slave's serial engine is clocked by MDC.
+spec's 50 MHz `clk`: the slave's serial engine is clocked by MDC. Keep
+copies of the cocotb testbench modules out of `verification/` when
+collecting with pytest: a scratch copy of a `test_*.py` under
+`verification/_build/` is collected as a second module of the same name.
