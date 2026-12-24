@@ -1,0 +1,34 @@
+v {xschem version=3.1.0 file_version=1.2}
+
+}
+G {}
+K {}
+V {}
+S {}
+E {}
+K {type=subcircuit
+format="@name @pinlist @symname cs_w=@cs_w cs_m=@cs_m cs_l=@cs_l clamp_m=@clamp_m cl_w=@cl_w cl_l=@cl_l pm_w=@pm_w pm_m=@pm_m pm_l=@pm_l"
+template="name=x1 cs_w=70u cs_m=3 cs_l=2u clamp_m=14 cl_w=50u cl_l=2u pm_w=100u pm_m=4 pm_l=1u"
+}
+T {txdrv_pre} -110 -110 0 0 0.3 0.3 {}
+T {@name} -110 110 0 0 0.2 0.2 {}
+L 4 -120 -90 120 -90 {}
+L 4 120 -90 120 90 {}
+L 4 120 90 -120 90 {}
+L 4 -120 90 -120 -90 {}
+B 5 -122.5 -62.5 -117.5 -57.5 {name=g dir=out}
+T {g} -105 -55 0 0 0.2 0.2 {layer=10}
+B 5 -122.5 -2.5 -117.5 2.5 {name=x dir=in}
+T {x} -105 5 0 0 0.2 0.2 {layer=10}
+B 5 -122.5 57.5 -117.5 62.5 {name=en dir=in}
+T {en} -105 65 0 0 0.2 0.2 {layer=10}
+B 5 -2.5 -92.5 2.5 -87.5 {name=avdd dir=inout}
+T {avdd} -15 -70 0 0 0.2 0.2 {layer=10}
+B 5 -2.5 87.5 2.5 92.5 {name=vss dir=inout}
+T {vss} -15 110 0 0 0.2 0.2 {layer=10}
+B 5 117.5 -2.5 122.5 2.5 {name=pbn dir=in}
+T {pbn} 80 5 0 0 0.2 0.2 {layer=10}
+B 5 117.5 57.5 122.5 62.5 {name=vb100 dir=in}
+T {vb100} 80 65 0 0 0.2 0.2 {layer=10}
+B 5 117.5 87.5 122.5 92.5 {name=vb10 dir=in}
+T {vb10} 80 95 0 0 0.2 0.2 {layer=10}

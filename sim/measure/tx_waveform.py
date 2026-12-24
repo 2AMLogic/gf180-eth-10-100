@@ -671,6 +671,451 @@ def _edge_failures(edges: list[Edge], kind: str, lo: float, hi: float, row: str)
     ]
 
 
+# ---------------------------------------------------------------------------
+# 10BASE-TX: half-bit and link-pulse sampling (row 14)
+# ---------------------------------------------------------------------------
+
+#: Committed row-14 thresholds, relative to this file.
+DEFAULT_10BASET_LIMITS_PATH = Path(__file__).resolve().parent.parent / "limits" / "tx_10baset.json"
+
+
+@dataclass(frozen=True)
+class Limits10:
+    """Row-14 thresholds read from a JSON config (see :func:`Limits10.load`)."""
+
+    peak_min_v: float
+    peak_max_v: float
+    halfbit_s: float
+    sample_frac: float
+    min_halfbits: int
+    pulse_s: float
+    pulse_frac: float
+    low_pct: float
+    high_pct: float
+    band: float
+    row: int
+    status: str
+    source: str
+    path: str
+
+    @classmethod
+    def load(cls, path: str | os.PathLike[str] | None = None) -> "Limits10":
+        path = Path(path) if path is not None else DEFAULT_10BASET_LIMITS_PATH
+        try:
+            text = path.read_text()
+        except OSError as exc:
+            raise WaveformError(f"{path}: cannot be read: {exc}") from exc
+        try:
+            doc = json.loads(text)
+        except ValueError as exc:
+            raise WaveformError(f"{path} is not valid JSON: {exc}") from exc
+        return cls.from_dict(doc, where=str(path), path=str(path))
+
+    @classmethod
+    def from_dict(cls, doc, where: str = "limits", path: str = "") -> "Limits10":
+        if not isinstance(doc, dict):
+            raise WaveformError(f"{where}: limits must be a JSON object, got {type(doc).__name__}")
+        w = f"{where}: "
+        peak = _span(doc, "peak_v", w, "V")
+        halfbit = _number(doc, "halfbit_s", w, 1e-15, math.inf)
+        frac = _number(doc, "sample_frac", w, 0.0, 1.0)
+        min_halfbits = doc.get("min_halfbits", 4)
+        if isinstance(min_halfbits, bool) or not isinstance(min_halfbits, int) or min_halfbits < 1:
+            raise WaveformError(f"{w}'min_halfbits' must be an integer >= 1, got {min_halfbits!r}")
+        pulse = _number(doc, "pulse_s", w, 1e-15, math.inf)
+        pfrac = _number(doc, "pulse_frac", w, 0.0, 1.0)
+        edge = _object(doc, "edge", w)
+        low_pct = _number(edge, "low_pct", w + "'edge': ", 0.0, 1.0)
+        high_pct = _number(edge, "high_pct", w + "'edge': ", 0.0, 1.0)
+        if not low_pct < high_pct:
+            raise WaveformError(f"{w}'edge.low_pct' must be below 'edge.high_pct'")
+        band = _number(edge, "band", w + "'edge': ", 0.0, 0.5)
+        row = doc.get("row", 14)
+        if isinstance(row, bool) or not isinstance(row, int) or row < 1:
+            raise WaveformError(f"{w}'row' must be an integer >= 1, got {row!r}")
+        status = doc.get("status", "unspecified")
+        if not isinstance(status, str) or not status.strip():
+            raise WaveformError(f"{w}'status' must be a non-blank string, got {status!r}")
+        source = doc.get("source", "")
+        if not isinstance(source, str):
+            raise WaveformError(f"{w}'source' must be a string, got {type(source).__name__}")
+        return cls(*peak, halfbit, frac, min_halfbits, pulse, pfrac, low_pct, high_pct, band, row,
+                   status.strip(), source, path)
+
+
+def halfbit_samples(t, v, edges, *, halfbit: float, sample_frac: float = 0.5) -> list[Hold]:
+    """Sample a two-level (Manchester) waveform ``sample_frac`` into every
+    half-bit of every plateau between consecutive full-step transitions.
+
+    A plateau that lasted ``n`` half-bits (``n = round(duration / halfbit)``,
+    at least one) is sampled ``n`` times: at the entering transition plus
+    ``(k + sample_frac)`` half-bits for ``k`` in ``0..n-1``. With
+    ``sample_frac = 0.5`` that is 25 ns after each half-bit boundary for a
+    50 ns half-bit, the section 2.4 convention, and a 50 ns plateau is one
+    sample. ``level`` is the plateau's nominal level; a plateau that begins
+    or ends with the trace has no entering or leaving transition and is not
+    scored.
+    """
+    if not math.isfinite(halfbit) or halfbit <= 0:
+        raise WaveformError(f"halfbit must be above 0, got {halfbit!r}")
+    if not 0.0 <= sample_frac <= 1.0:
+        raise WaveformError(f"sample_frac must be in [0, 1], got {sample_frac!r}")
+    out: list[Hold] = []
+    for entering, leaving in pairwise(edges):
+        n = round((leaving.t_mid - entering.t_mid) / halfbit)
+        for k in range(max(n, 1)):
+            when = entering.t_mid + (k + sample_frac) * halfbit
+            out.append(Hold(entering.v_to, entering.t_mid, leaving.t_mid, when, _value_at(t, v, when)))
+    return out
+
+
+def pulse_samples(t, v, edges, *, width: float, at: float) -> list[Hold]:
+    """Sample the driven lobe of every pulse ``at`` seconds into it.
+
+    A pulse is a plateau between a rising and a falling full-step transition
+    whose duration is within half again of ``width`` (0.5x to 1.5x); each is
+    sampled once, ``at`` after its entering transition's 50 % crossing (the
+    section 2.4 rule for NLP and FLP: 50 ns into each nominal 100 ns pulse).
+    """
+    if not math.isfinite(width) or width <= 0:
+        raise WaveformError(f"width must be above 0, got {width!r}")
+    if not math.isfinite(at) or at < 0:
+        raise WaveformError(f"at must be >= 0, got {at!r}")
+    out: list[Hold] = []
+    for entering, leaving in pairwise(edges):
+        if not entering.rising or not leaving.falling:
+            continue
+        if not 0.5 * width <= leaving.t_mid - entering.t_mid <= 1.5 * width:
+            continue
+        when = entering.t_mid + at
+        out.append(Hold(entering.v_to, entering.t_mid, leaving.t_mid, when, _value_at(t, v, when)))
+    return out
+
+
+@dataclass
+class Metrics10:
+    """What :func:`measure_10baset` found in a 10BASE-TX waveform."""
+
+    samples: int
+    t_start: float
+    t_end: float
+    vpp: float
+    levels: list[float]
+    halfbits: list[Hold]
+    pulses: list[Hold]
+
+    @property
+    def all_samples(self) -> list[Hold]:
+        return [*self.halfbits, *self.pulses]
+
+    def peak(self, sign: float) -> float | None:
+        """Mean magnitude of the signed samples; ``None`` if there is none."""
+        return _mean(abs(h.value) for h in self.all_samples if h.level * sign > 0)
+
+    @property
+    def peak_pos(self) -> float | None:
+        return self.peak(1)
+
+    @property
+    def peak_neg(self) -> float | None:
+        return self.peak(-1)
+
+    @property
+    def symmetry_pct(self) -> float | None:
+        peak_pos, peak_neg = self.peak_pos, self.peak_neg
+        if peak_pos is None or not peak_neg:
+            return None
+        return 100.0 * peak_pos / peak_neg
+
+    @property
+    def worst(self) -> float:
+        """The sample furthest from the middle of the row-14 window, as a
+        fraction of the half-window it is closest to (1.0 is on a bound)."""
+        return max(abs(abs(h.value)) for h in self.all_samples)
+
+
+def measure_10baset(t, v, limits: Limits10) -> Metrics10:
+    """Half-bit and link-pulse samples of one 10BASE-TX differential waveform,
+    measured the way ``limits`` says (a two-level waveform)."""
+    edges = find_edges(t, v, levels=2, band=limits.band, low_pct=limits.low_pct, high_pct=limits.high_pct)
+    return Metrics10(
+        samples=len(t), t_start=t[0], t_end=t[-1], vpp=vpp(v), levels=nominal_levels(v, 2),
+        halfbits=halfbit_samples(t, v, edges, halfbit=limits.halfbit_s, sample_frac=limits.sample_frac),
+        pulses=pulse_samples(t, v, edges, width=limits.pulse_s, at=limits.pulse_frac * limits.pulse_s),
+    )
+
+
+@dataclass
+class Verdict10:
+    """:func:`grade_10baset` of one waveform against :class:`Limits10`."""
+
+    passed: bool
+    failures: list[str] = field(default_factory=list)
+    metrics: Metrics10 | None = None
+    limits: Limits10 | None = None
+
+    @property
+    def limits_status(self) -> str:
+        return self.limits.status if self.limits is not None else "unspecified"
+
+    def as_dict(self) -> dict:
+        m = self.metrics
+        return {
+            "passed": self.passed,
+            "failures": list(self.failures),
+            "limits_status": self.limits_status,
+            "metrics": None if m is None else {
+                "vpp": m.vpp, "samples": m.samples, "t_start": m.t_start, "t_end": m.t_end,
+                "levels": list(m.levels),
+                "halfbits": [{"level": h.level, "t_sample": h.t_sample, "value": h.value} for h in m.halfbits],
+                "pulses": [{"level": h.level, "t_sample": h.t_sample, "value": h.value} for h in m.pulses],
+                "peak_pos": m.peak_pos, "peak_neg": m.peak_neg, "symmetry_pct": m.symmetry_pct,
+            },
+        }
+
+
+def grade_10baset(metrics: Metrics10, limits: Limits10) -> Verdict10:
+    """Row 14: every scored half-bit and link-pulse sample of either polarity
+    inside the peak window, and enough of each to have measured the row."""
+    row = f"row {limits.row}: "
+    failures: list[str] = []
+    if len(metrics.halfbits) < limits.min_halfbits:
+        failures.append(
+            f"{row}only {len(metrics.halfbits)} half-bit sample(s), at least {limits.min_halfbits} expected "
+            "(flat or truncated waveform)"
+        )
+    for sign, name in ((1, "+"), (-1, "-")):
+        if not any(h.level * sign > 0 for h in metrics.all_samples):
+            failures.append(f"{row}{name} peak not measured: no {name} plateau was scored")
+    failures += [
+        f"{row}{('half-bit' if i < len(metrics.halfbits) else 'pulse')} sample "
+        f"{_fmt_volts(abs(h.value))} at t={_fmt_seconds(h.t_sample)} "
+        f"outside [{limits.peak_min_v:g}, {limits.peak_max_v:g}] V"
+        for i, h in enumerate(metrics.all_samples)
+        if not limits.peak_min_v <= abs(h.value) <= limits.peak_max_v
+    ]
+    return Verdict10(passed=not failures, failures=failures, metrics=metrics, limits=limits)
+
+
+def grade_waveform_10baset(t, v, limits: Limits10) -> Verdict10:
+    return grade_10baset(measure_10baset(t, v, limits), limits)
+
+
+# ---------------------------------------------------------------------------
+# trim sweep (row 10)
+# ---------------------------------------------------------------------------
+
+#: Committed row-10 thresholds, relative to this file.
+DEFAULT_TRIM_LIMITS_PATH = Path(__file__).resolve().parent.parent / "limits" / "tx_trim.json"
+
+
+@dataclass(frozen=True)
+class LimitsTrim:
+    """Row-10 thresholds read from a JSON config (see :func:`LimitsTrim.load`).
+    ``modes`` maps each mode name to its nominal MDI peak (the value its code
+    is provisioned for) and the row's peak window."""
+
+    modes: dict[str, tuple[float, float, float]]
+    range_frac: float
+    step_frac: float
+    tolerance: float
+    row: int
+    status: str
+    source: str
+    path: str
+
+    def nominal(self, mode: str) -> float:
+        return self._mode(mode)[0]
+
+    def window(self, mode: str) -> tuple[float, float]:
+        """The row's peak window ``[lo, hi]`` for ``mode``."""
+        return self._mode(mode)[1], self._mode(mode)[2]
+
+    def _mode(self, mode: str) -> tuple[float, float, float]:
+        try:
+            return self.modes[mode]
+        except KeyError as exc:
+            raise WaveformError(f"{self.path}: no limits for mode {mode!r}") from exc
+
+    @classmethod
+    def load(cls, path: str | os.PathLike[str] | None = None) -> "LimitsTrim":
+        path = Path(path) if path is not None else DEFAULT_TRIM_LIMITS_PATH
+        try:
+            text = path.read_text()
+        except OSError as exc:
+            raise WaveformError(f"{path}: cannot be read: {exc}") from exc
+        try:
+            doc = json.loads(text)
+        except ValueError as exc:
+            raise WaveformError(f"{path} is not valid JSON: {exc}") from exc
+        return cls.from_dict(doc, where=str(path), path=str(path))
+
+    @classmethod
+    def from_dict(cls, doc, where: str = "limits", path: str = "") -> "LimitsTrim":
+        if not isinstance(doc, dict):
+            raise WaveformError(f"{where}: limits must be a JSON object, got {type(doc).__name__}")
+        w = f"{where}: "
+        raw = _object(doc, "modes", w)
+        modes: dict[str, tuple[float, float, float]] = {}
+        for mode, entry in raw.items():
+            if not isinstance(entry, dict):
+                raise WaveformError(f"{w}'modes.{mode}' must be an object, got {type(entry).__name__}")
+            at = f"{w}'modes.{mode}': "
+            nominal = _number(entry, "nominal_v", at, 1e-15, math.inf)
+            lo, hi = _span(entry, "window_v", at, "V")
+            if not lo <= nominal <= hi:
+                raise WaveformError(f"{at}'window_v' [{lo:g}, {hi:g}] must contain the nominal {nominal:g} V")
+            modes[mode] = (nominal, lo, hi)
+        if not modes:
+            raise WaveformError(f"{w}'modes' must name at least one mode")
+        return cls(
+            modes,
+            _number(doc, "range_frac", w, 0.0, 1.0),
+            _number(doc, "step_frac", w, 0.0, math.inf),
+            _number(doc, "tolerance", w, 0.0, math.inf),
+            _int(doc, "row", w, 14),
+            _status(doc, w), _source(doc, w), path,
+        )
+
+
+def _int(doc: dict, key: str, where: str, default: int) -> int:
+    value = doc.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise WaveformError(f"{where}{key!r} must be an integer >= 1, got {value!r}")
+    return value
+
+
+def _status(doc: dict, where: str) -> str:
+    status = doc.get("status", "unspecified")
+    if not isinstance(status, str) or not status.strip():
+        raise WaveformError(f"{where}'status' must be a non-blank string, got {status!r}")
+    return status.strip()
+
+
+def _source(doc: dict, where: str) -> str:
+    source = doc.get("source", "")
+    if not isinstance(source, str):
+        raise WaveformError(f"{where}'source' must be a string, got {type(source).__name__}")
+    return source
+
+
+@dataclass
+class TrimSweep:
+    """One mode's 64-code sweep: the signed MDI peak of every code, both
+    polarities, into the section 4.2 load.  ``v_pos`` / ``v_neg`` are indexed
+    by code; magnitudes are graded, so their sign is free."""
+
+    mode: str
+    v_pos: list[float]
+    v_neg: list[float]
+
+    def __post_init__(self) -> None:
+        if len(self.v_pos) != 64 or len(self.v_neg) != 64:
+            raise WaveformError(
+                f"a trim sweep has 64 codes, got {len(self.v_pos)} positive and {len(self.v_neg)} negative"
+            )
+        if any(not math.isfinite(x) for x in (*self.v_pos, *self.v_neg)):
+            raise WaveformError("every code's peak must be finite")
+
+    @property
+    def mag_pos(self) -> list[float]:
+        return [abs(x) for x in self.v_pos]
+
+    @property
+    def mag_neg(self) -> list[float]:
+        return [abs(x) for x in self.v_neg]
+
+
+@dataclass
+class VerdictTrim:
+    """:func:`grade_trim` of one sweep."""
+
+    passed: bool
+    failures: list[str] = field(default_factory=list)
+    monotonic: bool = True
+    range_low_frac: float = 0.0
+    range_high_frac: float = 0.0
+    largest_step_frac: float = 0.0
+    code: int | None = None
+    guard_frac: float = 0.0
+    limits: LimitsTrim | None = None
+
+    @property
+    def limits_status(self) -> str:
+        return self.limits.status if self.limits is not None else "unspecified"
+
+    def as_dict(self) -> dict:
+        return {
+            "passed": self.passed, "failures": list(self.failures), "monotonic": self.monotonic,
+            "range_low_frac": self.range_low_frac, "range_high_frac": self.range_high_frac,
+            "largest_step_frac": self.largest_step_frac, "code": self.code, "guard_frac": self.guard_frac,
+            "limits_status": self.limits_status,
+        }
+
+
+def provision_code(sweep: TrimSweep, nominal: float, guard_frac: float, lo: float, hi: float) -> int | None:
+    """The section 6.3 rule: of the codes whose two polarities both lie in the
+    guard-banded window ``[lo + g (hi - lo)/2, hi - g (hi - lo)/2]`` (``g`` the
+    guard fraction of each half-window), the one whose mean magnitude is
+    closest to ``nominal``; ties go to the lower code. ``None`` if none fits."""
+    if not 0.0 <= guard_frac < 1.0:
+        raise WaveformError(f"guard_frac must be in [0, 1), got {guard_frac!r}")
+    g = guard_frac * (hi - lo) / 2
+    best: tuple[float, int] | None = None
+    for code, (pos, neg) in enumerate(zip(sweep.mag_pos, sweep.mag_neg)):
+        if lo + g <= pos <= hi - g and lo + g <= neg <= hi - g:
+            key = (abs((pos + neg) / 2 - nominal), code)
+            if best is None or key < best:
+                best = key
+    return None if best is None else best[1]
+
+
+def grade_trim(sweep: TrimSweep, limits: LimitsTrim, guard_frac: float = 0.4) -> VerdictTrim:
+    """Row 10 for one mode: monotonic over all 64 codes in each polarity,
+    a correction range of at least ``range_frac`` each way around nominal, and
+    no adjacent step above ``step_frac`` of nominal.  ``code`` is the code the
+    section 6.3 rule provisions at this point (``None`` when none fits), and
+    ``guard_frac`` the guard band it was chosen with."""
+    nominal = limits.nominal(sweep.mode)
+    row = f"row {limits.row}: "
+    failures: list[str] = []
+    monotonic = True
+    for name, mag in (("+", sweep.mag_pos), ("-", sweep.mag_neg)):
+        for code in range(1, 64):
+            if mag[code] < mag[code - 1] - limits.tolerance:
+                monotonic = False
+                failures.append(
+                    f"{row}{name} peak not monotonic at code {code}: {_fmt_volts(mag[code])} "
+                    f"after {_fmt_volts(mag[code - 1])}"
+                )
+    low = min(1 - m[0] / nominal for m in (sweep.mag_pos, sweep.mag_neg))
+    high = min(m[63] / nominal - 1 for m in (sweep.mag_pos, sweep.mag_neg))
+    if low < limits.range_frac - limits.tolerance:
+        failures.append(
+            f"{row}correction range below nominal is {100 * low:.3g} % of nominal, "
+            f"at least {100 * limits.range_frac:g} % required"
+        )
+    if high < limits.range_frac - limits.tolerance:
+        failures.append(
+            f"{row}correction range above nominal is {100 * high:.3g} % of nominal, "
+            f"at least {100 * limits.range_frac:g} % required"
+        )
+    largest = max(
+        (abs(m[c] - m[c - 1]) for m in (sweep.mag_pos, sweep.mag_neg) for c in range(1, 64)),
+        default=0.0,
+    ) / nominal
+    if largest > limits.step_frac + limits.tolerance:
+        failures.append(
+            f"{row}largest step {100 * largest:.3g} % of nominal exceeds {100 * limits.step_frac:g} %"
+        )
+    lo, hi = limits.window(sweep.mode)
+    return VerdictTrim(
+        passed=not failures, failures=failures, monotonic=monotonic, range_low_frac=low,
+        range_high_frac=high, largest_step_frac=largest, code=provision_code(sweep, nominal, guard_frac, lo, hi),
+        guard_frac=guard_frac, limits=limits,
+    )
+
+
 def grade_waveform(t, v, limits: Limits) -> Verdict:
     """:func:`grade` of :func:`measure`, measuring the edges and sampling the
     levels the way ``limits`` says."""

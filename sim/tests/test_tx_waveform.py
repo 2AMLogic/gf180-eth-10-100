@@ -498,3 +498,118 @@ class TestGrading:
 
     def test_verdict_without_limits_reports_unspecified_status(self):
         assert Verdict(passed=True).limits_status == "unspecified"
+
+
+# ---------------------------------------------------------------------------
+# 10BASE-TX half-bit and link-pulse sampling (row 14) and the trim sweep (row 10)
+# ---------------------------------------------------------------------------
+
+def _two_level(t, levels, halfbit):
+    """A two-level waveform with 0.4-half-bit linear edges at every change."""
+    v, level, start = [], None, 0.0
+    for i, when in enumerate(t):
+        while start + halfbit * (len(levels) - 1) < when:
+            pass
+        v.append(0.0)
+    out = []
+    prev = 0.0
+    for i, when in enumerate(t):
+        k = min(int(when // halfbit), len(levels) - 1)
+        nxt = levels[k]
+        edge_end = k * halfbit + 0.4 * halfbit
+        frac = min(max((when - k * halfbit) / (0.4 * halfbit), 0.0), 1.0)
+        out.append(prev + frac * (nxt - prev))
+        prev = out[-1]
+    return out
+
+
+def test_halfbit_samples_score_every_plateau_including_short_ones():
+    halfbit = 50e-9
+    # + for one half-bit, - for two (a 100 ns plateau), + for one: 1, -1, -1, +1
+    t = [i * 0.1e-9 for i in range(int(200e-9 / 0.1e-9) + 1)]
+    v = _two_level(t, [1.0, -1.0, -1.0, 1.0], halfbit)
+    edges = tw.find_edges(t, v, levels=2)
+    samples = tw.halfbit_samples(t, v, edges, halfbit=halfbit)
+    assert [round(s.level) for s in samples] == [1, -1, -1, 1]
+    assert all(abs(s.value) > 0.999 for s in samples)
+    assert abs(samples[1].t_sample - samples[0].t_sample - halfbit) < 1e-12
+    assert abs(samples[2].t_sample - samples[1].t_sample - halfbit) < 1e-12
+
+
+def test_pulse_samples_find_a_100ns_pulse_and_skip_long_plateaus():
+    pulse = 100e-9
+    t = [i * 0.5e-9 for i in range(int(600e-9 / 0.5e-9) + 1)]
+    v = _two_level(t, [1.0] * 8 + [0.0] * 4, pulse)  # an 800 ns plateau: not a pulse
+    edges = tw.find_edges(t, v, levels=2)
+    assert tw.pulse_samples(t, v, edges, width=pulse, at=50e-9) == []
+    t = [i * 0.5e-9 for i in range(int(600e-9 / 0.5e-9) + 1)]
+    v = _two_level(t, [0.0] * 2 + [1.0] * 1 + [0.0] * 3, pulse)
+    edges = tw.find_edges(t, v, levels=2)
+    (sample,) = tw.pulse_samples(t, v, edges, width=pulse, at=50e-9)
+    assert round(sample.level) == 1 and abs(sample.t_sample - 250e-9) < 1e-12
+
+
+def test_grade_10baset_fails_a_short_or_low_pulse():
+    limits = tw.Limits10.load()
+    halfbit = limits.halfbit_s
+    t = [i * 1e-9 for i in range(2000)]
+    good = _two_level(t, [2.5, -2.5, -2.5, 2.5, 2.5, -2.5], halfbit)
+    assert tw.grade_waveform_10baset(t, good, limits).passed
+    low = _two_level(t, [2.5, -2.5, -2.5, 2.1, 2.5, -2.5], halfbit)
+    verdict = tw.grade_waveform_10baset(t, low, limits)
+    assert not verdict.passed and verdict.failures[0].startswith("row 14:")
+    flat = [0.0] * len(t)
+    assert not tw.grade_waveform_10baset(t, flat, limits).passed
+
+
+def test_limits10_and_trim_reject_bad_files(tmp_path):
+    path = tmp_path / "bad.json"
+    path.write_text('{"peak_v": {"min": 2.8, "max": 2.2}}')
+    with pytest.raises(tw.WaveformError):
+        tw.Limits10.load(path)
+    path.write_text('{"modes": {"100": {"nominal_v": 1.0, "window_v": {"min": 1.05, "max": 0.95}}}}')
+    with pytest.raises(tw.WaveformError):
+        tw.LimitsTrim.load(path)
+
+
+def _sweep(a=0.6, b=0.0127, flip_at=None, scale_neg=1.0):
+    pos = [a + b * c for c in range(64)]
+    neg = [-(a + b * c) * scale_neg for c in range(64)]
+    if flip_at is not None:
+        neg[flip_at] *= 1.05
+    return tw.TrimSweep("100", pos, neg)
+
+
+def test_grade_trim_passes_an_ideal_ladder_and_names_its_code():
+    limits = tw.LimitsTrim.load()
+    verdict = tw.grade_trim(_sweep(), limits)
+    assert verdict.passed and verdict.monotonic
+    assert abs(verdict.range_low_frac - 0.40) < 1e-12 and verdict.largest_step_frac < 0.016
+    # 0.6 + 0.0127 c: code 31 gives 0.9937 V, inside the guard-banded window
+    assert verdict.code == 31 and verdict.guard_frac == 0.4
+
+
+def test_grade_trim_catches_a_non_monotonic_code_and_a_big_step():
+    limits = tw.LimitsTrim.load()
+    verdict = tw.grade_trim(_sweep(flip_at=40), limits)
+    assert not verdict.passed and not verdict.monotonic
+    assert any("not monotonic at code 41" in f for f in verdict.failures)
+    assert any("largest step" in f for f in verdict.failures)
+
+
+def test_grade_trim_catches_a_narrow_range():
+    limits = tw.LimitsTrim.load()
+    narrow = tw.TrimSweep("10", [1.5 + 0.01 * c for c in range(64)], [-1.5 - 0.01 * c for c in range(64)])
+    verdict = tw.grade_trim(narrow, limits)
+    assert not verdict.passed
+    assert any("correction range above nominal" in f for f in verdict.failures)
+    assert verdict.code is None or 0 <= verdict.code < 64
+
+
+def test_trim_sweep_needs_64_finite_codes():
+    with pytest.raises(tw.WaveformError):
+        tw.TrimSweep("100", [1.0] * 63, [1.0] * 64)
+    with pytest.raises(tw.WaveformError):
+        tw.TrimSweep("100", [float("nan")] * 64, [1.0] * 64)
+    with pytest.raises(tw.WaveformError):
+        tw.LimitsTrim.load().nominal("unknown")

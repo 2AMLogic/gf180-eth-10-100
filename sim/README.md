@@ -41,6 +41,20 @@ the record it supersedes rather than editing it.
   ratified. The status travels with every verdict as `limits_status`, and
   every failure line names the row it violates. The limits grade; no row is
   claimed met, since no line driver exists yet.
+- `tx-line-driver/` — the TX line driver benches (issue #48):
+  `gen_benches.py` authors the three experiment directories
+  `tx-driver-mlt3/` (100BASE-TX MLT-3 traffic: rows 9, 11, 12 and the row 26
+  terminal voltages), `tx-driver-10baset/` (Manchester data and one NLP: row
+  14) and `tx-driver-trim/` (all 64 codes of both modes: row 10), each a
+  normal `tb.json` + fragment that includes `design/netlist/tx_line_driver.spice`
+  as a shared subcircuit; `campaign.py` composes one deck per PVT point with
+  the harness, ships them to the batch fleet as a `klt sim` deck list
+  (`stage`, `submit`) and grades what comes back into an append-only record
+  under `records/` (`collect`). The waveforms come home as `mdi.txt` outputs
+  and are graded by `measure/tx_waveform.py`; `limits/tx_10baset.json` (row
+  14: half-bit and link-pulse sampling) and `limits/tx_trim.json` (row 10:
+  monotonicity, range, step) hold those thresholds. Every record says that
+  the reference currents are ideal and the evidence is schematic.
 - `smoke-tx-channel/` — the harness acceptance experiment: an ideal source
   and a CMOS push-pull pair each drive the channel fixture. Not a PHY
   sub-block and not a spec claim; it proves the corner plumbing and the

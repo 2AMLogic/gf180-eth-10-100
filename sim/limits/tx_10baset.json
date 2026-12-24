@@ -1,0 +1,28 @@
+{
+  "_comment": [
+    "Row 14 of spec/target-spec.md (10BASE-TX TX differential peak voltage), graded",
+    "by sim/measure/tx_waveform.py (grade_10baset) on the differential MDI voltage.",
+    "  status    'proposed': the spec is proposed, not ratified.",
+    "  peak_v    volts, differential, at the MDI into 100 ohm: the magnitude of",
+    "            every scored half-bit sample and of every scored link pulse,",
+    "            min / max inclusive.",
+    "  halfbit_s one Manchester half-bit (50 ns at 10 Mb/s).  sample_frac: where",
+    "            in each half-bit to sample (spec section 2.4: 25 ns after each",
+    "            half-bit boundary).  min_plateaus: a waveform with fewer scored",
+    "            half-bits fails ungraded.",
+    "  pulse_s   nominal link pulse width (100 ns); pulse_frac: where to sample",
+    "            the driven lobe (spec section 2.4: 50 ns into each pulse).",
+    "  edge      how a two-level waveform's transitions are found (low/high",
+    "            fractions of the step, and the band around a level)."
+  ],
+  "status": "proposed",
+  "source": "spec/target-spec.md row 14 (proposed): 2.2-2.8 V peak (4.4-5.6 Vpp for symmetric data) at the MDI into 100 ohm; section 2.4: Manchester sampled 25 ns after each half-bit boundary including 50 ns plateaus, both polarities scored separately; NLP/FLP driven lobe scored 50 ns into each nominal 100 ns pulse.",
+  "row": 14,
+  "peak_v": { "min": 2.2, "max": 2.8 },
+  "halfbit_s": 50e-9,
+  "sample_frac": 0.5,
+  "min_halfbits": 4,
+  "pulse_s": 100e-9,
+  "pulse_frac": 0.5,
+  "edge": { "low_pct": 0.1, "high_pct": 0.9, "band": 0.1 }
+}

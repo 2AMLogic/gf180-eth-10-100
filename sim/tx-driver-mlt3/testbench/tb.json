@@ -1,0 +1,133 @@
+{
+  "name": "tx_driver_mlt3",
+  "description": "100BASE-TX MLT-3 traffic: the TX line driver into the section 4.2 TX test load (rows 9, 11, 12; row 26 terminal voltages).",
+  "claim": "None. Schematic-level evidence for spec/target-spec.md rows 9-12, 14 and 26 (proposed spec, not ratified): the DUT is design/netlist/tx_line_driver.spice, simulated into the section 4.2 load. Scores no row (spec section 2.3).",
+  "netlist": "tx_driver_mlt3.spice",
+  "subckts": [
+    "../../models/transformer_ct.spice",
+    "../../models/ref_network.spice",
+    "../../../design/netlist/tx_line_driver.spice"
+  ],
+  "netlist_provenance": "schematic",
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "mos"
+  ],
+  "params": {
+    "code100": 32,
+    "code10": 0
+  },
+  "analyses": [
+    "tran 10p 720n 0 20p",
+    "let mdi = v(mdi_p) - v(mdi_m)",
+    "meas tran dis_pos MAX v(mdi) FROM=20n TO=200n",
+    "meas tran dis_neg MIN v(mdi) FROM=20n TO=200n",
+    "wrdata mdi.txt mdi"
+  ],
+  "options": [
+    "method=gear",
+    "abstol=1e-10"
+  ],
+  "measure": {
+    "mdi_dis_pos": "dis_pos",
+    "mdi_dis_neg": "dis_neg",
+    "vpin_p_max": "vecmax(v(txp))",
+    "vpin_p_min": "vecmin(v(txp))",
+    "vpin_n_max": "vecmax(v(txn))",
+    "vpin_n_min": "vecmin(v(txn))",
+    "vclamp_max": "vecmax(v(xdut.vgp))",
+    "vclamp_n_max": "vecmax(v(xdut.vgn))",
+    "vgs100p_max": "vecmax(v(xdut.vgp100))",
+    "vgd100p_max": "vecmax(v(xdut.vgp100)-v(txp))",
+    "vgd100p_min": "vecmin(v(xdut.vgp100)-v(txp))",
+    "vds100p_max": "vecmax(v(txp))",
+    "vds100p_min": "vecmin(v(txp))",
+    "vbs100p_min": "vecmin(v(xdut.vss))",
+    "vgs100n_max": "vecmax(v(xdut.vgn100))",
+    "vgd100n_max": "vecmax(v(xdut.vgn100)-v(txn))",
+    "vgd100n_min": "vecmin(v(xdut.vgn100)-v(txn))",
+    "vds100n_max": "vecmax(v(txn))",
+    "vds100n_min": "vecmin(v(txn))",
+    "vbs100n_min": "vecmin(v(xdut.vss))"
+  },
+  "checks": {
+    "mdi_dis_pos": {
+      "max": 0.01,
+      "description": "TX disabled (en low): |MDI| <= 10 mV -- 30x below the 300 mV the 10BASE-T receiver rejects (row 19) and far under the 0.20 Vpp signal-detect de-assert threshold (row 18), so a disabled driver cannot look like a link"
+    },
+    "mdi_dis_neg": {
+      "min": -0.01,
+      "description": "TX disabled (en low): |MDI| <= 10 mV (see mdi_dis_pos)"
+    },
+    "vclamp_max": {
+      "max": 3.63,
+      "description": "pre-driver clamp (6 V device): gate/drain at the reference VGS, under the 3.63 V thin-oxide bound"
+    },
+    "vgs100p_max": {
+      "max": 6.0,
+      "description": "VGS max of the 100-mode p sink (a 6 V device at the pin): |gate-to-node| <= 6.0 V (DR-0001 D10, DRM 14.1.4.2)"
+    },
+    "vgd100p_max": {
+      "max": 6.0,
+      "description": "VGD max of the 100-mode p sink (a 6 V device at the pin): |gate-to-node| <= 6.0 V (DR-0001 D10)"
+    },
+    "vgd100p_min": {
+      "min": -6.0,
+      "description": "VGD min of the 100-mode p sink (a 6 V device at the pin): |gate-to-node| <= 6.0 V (DR-0001 D10)"
+    },
+    "vds100p_max": {
+      "max": 6.6,
+      "description": "VDS max of the 100-mode p sink (a 6 V device at the pin): |VDS| <= 6.6 V drain-bias screen (DR-0001 D10)"
+    },
+    "vds100p_min": {
+      "min": -0.3,
+      "description": "VDS min of the 100-mode p sink (a 6 V device at the pin): the drain never forward-biases its body junction"
+    },
+    "vbs100p_min": {
+      "min": -0.3,
+      "description": "source-body bias of the 100-mode p sink (a 6 V device at the pin) (source and body at vss)"
+    },
+    "vgs100n_max": {
+      "max": 6.0,
+      "description": "VGS max of the 100-mode n sink (a 6 V device at the pin): |gate-to-node| <= 6.0 V (DR-0001 D10, DRM 14.1.4.2)"
+    },
+    "vgd100n_max": {
+      "max": 6.0,
+      "description": "VGD max of the 100-mode n sink (a 6 V device at the pin): |gate-to-node| <= 6.0 V (DR-0001 D10)"
+    },
+    "vgd100n_min": {
+      "min": -6.0,
+      "description": "VGD min of the 100-mode n sink (a 6 V device at the pin): |gate-to-node| <= 6.0 V (DR-0001 D10)"
+    },
+    "vds100n_max": {
+      "max": 6.6,
+      "description": "VDS max of the 100-mode n sink (a 6 V device at the pin): |VDS| <= 6.6 V drain-bias screen (DR-0001 D10)"
+    },
+    "vds100n_min": {
+      "min": -0.3,
+      "description": "VDS min of the 100-mode n sink (a 6 V device at the pin): the drain never forward-biases its body junction"
+    },
+    "vbs100n_min": {
+      "min": -0.3,
+      "description": "source-body bias of the 100-mode n sink (a 6 V device at the pin) (source and body at vss)"
+    }
+  },
+  "evidence": {
+    "record_kind": "characterization",
+    "data_provenance": "simulated: ngspice, schematic netlist, ideal reference currents (bias generator out of scope)",
+    "extra": {
+      "dut": "design/netlist/tx_line_driver.spice",
+      "load": "sim/models/ref_network.spice eth_tx_testload"
+    },
+    "notes": [
+      "Schematic evidence (spec section 2.3): no extraction, no mismatch, nominal load tolerances.",
+      "Ideal reference currents stand in for the bias generator."
+    ]
+  }
+}
