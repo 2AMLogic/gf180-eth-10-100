@@ -1,0 +1,49 @@
+"""Hermetic connectivity check of the committed TX line driver netlist against
+its generator: no PDK, no xschem.
+
+The generator wires by labelled stubs on a sheet, so two instances placed over
+each other silently short their nets in the exported netlist. Every instance's
+connections must be the ones the generator asked for.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+DESIGN = Path(__file__).resolve().parents[2] / "design"
+
+
+def _intent(monkeypatch, sheet: str) -> dict[str, list[str]]:
+    """``{instance: nets}`` of one generated sheet, in netlist pin order."""
+    spec = importlib.util.spec_from_file_location("gen_tx", DESIGN / "gen_tx_line_driver.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    want: dict[str, list[str]] = {}
+    order = {"txdrv_bit.sym": ("vb", "b", "avdd", "d", "vss"),
+             "txdrv_pre.sym": ("g", "x", "en", "avdd", "vss", "pbn", "vb100", "vb10")}
+    # The PDK's pfet symbols mirror D and S against nfet; the device is symmetric.
+    monkeypatch.setattr(gen, "mos", lambda sym, name, x, y, nets, **a: want.update(
+        {f"X{name}": [nets[p] for p in ("SGDB" if "pfet" in sym else "DGSB")]}) or [])
+    monkeypatch.setattr(gen, "cap", lambda name, x, y, top, bottom: want.update({f"X{name}": [top, bottom]}) or [])
+    monkeypatch.setattr(gen, "block", lambda sym, name, x, y, nets, pins, **a: want.update(
+        {name: [nets[p] for p in order[sym]]}) or [])
+    getattr(gen, sheet)()
+    return want
+
+
+@pytest.mark.parametrize(("sheet", "subckt", "instances"), [
+    ("top_sheet", "tx_line_driver", 47), ("bit_sheet", "txdrv_bit", 5), ("pre_sheet", "txdrv_pre", 10)])
+def test_netlist_connections_match_the_generator(monkeypatch, sheet, subckt, instances):
+    want = _intent(monkeypatch, sheet)
+    text = (DESIGN / "netlist" / "tx_line_driver.spice").read_text().replace("\n+", " ")
+    body = text.split(f".subckt {subckt} ", 1)[1].split(".ends", 1)[0]
+    got = {}
+    for line in body.splitlines():
+        if line.startswith("X"):
+            words = line.split()
+            got[words[0]] = words[1:1 + len(want.get(words[0], []))]
+    assert len(want) >= instances
+    assert got == want

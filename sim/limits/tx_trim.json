@@ -1,0 +1,37 @@
+{
+  "_comment": [
+    "Row 10 of spec/target-spec.md (TX amplitude trim), graded by",
+    "sim/measure/tx_waveform.py (grade_trim) on a sweep of all 64 codes of one",
+    "mode into the section 4.2 load.",
+    "  status          'proposed': the spec is proposed, not ratified.",
+    "  nominal_v       the MDI peak the code is provisioned for: 1.00 V in",
+    "  modes           per mode: nominal_v, the MDI peak its code is provisioned for",
+    "                  (1.00 V in 100BASE-TX, 2.50 V in 10BASE-TX), and window_v, the",
+    "                  row's peak window ([0.95, 1.05] row 9; [2.2, 2.8] row 14).",
+    "  step_frac       largest allowed step between adjacent codes as a fraction",
+    "                  of nominal: 0.016 (row 10: step <= 1.6 % of nominal).",
+    "  tolerance       comparison slack for monotonicity (volts)."
+  ],
+  "status": "proposed",
+  "source": "spec/target-spec.md row 10 (proposed): two independent monotonic 6-bit codes; correction range >= +/-40 % of nominal and step <= 1.6 % of nominal in each mode; TX disabled until provisioned.",
+  "row": 10,
+  "range_frac": 0.4,
+  "step_frac": 0.016,
+  "tolerance": 1e-09,
+  "modes": {
+    "100": {
+      "nominal_v": 1.0,
+      "window_v": {
+        "min": 0.95,
+        "max": 1.05
+      }
+    },
+    "10": {
+      "nominal_v": 2.5,
+      "window_v": {
+        "min": 2.2,
+        "max": 2.8
+      }
+    }
+  }
+}
