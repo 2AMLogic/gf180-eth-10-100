@@ -55,6 +55,25 @@ the record it supersedes rather than editing it.
   14: half-bit and link-pulse sampling) and `limits/tx_trim.json` (row 10:
   monotonicity, range, step) hold those thresholds. Every record says that
   the reference currents are ideal and the evidence is schematic.
+- `rx-front-end/` — the 100BASE-TX receive front end bench (issue #49):
+  `gen_benches.py` authors `rx-fe-dc-ac/`, one `tb.json` + fragment that
+  instantiates `design/netlist/eth_rx_fe.spice` four times (the boost codes
+  `b1 b0` of instances 00, 01, 10 and 11) and records in one deck per PVT
+  point the operating point, the equalizer's differential AC gain from the
+  pins at 1, 5, 10, 20, 31.25, 62.5, 100 and 200 MHz for every code, and the
+  two slicer thresholds from a DC sweep of the differential pin voltage
+  about the rail common mode. Derived measurements sit beside them in the
+  same record: each code's tilt at 31.25 and 62.5 MHz against 1 MHz, its
+  boost over the flat code, the section 4.4 channel loss at 1, 31.25 and
+  62.5 MHz, and the shortfall against the 9.1 dB and 14.1 dB loss
+  differences. It is a `characterization` record with no checks: the bias
+  currents are current sources inside the DUT and the threshold reference
+  (`vrefp` / `vrefn`) is two ideal voltages from the bench, and every record
+  says so. The committed record is the single point tt / 27 C / 3.30 V
+  (`--subset-reason` carries why); the 45-point grid, the transient eye and
+  sequence benches and the terminal-voltage checks are issue #55, and
+  `tests/test_rx_front_end.py` also holds the generator, netlist-connectivity
+  and labelling checks of `design/eth_rx_fe.sch`.
 - `smoke-tx-channel/` — the harness acceptance experiment: an ideal source
   and a CMOS push-pull pair each drive the channel fixture. Not a PHY
   sub-block and not a spec claim; it proves the corner plumbing and the
@@ -92,6 +111,14 @@ python3 -m harness.cli list
 python3 -m harness.cli run smoke-tx-channel --corners tt --no-write --jobs 2 --num-threads 1
 python3 -m harness.cli selftest smoke-tx-channel --jobs 2 --num-threads 1
 python3 -m harness.cli run smoke-tx-channel --jobs 2 --num-threads 1      # records the 45-point matrix
+```
+
+The receive front end bench is a one-point characterization, so a recorded
+run names why it is not a matrix (the reason is kept in the record):
+
+```
+python3 -m harness.cli run rx-fe-dc-ac --corners tt --num-threads 1 \
+    --subset-reason "single-corner schematic record (issue #49); the grid is issue #55"
 ```
 
 The 45-point grids are not run on a dispatch worker. There, the same

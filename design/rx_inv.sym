@@ -1,0 +1,26 @@
+v {xschem version=3.1.0 file_version=1.2}
+
+}
+G {}
+K {}
+V {}
+S {}
+E {}
+K {type=subcircuit
+format="@name @pinlist @symname "
+template="name=x1 "
+}
+T {rx_inv} -90 -90 0 0 0.3 0.3 {}
+T {@name} -90 90 0 0 0.2 0.2 {}
+L 4 -100 -70 100 -70 {}
+L 4 100 -70 100 70 {}
+L 4 100 70 -100 70 {}
+L 4 -100 70 -100 -70 {}
+B 5 -102.5 -2.5 -97.5 2.5 {name=in dir=in}
+T {in} -85 5 0 0 0.2 0.2 {layer=10}
+B 5 -2.5 -72.5 2.5 -67.5 {name=avdd dir=inout}
+T {avdd} -15 -50 0 0 0.2 0.2 {layer=10}
+B 5 97.5 -2.5 102.5 2.5 {name=out dir=out}
+T {out} 60 5 0 0 0.2 0.2 {layer=10}
+B 5 -2.5 67.5 2.5 72.5 {name=vss dir=inout}
+T {vss} -15 90 0 0 0.2 0.2 {layer=10}
