@@ -70,10 +70,30 @@ the record it supersedes rather than editing it.
   currents are current sources inside the DUT and the threshold reference
   (`vrefp` / `vrefn`) is two ideal voltages from the bench, and every record
   says so. The committed record is the single point tt / 27 C / 3.30 V
-  (`--subset-reason` carries why); the 45-point grid, the transient eye and
-  sequence benches and the terminal-voltage checks are issue #55, and
-  `tests/test_rx_front_end.py` also holds the generator, netlist-connectivity
-  and labelling checks of `design/eth_rx_fe.sch`.
+  (`--subset-reason` carries why); `tests/test_rx_front_end.py` also holds
+  the generator, netlist-connectivity and labelling checks of
+  `design/eth_rx_fe.sch`.
+  Issue #55 adds, from the same generator: `rx-fe-ac-grid/` (that fragment
+  over the 45-point grid), `rx-fe-terminal/` (the spec section 6.6 RX
+  fixture at 3.63 V: signed terminal voltages of the 6 V followers and the
+  3.3 V equalizer pair against the DR-0001 D10 limits, for the 1.05 V
+  MLT-3 and the 2.80 V Manchester launch), and the transient benches in two
+  stages because a deck with the 100 m channel costs about half an hour of
+  one core: `rx-fe-line-chan/` / `rx-fe-line-direct/` drive the section
+  4.4 launch through the channel and the DUT's RX magnetics once and bring
+  the differential pin voltage home (`pin.txt`), and `rx-fe-replay/` --
+  written by `campaign.py` under `_build/` from that waveform -- drives it
+  into the front end at every PVT point; `rx-fe-chan/` / `rx-fe-direct/`
+  keep the channel, the magnetics and the DUT in one deck and check the
+  replay. Every transient deck holds the four boost codes and one control
+  instance whose reference pair is swapped. `campaign.py` (`stage`,
+  `submit`, `collect`, `local`) ships the decks to the batch fleet as
+  `klt sim` deck lists and grades what comes back into the append-only
+  record under `rx-front-end/records/`; `measure/rx_pattern.py` is the
+  stimulus (2047 bits of scrambled IDLE from the reset state, twice, the
+  second copy scored) and `measure/rx_eye.py` the grader (best phase,
+  sequence check, eye). `tests/test_rx_channel.py` holds the generator,
+  labelling, stimulus and grader checks.
 - `smoke-tx-channel/` — the harness acceptance experiment: an ideal source
   and a CMOS push-pull pair each drive the channel fixture. Not a PHY
   sub-block and not a spec claim; it proves the corner plumbing and the
@@ -119,6 +139,19 @@ run names why it is not a matrix (the reason is kept in the record):
 ```
 python3 -m harness.cli run rx-fe-dc-ac --corners tt --num-threads 1 \
     --subset-reason "single-corner schematic record (issue #49); the grid is issue #55"
+```
+
+The issue #55 benches go through their campaign, never the local grid runner
+(`--max-units-per-job` and a stated `batch.job_timeout_s` keep each job under
+the fleet's ceiling; the 100 m decks take about 1900 s each):
+
+```
+python3 sim/rx-front-end/campaign.py stage
+python3 sim/rx-front-end/campaign.py submit line ac term     # one `klt sim` per group
+python3 sim/rx-front-end/campaign.py stage                    # now the replay decks exist
+python3 sim/rx-front-end/campaign.py submit replay
+python3 sim/rx-front-end/campaign.py collect
+python3 sim/rx-front-end/campaign.py local r0m_tt_27c_3.30v   # one debug point
 ```
 
 The 45-point grids are not run on a dispatch worker. There, the same

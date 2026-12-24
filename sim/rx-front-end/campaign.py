@@ -1,0 +1,827 @@
+#!/usr/bin/env python3
+"""Stage, run and grade the receive front end channel benches (issue #55).
+
+The harness composes the decks (sim/harness/runner.compose_deck: the same
+tb.json, fragment, PDK sections and PVT parameters a local `run` would use);
+this script only adds what the fleet needs and what the benches grade:
+
+  stage    compose one deck per unit into sim/rx-front-end/_build/stage/ and
+           write one `klt sim` deck-list request per group beside them
+           (`line`, `ac`, `term`, and `replay` once the line group's pin
+           waveforms are in). The decks' includes are
+           rewritten for transport: PDK files become $PDK_ROOT/gf180mcuD/...
+           and every repo file is staged by basename.
+  submit   `klt sim <request> --backend batch --wait-for-capacity 600`: the
+           batch fleet, never a local ngspice grid on a dispatch host.
+  collect  grade every unit under _build/ and write the append-only record
+           under sim/rx-front-end/records/.
+  local    one debug point locally (allowed: a single unit, never a grid).
+
+  python3 sim/rx-front-end/campaign.py stage
+  python3 sim/rx-front-end/campaign.py submit [group ...]
+  python3 sim/rx-front-end/campaign.py collect [--note "..."]
+  python3 sim/rx-front-end/campaign.py local <unit-id>
+
+Units, in two stages because a 100 m deck with the channel in it costs half
+an hour of one core: `line0` / `line50` / `line100` drive the launch through
+the channel (none, 50 m, 100 m) and the DUT's RX magnetics once, with a fixed
+capacitor for the DUT's gate loading, and bring the differential pin voltage
+home as `pin.txt` (rx-fe-line-*); the channel, magnetics and termination are
+linear and independent of the PVT point, so `r<len>m_<pvt>` replay that
+waveform (scaled to the launch level, rx-fe-replay) into the front end at
+every PVT point, with the four boost codes and one sabotaged instance in the
+deck, and at tt / 27 C / 3.30 V also at 0.95 and 1.05 V peak and 50 m.
+`full0m_tt` / `full100m_tt` keep the channel and the DUT in one deck
+(rx-fe-direct, rx-fe-chan) at tt / 27 C / 3.30 V and are the check of the
+replay. `ac_<pvt>` is the 45-point equalizer AC grid (rx-fe-ac-grid, the #49
+bench's fragment); `term100_<pvt>` / `term10_<pvt>` the section 6.6 RX fixture
+at 3.63 V with the 1.05 V MLT-3 and the 2.80 V Manchester launch.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+#: The pinned open_pdks build (sim/toolchain.json) sits beside the fleet's on
+#: this host under ~/.ciel; the harness resolves it by this override first.
+os.environ.setdefault("GF180_PDK_PATH", str(Path.home() / ".ciel" / "gf180mcuD"))
+
+HERE = Path(__file__).resolve().parent
+SIM = HERE.parent
+REPO = SIM.parent
+sys.path.insert(0, str(SIM))
+
+from harness import pdk as pdk_mod  # noqa: E402
+from harness import report, runner, testbench as tb_mod  # noqa: E402
+from harness.corners import PvtPoint, resolve_corners, supply_points  # noqa: E402
+from measure import rx_eye as eye  # noqa: E402
+from measure import rx_pattern as pat  # noqa: E402
+
+sys.path.insert(0, str(HERE))
+import gen_benches as gen  # noqa: E402
+
+EXPERIMENTS = {"line": None, "ac": "rx-fe-ac-grid", "term": "rx-fe-terminal", "replay": "rx-fe-replay"}
+LINE_EXPERIMENTS = {0: "rx-fe-line-direct", 50: "rx-fe-line-chan", 100: "rx-fe-line-chan"}
+FULL_EXPERIMENTS = {0: "rx-fe-direct", 100: "rx-fe-chan"}
+LENGTHS = (0, 100)
+BUILD = HERE / "_build"
+STAGE = BUILD / "stage"
+OUT = BUILD / "fleet"
+RECORDS = HERE / "records"
+CAPACITY_WAIT_S = 600
+#: Per-unit engine timeouts, s, by group. The whole-job bound is stated
+#: separately (JOB_TIMEOUT_S) so a job may hold more units than the serial
+#: bound of these would allow.
+TIMEOUTS = {"line": 3300, "ac": 120, "term": 600, "replay": 900}
+#: The fleet's whole-job ceiling is 3600 s (sim profile); a stated bound under it.
+JOB_TIMEOUT_S = 3500
+#: Decks per fleet job by group (16 decks fill a 16-core instance).
+UNITS_PER_JOB = {"line": 5, "ac": 45, "term": 30, "replay": 48}
+MAX_CONCURRENT_JOBS = 2
+PDK_REL = "gf180mcuD"
+#: Launch peaks at tt / 27 C / 3.30 V (spec section 4.4 endpoints) and the
+#: intermediate channel length, also at that point.
+EXTRA_AMPS = (0.95, 1.05)
+INTERMEDIATE_LEN_M = 50
+#: Latency search for the grader, ns: the channel's delay is 5.35 ns per
+#: metre; the search runs from 20 ns below it to 40 ns above.
+NOMINAL_POINT = ("tt", 27.0, 3.3)
+
+
+def sha256_file(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def points() -> list[PvtPoint]:
+    out = []
+    for corner in resolve_corners(["mos"]):
+        for temp in (-40.0, 27.0, 125.0):
+            for vdd in supply_points(3.3, 0.1):
+                out.append(PvtPoint(corner, temp, vdd))
+    return out
+
+
+def nominal(point: PvtPoint) -> bool:
+    return point.corner.name == NOMINAL_POINT[0] and point.temp_c == NOMINAL_POINT[1] and abs(point.vdd - NOMINAL_POINT[2]) < 1e-9
+
+
+def units() -> dict[str, dict]:
+    """Every unit of the campaign: id -> group, experiment, PVT point, params, outputs."""
+    grid = points()
+    nominal_point = next(p for p in grid if nominal(p))
+    out: dict[str, dict] = {}
+
+    def add(uid: str, group: str, experiment: str | None, point: PvtPoint, params: dict | None = None,
+            outputs: list[str] | None = None, **meta):
+        out[uid] = {"group": group, "experiment": experiment, "point": point.as_dict(), "params": params or {},
+                    "outputs": outputs or [], **meta}
+
+    for len_m, experiment in LINE_EXPERIMENTS.items():
+        params = {"len_m": str(len_m)} if len_m else {}
+        add(f"line{len_m}", "line", experiment, nominal_point, params, ["pin.txt"], len_m=len_m, amp=1.0)
+    for len_m, experiment in FULL_EXPERIMENTS.items():
+        params = {"len_m": str(len_m)} if len_m else {}
+        add(f"full{len_m}m_tt", "line", experiment, nominal_point, params, ["eye.txt"], len_m=len_m, amp=1.0, full=True)
+    for p in grid:
+        add(f"ac_{p.corner_id}", "ac", EXPERIMENTS["ac"], p)
+        if abs(p.vdd - 3.63) < 1e-9:
+            add(f"term100_{p.corner_id}", "term", EXPERIMENTS["term"], p, {"mode10": "0"}, mode10=0, launch="1.05 V peak MLT-3")
+            add(f"term10_{p.corner_id}", "term", EXPERIMENTS["term"], p, {"mode10": "1"}, mode10=1, launch="2.80 V peak Manchester")
+    for p in grid:
+        for len_m in LENGTHS:
+            add(f"r{len_m}m_{p.corner_id}", "replay", EXPERIMENTS["replay"], p, {"len_m": str(len_m)}, ["eye.txt"], len_m=len_m, amp=1.0)
+        if nominal(p):
+            for amp in EXTRA_AMPS:
+                tag = f"a{amp:.2f}".replace(".", "p")
+                for len_m in LENGTHS:
+                    add(f"r{len_m}m_{p.corner_id}_{tag}", "replay", EXPERIMENTS["replay"], p, {"len_m": str(len_m), "amp": f"{amp:g}"}, ["eye.txt"],
+                        len_m=len_m, amp=amp)
+            add(f"r{INTERMEDIATE_LEN_M}m_{p.corner_id}", "replay", EXPERIMENTS["replay"], p, {"len_m": str(INTERMEDIATE_LEN_M)}, ["eye.txt"],
+                len_m=INTERMEDIATE_LEN_M, amp=1.0)
+    return out
+
+
+def replay_dir(len_m: float, amp: float) -> Path:
+    return BUILD / "replay" / f"l{len_m:g}_a{amp:.2f}".replace(".", "p") / "testbench"
+
+
+def line_waveform(len_m: float) -> list[tuple[float, float]] | None:
+    """The line bench's ``(time in ns, differential pin volts at 1.00 V)`` at
+    ``len_m``, from its unit tree; ``None`` until that unit has run."""
+    uid = f"line{len_m}"
+    unit = unit_dir(uid, "line")
+    if unit is None or not (unit / "pin.txt").exists():
+        return None
+    times, columns = eye.load_wrdata(unit / "pin.txt", 1)
+    return [(t * 1e9, v) for t, v in zip(times, columns[0])]
+
+
+def transport_deck(deck: str, pdk, stage_files: dict[str, Path]) -> str:
+    """Rewrite the composed deck's absolute includes for the fleet: PDK files
+    under $PDK_ROOT, every other include by its staged basename."""
+    pdk_root = Path(pdk.path).parent
+
+    def rewrite(match: re.Match) -> str:
+        directive, path = match.group(1), match.group(2)
+        target = Path(path)
+        if target.is_relative_to(pdk_root):
+            rel = target.relative_to(pdk_root).as_posix()
+            if not rel.startswith(PDK_REL + "/"):
+                raise SystemExit(f"{target} is under the PDK root but not {PDK_REL}")
+            return f'{directive} "$PDK_ROOT/{rel}"'
+        if target.name not in stage_files or stage_files[target.name] != target:
+            raise SystemExit(f"{target} is neither a PDK file nor a staged input")
+        return f'{directive} "{target.name}"'
+
+    text = re.sub(r'^(\.(?:include|lib)\s+)"([^"]+)"', rewrite, deck, flags=re.MULTILINE)
+    absolute = re.findall(r'"(/[^"]*)"', text)
+    if absolute:
+        raise SystemExit(f"deck still names absolute paths: {absolute}")
+    return text
+
+
+def stage() -> dict[str, Path]:
+    """Compose every deck whose inputs exist into STAGE and write one request
+    per group. The replay group needs the line group's pin waveforms, so it
+    is staged once they are in (`stage` again after `submit line`)."""
+    if STAGE.exists():
+        shutil.rmtree(STAGE)
+    STAGE.mkdir(parents=True)
+    pdk = pdk_mod.find_pdk(SIM)
+    stage_files: dict[str, Path] = {}
+    decks: dict[str, list] = {group: [] for group in EXPERIMENTS}
+    loaded = {}
+    waves = {len_m: line_waveform(len_m) for len_m in (0, INTERMEDIATE_LEN_M, 100)}
+    for uid, meta in sorted(units().items()):
+        experiment = meta["experiment"]
+        if experiment is None:
+            experiment = LINE_EXPERIMENTS[meta["len_m"]] if not meta.get("full") else FULL_EXPERIMENTS[meta["len_m"]]
+        if meta["group"] == "replay":
+            if waves[meta["len_m"]] is None:
+                continue
+            experiment = str(gen.write_replay(replay_dir(meta["len_m"], meta["amp"]), waves[meta["len_m"]], meta["len_m"], meta["amp"]))
+        directory = Path(experiment) if meta["group"] == "replay" else SIM / experiment / "testbench"
+        if directory not in loaded:
+            tb = tb_mod.load(directory)
+            for path in (tb.netlist, *tb.subckts):
+                if path.name in stage_files:
+                    continue
+                shutil.copyfile(path, STAGE / path.name)
+                stage_files[path.name] = path
+            loaded[directory] = tb
+        tb = loaded[directory]
+        point = PvtPoint(resolve_corners([meta["point"]["corner"]])[0], meta["point"]["temp_c"], meta["point"]["vdd"])
+        params = {k: v for k, v in {**tb.params, **meta["params"]}.items() if k in tb.params or k in meta["params"]}
+        variant = dataclasses.replace(tb, params=params)
+        deck = transport_deck(runner.compose_deck(variant, pdk, point, num_threads=1), pdk, stage_files)
+        (STAGE / f"{uid}.spice").write_text(deck)
+        decks[meta["group"]].append({"id": uid, "deck": f"stage/{uid}.spice", "outputs": list(meta["outputs"]),
+                                     "timeout_s": TIMEOUTS[meta["group"]]})
+    requests = {}
+    for group, entries in decks.items():
+        if not entries:
+            continue
+        request = {"backend": "batch", "models": {"pdk": PDK_REL}, "decks": entries,
+                   "options": {"timeout_s": TIMEOUTS[group], "threads_per_worker": 1},
+                   "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
+        requests[group] = BUILD / f"{group}.request.json"
+        requests[group].write_text(json.dumps(request, indent=1) + "\n")
+    (BUILD / "units.json").write_text(json.dumps(units(), indent=1) + "\n")
+    return requests
+
+
+def submit(group: str) -> int:
+    request_path = BUILD / f"{group}.request.json"
+    cmd = ["klt", "sim", str(request_path), "--backend", "batch", "--wait-for-capacity", str(CAPACITY_WAIT_S),
+           "--max-units-per-job", str(UNITS_PER_JOB[group]), "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS),
+           "--format", "json", "-o", str(OUT / group), "--report-out", str(BUILD / f"{group}-report.json")]
+    transcript = BUILD / f"{group}-transcript.log"
+    with open(transcript, "w") as fh:
+        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
+    (BUILD / f"{group}-stdout.json").write_text(done.stdout)
+    print(f"{group}: klt sim exit {done.returncode}; transcript {transcript}", flush=True)
+    return done.returncode
+
+
+def run_local(uid: str) -> int:
+    """One debug point locally (allowed: a single unit, never a grid)."""
+    meta = json.loads((BUILD / "units.json").read_text())[uid]
+    request = json.loads((BUILD / f"{meta['group']}.request.json").read_text())
+    request["decks"] = [d for d in request["decks"] if d["id"] == uid]
+    request["backend"] = "local"
+    request.pop("batch", None)
+    one = BUILD / f"local-{uid}.request.json"
+    one.write_text(json.dumps(request))
+    out = BUILD / f"local-{uid}"
+    env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", PDK_ROOT=str(pdk_mod.find_pdk(SIM).path.parent))
+    done = subprocess.run(["klt", "sim", str(one), "--backend", "local", "--format", "json", "-o", str(out),
+                           "--report-out", str(out / "report.json")], capture_output=True, text=True, cwd=REPO, env=env, check=False)
+    print(f"klt sim exit {done.returncode}")
+    try:
+        rep = json.loads(done.stdout)
+        for u in rep.get("units", []):
+            print(u["id"], u["status"], u.get("exit_code"), u.get("duration_s"), u.get("diagnostics"), u.get("missing_outputs"))
+    except ValueError:
+        print(done.stderr[-2000:])
+    return done.returncode
+
+
+# ---------------------------------------------------------------------------
+# grading
+# ---------------------------------------------------------------------------
+
+def fmt(x, digits: int = 4) -> str:
+    return "n/a" if x is None else f"{x:.{digits}g}"
+
+
+def fleet_summary(fleet: dict | None) -> dict | None:
+    """The portable part of a fleet report: unit counts and the distinct shard
+    errors. ``None`` when the group was not submitted from this tree."""
+    if not fleet:
+        return None
+    shards = fleet.get("environment", {}).get("remote", {}).get("shards", []) or [fleet.get("environment", {}).get("remote", {})]
+    return {"status": fleet.get("status"), "submitted": fleet.get("unit_count"), "passed": fleet.get("passed"),
+            "errored": fleet.get("errored"), "timed_out": fleet.get("timed_out"), "mode": fleet.get("mode"),
+            "shards": [{"job_id": sh.get("job_id"), "state": sh.get("state"), "error": (sh.get("remote") or sh).get("error"),
+                        "instance_type": (sh.get("remote") or sh).get("instance_type")} for sh in shards if sh]}
+
+
+def refusal(group: str) -> dict | None:
+    """The error envelope of a group whose fleet launch was refused (``klt sim``
+    exits 1 without a report), with the number of launch attempts."""
+    transcript = BUILD / f"{group}-transcript.log"
+    text = ""
+    for path in (BUILD / f"{group}-stdout.json", transcript):
+        if path.exists():
+            text = path.read_text(errors="replace")
+            start = text.find("{")
+            if start < 0:
+                continue
+            try:
+                envelope = json.loads(text[start:text.rfind("}") + 1])
+            except ValueError:
+                continue
+            error = envelope.get("error")
+            if isinstance(error, dict):
+                break
+    else:
+        return None
+    attempts = transcript.read_text(errors="replace").count("waiting for capacity") if transcript.exists() else 0
+    return {"status": "refused", "code": error.get("code"), "limit": error.get("limit"), "message": error.get("message"),
+            "launch_attempts": attempts, "capacity_wait_s": CAPACITY_WAIT_S}
+
+
+def load_fleet(group: str) -> tuple[dict, dict]:
+    """``(report envelope or {}, unit id -> status)`` of one group's fleet run."""
+    path = BUILD / f"{group}-report.json"
+    if not path.exists():
+        return {}, {}
+    fleet = json.loads(path.read_text())
+    return fleet, {u["id"]: u for u in fleet.get("units", [])}
+
+
+def unit_dir(uid: str, group: str) -> Path | None:
+    """Where a unit's tree landed: the fleet's ``_build/fleet/<group>/<uid>`` or
+    a local debug point's ``_build/local-<uid>/<uid>``."""
+    for d in (OUT / group / uid, BUILD / f"local-{uid}" / uid):
+        if (d / "stdout.bin").exists():
+            return d
+    return None
+
+
+def ac_row(m: dict[str, float]) -> dict:
+    gains = {code: {f: m.get(f"gain{code}_{f}_db") for f in ("1mhz", "31m25mhz", "62m5mhz")} for code in ("00", "01", "10", "11")}
+    return {"gains_db": gains,
+            "boost_db": {code: {f: m.get(f"boost{code}_{f}_db") for f in ("31m25mhz", "62m5mhz")} for code in ("01", "10", "11")},
+            "shortfall_db": {code: {f: m.get(f"shortfall{code}_{f}_db") for f in ("31m25mhz", "62m5mhz")} for code in ("01", "10", "11")},
+            "thresholds": {"sp_in_v": m.get("th_sp_in_v"), "sn_in_v": m.get("th_sn_in_v"), "eq_out_cm_v": m.get("eq_out_cm_v"),
+                           "v_fp": m.get("v_fp"), "v_st": m.get("v_st")}}
+
+
+def search_ns(len_m: float) -> tuple[float, float]:
+    delay = 5.35 * len_m
+    return delay - 20.0, delay + 40.0
+
+
+def grade_transient(uid: str, meta: dict, unit: Path, measurements: dict[str, float]) -> dict:
+    names = [f"d{tag}" for tag in ("00", "01", "10", "11", "x")] + [f"vd{tag}" for tag in ("00", "01", "10", "11")]
+    times, columns = eye.load_wrdata(unit / "eye.txt", len(names))
+    vdd = meta["point"]["vdd"]
+    levels = pat.scrambled_mlt3(pat.LAUNCHED_BITS)[pat.SCORED_BITS:]
+    result = eye.grade_unit(times, dict(zip(names, columns)), levels, vdd, search_ns(meta["len_m"]),
+                            t0_s=(pat.T0_NS + pat.SCORED_BITS * pat.UI_NS) * 1e-9)
+    result["window_ns"] = [times[0] * 1e9, times[-1] * 1e9]
+    return result
+
+
+def term_row(m: dict[str, float], checks: dict) -> dict:
+    failures = []
+    for name, spec in checks.items():
+        value = m.get(name)
+        if value is None:
+            failures.append(f"{name}: not measured")
+            continue
+        if "max" in spec and value > spec["max"]:
+            failures.append(f"{name}: {value:.4g} > {spec['max']:g}")
+        if "min" in spec and value < spec["min"]:
+            failures.append(f"{name}: {value:.4g} < {spec['min']:g}")
+    return {"within_limits": not failures, "failures": failures,
+            "devices": {tag: {term: [m.get(f"{term}_{tag}_min"), m.get(f"{term}_{tag}_max")] for term in ("vgs", "vgd", "vgb", "vds", "vbs", "vbd")}
+                        for tag in ("mfp", "mfn", "mep", "men")},
+            "pin_p_v": [m.get("vpin_p_min"), m.get("vpin_p_max")], "pin_n_v": [m.get("vpin_n_min"), m.get("vpin_n_max")],
+            "mdi_v": [m.get("mdi_min"), m.get("mdi_max")],
+            "i_max_a": {k: m.get(f"i_{k}_max") for k in ("mfp", "mfn", "mep", "men")}}
+
+
+def collect(note: str | None = None) -> int:
+    """Grade every unit and write the record."""
+    all_units = json.loads((BUILD / "units.json").read_text())
+    checks = tb_mod.load(SIM / EXPERIMENTS["term"] / "testbench").checks
+    fleets: dict[str, dict | None] = {}
+    results: dict[str, dict] = {}
+    statuses: dict[str, dict] = {}
+    for group in EXPERIMENTS:
+        fleet, by_id = load_fleet(group)
+        fleets[group] = fleet_summary(fleet) or refusal(group)
+        statuses.update(by_id)
+    for uid, meta in sorted(all_units.items()):
+        group = meta["group"]
+        unit = unit_dir(uid, group)
+        entry = {"group": group, "point": meta["point"], "len_m": meta.get("len_m"), "amp": meta.get("amp", 1.0),
+                 "mode10": meta.get("mode10"), "full": bool(meta.get("full")), "status": "missing", "where": None, "measurements": {}}
+        if unit is None:
+            results[uid] = entry
+            continue
+        entry["where"] = str(unit.relative_to(REPO))
+        stdout = unit / "stdout.bin"
+        text = stdout.read_bytes().decode("utf-8", errors="replace") if stdout.exists() else ""
+        measurements = runner.parse_measurements(text)
+        entry["measurements"] = measurements
+        fleet_unit = statuses.get(uid)
+        if unit.parent.name == f"local-{uid}":
+            try:
+                entry["status"] = "local (" + json.loads((unit.parent / "report.json").read_text())["units"][0]["status"] + ")"
+            except (OSError, KeyError, IndexError, ValueError):
+                entry["status"] = "local (unknown)"
+        else:
+            entry["status"] = "missing" if fleet_unit is None else f"{fleet_unit.get('status')} (exit {fleet_unit.get('exit_code')})"
+        if fleet_unit is not None and fleet_unit.get("duration_s") is not None:
+            entry["duration_s"] = fleet_unit["duration_s"]
+        complete = (fleet_unit is not None and fleet_unit.get("status") == "pass" and fleet_unit.get("exit_code") == 0
+                    and not fleet_unit.get("timed_out")) or entry["status"].startswith("local (pass")
+        if not complete or not measurements:
+            entry["ungraded"] = "ran but produced no gradable measurements" if measurements == {} and complete else "not complete"
+            results[uid] = entry
+            continue
+        try:
+            if group == "ac":
+                entry["ac"] = ac_row(measurements)
+            elif group == "term":
+                entry["terminal"] = term_row(measurements, checks)
+            elif group == "replay" or meta.get("full"):
+                entry["transient"] = grade_transient(uid, meta, unit, measurements)
+        except eye.WaveformError as exc:
+            entry["ungraded"] = f"waveform: {exc}"
+        results[uid] = entry
+    md = write_record(fleets, results, note)
+    print(f"wrote {md}")
+    return 0
+
+
+def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note: str | None = None) -> Path:
+    git = report.git_provenance(REPO)
+    when = dt.datetime.now(dt.timezone.utc)
+    record_id = report.format_record_id(git["short"], when)
+    dut = sha256_file(REPO / "design/netlist/eth_rx_fe.spice")[:16]
+    lines = [f"# RX front end through the channel -- schematic evidence ({record_id})", "",
+             *([f"- **Note**: {note}"] if note else []),
+             "- **Evidence class**: schematic (pre-layout) -- scores no spec row (spec section 2.3); **row 17 is not claimed**. The spec and the limits are `proposed`.",
+             f"- **DUT**: design/netlist/eth_rx_fe.spice (klt netlist --block export of design/eth_rx_fe.sch), sha256 {dut}",
+             "- **Bias**: IDEAL current sources inside the DUT (followers 100 uA each, equalizer tail 200 uA, slicer tails 100 uA each); the bias generator is out of scope",
+             "- **Reference**: the AC bench keeps the #49 bench's fixed vrefp / vrefn (2.0 / 1.88 V); the transient and terminal benches give every instance an IDEAL pair tracking its own equalizer output common mode at +/- 60 mV (120 mV across); the threshold generator is out of scope",
+             f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}", ""]
+    for group, name in (("line", "line benches and full decks"), ("replay", "replay transient grid"), ("ac", "AC grid"), ("term", "terminal voltages")):
+        s = fleets[group]
+        if s is None:
+            lines.append(f"- **Fleet grid ({name})**: not submitted for this record.")
+        elif s.get("status") == "refused":
+            tail = (s.get("message") or "").split("(capacity wait budget")
+            message = ("capacity wait budget" + tail[-1].rstrip(")")) if len(tail) > 1 else ""
+            lines.append(f"- **Fleet grid ({name})**: REFUSED -- `{s.get('code')}` ({s.get('limit')}): every launch was refused ({message}); "
+                         "nothing ran on the fleet and the group's points are pending, not passed.")
+        else:
+            errors = [sh["error"] for sh in s["shards"] if sh.get("error")]
+            refused = sum("vCPU budget" in e or "no capacity" in e for e in errors)
+            lines.append(f"- **Fleet grid ({name})**: {s['status']}: {s['submitted']} submitted / {s['passed']} passed / {s['errored']} errored / "
+                         f"{s['timed_out']} timed out; {len(errors)} of {len(s['shards'])} shard(s) reported an error, {refused} of them a capacity refusal"
+                         + (f"; jobs {', '.join(str(sh['job_id']) for sh in s['shards'])}" if s["shards"] else ""))
+    local = [uid for uid, r in results.items() if r["status"].startswith("local")]
+    lines += [f"- **Units graded**: {sum('ungraded' not in r and r['status'] != 'missing' for r in results.values())} of {len(results)}; "
+              f"{len(local)} single local debug point(s)" + (f" ({', '.join(local)})" if local else ""), ""]
+    lines += ["## Method", "",
+              f"- Stimulus: {pat.LAUNCHED_BITS} bits of scrambled IDLE from the scrambler's reset state (seed 0x7FF, all ones), 8 ns UI, "
+              f"{pat.EDGE_NS:g} ns linear launch edges ({0.8 * pat.EDGE_NS:g} ns from 10 % to 90 %); the scored window is bits {pat.SCORED_BITS} to {pat.LAUNCHED_BITS - 1} "
+              f"(one 2047-bit scrambler period; the MLT-3 levels themselves repeat only after 8188 bits), so the first {pat.SCORED_BITS} UI = "
+              f"{pat.SCORED_BITS * pat.UI_NS / 1000:g} us are the settling time. The DC operating point is solved at t = 0 (no UIC).",
+              "- Launch: the spec section 4.4 Thevenin source (100 ohm differential), loaded peak `amp` at the far-end MDI, into the section 4.4 Cat 5 channel "
+              "(`len_m`; 0 m connects the source straight to the RX transformer) and the DUT's RX transformer and 49.9 ohm pair at nominal values.",
+              "- Two stages, because a deck with the 100 m channel in it costs about half an hour of one core: the **line bench** (rx-fe-line-*) drives that launch through "
+              "the channel and the DUT's magnetics once per length (they are linear and independent of the PVT point; a fixed 100 fF per pin stands in for the followers' "
+              "gate loading) and brings v(rxp) - v(rxn) home on a 1 ns grid; the **replay bench** (rx-fe-replay) drives that waveform, scaled to the launch level, across the "
+              "DUT's pins at every PVT point. The **full decks** keep the channel, the magnetics and the DUT in one simulation at tt / 27 C / 3.30 V and are the check of the replay.",
+              "- Numerics: ngspice-47, KLU, Gear, abstol 1e-10, the default trtol of 7 and a 1 ns maximum step. The channel's response is not converged at looser trtol: "
+              "on a 1 us probe of the 100 m deck, trtol 20 and 50 change the first edge's peak at the slicer input by 14 % and 45 %, while trtol 3 or a 0.5 ns maximum step move it by under 0.1 %.",
+              "- Each deck holds five instances of the DUT: boost codes 00 (flat), 01, 10, 11 and one control instance whose reference pair is swapped.",
+              "- Best phase: the latency is found by correlating the launched levels with the flat code's slicer input (1 ns steps around the channel delay), "
+              "then one fixed sampling phase is chosen per run and per instance from the eight 1 ns phases of the UI, with the launched sequence known (no CDR). "
+              "The sequence check compares the decoded slicer outputs (`sp` high = +1 at the pins, `sn` high = -1) with the launched level at every scored UI.",
+              "- Eye: the differential slicer input v(eqp) - v(eqn) sampled at every scored UI on a 0.25 ns phase grid; eye height = the smaller opening between "
+              "adjacent levels at the best phase, normalised to the outer-level amplitude A = (mean -1 level - mean +1 level) / 2; eye width = the contiguous "
+              "phase interval around the best phase on which the height stays positive; slicing margin = the worst distance of a scored sample to the slicer thresholds +/- 120 mV at the best phase for it; slicing width = the interval on which every UI clears them.", ""]
+    lines += replay_section(results) + ac_section(results) + eye_section(results) + sequence_section(results) + one_fixed_setting(results) + control_section(results) + terminal_section(results)
+    lines += ["## Failures", ""] + (failures(results) or ["None."])
+    lines += ["", "## Still missing for row 17 and row 26", "",
+              "- The 45-point grid here is M45 (five MOS corners x three temperatures x three supplies), not row 17's M81: res_ff, res_ss, mimcap_ff and mimcap_ss "
+              "are not run (the harness registers res_ff / res_ss but no passive-only MIM corner; its global ff / ss bundles do select the mimcap sections).",
+              "- No 200-draw mismatch Monte Carlo, no noise, no BER estimate (spec section 6.1), no CDR and no recovered phase: the sampling phase is a genie-aided best phase.",
+              "- Interim evidence only: one 2047-UI period per pattern (section 6.2 asks for at least 2^14 UI), scrambled IDLE only, no frames.",
+              "- Ideal bias currents and an ideal tracking threshold reference stand in for the bias and threshold generators; the magnetics and termination are nominal.",
+              "- Row 26: the TX fixture, fault and reset cases, the NLP / FLP templates, the magnetics / termination sweeps and junction currents are not in this record.", ""]
+    RECORDS.mkdir(parents=True, exist_ok=True)
+    md = RECORDS / f"{record_id}.md"
+    md.write_text("\n".join(lines))
+    js = RECORDS / f"{record_id}.json"
+    js.write_text(json.dumps({"record_id": record_id, "git": git, "note": note, "dut_sha256_16": dut, "fleets": fleets,
+                              "units": {uid: {k: v for k, v in r.items() if k != "transient" or True} for uid, r in results.items()}},
+                             indent=1, default=str) + "\n")
+    return md
+
+
+def by_group(results: dict[str, dict], group: str) -> list[tuple[str, dict]]:
+    return [(uid, r) for uid, r in sorted(results.items()) if r["group"] == group]
+
+
+def pvt(point: dict) -> str:
+    return f"{point['corner']} | {point['temp_c']:g} C | {point['vdd']:g} V"
+
+
+def ac_section(results: dict[str, dict]) -> list[str]:
+    out = ["## Equalizer AC response over the 45-point grid (next to the 100 m channel loss it must correct)", "",
+           "Gain is the differential output at `eqp` / `eqn` per volt of differential input at the pins, from the #49 bench's fragment. The channel loses 1.9, 11.0 and 16.0 dB at 1, 31.25 and 62.5 MHz; "
+           "the loss differences against 1 MHz are 9.1 and 14.1 dB. Boost = a code's tilt (31.25 or 62.5 MHz against 1 MHz) minus the flat code's own tilt; shortfall = loss difference - boost.", "",
+           "| corner | T | VDD | gain 00 @ 1 / 31.25 / 62.5 MHz (dB) | gain 01 | gain 10 | gain 11 | boost 01 / 10 / 11 @ 31.25 MHz | boost @ 62.5 MHz | shortfall 10 / 11 @ 31.25 MHz | shortfall 11 @ 62.5 MHz | eq out CM (V) | thresholds +sp / -sn at pins (mV) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    stats = {"boost10_31": [], "boost11_31": [], "boost11_62": []}
+    missing = [r for _, r in by_group(results, "ac") if "ac" not in r]
+    if missing:
+        out.append(f"**{len(missing)} of the 45 points were not run** ({missing[0]['status'].split(' ')[0]}; see the fleet lines above). The table holds the points that ran.")
+        out.append("")
+    for uid, r in by_group(results, "ac"):
+        if "ac" not in r:
+            continue
+        a = r["ac"]
+        g = a["gains_db"]
+        cell = lambda code: " / ".join(fmt(g[code][f], 3) for f in ("1mhz", "31m25mhz", "62m5mhz"))  # noqa: E731
+        b = a["boost_db"]
+        s = a["shortfall_db"]
+        t = a["thresholds"]
+        for key, code, f in (("boost10_31", "10", "31m25mhz"), ("boost11_31", "11", "31m25mhz"), ("boost11_62", "11", "62m5mhz")):
+            if b[code][f] is not None:
+                stats[key].append(b[code][f])
+        out.append(f"| {pvt(r['point'])} | {cell('00')} | {cell('01')} | {cell('10')} | {cell('11')} | "
+                   f"{' / '.join(fmt(b[c]['31m25mhz'], 2) for c in ('01', '10', '11'))} | {' / '.join(fmt(b[c]['62m5mhz'], 2) for c in ('01', '10', '11'))} | "
+                   f"{fmt(s['10']['31m25mhz'], 2)} / {fmt(s['11']['31m25mhz'], 2)} | {fmt(s['11']['62m5mhz'], 2)} | {fmt(t['eq_out_cm_v'], 3)} | "
+                   f"{fmt(1e3 * t['sp_in_v'], 1) if t['sp_in_v'] is not None else 'n/a'} / {fmt(t['sn_in_v'], 4) if t['sn_in_v'] is not None else 'n/a'} |")
+    out += ["", "Boost ranges over the grid: " + "; ".join(f"{k}: {fmt(min(v), 2)} to {fmt(max(v), 2)} dB over {len(v)} points" if v else f"{k}: no data" for k, v in stats.items()) + ".", ""]
+    return out
+
+
+def transient_decks(results: dict[str, dict], len_m: float | None = None, amp: float | None = None) -> list[tuple[str, dict]]:
+    """The replay units, by channel length and launch peak."""
+    return [(uid, r) for uid, r in sorted(results.items()) if r["group"] == "replay"
+            and (len_m is None or r.get("len_m") == len_m) and (amp is None or abs(r.get("amp", 1.0) - amp) < 1e-9)]
+
+
+def full_decks(results: dict[str, dict], len_m: float) -> list[tuple[str, dict]]:
+    return [(uid, r) for uid, r in sorted(results.items()) if r.get("full") and r.get("len_m") == len_m]
+
+
+def nominal_only(decks: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
+    return [(uid, r) for uid, r in decks if nominal(PvtPoint(resolve_corners([r["point"]["corner"]])[0], r["point"]["temp_c"], r["point"]["vdd"]))]
+
+
+EYE_CODES = ("00", "01", "10", "11")
+
+
+def replay_section(results: dict[str, dict]) -> list[str]:
+    out = ["## Check of the replay: the full decks (channel, magnetics and DUT in one simulation) against the replayed pin waveform, tt / 27 C / 3.30 V", "",
+           "| length | deck | latency (ns) | pin P min / max (V) | " + " | ".join(f"code {c}: eye mV / errors / margin ns" for c in EYE_CODES) + " | control errors |",
+           "|---|---|---|---|---|---|---|---|---|"]
+    for len_m in (0, 100):
+        rows = []
+        for uid, r in full_decks(results, len_m):
+            rows.append(("full", r))
+        for uid, r in nominal_only(transient_decks(results, len_m)):
+            if abs(r.get("amp", 1.0) - 1.0) < 1e-9:
+                rows.append(("replay", r))
+        if not rows:
+            out.append(f"| {len_m} m | (no deck) | " + " | ".join(["--"] * 7) + " |")
+        for kind, r in rows:
+            m = r["measurements"]
+            head = f"| {len_m} m | {kind} ({r['status']}) | "
+            if "transient" not in r:
+                out.append(head + " | ".join(["--"] * 7) + " |")
+                continue
+            cells = [fmt(r["transient"]["latency_ns"], 1), f"{fmt(m.get('vpin_p_min'), 4)} / {fmt(m.get('vpin_p_max'), 4)}"]
+            for c in EYE_CODES:
+                e, s = r["transient"]["codes"][c]["eye"], r["transient"]["codes"][c]["sequence"]
+                cells.append(f"{fmt(e['height_mv'], 4)} / {s['errors']} / {fmt(s['timing_margin_ns'], 2)}")
+            cells.append(str(r["transient"]["control"]["errors"]))
+            out.append(head + " | ".join(cells) + " |")
+    out += ["", "Line benches (what the replay drives):", "",
+            "| length | status | launch realized at the far end (V peak) | pin P min / max (V) | pin N min / max (V) |", "|---|---|---|---|---|"]
+    for len_m in (0, INTERMEDIATE_LEN_M, 100):
+        r = results.get(f"line{len_m}")
+        if r is None:
+            continue
+        m = r["measurements"]
+        peak = None if not m.get("mdi_max") else min(m["mdi_max"], -m["mdi_min"])
+        out.append(f"| {len_m} m | {r['status']} | {fmt(peak, 4)} | {fmt(m.get('vpin_p_min'), 4)} / {fmt(m.get('vpin_p_max'), 4)} | {fmt(m.get('vpin_n_min'), 4)} / {fmt(m.get('vpin_n_max'), 4)} |")
+    return out + [""]
+
+
+def eye_section(results: dict[str, dict]) -> list[str]:
+    out = ["## Eye at the slicer input (tt / 27 C / 3.30 V; codes 00 flat, 01, 10, 11)", "",
+           "Height in mV differential at the best phase and normalised to the outer-level amplitude A; width is the phase interval with both eyes open; the slicing margin is the worst "
+           "distance of a scored sample to the +/- 120 mV slicer thresholds, at its own best phase (with the eye height there).", "",
+           "| length | launch peak (V) | code | latency (ns) | best eye phase in UI (ns) | eye height (mV) | A (mV) | height / A | eye width (ns) | slicing margin (mV) | slicing width (ns) | levels P / Z / N (mV) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for len_m in LENGTHS:
+        decks = transient_decks(results, len_m)
+        for amp in (*EXTRA_AMPS, 1.0):
+            for uid, r in nominal_only(decks):
+                if abs(r.get("amp", 1.0) - amp) > 1e-9:
+                    continue
+                if "transient" not in r:
+                    out.append(f"| {len_m} m | {amp:g} | (deck {r['status']} {r.get('ungraded', '')}) | " + " | ".join(["--"] * 10) + " |")
+                    continue
+                for code in EYE_CODES:
+                    e = r["transient"]["codes"][code]["eye"]
+                    lv = e["levels_v"]
+                    out.append(f"| {len_m} m | {amp:g} | {code} | {fmt(r['transient']['latency_ns'], 1)} | {fmt(e['phase_rel_ns'], 2)} | {fmt(e['height_mv'], 4)} | "
+                               f"{fmt(1e3 * e['amplitude_v'], 4)} | {fmt(e['height_norm'], 3)} | {fmt(e['eye_width_ns'], 2)} | {fmt(1e3 * e['margin_v'], 3)} | "
+                               f"{fmt(e['slicing_width_ns'], 2)} | {fmt(1e3 * lv['p'], 0)} / {fmt(1e3 * lv['z'], 0)} / {fmt(1e3 * lv['n'], 0)} |")
+    out += ["", "Intermediate length (tt / 27 C / 3.30 V, 1.00 V peak):", "",
+            "| length | code | eye height (mV) | height / A | eye width (ns) | slicing margin (mV) | sequence errors |", "|---|---|---|---|---|---|---|"]
+    for uid, r in nominal_only(transient_decks(results, INTERMEDIATE_LEN_M)):
+        if "transient" not in r:
+            out.append(f"| {INTERMEDIATE_LEN_M} m | (deck {r['status']}) | " + " | ".join(["--"] * 5) + " |")
+            continue
+        for code in EYE_CODES:
+            e = r["transient"]["codes"][code]
+            out.append(f"| {INTERMEDIATE_LEN_M} m | {code} | {fmt(e['eye']['height_mv'], 4)} | {fmt(e['eye']['height_norm'], 3)} | {fmt(e['eye']['eye_width_ns'], 2)} | "
+                       f"{fmt(1e3 * e['eye']['margin_v'], 3)} | {e['sequence']['errors']} |")
+    return out + [""]
+
+
+def sequence_section(results: dict[str, dict]) -> list[str]:
+    out = ["## Sequence check over the 45-point grid (slicer outputs against the launched MLT-3, best phase, 1.00 V peak)", "",
+           "Errors are scored UIs (of 2047) whose decoded slicer output differs from the launched level; the timing margin is the smallest distance from a sample to a "
+           "slicer transition (half a UI at most). A deck that did not complete is reported as such, never dropped.", ""]
+    for len_m in LENGTHS:
+        out += [f"### {len_m} m", "",
+                "| corner | T | VDD | latency (ns) | errors 00 | margin ns | errors 01 | margin ns | errors 10 | margin ns | errors 11 | margin ns | codes with zero errors |",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        passing = {c: 0 for c in EYE_CODES}
+        counted = 0
+        for uid, r in transient_decks(results, len_m):
+            if abs(r.get("amp", 1.0) - 1.0) > 1e-9:
+                continue
+            if "transient" not in r:
+                out.append(f"| {pvt(r['point'])} | **{r['status']}** {r.get('ungraded', '')} | " + " | ".join(["--"] * 10) + " |")
+                continue
+            counted += 1
+            cells = []
+            for code in EYE_CODES:
+                s = r["transient"]["codes"][code]["sequence"]
+                passing[code] += s["errors"] == 0
+                cells += [f"{s['errors']}" + (f" ({s['both_high']} both)" if s["both_high"] else ""), fmt(s["timing_margin_ns"], 2)]
+            ok = [code for code in EYE_CODES if r["transient"]["codes"][code]["sequence"]["errors"] == 0]
+            out.append(f"| {pvt(r['point'])} | {fmt(r['transient']['latency_ns'], 1)} | " + " | ".join(cells) + f" | {', '.join(ok) or 'none'} |")
+        out += ["", f"Zero-error points per code at {len_m} m: " + ", ".join(f"{c}: {n} of {counted}" for c, n in passing.items()) + "."]
+    out += ["### Launch endpoints at tt / 27 C / 3.30 V", "",
+            "| length | launch peak (V) | errors 00 / 01 / 10 / 11 |", "|---|---|---|"]
+    for len_m in LENGTHS:
+        for amp in EXTRA_AMPS:
+            for uid, r in nominal_only(transient_decks(results, len_m)):
+                if abs(r.get("amp", 1.0) - amp) > 1e-9:
+                    continue
+                if "transient" not in r:
+                    out.append(f"| {len_m} m | {amp:g} | deck {r['status']} |")
+                    continue
+                out.append(f"| {len_m} m | {amp:g} | " + " / ".join(str(r["transient"]["codes"][c]["sequence"]["errors"]) for c in EYE_CODES) + " |")
+    return out + [""]
+
+
+def one_fixed_setting(results: dict[str, dict]) -> list[str]:
+    out = ["## Does one fixed equalizer setting cover 0 to 100 m?", ""]
+    table = {}
+    for len_m in LENGTHS:
+        decks = [r for _, r in transient_decks(results, len_m) if "transient" in r and abs(r.get("amp", 1.0) - 1.0) < 1e-9]
+        table[len_m] = {c: sum(r["transient"]["codes"][c]["sequence"]["errors"] == 0 for r in decks) for c in EYE_CODES}
+        table[len_m]["_n"] = len(decks)
+    inter = [(uid, r) for uid, r in nominal_only(transient_decks(results, INTERMEDIATE_LEN_M)) if "transient" in r]
+    cover = [c for c in EYE_CODES if all(table[l][c] == table[l]["_n"] and table[l]["_n"] for l in LENGTHS)]
+    out += ["A setting covers a length when its slicer outputs match the launched sequence at every scored UI at every one of the 45 points (and at 50 m for the one point run):", ""]
+    out += ["| code | 0 m: zero-error points | 100 m: zero-error points | 50 m (tt / 27 C / 3.30 V) |", "|---|---|---|---|"]
+    for c in EYE_CODES:
+        mid = next((r["transient"]["codes"][c]["sequence"]["errors"] for _, r in inter), None)
+        out.append(f"| {c} | {table[0][c]} of {table[0]['_n']} | {table[100][c]} of {table[100]['_n']} | {'not run' if mid is None else f'{mid} errors'} |")
+    out.append("")
+    if not table[0]["_n"] or not table[100]["_n"]:
+        out.append("Not decidable from this record: a length has no graded deck.")
+    elif cover:
+        out.append(f"**Yes: one fixed setting (b1 b0 = {', '.join(cover)}) covers 0 to 100 m** on the points run.")
+    else:
+        best = {l: max(table[l][c] for c in EYE_CODES) for l in LENGTHS}
+        need = []
+        for l in LENGTHS:
+            need += [c for c in EYE_CODES if table[l][c] == table[l]["_n"]]
+        out.append(f"**No.** The best single setting has zero errors at {best[0]} of {table[0]['_n']} points at 0 m and {best[100]} of {table[100]['_n']} at 100 m; "
+                   "the settings with zero errors everywhere at one length are " + (", ".join(f"{c} ({l} m)" for l in LENGTHS for c in EYE_CODES if table[l][c] == table[l]["_n"]) or "none")
+                   + f". Two settings cover the two lengths on the points run: {len(set(need))}; the flat code is right with no channel and a boosted code is needed "
+                   "behind 100 m because the channel removes 9.1 dB more at 31.25 MHz than at 1 MHz and 14.1 dB more at 62.5 MHz (spec section 4.4), which the "
+                   "equalizer must put back; the adaptation loop that would choose between them is out of scope.")
+    return out + [""]
+
+
+def control_section(results: dict[str, dict]) -> list[str]:
+    out = ["## Negative controls", "", "### Equalizer bypassed (code 00, flat) against the boosted codes at 100 m", "",
+           "Eye height normalised to the outer-level amplitude A, since a bypass changes the gain too. tt / 27 C / 3.30 V, 1.00 V peak.", "",
+           "| length | code | eye height (mV) | A (mV) | height / A | eye width (ns) | sequence errors |", "|---|---|---|---|---|---|---|"]
+    for len_m in LENGTHS:
+        for uid, r in nominal_only(transient_decks(results, len_m)):
+            if abs(r.get("amp", 1.0) - 1.0) > 1e-9 or "transient" not in r:
+                continue
+            for code in EYE_CODES:
+                e, s = r["transient"]["codes"][code]["eye"], r["transient"]["codes"][code]["sequence"]
+                out.append(f"| {len_m} m | {code} | {fmt(e['height_mv'], 4)} | {fmt(1e3 * e['amplitude_v'], 4)} | {fmt(e['height_norm'], 3)} | {fmt(e['eye_width_ns'], 2)} | {s['errors']} |")
+    for kind, decks in (("full deck", [(u, r) for l in LENGTHS for u, r in full_decks(results, l)]),):
+        for uid, r in decks:
+            if "transient" not in r:
+                continue
+            for code in EYE_CODES:
+                e, s = r["transient"]["codes"][code]["eye"], r["transient"]["codes"][code]["sequence"]
+                out.append(f"| {r['len_m']:g} m ({kind}) | {code} | {fmt(e['height_mv'], 4)} | {fmt(1e3 * e['amplitude_v'], 4)} | {fmt(e['height_norm'], 3)} | {fmt(e['eye_width_ns'], 2)} | {s['errors']} |")
+    out += ["", "### One threshold moved to the wrong side of a level (control instance: reference pair swapped)", "",
+            "The control instance in every deck has vrefp / vrefn swapped, so `sp` fires while v(eqp) - v(eqn) is below +120 mV and `sn` while it is above -120 mV: each threshold "
+            "sits across the zero level. Its sequence comparison must fail wherever the same code (11) with the right reference passes.", "",
+            "| length | corner | T | VDD | control errors | errors of code 11 with the right reference | errors per phase (control) | verdict |", "|---|---|---|---|---|---|---|---|"]
+    for len_m in LENGTHS:
+        for uid, r in transient_decks(results, len_m):
+            if "transient" not in r:
+                continue
+            c, ref = r["transient"]["control"], r["transient"]["codes"]["11"]["sequence"]["errors"]
+            verdict = "fails as required" if c["errors"] > ref else ("uninformative: the reference already fails" if ref else "CONTROL PASSES")
+            out.append(f"| {len_m} m | {pvt(r['point'])} | {c['errors']} | {ref} | {c['errors_by_phase']} | {verdict} |")
+        for uid, r in full_decks(results, len_m):
+            if "transient" not in r:
+                continue
+            c, ref = r["transient"]["control"], r["transient"]["codes"]["11"]["sequence"]["errors"]
+            out.append(f"| {len_m} m | {pvt(r['point'])} (full deck) | {c['errors']} | {ref} | {c['errors_by_phase']} | {'fails as required' if c['errors'] > ref else 'CONTROL PASSES'} |")
+    return out + [""]
+
+
+def terminal_section(results: dict[str, dict]) -> list[str]:
+    out = ["## Signed terminal voltages on the section 6.6 short link at 3.63 V", "",
+           "The far-end source calibrated to 1.05 V peak (100BASE-TX MLT-3) or 2.80 V peak (10BASE-TX Manchester), into a direct connection (an electrically short lossless "
+           "100 ohm link) and the DUT's RX transformer and 49.9 ohm pair. Extrema over the whole run, per device: MFP / MFN are the 6 V followers whose gates are the pins, "
+           "MEP / MEN the 3.3 V equalizer pair that receives the shifted signal (boost code 11). Limits (DR-0001 D10): |VGS|, |VGD|, |VGB| <= 6.0 V and |VDS| <= 6.6 V for the "
+           "6 V devices, 3.63 V for the 3.3 V devices; no body junction forward-biased beyond 0.3 V. Ideal pin peaks: 4.16 V (1.05 V) and 5.03 V (2.80 V).", ""]
+    for mode, launch in ((0, "100BASE-TX, 1.05 V peak MLT-3"), (1, "10BASE-TX, 2.80 V peak Manchester")):
+        out += [f"### {launch}", "",
+                "| corner | T | pin P min / max (V) | pin N min / max (V) | device | VGS min / max | VGD min / max | VGB min / max | VDS min / max | VBS min | VBD min | worst margin (V) | within limits |",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        units_here = [r for _, r in by_group(results, "term") if r.get("mode10") == mode]
+        missing = [r for r in units_here if "terminal" not in r]
+        if missing:
+            out.append(f"**{len(missing)} of the {len(units_here)} points at 3.63 V were not run** ({missing[0]['status'].split(' ')[0]}; see the fleet lines above). The table holds the points that ran.")
+            out.append("")
+        for uid, r in by_group(results, "term"):
+            if r.get("mode10") != mode:
+                continue
+            if "terminal" not in r:
+                continue
+            t = r["terminal"]
+            for tag, label in (("mfp", "MFP (6 V)"), ("mfn", "MFN (6 V)"), ("mep", "MEP (3.3 V)"), ("men", "MEN (3.3 V)")):
+                d = t["devices"][tag]
+                pair = lambda term: f"{fmt(d[term][0], 4)} / {fmt(d[term][1], 4)}"  # noqa: E731
+                gate, drain = (6.0, 6.6) if tag in ("mfp", "mfn") else (3.63, 3.63)
+                big = lambda term: max(abs(d[term][0] or 0), abs(d[term][1] or 0))  # noqa: E731
+                margins = [gate - big("vgs"), gate - big("vgd"), gate - big("vgb"), drain - big("vds"), drain - big("vbs"), drain - big("vbd"),
+                           0.3 - max(d["vbs"][1] or 0, d["vbd"][1] or 0)]
+                fails = [f for f in t["failures"] if f.startswith(tuple(f"{term}_{tag}" for term in ("vgs", "vgd", "vgb", "vds", "vbs", "vbd")))]
+                out.append(f"| {pvt(r['point'])} | {fmt(t['pin_p_v'][0], 4)} / {fmt(t['pin_p_v'][1], 4)} | {fmt(t['pin_n_v'][0], 4)} / {fmt(t['pin_n_v'][1], 4)} | {label} | "
+                           f"{pair('vgs')} | {pair('vgd')} | {pair('vgb')} | {pair('vds')} | {fmt(d['vbs'][0], 4)} | {fmt(d['vbd'][0], 4)} | {fmt(min(margins), 3)} | "
+                           f"{'yes' if not fails else 'NO: ' + '; '.join(fails)} |")
+        out.append("")
+    return out
+
+
+def failures(results: dict[str, dict]) -> list[str]:
+    out = []
+    missing: dict[str, int] = {}
+    for uid, r in sorted(results.items()):
+        if r["status"] == "missing":
+            missing[r["group"]] = missing.get(r["group"], 0) + 1
+        elif "ungraded" in r:
+            out.append(f"- {uid}: {r['ungraded']}")
+        elif "terminal" in r and not r["terminal"]["within_limits"]:
+            out.append(f"- {uid}: terminal limits: " + "; ".join(r["terminal"]["failures"][:4]))
+        elif "transient" in r and r["group"] == "replay":
+            bad = [f"{c}: {r['transient']['codes'][c]['sequence']['errors']}" for c in EYE_CODES if r["transient"]["codes"][c]["sequence"]["errors"]]
+            if len(bad) == len(EYE_CODES):
+                out.append(f"- {uid}: sequence fails in every code ({', '.join(bad)})")
+        if "transient" in r and not r["transient"]["control"]["errors"]:
+            out.append(f"- {uid}: the threshold control did NOT fail")
+    if missing:
+        out.append("- Not run (" + ", ".join(f"{g}: {n}" for g, n in sorted(missing.items())) + "): every fleet launch was refused (`batch_no_capacity`, shared vCPU budget) and the grid was not run locally; these points are pending, not passed.")
+    return sorted(out)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", choices=["stage", "submit", "collect", "local", "units"])
+    ap.add_argument("--note", help="for `collect`: a line for the record")
+    ap.add_argument("rest", nargs="*", help="groups for `submit`, or the unit id for `local`")
+    args = ap.parse_args()
+    BUILD.mkdir(parents=True, exist_ok=True)
+    if args.command == "stage":
+        requests = stage()
+        for group, path in requests.items():
+            print(f"{group}: {len(json.loads(path.read_text())['decks'])} decks; request {path}")
+        return 0
+    if args.command == "submit":
+        groups = args.rest or [g for g in EXPERIMENTS if (BUILD / f"{g}.request.json").exists()]
+        return max(submit(group) for group in groups)
+    if args.command == "local":
+        return run_local(args.rest[0])
+    if args.command == "units":
+        for uid, meta in sorted(units().items()):
+            print(uid, meta["group"], meta["params"])
+        return 0
+    return collect(args.note)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

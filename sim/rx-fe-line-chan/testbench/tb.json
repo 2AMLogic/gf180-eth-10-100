@@ -1,0 +1,61 @@
+{
+  "name": "rx_fe_line_chan",
+  "description": "Stage 1 of the transient benches: the section 4.4 launch through the channel and the DUT's RX magnetics with a fixed capacitor for the DUT's gate loading; records the differential pin voltage the replay benches drive (issue #55).",
+  "claim": "None. Schematic-level characterization of design/netlist/eth_rx_fe.spice (klt netlist export of design/eth_rx_fe.sch). Scores no spec row (spec section 2.3); row 17 (100BASE-TX RX cable reach and BER) is not claimed.",
+  "netlist": "rx_fe_line_chan.spice",
+  "subckts": [
+    "../../models/transformer_ct.spice",
+    "../../models/ref_network.spice",
+    "../../models/thevenin_launch.spice",
+    "../../models/channel_cat5.spice"
+  ],
+  "netlist_provenance": "schematic",
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "mos"
+  ],
+  "params": {
+    "amp": "1.0",
+    "len_m": "100"
+  },
+  "analyses": [
+    "set interp",
+    "tran 1n 33319n",
+    "let vdpin = v(rxn)*0+v(rxp)-v(rxn)",
+    "wrdata pin.txt vdpin"
+  ],
+  "options": [
+    "klu",
+    "method=gear",
+    "abstol=1e-10"
+  ],
+  "measure": {
+    "mdi_max": "vecmax(v(mdi))",
+    "mdi_min": "vecmin(v(mdi))",
+    "vpin_p_max": "vecmax(v(rxp))",
+    "vpin_p_min": "vecmin(v(rxp))",
+    "vpin_n_max": "vecmax(v(rxn))",
+    "vpin_n_min": "vecmin(v(rxn))"
+  },
+  "checks": {},
+  "evidence": {
+    "record_kind": "characterization",
+    "data_provenance": "simulated: ngspice transient of the spec section 4 launch, channel and magnetics at nominal values; no DUT",
+    "extra": {
+      "dut": "design/netlist/eth_rx_fe.spice",
+      "ideal_bias": "IDEAL current sources inside the DUT: IFP and IFN 100 uA (followers), IEQ 200 uA (equalizer tail), ISP and IRP 100 uA per slicer pair",
+      "pin_load": "a fixed 100f capacitor per pin stands in for the followers' gate capacitance; the full benches with the DUT in the deck check it"
+    },
+    "notes": [
+      "Schematic evidence (spec section 2.3): no extraction, no mismatch; scores no row, and row 17 is not claimed.",
+      "The adaptation loop, signal detect, the 10BASE-T receiver, noise and the BER estimate are out of scope.",
+      "The output pin.txt is the differential pin voltage v(rxp) - v(rxn) on a 1 ns grid over the whole run at a 1.00 V peak launch."
+    ]
+  }
+}

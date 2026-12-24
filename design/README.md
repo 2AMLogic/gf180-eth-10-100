@@ -114,6 +114,17 @@ the low side the equalizer's tail node falls to 0.18 V at the 2.58 V pin
 (100BASE-TX) and 0.08 V at the 2.23 V pin (10BASE-TX), too little headroom
 for a real tail current source at the 10BASE-TX minimum.
 
+What issue #55 adds (`sim/rx-front-end/records/`, schematic evidence with
+the same ideal bias and an ideal threshold reference tracking each
+instance's output common mode at 120 mV across): at tt / 27 C / 3.30 V with
+a 1.00 V peak launch and 5 ns edges, the flat code decodes the 0 m signal
+(eye 1.28 V at the slicer input, 0.92 of the outer amplitude, zero errors
+over a scrambler period) while every boosted code fails there, and behind
+100 m no code does: codes 01 and 10 open the eye to about 0.2 V but the
+zero level wanders past the 120 mV thresholds (310 to 450 wrong UIs of
+2047, all at the zero level). The 45-point grids were refused by the batch
+fleet when the record was taken and are pending; the record says so.
+
 ## Hand-committed netlists
 
 Until a cell is captured in xschem and exported with `klt netlist`, its
