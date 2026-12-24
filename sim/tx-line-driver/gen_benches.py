@@ -100,7 +100,9 @@ HALF = 50.0
 #: once the MDI has sat at its middle level for 150 ns (sim/limits/tx_10baset.json),
 #: and the first gap of 160 ns left too little of it once the edges were counted.
 T_NLP = 3900.0
-T_END_10 = T_NLP + 300
+#: 500 ns of idle after the pulse, so it returns to an idle the grader can see
+#: before the trace ends.
+T_END_10 = T_NLP + 600
 
 
 def manchester_levels() -> list[tuple[float, float]]:
@@ -217,11 +219,18 @@ def main() -> None:
 
     # ---- 10BASE-TX Manchester + NLP ----------------------------------------
     segs_p, segs_n = [], []
-    for lvl, when in manchester_levels():
+    data = manchester_levels()
+    for lvl, when in data:
         (segs_p if lvl < 0 else segs_n).append((when, 1))
         (segs_n if lvl < 0 else segs_p).append((when, 0))
-    segs_p.append((T_NLP, 1))
-    segs_p.append((T_NLP + 100, 0))
+    # Release the line after the last half-bit: without this it stays driven,
+    # there is no idle and no link pulse (records up to 20261224-140729).
+    t_data_end = data[-1][1] + HALF
+    segs_p.append((t_data_end, 0))
+    segs_n.append((t_data_end, 0))
+    # A link pulse is positive at the MDI, which is the ``non`` side.
+    segs_n.append((T_NLP, 1))
+    segs_n.append((T_NLP + 100, 0))
     lines = header("tx_driver_10baset", "10BASE-TX Manchester data and one normal link pulse (row 14; row 26)")
     lines[0] = "* tx_driver_10baset -- 10BASE-TX Manchester data and one NLP into the section 4.2 load"
     lines += [

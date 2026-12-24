@@ -806,7 +806,8 @@ def idle_visits(t, v, *, band: float, min_idle: float) -> list[tuple[int, int]]:
 
     The middle level is the midpoint of the trace's bottom and top levels:
     where a two-level driver sits while it transmits nothing. A sample is at a
-    level when within ``band`` of one level step of it, as everywhere else. A
+    level when within ``band`` of the bottom-to-top swing of it (the tolerance
+    the two-level edge finder uses, though this split has three levels). A
     transition between the two levels passes through the middle band in a
     fraction of its own duration, never for ``min_idle``, so a data stream is
     one visit-free stretch between idles however many half-bits it holds."""

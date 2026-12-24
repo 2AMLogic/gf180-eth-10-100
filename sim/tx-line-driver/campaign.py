@@ -474,19 +474,24 @@ def control_lines(units: dict[str, dict]) -> list[str]:
         if fault == "p_current_0.95":
             what, check, key = "every 100-mode p sink at 0.95x its current", "row 11 (symmetry 98-102 %)", "row11"
         else:
-            what, check, key = "100-mode trim bit 5 held at 1", "row 10 (monotonic, range, step)", "trim"
+            what, check, key = "100-mode trim bit 5 held at 1", "row 10 monotonicity alone", "trim"
         if key not in res or key not in base:
             out.append(f"| {uid} | {what} | {check} | {res['status']} | {res['status']} | not graded (baseline {base.get('status', 'missing')}) |")
             continue
         if key == "trim":
+            # Graded on monotonicity alone: the unfaulted ladder does not meet
+            # the row 10 range (record 20261224-140729), so a whole-row verdict
+            # could not attribute the failure to the fault.
             b, r = base[key]["100"], res[key]["100"]
+            base_ok, fault_ok = b["monotonic"], r["monotonic"]
             btext = f"{'pass' if b['passed'] else 'FAIL'}, range {100 * b['range_low_frac']:.1f} % / {100 * b['range_high_frac']:.1f} %, monotonic {'yes' if b['monotonic'] else 'no'}"
             rtext = f"{'FAIL' if not r['passed'] else 'pass'}, range {100 * r['range_low_frac']:.1f} % / {100 * r['range_high_frac']:.1f} %, monotonic {'yes' if r['monotonic'] else 'NO'}"
         else:
             b, r = base[key], res[key]
             btext = f"{'pass' if b['passed'] else 'FAIL'}, {fmt(b['symmetry_pct'])} %"
             rtext = f"{'FAIL' if not r['passed'] else 'pass'}, {fmt(r['symmetry_pct'])} %"
-        shown = "yes" if b["passed"] and not r["passed"] else ("NO: the baseline does not pass" if not b["passed"] else "NO: the fault is not caught")
+            base_ok, fault_ok = b["passed"], r["passed"]
+        shown = "yes" if base_ok and not fault_ok else ("NO: the baseline does not pass" if not base_ok else "NO: the fault is not caught")
         out.append(f"| {uid} | {what} | {check} | {btext} | {rtext} | {shown}: {'; '.join(r['failures'][:2]) or 'none'} |")
     return out
 

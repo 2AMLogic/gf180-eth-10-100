@@ -12,6 +12,7 @@ import copy
 import importlib.util
 import json
 import math
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -764,7 +765,7 @@ def test_control_table_grades_each_fault_against_its_baseline(tmp_path, monkeypa
     lines = campaign.control_lines(units)
     assert lines[0].startswith("| mlt3_tt_27c_3.30v_p95 | every 100-mode p sink at 0.95x its current | row 11 (symmetry 98-102 %) | "
                               "pass, 100.6 % | FAIL, 95 % | yes: row 11: symmetry 95 % outside [98, 102] % |")
-    assert lines[1].startswith("| trim_tt_27c_3.30v_stuck5 | 100-mode trim bit 5 held at 1 | row 10 (monotonic, range, step) | "
+    assert lines[1].startswith("| trim_tt_27c_3.30v_stuck5 | 100-mode trim bit 5 held at 1 | row 10 monotonicity alone | "
                               "pass, range 53.0 % / 46.0 %, monotonic yes | FAIL, range 0.0 % / 10.0 %, monotonic NO | yes: row 10: + peak not monotonic")
     assert "| not graded (baseline missing) |" in lines[2]
     # A baseline that does not pass, or a fault that is not caught, is said so.
@@ -773,6 +774,41 @@ def test_control_table_grades_each_fault_against_its_baseline(tmp_path, monkeypa
     units["mlt3_tt_27c_3.30v"]["row11"]["passed"] = True
     units["mlt3_tt_27c_3.30v_p95"]["row11"].update(passed=True, failures=[])
     assert "NO: the fault is not caught: none |" in campaign.control_lines(units)[0]
+    # The stuck bit is graded on monotonicity alone: a baseline short on range
+    # still counts, a non-monotonic one does not.
+    trim_pass["passed"] = False
+    assert "| yes: row 10: + peak not monotonic" in campaign.control_lines(units)[1]
+    trim_pass["monotonic"] = False
+    assert "NO: the baseline does not pass" in campaign.control_lines(units)[1]
+
+
+def test_10baset_bench_stimulus_sends_one_positive_nlp_after_an_idle():
+    """The bench's own PWL sources, taken as an ideal +/-2.5 V driver: the line
+    is released after the data and the grader scores the one link pulse."""
+    bench = Path(__file__).resolve().parent.parent / "tx-driver-10baset" / "testbench"
+    fragment = (bench / "tx_driver_10baset.spice").read_text()
+    sources = {}
+    for line in fragment.splitlines():
+        if line.startswith(("Vpon ", "Vnon ")):
+            tokens = line[line.index("PWL(") + 4:line.rindex(")")].split()
+            sources[line.split()[0]] = [(float(x.rstrip("n")) * 1e-9, 0.0 if y == "0" else 1.0)
+                                        for x, y in zip(tokens[::2], tokens[1::2], strict=True)]
+
+    def at(points, when):
+        for (t0, y0), (t1, y1) in pairwise(points):
+            if t0 <= when <= t1 and t1 > t0:
+                return y0 + (y1 - y0) * (when - t0) / (t1 - t0)
+        return points[-1][1]
+
+    tran = json.loads((bench / "tb.json").read_text())["analyses"][0].split()
+    end = float(tran[2].rstrip("n")) * 1e-9
+    t = [k * 0.5e-9 for k in range(int(end / 0.5e-9) + 1)]
+    # ``non`` drives the MDI positive, ``pon`` negative.
+    v = [2.5 * (at(sources["Vnon"], x) - at(sources["Vpon"], x)) for x in t]
+    metrics = tw.measure_10baset(t, v, tw.Limits10.load())
+    assert len(metrics.pulses) == 1
+    assert metrics.pulses[0].value == pytest.approx(2.5)
+    assert tw.grade_10baset(metrics, tw.Limits10.load()).passed
 
 
 def test_campaign_record_tabulates_a_trim_unit_and_keeps_counts_apart(tmp_path, monkeypatch):
