@@ -93,7 +93,12 @@ the record it supersedes rather than editing it.
   stimulus (2047 bits of scrambled IDLE from the reset state, twice, the
   second copy scored) and `measure/rx_eye.py` the grader (best phase,
   sequence check, eye). `tests/test_rx_channel.py` holds the generator,
-  labelling, stimulus and grader checks.
+  labelling, stimulus and grader checks, and `tests/test_rx_campaign_record.py`
+  the record layer: what it says of a fleet launch, of an earlier launch
+  kept beside it, and the Summary it counts from the graded units. The
+  first record (`20261224-162028-62f8fad`) holds seven single local points
+  with every grid refused by the fleet; `20261224-221956-c0592d3` is the
+  whole campaign (175 units) on the fleet and supersedes it.
 - `smoke-tx-channel/` — the harness acceptance experiment: an ideal source
   and a CMOS push-pull pair each drive the channel fixture. Not a PHY
   sub-block and not a spec claim; it proves the corner plumbing and the
@@ -142,17 +147,30 @@ python3 -m harness.cli run rx-fe-dc-ac --corners tt --num-threads 1 \
 ```
 
 The issue #55 benches go through their campaign, never the local grid runner
-(`--max-units-per-job` and a stated `batch.job_timeout_s` keep each job under
-the fleet's ceiling; the 100 m decks take about 1900 s each):
+(a stated `batch.job_timeout_s` keeps each job under the fleet's ceiling; on
+the fleet the 100 m line deck took 1054 s, the 100 m full deck 1680 s and a
+replay deck 90 to 135 s). A job's decks run concurrently in waves of the
+fleet worker's pool, which is two without `options.max_workers`; the line
+group is therefore split 3 + 2 and the replay grid stages a pool of eight
+with 16 decks per job:
 
 ```
 python3 sim/rx-front-end/campaign.py stage
 python3 sim/rx-front-end/campaign.py submit line ac term     # one `klt sim` per group
 python3 sim/rx-front-end/campaign.py stage                    # now the replay decks exist
 python3 sim/rx-front-end/campaign.py submit replay
+python3 sim/rx-front-end/campaign.py submit replay --resume   # only when a shard was refused for capacity
 python3 sim/rx-front-end/campaign.py collect
 python3 sim/rx-front-end/campaign.py local r0m_tt_27c_3.30v   # one debug point
 ```
+
+`submit` passes `--wait-for-capacity 600`. A shard whose launch is still
+refused after that wait (`batch_no_capacity`, the fleet's shared vCPU
+budget) is left unlaunched and its units come back `error`; `submit <group>
+--resume` re-launches only that shard and keeps what the others finished.
+An earlier launch's report, stdout and transcript are set aside as
+`<stem>.attempt<k>.<ext>` under `_build/` and the record lists every
+launch, so a refusal is evidence, not a lost run.
 
 The 45-point grids are not run on a dispatch worker. There, the same
 command with `--backend batch` ships the harness-composed decks to the
