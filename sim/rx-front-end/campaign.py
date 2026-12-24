@@ -678,6 +678,7 @@ def one_fixed_setting(results: dict[str, dict]) -> list[str]:
     table = {}
     for len_m in LENGTHS:
         decks = [r for _, r in transient_decks(results, len_m) if "transient" in r and abs(r.get("amp", 1.0) - 1.0) < 1e-9]
+        decks += [r for _, r in full_decks(results, len_m) if "transient" in r] if not decks else []
         table[len_m] = {c: sum(r["transient"]["codes"][c]["sequence"]["errors"] == 0 for r in decks) for c in EYE_CODES}
         table[len_m]["_n"] = len(decks)
     inter = [(uid, r) for uid, r in nominal_only(transient_decks(results, INTERMEDIATE_LEN_M)) if "transient" in r]
@@ -697,11 +698,18 @@ def one_fixed_setting(results: dict[str, dict]) -> list[str]:
         need = []
         for l in LENGTHS:
             need += [c for c in EYE_CODES if table[l][c] == table[l]["_n"]]
-        out.append(f"**No.** The best single setting has zero errors at {best[0]} of {table[0]['_n']} points at 0 m and {best[100]} of {table[100]['_n']} at 100 m; "
-                   "the settings with zero errors everywhere at one length are " + (", ".join(f"{c} ({l} m)" for l in LENGTHS for c in EYE_CODES if table[l][c] == table[l]["_n"]) or "none")
-                   + f". Two settings cover the two lengths on the points run: {len(set(need))}; the flat code is right with no channel and a boosted code is needed "
-                   "behind 100 m because the channel removes 9.1 dB more at 31.25 MHz than at 1 MHz and 14.1 dB more at 62.5 MHz (spec section 4.4), which the "
-                   "equalizer must put back; the adaptation loop that would choose between them is out of scope.")
+        covering = {l: [c for c in EYE_CODES if table[l][c] == table[l]["_n"]] for l in LENGTHS}
+        out.append(f"**No.** The best single setting has zero errors at {best[0]} of {table[0]['_n']} point(s) at 0 m and {best[100]} of {table[100]['_n']} at 100 m. "
+                   f"Settings with zero errors at every point of one length: 0 m: {', '.join(covering[0]) or 'none'}; 100 m: {', '.join(covering[100]) or 'none'}.")
+        if covering[0] and covering[100]:
+            out.append("Two settings cover the two lengths on the points run (one per length); the adaptation loop that would choose between them is out of scope.")
+        elif covering[0]:
+            out.append("No setting decodes 100 m on the points run, so the number of settings needed is not bounded by this record: at least two (the flat code for 0 m and a "
+                       "boosted code behind the channel), and the boosted codes' eye at 100 m, about 0.2 V between adjacent levels, does not keep the zero level inside "
+                       "the 120 mV thresholds. The channel removes 9.1 dB more at 31.25 MHz than at 1 MHz and 14.1 dB more at 62.5 MHz (spec section 4.4); the equalizer "
+                       "must put that back, and a single-pole shelf cannot follow a square-root loss (the #49 record's shortfall at 62.5 MHz).")
+        else:
+            out.append("No setting decodes 0 m on the points run; see the eye and sequence tables.")
     return out + [""]
 
 
