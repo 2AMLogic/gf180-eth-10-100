@@ -775,6 +775,16 @@ def _coverage_line(record: dict) -> str:
             f"{cov['expected']} combinations absent (e.g. {shown}).")
 
 
+#: Manifest ``evidence.extra`` key naming the measurements a record's
+#: per-point table shows, comma-separated. A record without it has no table.
+PER_POINT_COLUMNS_KEY = "Per-point table columns"
+
+
+def _per_point_columns(record: dict) -> list[str]:
+    names = ((record.get("evidence") or {}).get("extra") or {}).get(PER_POINT_COLUMNS_KEY, "")
+    return [name.strip() for name in names.split(",") if name.strip()]
+
+
 def render_markdown(record: dict) -> str:
     """Render a built record as a Markdown evidence record.
 
@@ -915,6 +925,18 @@ def render_markdown(record: dict) -> str:
             f"max {_fmt(stats['max'])} (@{stats['max_at']}), "
             f"mean {_fmt(stats['mean'])}, spread {_fmt(stats['spread_pct'])}%"
         )
+
+    columns = _per_point_columns(record)
+    if columns:
+        lines += ["", "## Per-point results", "",
+                  "One row per PVT point (the full measurement set is in each point's "
+                  "raw log):", "",
+                  "| point | " + " | ".join(columns) + " |",
+                  "|---|" + "---|" * len(columns)]
+        for point in record.get("points", []):
+            values = point.get("measurements") or {}
+            cells = [_fmt(values[c]) if c in values else "n/a" for c in columns]
+            lines.append(f"| `{point['corner_id']}` | " + " | ".join(cells) + " |")
 
     env = record["environment"]
     lines += [

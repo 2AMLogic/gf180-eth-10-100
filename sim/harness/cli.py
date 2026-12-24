@@ -56,6 +56,7 @@ from pathlib import Path
 
 from . import HARNESS_VERSION
 from . import toolchain as toolchain_mod
+from .batch import fleet_environment, run_grid_batch
 from .corners import (
     Corner,
     CornerSelectionError,
@@ -354,9 +355,25 @@ def _simulate_and_record(
     """Run the grid and, for a recorded run (``record_id`` set), write its
     snapshot and record. Returns the exit code, or ``None`` if a reserved
     record could not be written."""
-    results = run_grid(
-        tb, pdk, points, workdir, jobs=args.jobs, log_dir=log_dir, num_threads=args.num_threads
-    )
+    if getattr(args, "backend", "local") == "batch":
+        results, report = run_grid_batch(
+            tb, pdk, points, workdir, log_dir, num_threads=args.num_threads or 1,
+            capacity_wait_s=args.capacity_wait,
+        )
+        remote = report.get("environment", {}).get("remote") or {}
+        tb.evidence.notes.append(
+            "Executed on the batch fleet as a `klt sim` deck-list request (job id: "
+            f"{remote.get('job_id') or 'not reported'}); decks were composed by the harness "
+            "and shipped byte-for-byte. Engine, PDK and toolchain verdict below are the "
+            "worker's."
+        )
+        results, ngspice, pdk, tc_summary = fleet_environment(
+            report, pdk, results, tc_summary["pins"], args.allow_toolchain_drift
+        )
+    else:
+        results = run_grid(
+            tb, pdk, points, workdir, jobs=args.jobs, log_dir=log_dir, num_threads=args.num_threads
+        )
 
     if record_id is None:
         # Disposable run: the same shared analysis the record builder runs
@@ -589,6 +606,14 @@ def build_parser() -> argparse.ArgumentParser:
                             "matrix; required (nonblank) for a recorded subset, recorded "
                             "verbatim beside the subset warning; not needed for a "
                             "full-matrix, --no-write or --sabotage run")
+    p_run.add_argument("--backend", choices=("local", "batch"), default="local",
+                       help="local: one ngspice per point on this host; batch: ship the "
+                            "composed decks to the fleet as a `klt sim` request (required "
+                            "for multi-corner grids on a dispatch worker)")
+    p_run.add_argument("--capacity-wait", type=_int_at_least(0), default=600,
+                       help="--backend batch: seconds to keep re-launching when the fleet "
+                            "refuses for capacity (batch_no_capacity); 600 is the fleet "
+                            "convention (2am#6872)")
     p_run.add_argument("--no-write", action="store_true", help="simulate but write no record")
     p_run.add_argument("--sabotage", action="store_true",
                         help="force every corner to typical (implies --no-write)")

@@ -7,6 +7,9 @@
   (`DR-NNNN`). [`DR-0001-target-spec.md`](decision-records/DR-0001-target-spec.md)
   sets every row and records the topology, device and sibling decisions behind
   it.
+  [`DR-0002-clock-multiplier-oscillator.md`](decision-records/DR-0002-clock-multiplier-oscillator.md)
+  records the clock multiplier's architecture, phase count, loop bandwidth
+  range and jitter split, with its open-loop oscillator evidence.
 
 A decision record is required whenever a value or approach in the target
 table is set, changed or scoped. A ratified record is never rewritten or

@@ -1,0 +1,143 @@
+"""The open-loop oscillator bench of DR-0002 (``sim/vco-tuning``): the committed
+deck is what its generator writes, its limits are the record's, and its two
+negative controls fail the check they exist to prove.
+
+The simulator tests need ``ngspice``, the ``gf180mcuD`` PDK and the toolchain
+``sim/toolchain.json`` pins; when any is absent they skip with the reason.
+Each runs one PVT point (``tt``, 27 C, 3.3 V) on this host, which is the
+single-corner probe the dispatch rules allow; the 45-point grid runs on the
+batch fleet.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+SIM_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SIM_DIR / "vco-tuning"))
+import gen_tb  # noqa: E402
+
+from harness import cli, pdk, runner, toolchain  # noqa: E402
+from harness.pdk import PdkConfigError, PdkNotFound  # noqa: E402
+from harness import testbench  # noqa: E402
+
+EXPERIMENT = SIM_DIR / "vco-tuning"
+FRAGMENT = EXPERIMENT / "testbench" / "vco_tuning.spice"
+DESIGN = SIM_DIR.parent / "design" / "clock_multiplier" / "vco.spice"
+simulator = pytest.mark.simulator
+LIMITS = {"t_start": ("max", 100e-9), "margin_lo": ("min", 0.10), "margin_hi": ("min", 0.10),
+          "perr_op": ("max", 100e-12)}
+
+
+def test_the_committed_bench_is_what_the_generator_writes(tmp_path):
+    gen_tb.generate(tmp_path)
+    for name in ("tb.json", "vco_tuning.spice"):
+        assert (tmp_path / name).read_text() == (EXPERIMENT / "testbench" / name).read_text(), (
+            f"{name} was edited by hand; re-run sim/vco-tuning/gen_tb.py")
+
+
+def test_the_limits_are_the_records_and_name_measurements():
+    tb = testbench.load(EXPERIMENT)
+    assert {k for k, v in tb.checks.items() if v} == set(LIMITS)
+    for name, (key, value) in LIMITS.items():
+        assert tb.checks[name][key] == value, name
+        assert name in tb.measure, name
+    assert tb.corners == ("mos",)
+    assert tb.temperatures_c == (-40.0, 27.0, 125.0) and tb.supply_tolerance == 0.1
+    assert tb.netlist_provenance == "schematic"
+    assert "scores no row" in tb.claim and "does not claim row 13" in tb.claim
+
+
+def test_no_forced_start_in_the_bench_or_the_design():
+    for path in (FRAGMENT, DESIGN):
+        for line in path.read_text().splitlines():
+            card = line.split("$")[0].split(";")[0].strip().lower()
+            if not card or card.startswith("*"):
+                continue
+            assert not card.startswith(".ic"), f"{path}: {line}"
+            assert not card.endswith("uic") and " uic" not in card, f"{path}: {line}"
+    # Every source starts at zero: the quiet initial state the ramp lifts.
+    for source in ("Vavdd", "Vctl"):
+        line = next(l for l in FRAGMENT.read_text().splitlines() if l.startswith(source))
+        assert re.match(rf"^{source}\s+\S+\s+0\s+PWL\(0 0 ", line), line
+
+
+def test_the_ring_has_an_even_stage_count_and_one_swap():
+    stages = re.findall(r"^Xs(\d) (\S+) (\S+) (\S+) (\S+) vdd vss vctl vco_delay_cell",
+                        DESIGN.read_text(), re.M)
+    assert [s[0] for s in stages] == ["0", "1", "2", "3"]
+    driven = {out: (inp, inn) for _, inp, inn, outp, outn in stages for out in (outp, outn)}
+    assert sorted(driven) == [f"ph{k}" for k in range(8)]
+    # Stage k (k >= 1) takes stage k-1's outputs unswapped; stage 0 swaps them.
+    assert driven["ph5"] == ("ph0", "ph4") and driven["ph4"] == ("ph3", "ph7")
+    assert driven["ph2"] == ("ph5", "ph1") and driven["ph7"] == ("ph2", "ph6")
+
+
+def require_tools():
+    if shutil.which(runner.NGSPICE) is None:
+        pytest.skip(f"{runner.NGSPICE} is not on PATH")
+    try:
+        found = pdk.find_pdk()
+    except (PdkNotFound, PdkConfigError) as exc:
+        pytest.skip(f"the gf180mcuD PDK is not installed: {exc}")
+    drifts = toolchain.check(found.version, runner.ngspice_version(), sys.version.split()[0])
+    if drifts:
+        pytest.skip("the pinned toolchain (sim/toolchain.json) is not satisfied: "
+                    + "; ".join(str(d) for d in drifts))
+
+
+def one_point_experiment(tmp_path: Path, **variant) -> Path:
+    """The generated bench at one temperature and supply, in ``tmp_path``."""
+    directory = tmp_path / "vco-tuning" / "testbench"
+    gen_tb.generate(directory, **variant)
+    doc = json.loads((directory / "tb.json").read_text())
+    doc["temperatures_c"] = [27]
+    doc["supply_tolerance"] = 0.0
+    doc["subckts"] = [str(DESIGN)]
+    (directory / "tb.json").write_text(json.dumps(doc, indent=2) + "\n")
+    return directory.parent
+
+
+def run_one_point(experiment: Path, tmp_path: Path, capsys) -> tuple[int, str]:
+    rc = cli.main(["run", str(experiment), "--corners", "tt", "--no-write", "--num-threads", "1",
+                   "--workdir", str(tmp_path / "scratch")])
+    out, err = capsys.readouterr()
+    return rc, out + "\n" + err
+
+
+@simulator
+def test_the_nominal_point_passes_every_check(tmp_path, capsys):
+    require_tools()
+    rc, text = run_one_point(one_point_experiment(tmp_path), tmp_path, capsys)
+    assert rc == 0, text
+    assert "1/1 points ok" in text and "FAIL" not in text, text
+
+
+def got(text: str, measurement: str) -> float:
+    match = re.search(rf"FAIL: {measurement} \w+=[^ ]+ \(got (\S+)\)", text)
+    assert match, text
+    return float(match.group(1))
+
+
+@simulator
+def test_one_stage_loaded_extra_fails_the_phase_spacing_check(tmp_path, capsys):
+    require_tools()
+    rc, text = run_one_point(one_point_experiment(tmp_path, extra_load=30e-15), tmp_path, capsys)
+    assert rc == 1, text
+    assert "1/1 points ok" in text, text
+    assert got(text, "perr_op") > 150e-12, text
+
+
+@simulator
+def test_a_control_range_that_stops_short_fails_the_margin_check(tmp_path, capsys):
+    require_tools()
+    rc, text = run_one_point(one_point_experiment(tmp_path, stair_top=1.3), tmp_path, capsys)
+    assert rc == 1, text
+    assert "1/1 points ok" in text, text
+    assert got(text, "margin_hi") <= 0.0, text
