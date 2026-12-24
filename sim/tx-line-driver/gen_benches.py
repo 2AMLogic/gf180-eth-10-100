@@ -31,8 +31,10 @@ BITS = [f"t100_{k}" for k in range(6)] + [f"t10_{k}" for k in range(6)]
 
 #: Ideal reference currents: one per mode, exactly one live (the bias generator
 #: is out of scope, issue #48). Each reference diode is 4 units, so the 100BASE-TX
-#: unit carries 0.5 mA and the 10BASE-TX unit, 2.5x wider, 1.25 mA.
-I_REF100, I_REF10 = "2.0m", "5.0m"
+#: unit carries 0.6 mA and the 10BASE-TX unit, 2.5x wider, 1.5 mA: the nominal
+#: code 32 (68 units) drives 1.0 V and 2.5 V into the section 4.2 load, whose
+#: MDI voltage is 24.9 ohm x the sink current (issue #54).
+I_REF100, I_REF10 = "2.4m", "6.0m"
 
 
 def header(name: str, what: str) -> list[str]:
@@ -42,10 +44,13 @@ def header(name: str, what: str) -> list[str]:
         "* block and .end. Harness parameters: vdd_val, vdd_nom, temp_c.",
         "* The reference currents are IDEAL sources: the bias generator is out of",
         "* scope (issue #48); every record taken with this bench says so.",
+        "* mode10 is a logic input at vdd_val, and the reference currents switch on",
+        "* its level: record 20261224-121841 multiplied it as if it were 1 V and drew",
+        "* 3.3x the 10BASE-TX reference current (issue #54).",
         "Vavdd avdd 0 {vdd_val}",
         "Vvss vss 0 0",
-        f"Biref100 0 iref100 I=\"(1-v(mode10))*{I_REF100}\"",
-        f"Biref10 0 iref10 I=\"v(mode10)*{I_REF10}\"",
+        f"Biref100 0 iref100 I=\"(v(mode10)<vdd_val/2?{I_REF100}:0)\"",
+        f"Biref10 0 iref10 I=\"(v(mode10)<vdd_val/2?0:{I_REF10})\"",
         "Xload txp txn avdd mdi_p mdi_m eth_tx_testload",
         f"Xdut txp txn avdd vss en mode10 pon non {' '.join(BITS)} iref100 iref10 tx_line_driver",
         "let_mdi_placeholder",

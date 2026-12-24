@@ -8,7 +8,7 @@ hand, because the top level instantiates the same two cells 26 times with
 different sizes and a hand edit of one instance would be invisible in review.
 Every symbol pin gets a wire stub and a label; nets join by label.
 
-Sizing lives in the tables below (issue #48, DR-0001 D8/D10):
+Sizing lives in the tables below (issue #48, DR-0001 D8/D10; issue #54):
   unit devices   nfet_06v0  W=50u  L=2u  (100BASE-TX)   W=62.5u L=2u m=2 (10BASE-TX)
   logic          nfet_03v3 / pfet_03v3 at L=0.3u
   bypass         cap_mim_2f0_m3m4_noshield, 25 pF on each reference node
@@ -38,21 +38,30 @@ W100, L100 = "50u", "2u"
 #: 10BASE-TX unit sink: 2.5x the 100BASE-TX width at the same VGS, so 2.5x
 #: the current. The model bin caps W at 100 um, so the unit is M10 devices.
 W10, L10, M10 = "62.5u", "2u", 2
-#: The ladder's always-on part: 47 units, so code 0 sits at 0.6 of nominal
-#: and code 63 at 1.4 (the +/-40 % correction range of row 10).
-OFFSET_UNITS = 47
+#: The ladder's always-on part: 36 units, so the nominal code 32 is 68 units,
+#: code 0 sits at 0.53 of nominal and code 63 at 1.46.  Row 10 wants +/-40 %
+#: of nominal measured on the sweep at every point; 47 units put the top of
+#: the ladder at 1.39 x the code-32 amplitude, which lost the range wherever
+#: the untrimmed amplitude sat below the window (issue #54).
+OFFSET_UNITS = 36
 #: Pre-driver current sources: the gate slew per mode.  The pull-up mirror
-#: (MNsr*, 700 um of the mode's unit) charges the gate node at I_dyn; the
-#: pull-down (MNcs*, 210 um) discharges it at I_dyn / 3.3, which matches the
-#: turn-off ramp to the turn-on ramp plus its clamp tail.  I_dyn is 14 unit
-#: currents in 100BASE-TX and the 10BASE-TX density of the same 700 um at vb10.
-SR_W, SR_M, CS_W, CS_M, CS_L = "70u", 10, "70u", 3, "2u"
+#: (MNsr*, 1050 um of the mode's unit) charges the gate node at I_dyn; the
+#: pull-down (MNcs*, 140 um) discharges it at I_dyn / 7.5.  I_dyn is 21 unit
+#: currents in 100BASE-TX and the 10BASE-TX density of the same 1050 um at vb10.
+SR_W, SR_M, CS_W, CS_M, CS_L = "70u", 15, "70u", 2, "2u"
 #: The pre-driver's diode clamp: CLAMP_M 100BASE-TX units, carrying I_dyn at
-#: the reference current density (14 x 0.5 mA in 100BASE-TX), so the ramp
+#: the reference current density (21 x 0.6 mA in 100BASE-TX), so the ramp
 #: stops exactly at the reference VGS in either mode.
-CLAMP_M = 14
+CLAMP_M = 21
 #: PMOS mirror of the pull-up current (diode MPbn and the two MPcs copies).
-PM_W, PM_M, PM_L = "100u", 4, "1u"
+PM_W, PM_M, PM_L = "100u", 6, "1u"
+#: Gate width of the pre-driver's pull-down switch.  The turn-off used to
+#: start with a hard pull (a 40 um switch into an uncharged current source)
+#: that the turn-on, slowed by the clamp's knee, could not match: rise/fall
+#: mismatch 1.48 ns against the 0.5 ns of row 12.  A 2 um switch passes the
+#: pull-down current and no more, so both ramps are set by the current
+#: sources (0.29 ns at tt, issue #54).
+PULLDOWN_W = "2u"
 #: Each reference diode is REF_M unit devices, so the bias generator supplies
 #: REF_M unit currents per mode and the reference node's 1/gm is REF_M lower.
 REF_M = 4
@@ -167,6 +176,7 @@ def pre_sheet() -> str:
            text("g ramps at I_dyn / C_gate; the output current edge is set by that ramp, not by logic speed.", 0, -145),
            text("The pull-up current is a PMOS mirror of pbn; the pull-down is the NMOS mirror of the live", 0, -120),
            text("mode reference (vb100 or vb10), so the slew scales with the mode's reference current.", 0, -95),
+           text("MNd (2 um) limits the turn-off's initial pull to the pull-down current, matching the edges.", 0, -50),
            text("Mclamp: CLAMP_M reference units, diode-connected: the ramp stops at the reference VGS.", 0, -70)]
     for n, (dx, dy) in PRE_PINS.items():
         out += pin(n, dx, dy, "ipin")
@@ -177,7 +187,7 @@ def pre_sheet() -> str:
     out += mos(NMOS3, "MN2", 420, 300, {"G": "x", "D": "na", "S": "vss", "B": "vss"}, L="0.3u", W="8u", nf=1, m=1, model="nfet_03v3", spiceprefix="X")
     out += mos(PMOS3, "MPcs", 700, 120, {"G": "pbn", "D": "ps", "S": "avdd", "B": "avdd"}, L="pm_l", W="pm_w", nf=1, m="pm_m", model="pfet_03v3", spiceprefix="X")
     out += mos(PMOS3, "MPu", 700, 300, {"G": "n1", "D": "g", "S": "ps", "B": "avdd"}, L="0.3u", W="60u", nf=1, m=2, model="pfet_03v3", spiceprefix="X")
-    out += mos(NMOS3, "MNd", 900, 300, {"G": "n1", "D": "g", "S": "ns", "B": "vss"}, L="0.3u", W="40u", nf=1, m=1, model="nfet_03v3", spiceprefix="X")
+    out += mos(NMOS3, "MNd", 900, 300, {"G": "n1", "D": "g", "S": "ns", "B": "vss"}, L="0.3u", W=PULLDOWN_W, nf=1, m=1, model="nfet_03v3", spiceprefix="X")
     out += mos(NMOS6, "MNcs1", 900, 520, {"G": "vb100", "D": "ns", "S": "vss", "B": "vss"}, L="cs_l", W="cs_w", nf=1, m="cs_m", model="nfet_06v0", spiceprefix="X")
     out += mos(NMOS6, "MNcs2", 1100, 520, {"G": "vb10", "D": "ns", "S": "vss", "B": "vss"}, L="cs_l", W="cs_w", nf=1, m="cs_m", model="nfet_06v0", spiceprefix="X")
     out += mos(NMOS6, "Mclamp", 1300, 300, {"G": "g", "D": "g", "S": "vss", "B": "vss"}, L="cl_l", W="cl_w", nf=1, m="clamp_m", model="nfet_06v0", spiceprefix="X")
