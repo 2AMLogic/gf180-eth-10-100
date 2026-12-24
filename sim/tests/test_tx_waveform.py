@@ -9,11 +9,14 @@ it violates.
 from __future__ import annotations
 
 import copy
+import importlib.util
 import math
+from pathlib import Path
 
 import pytest
 
 from _synthetic import MLT3_HOLDS, MLT3_LEVELS, exponential_edge, level_stream, render
+from measure import tx_waveform as tw
 from measure.tx_waveform import (
     DEFAULT_LIMITS_PATH,
     Limits,
@@ -505,29 +508,23 @@ class TestGrading:
 # ---------------------------------------------------------------------------
 
 def _two_level(t, levels, halfbit):
-    """A two-level waveform with 0.4-half-bit linear edges at every change."""
-    v, level, start = [], None, 0.0
-    for i, when in enumerate(t):
-        while start + halfbit * (len(levels) - 1) < when:
-            pass
-        v.append(0.0)
+    """A two-level waveform, one entry of ``levels`` per half-bit (the last one
+    held to the end), with a 0.4-half-bit linear edge at every change."""
     out = []
-    prev = 0.0
-    for i, when in enumerate(t):
+    for when in t:
         k = min(int(when // halfbit), len(levels) - 1)
-        nxt = levels[k]
-        edge_end = k * halfbit + 0.4 * halfbit
+        prev = levels[max(k - 1, 0)]
         frac = min(max((when - k * halfbit) / (0.4 * halfbit), 0.0), 1.0)
-        out.append(prev + frac * (nxt - prev))
-        prev = out[-1]
+        out.append(prev + frac * (levels[k] - prev))
     return out
 
 
 def test_halfbit_samples_score_every_plateau_including_short_ones():
     halfbit = 50e-9
-    # + for one half-bit, - for two (a 100 ns plateau), + for one: 1, -1, -1, +1
-    t = [i * 0.1e-9 for i in range(int(200e-9 / 0.1e-9) + 1)]
-    v = _two_level(t, [1.0, -1.0, -1.0, 1.0], halfbit)
+    # + for one half-bit, - for two (a 100 ns plateau), + for one: 1, -1, -1, +1,
+    # between a lead-in and a tail that have no entering / leaving transition
+    t = [i * 0.1e-9 for i in range(int(300e-9 / 0.1e-9) + 1)]
+    v = _two_level(t, [-1.0, 1.0, -1.0, -1.0, 1.0, -1.0], halfbit)
     edges = tw.find_edges(t, v, levels=2)
     samples = tw.halfbit_samples(t, v, edges, halfbit=halfbit)
     assert [round(s.level) for s in samples] == [1, -1, -1, 1]
@@ -539,14 +536,15 @@ def test_halfbit_samples_score_every_plateau_including_short_ones():
 def test_pulse_samples_find_a_100ns_pulse_and_skip_long_plateaus():
     pulse = 100e-9
     t = [i * 0.5e-9 for i in range(int(600e-9 / 0.5e-9) + 1)]
-    v = _two_level(t, [1.0] * 8 + [0.0] * 4, pulse)  # an 800 ns plateau: not a pulse
+    v = _two_level(t, [0.0] + [1.0] * 4 + [0.0], pulse)  # a 400 ns plateau: not a pulse
     edges = tw.find_edges(t, v, levels=2)
     assert tw.pulse_samples(t, v, edges, width=pulse, at=50e-9) == []
     t = [i * 0.5e-9 for i in range(int(600e-9 / 0.5e-9) + 1)]
     v = _two_level(t, [0.0] * 2 + [1.0] * 1 + [0.0] * 3, pulse)
     edges = tw.find_edges(t, v, levels=2)
     (sample,) = tw.pulse_samples(t, v, edges, width=pulse, at=50e-9)
-    assert round(sample.level) == 1 and abs(sample.t_sample - 250e-9) < 1e-12
+    # 50 ns after the entering edge's 50 % point (200 ns + half of its 40 ns ramp)
+    assert round(sample.level) == 1 and abs(sample.t_sample - 270e-9) < 1e-12
 
 
 def test_grade_10baset_fails_a_short_or_low_pulse():
@@ -613,3 +611,24 @@ def test_trim_sweep_needs_64_finite_codes():
         tw.TrimSweep("100", [float("nan")] * 64, [1.0] * 64)
     with pytest.raises(tw.WaveformError):
         tw.LimitsTrim.load().nominal("unknown")
+
+
+def test_campaign_record_tabulates_a_trim_unit_and_keeps_counts_apart(tmp_path, monkeypatch):
+    path = Path(__file__).resolve().parent.parent / "tx-line-driver" / "campaign.py"
+    spec = importlib.util.spec_from_file_location("tx_campaign", path)
+    campaign = importlib.util.module_from_spec(spec)
+    monkeypatch.setenv("GF180_PDK_PATH", str(tmp_path))  # never read: no PDK here
+    spec.loader.exec_module(campaign)
+    monkeypatch.setattr(campaign, "RECORDS", tmp_path)
+    verdict = tw.grade_trim(_sweep(flip_at=40), tw.LimitsTrim.load()).as_dict()
+    units = {"trim_tt_27c_3.30v": {"point": {"corner": "tt", "temp_c": 27.0, "vdd": 3.3},
+                                   "status": "local (passed)", "measurements": {}, "trim": {"100": verdict}}}
+    fleet = {"status": "error", "unit_count": 135, "passed": 0, "errored": 135, "timed_out": 0,
+             "environment": {"remote": {"shards": [{"job_id": "j", "state": "failed",
+                                                    "remote": {"error": "shared vCPU budget exceeded"}}]}}}
+    text = campaign.write_record(fleet, units, None, "why").read_text()
+    assert "135 submitted / 0 passed / 135 errored / 0 timed out" in text
+    assert "of which 1 are single local debug points" in text
+    assert "| tt | 27 C | 3.3 V | 100 | NO |" in text
+    assert "- trim_tt_27c_3.30v: row 10 mode 100:" in text
+    assert "not submitted" in campaign.write_record({}, units, None).read_text()

@@ -829,9 +829,8 @@ class Metrics10:
 
     @property
     def worst(self) -> float:
-        """The sample furthest from the middle of the row-14 window, as a
-        fraction of the half-window it is closest to (1.0 is on a bound)."""
-        return max(abs(abs(h.value)) for h in self.all_samples)
+        """The largest magnitude of any scored sample, in volts."""
+        return max(abs(h.value) for h in self.all_samples)
 
 
 def measure_10baset(t, v, limits: Limits10) -> Metrics10:

@@ -17,7 +17,7 @@ this script only adds what the fleet needs and what the benches grade:
 
   python3 sim/tx-line-driver/campaign.py stage [--codes codes.json]
   python3 sim/tx-line-driver/campaign.py submit
-  python3 sim/tx-line-driver/campaign.py collect
+  python3 sim/tx-line-driver/campaign.py collect [--note "Supersedes ... because ..."]
   python3 sim/tx-line-driver/campaign.py local <unit-id>   # one debug point
 
 `codes.json` maps "<corner>": {"100": code, "10": code} -- the codes
@@ -251,21 +251,49 @@ def fmt(x, digits: int = 4) -> str:
     return "n/a" if x is None else f"{x:.{digits}g}"
 
 
-def write_record(fleet: dict, units: dict[str, dict], trim: dict[str, dict], codes_path: Path | None) -> Path:
+def fleet_summary(fleet: dict) -> dict | None:
+    """The portable part of a fleet report: unit counts and the distinct shard
+    errors. ``None`` when no grid was submitted from this tree."""
+    if not fleet:
+        return None
+    shards = fleet.get("environment", {}).get("remote", {}).get("shards", [])
+    return {"status": fleet.get("status"), "submitted": fleet.get("unit_count"), "passed": fleet.get("passed"),
+            "errored": fleet.get("errored"), "timed_out": fleet.get("timed_out"),
+            "shards": [{"job_id": sh.get("job_id"), "state": sh.get("state"),
+                        "error": sh.get("remote", {}).get("error")} for sh in shards]}
+
+
+def grid_lines(summary: dict | None, units: dict[str, dict]) -> list[str]:
+    """Status of the fleet grid and of the local debug points, kept apart."""
+    if summary is None:
+        grid = "not submitted for this record. The 45-point grid is pending, not passed."
+    else:
+        errors = [sh["error"] for sh in summary["shards"] if sh["error"]]
+        refused = sum("shared vCPU budget exceeded" in e for e in errors)
+        grid = (f"{summary['status']}: {summary['submitted']} submitted / {summary['passed']} passed / "
+                f"{summary['errored']} errored / {summary['timed_out']} timed out; "
+                f"{len(errors)} of {len(summary['shards'])} shards reported an error, "
+                f"{refused} of them the shared vCPU budget")
+    local = sum(res["status"].startswith("local") for res in units.values())
+    return [f"- **Fleet grid**: {grid}",
+            f"- **Units tabulated below**: {len(units)}, of which {local} are single local debug points"]
+
+
+def write_record(fleet: dict, units: dict[str, dict], codes_path: Path | None, note: str | None = None) -> Path:
     git = report_mod_git()
     when = dt.datetime.now(dt.timezone.utc)
     record_id = report.format_record_id(git["short"], when)
     status = fleet.get("status")
     env = fleet.get("environment", {})
     remote = env.get("remote", {})
+    summary = fleet_summary(fleet)
     lines = [f"# TX line driver -- schematic evidence ({record_id})", "",
-             f"- **Status**: {status} (klt sim deck-list run); units: {fleet.get('unit_count')} passed {fleet.get('passed')} errored {fleet.get('errored')} timed out {fleet.get('timed_out')}",
-             f"- **Where the units ran**: the 45-point grid request was refused by the batch fleet (every shard `batch_no_capacity`, shared vCPU budget, after the 600 s capacity wait); the units tabulated below are single debug points run with the local backend at tt / 27 C / 3.30 V. The grid is pending, not passed.",
+             *([f"- **Note**: {note}"] if note else []),
+             *grid_lines(summary, units),
              f"- **Evidence class**: schematic (pre-layout) -- scores no spec row (spec section 2.3); the spec and the limits are `proposed`",
              f"- **DUT**: design/netlist/tx_line_driver.spice (klt netlist --block export of design/tx_line_driver.sch), sha256 {sha256_file(REPO / 'design/netlist/tx_line_driver.spice')[:16]}",
              f"- **Bias**: IDEAL reference currents (2.0 mA into iref100, 5.0 mA into iref10, one live per mode); the bias generator is out of scope",
              f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
-             f"- **Fleet job**: {remote.get('job_id')} region {remote.get('region')}; runner klt {remote.get('runner_klt_version')}; engine {env.get('engine_version')}",
              f"- **Trim codes**: {'per-corner provisioned codes from ' + str(codes_path) if codes_path else 'nominal code 32 in both modes'}",
              f"- **Provisioning guard band**: {GUARD_FRAC:g} of each half-window (rows 9 and 14) reserved for drift",
              "", "## Row 10 -- trim sweep (all 64 codes, both modes, into the section 4.2 load)", "",
@@ -275,8 +303,8 @@ def write_record(fleet: dict, units: dict[str, dict], trim: dict[str, dict], cod
             continue
         pt = res["point"]
         for mode, v in res["trim"].items():
-            lines.append(f"| {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {mode} | {'yes' if v.monotonic else 'NO'} | "
-                         f"{100 * v.range_low_frac:.1f} % / {100 * v.range_high_frac:.1f} % | {100 * v.largest_step_frac:.2f} % | "
+            lines.append(f"| {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {mode} | {'yes' if v['monotonic'] else 'NO'} | "
+                         f"{100 * v['range_low_frac']:.1f} % / {100 * v['range_high_frac']:.1f} % | {100 * v['largest_step_frac']:.2f} % | "
                          f"{'--' if v['code'] is None else v['code']} | {'pass' if v['passed'] else 'FAIL'} |")
     lines += ["", "## Rows 9, 11, 12 -- 100BASE-TX MLT-3 traffic (45-point grid)", "",
               "| corner | T | VDD | code | +1 peak | -1 peak | sym | rise min/max | fall min/max | mismatch | first emission | row 9 | row 11 | row 12 |",
@@ -325,9 +353,9 @@ def write_record(fleet: dict, units: dict[str, dict], trim: dict[str, dict], cod
                 fails.append(f"- {uid}: {row}: " + "; ".join(res[row]["failures"][:3]))
         if "trim" in res:
             for mode, v in res["trim"].items():
-                if not v.passed:
-                    fails.append(f"- {uid}: row 10 mode {mode}: " + "; ".join(v.failures[:3]))
-    lines += ["## Failures", ""] + (fails if fails else ["None."]) if fails else ["## Failures", "", "None."]
+                if not v["passed"]:
+                    fails.append(f"- {uid}: row 10 mode {mode}: " + "; ".join(v["failures"][:3]))
+    lines += ["## Failures", ""] + (fails or ["None."])
     lines += ["", "## Still missing for each row", "",
               "- Rows 9, 10, 14: the extra 36 M81 points (res_ff, res_ss, mimcap_ff, mimcap_ss -- they matter once the bias generator's resistors exist), 200-draw mismatch Monte Carlo at every point, the section 4.2-4.3 load and transformer tolerance endpoints, and any extracted netlist.",
               "- Row 11: mismatch Monte Carlo (the sink and reference units are drawn from the same corner here).",
@@ -341,8 +369,8 @@ def write_record(fleet: dict, units: dict[str, dict], trim: dict[str, dict], cod
     md = RECORDS / f"{record_id}.md"
     md.write_text("\n".join(lines))
     js = RECORDS / f"{record_id}.json"
-    js.write_text(json.dumps({"record_id": record_id, "status": status, "remote": remote, "git": git,
-                              "guard_frac": GUARD_FRAC, "units": units, "fleet_report": str(BUILD / "fleet-report.json")},
+    js.write_text(json.dumps({"record_id": record_id, "status": status, "remote": remote, "git": git, "note": note,
+                              "guard_frac": GUARD_FRAC, "units": units, "fleet": summary},
                              indent=1, default=str) + "\n")
     return md
 
@@ -351,20 +379,23 @@ def report_mod_git() -> dict:
     return report.git_provenance(REPO)
 
 
-def collect(codes_path: Path | None) -> int:
+def collect(codes_path: Path | None, note: str | None = None) -> int:
     """Grade every unit under OUT and write the record."""
-    fleet = json.loads((BUILD / "fleet-report.json").read_text())
-    status_by_id = {u["id"]: f"local ({u['status']})" if (BUILD / f"local-{u['id']}" / u["id"] / "stdout.bin").exists() else u["status"]
-                    for u in fleet["units"]}
+    report_path = BUILD / "fleet-report.json"
+    fleet = json.loads(report_path.read_text()) if report_path.exists() else {}
+    status_by_id = {u["id"]: u["status"] for u in fleet.get("units", [])}
     units: dict[str, dict] = {}
     for uid, meta in json.loads((BUILD / "units.json").read_text()).items():
         bench = meta["bench"]
         # A fleet unit lands in OUT/<id>; a `local` debug point in _build/local-<id>/<id>.
         unit_dir = next((d for d in (OUT / uid, BUILD / f"local-{uid}" / uid) if (d / "stdout.bin").exists()), OUT / uid)
+        if unit_dir.parent.name == f"local-{uid}":
+            local = json.loads((unit_dir.parent / "report.json").read_text())
+            status_by_id[uid] = f"local ({local['units'][0]['status']})"
         stdout = unit_dir / "stdout.bin"
         text = stdout.read_bytes().decode("utf-8", errors="replace") if stdout.exists() else ""
         measurements = runner.parse_measurements(text)
-        point = PvtPoint(Corner=tuple(), temp_c=0, vdd=0) if False else meta["point"]
+        point = meta["point"]
         res = {"bench": bench, "point": {"corner": point["corner"], "temp_c": point["temp_c"], "vdd": point["vdd"]},
                "code": meta["params"].get("code100" if bench == "mlt3" else "code10"),
                "measurements": measurements, "status": status_by_id.get(uid, "missing"), "where": str(unit_dir.relative_to(REPO))}
@@ -375,7 +406,7 @@ def collect(codes_path: Path | None) -> int:
         elif measurements and (unit_dir / "mdi.txt").exists():
             res.update(grade_unit(bench, unit_dir, measurements))
         units[uid] = res
-    md = write_record(fleet, units, {}, codes_path)
+    md = write_record(fleet, units, codes_path, note)
     print(f"wrote {md}")
     codes = {}
     for uid, res in units.items():
@@ -391,7 +422,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["stage", "submit", "collect", "local"])
     ap.add_argument("--codes", type=Path, help="per-corner provisioned codes (from collect)")
-    ap.add_argument("--record-dir", type=Path, default=RECORDS)
+    ap.add_argument("--note", help="for `collect`: a line for the record, e.g. what it supersedes and why")
     ap.add_argument("unit", nargs="?", help="unit id for `local`")
     args = ap.parse_args()
     BUILD.mkdir(parents=True, exist_ok=True)
@@ -404,7 +435,7 @@ def main() -> int:
         return submit(BUILD / "tx-line-driver.request.json")
     if args.command == "local":
         return run_local(args.unit)
-    return collect(args.codes)
+    return collect(args.codes, args.note)
 
 
 if __name__ == "__main__":
