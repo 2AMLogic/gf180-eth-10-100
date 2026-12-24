@@ -13,12 +13,16 @@ this script only adds what the fleet needs and what the benches grade:
            $PDK_ROOT/gf180mcuD/... and every repo file is staged by basename.
   submit   `klt sim <request> --backend batch --wait-for-capacity 600`: the
            batch fleet, never a local ngspice grid on a dispatch host.
+           `--resume` re-launches only the shards a capacity refusal left
+           unlaunched (the shard map under _build/fleet/ is retained); an
+           earlier launch's report and transcript are kept beside the new
+           ones (``<stem>.attempt<k>.<ext>``) and the record lists every launch.
   collect  grade every unit under _build/ and write the append-only record
            under sim/rx-front-end/records/.
   local    one debug point locally (allowed: a single unit, never a grid).
 
   python3 sim/rx-front-end/campaign.py stage
-  python3 sim/rx-front-end/campaign.py submit [group ...]
+  python3 sim/rx-front-end/campaign.py submit <group> ... [--resume]
   python3 sim/rx-front-end/campaign.py collect [--note "..."]
   python3 sim/rx-front-end/campaign.py local <unit-id>
 
@@ -85,9 +89,16 @@ CAPACITY_WAIT_S = 600
 TIMEOUTS = {"line": 3300, "ac": 120, "term": 600, "replay": 900}
 #: The fleet's whole-job ceiling is 3600 s (sim profile); a stated bound under it.
 JOB_TIMEOUT_S = 3500
-#: Decks per fleet job by group (16 decks fill a 16-core instance).
-UNITS_PER_JOB = {"line": 5, "ac": 45, "term": 30, "replay": 48}
-MAX_CONCURRENT_JOBS = 2
+#: Decks per fleet job by group. A job's units run concurrently on its
+#: instance, in waves of the worker pool. The line group is split 3 + 2 so
+#: that its two long decks (line100 and full100m_tt: 1054 s and 1680 s on the
+#: fleet) never share a wave; the replay grid runs 16 decks per job.
+UNITS_PER_JOB = {"line": 3, "ac": 45, "term": 30, "replay": 16}
+MAX_CONCURRENT_JOBS = {"line": 2, "ac": 1, "term": 1, "replay": 6}
+#: Worker-pool size staged per group. Without it the fleet worker's pool is
+#: cpu_count // 8 -- two units at a time on the fleet's 16-vCPU instances --
+#: so the 95-deck replay grid states the eight physical cores instead.
+POOL = {"replay": 8}
 PDK_REL = "gf180mcuD"
 #: Launch peaks at tt / 27 C / 3.30 V (spec section 4.4 endpoints) and the
 #: intermediate channel length, also at that point.
@@ -213,8 +224,10 @@ def stage() -> dict[str, Path]:
     for group, entries in decks.items():
         if not entries:
             continue
-        request = {"backend": "batch", "models": {"pdk": PDK_REL}, "decks": entries,
-                   "options": {"timeout_s": TIMEOUTS[group], "threads_per_worker": 1},
+        options = {"timeout_s": TIMEOUTS[group], "threads_per_worker": 1}
+        if group in POOL:
+            options["max_workers"] = POOL[group]
+        request = {"backend": "batch", "models": {"pdk": PDK_REL}, "decks": entries, "options": options,
                    "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
         requests[group] = BUILD / f"{group}.request.json"
         requests[group].write_text(json.dumps(request, indent=1) + "\n")
@@ -222,11 +235,29 @@ def stage() -> dict[str, Path]:
     return requests
 
 
-def submit(group: str) -> int:
+def rotate(group: str) -> int:
+    """Set an earlier launch's report, stdout and transcript of ``group`` aside
+    as ``<stem>.attempt<k>.<ext>``, one ``k`` per launch (oldest first), so
+    that a re-launch keeps them for the record."""
+    files = ((f"{group}-report", ".json"), (f"{group}-stdout", ".json"), (f"{group}-transcript", ".log"))
+    k = 1
+    while any((BUILD / f"{stem}.attempt{k}{ext}").exists() for stem, ext in files):
+        k += 1
+    for stem, ext in files:
+        src = BUILD / f"{stem}{ext}"
+        if src.exists():
+            src.rename(BUILD / f"{stem}.attempt{k}{ext}")
+    return k
+
+
+def submit(group: str, resume: bool = False) -> int:
+    rotate(group)
     request_path = BUILD / f"{group}.request.json"
     cmd = ["klt", "sim", str(request_path), "--backend", "batch", "--wait-for-capacity", str(CAPACITY_WAIT_S),
-           "--max-units-per-job", str(UNITS_PER_JOB[group]), "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS),
+           "--max-units-per-job", str(UNITS_PER_JOB[group]), "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS[group]),
            "--format", "json", "-o", str(OUT / group), "--report-out", str(BUILD / f"{group}-report.json")]
+    if resume:
+        cmd.append("--resume")
     transcript = BUILD / f"{group}-transcript.log"
     with open(transcript, "w") as fh:
         done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
@@ -266,6 +297,20 @@ def fmt(x, digits: int = 4) -> str:
     return "n/a" if x is None else f"{x:.{digits}g}"
 
 
+def fmt_ns(x) -> str:
+    """A latency in ns, whole: it was found on the 1 ns grid."""
+    return "n/a" if x is None else f"{x:.0f}"
+
+
+def errors_cell(s: dict) -> str:
+    """One code's sequence result: the count, and where it is not zero the
+    wrong UIs per launched level (p / z / n)."""
+    if not s["errors"]:
+        return "0"
+    by_level = s["errors_by_level"]
+    return f"{s['errors']} (p {by_level['1']}, z {by_level['0']}, n {by_level['-1']})"
+
+
 def fleet_summary(fleet: dict | None) -> dict | None:
     """The portable part of a fleet report: unit counts and the distinct shard
     errors. ``None`` when the group was not submitted from this tree."""
@@ -278,12 +323,13 @@ def fleet_summary(fleet: dict | None) -> dict | None:
                         "instance_type": (sh.get("remote") or sh).get("instance_type")} for sh in shards if sh]}
 
 
-def refusal(group: str) -> dict | None:
-    """The error envelope of a group whose fleet launch was refused (``klt sim``
-    exits 1 without a report), with the number of launch attempts."""
-    transcript = BUILD / f"{group}-transcript.log"
+def refusal(*paths: Path) -> dict | None:
+    """The error envelope of a fleet launch that was refused (``klt sim`` exits
+    1 without a report), with the number of launch attempts, read from that
+    launch's stdout file and transcript."""
     text = ""
-    for path in (BUILD / f"{group}-stdout.json", transcript):
+    transcript = paths[-1]
+    for path in paths:
         if path.exists():
             text = path.read_text(errors="replace")
             start = text.find("{")
@@ -310,6 +356,38 @@ def load_fleet(group: str) -> tuple[dict, dict]:
         return {}, {}
     fleet = json.loads(path.read_text())
     return fleet, {u["id"]: u for u in fleet.get("units", [])}
+
+
+def earlier_launches(group: str) -> list[dict | None]:
+    """The summaries of a group's earlier launches, oldest first (``rotate``)."""
+    out = []
+    k = 1
+    while (BUILD / f"{group}-transcript.attempt{k}.log").exists() or (BUILD / f"{group}-report.attempt{k}.json").exists():
+        report, stdout, transcript = (BUILD / f"{group}-report.attempt{k}.json", BUILD / f"{group}-stdout.attempt{k}.json",
+                                      BUILD / f"{group}-transcript.attempt{k}.log")
+        if report.exists():
+            out.append(fleet_summary(json.loads(report.read_text())))
+        else:
+            out.append(refusal(stdout, transcript) if stdout.exists() else refusal(transcript))
+        k += 1
+    return out
+
+
+def fleet_line(s: dict | None) -> str:
+    """One fleet launch, as the record states it."""
+    if s is None or not s.get("status"):
+        return "not submitted for this record."
+    if s.get("status") == "refused":
+        tail = (s.get("message") or "").partition("(capacity wait budget")[2]
+        message = "capacity wait budget" + (tail[:-1] if tail.endswith(")") else tail)
+        return (f"REFUSED -- `{s.get('code')}` ({s.get('limit')}): every launch was refused ({message}); "
+                "nothing ran on the fleet and the group's points are pending, not passed.")
+    shards = s.get("shards") or []
+    errors = [sh["error"] for sh in shards if sh.get("error")]
+    refused = sum("vCPU budget" in e or "no capacity" in e for e in errors)
+    return (f"{s['status']}: {s['submitted']} submitted / {s['passed']} passed / {s['errored']} errored / {s['timed_out']} timed out; "
+            f"{len(errors)} of {len(shards)} shard(s) reported an error, {refused} of them a capacity refusal"
+            + (f"; jobs {', '.join(str(sh['job_id']) for sh in shards)}" if shards else "") + ".")
 
 
 def unit_dir(uid: str, group: str) -> Path | None:
@@ -374,7 +452,7 @@ def collect(note: str | None = None) -> int:
     statuses: dict[str, dict] = {}
     for group in EXPERIMENTS:
         fleet, by_id = load_fleet(group)
-        fleets[group] = fleet_summary(fleet) or refusal(group)
+        fleets[group] = fleet_summary(fleet) or refusal(BUILD / f"{group}-stdout.json", BUILD / f"{group}-transcript.log")
         statuses.update(by_id)
     for uid, meta in sorted(all_units.items()):
         group = meta["group"]
@@ -433,23 +511,13 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
              "- **Reference**: the AC bench keeps the #49 bench's fixed vrefp / vrefn (2.0 / 1.88 V); the transient and terminal benches give every instance an IDEAL pair tracking its own equalizer output common mode at +/- 60 mV (120 mV across); the threshold generator is out of scope",
              f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}", ""]
     for group, name in (("line", "line benches and full decks"), ("replay", "replay transient grid"), ("ac", "AC grid"), ("term", "terminal voltages")):
-        s = fleets[group]
-        if s is None:
-            lines.append(f"- **Fleet grid ({name})**: not submitted for this record.")
-        elif s.get("status") == "refused":
-            tail = (s.get("message") or "").split("(capacity wait budget")
-            message = ("capacity wait budget" + tail[-1].rstrip(")")) if len(tail) > 1 else ""
-            lines.append(f"- **Fleet grid ({name})**: REFUSED -- `{s.get('code')}` ({s.get('limit')}): every launch was refused ({message}); "
-                         "nothing ran on the fleet and the group's points are pending, not passed.")
-        else:
-            errors = [sh["error"] for sh in s["shards"] if sh.get("error")]
-            refused = sum("vCPU budget" in e or "no capacity" in e for e in errors)
-            lines.append(f"- **Fleet grid ({name})**: {s['status']}: {s['submitted']} submitted / {s['passed']} passed / {s['errored']} errored / "
-                         f"{s['timed_out']} timed out; {len(errors)} of {len(s['shards'])} shard(s) reported an error, {refused} of them a capacity refusal"
-                         + (f"; jobs {', '.join(str(sh['job_id']) for sh in s['shards'])}" if s["shards"] else ""))
+        lines.append(f"- **Fleet grid ({name})**: {fleet_line(fleets[group])}")
+        for k, earlier in enumerate(earlier_launches(group), 1):
+            lines.append(f"  - earlier launch {k}: {fleet_line(earlier)} The launch above kept its finished units and re-ran what it lost.")
     local = [uid for uid, r in results.items() if r["status"].startswith("local")]
     lines += [f"- **Units graded**: {sum('ungraded' not in r and r['status'] != 'missing' for r in results.values())} of {len(results)}; "
               f"{len(local)} single local debug point(s)" + (f" ({', '.join(local)})" if local else ""), ""]
+    lines += summary_section(results)
     lines += ["## Method", "",
               f"- Stimulus: {pat.LAUNCHED_BITS} bits of scrambled IDLE from the scrambler's reset state (seed 0x7FF, all ones), 8 ns UI, "
               f"{pat.EDGE_NS:g} ns linear launch edges ({0.8 * pat.EDGE_NS:g} ns from 10 % to 90 %); the scored window is bits {pat.SCORED_BITS} to {pat.LAUNCHED_BITS - 1} "
@@ -542,6 +610,93 @@ def nominal_only(decks: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
     return [(uid, r) for uid, r in decks if nominal(PvtPoint(resolve_corners([r["point"]["corner"]])[0], r["point"]["temp_c"], r["point"]["vdd"]))]
 
 
+def graded_decks(results: dict[str, dict], len_m: float, amp: float = 1.0) -> list[tuple[str, dict]]:
+    """The graded replay decks at ``len_m`` and the 1.00 V launch (``amp``)."""
+    return [(uid, r) for uid, r in transient_decks(results, len_m) if abs(r.get("amp", 1.0) - amp) < 1e-9 and "transient" in r]
+
+
+def length_stats(results: dict[str, dict], len_m: float, with_full: bool = False) -> dict:
+    """What the graded replay decks at ``len_m`` (1.00 V peak) show beside
+    the per-code pass counts: the wrong UIs in total and at the zero level,
+    the fewest errors of a code, the largest eye of a boosted code and the
+    slicing margins at the +/- 120 mV thresholds. With ``with_full`` the
+    full decks stand in when no replay deck at ``len_m`` is graded."""
+    decks = graded_decks(results, len_m)
+    if with_full and not decks:
+        decks = [(uid, r) for uid, r in full_decks(results, len_m) if "transient" in r]
+    rows = [(uid, code, r["transient"]["codes"][code]) for uid, r in decks for code in EYE_CODES]
+    fewest = min(rows, key=lambda row: row[2]["sequence"]["errors"]) if rows else None
+    boosted = [row[2]["eye"] for row in rows if row[1] != "00"]
+    biggest = max(boosted, key=lambda e: e["height_mv"]) if boosted else None
+    margins = [row[2]["eye"]["margin_v"] for row in rows]
+    errors = sum(row[2]["sequence"]["errors"] for row in rows)
+    return {"n": len(decks), "counts": {c: sum(r["transient"]["codes"][c]["sequence"]["errors"] == 0 for _, r in decks) for c in EYE_CODES},
+            "errors": errors, "zero_errors": sum(row[2]["sequence"]["errors_by_level"]["0"] for row in rows),
+            "fewest": (fewest[2]["sequence"]["errors"], fewest[1], fewest[0]) if fewest else None,
+            "eye": (biggest["height_mv"], biggest["height_norm"]) if biggest else None,
+            "positive": sum(m > 0 for m in margins), "margins": len(margins), "best_margin_v": max(margins) if margins else None}
+
+
+def zero_share(stats: dict) -> int:
+    """The share, in percent, of a length's wrong UIs that are zero-level UIs."""
+    return round(1e2 * stats["zero_errors"] / stats["errors"]) if stats["errors"] else 0
+
+
+def nominal_deck(results: dict[str, dict], len_m: float) -> dict | None:
+    """The graded 1.00 V replay deck at ``len_m`` and tt / 27 C / 3.30 V."""
+    return next((r for _, r in nominal_only(graded_decks(results, len_m))), None)
+
+
+def summary_section(results: dict[str, dict]) -> list[str]:
+    """The record's findings, each counted from the units above, never typed in."""
+    out = []
+    ac = [r["ac"] for _, r in by_group(results, "ac") if "ac" in r]
+    if ac:
+        boost = lambda code, f: [a["boost_db"][code][f] for a in ac if a["boost_db"][code][f] is not None]  # noqa: E731
+        b10, b11, b11h = boost("10", "31m25mhz"), boost("11", "31m25mhz"), boost("11", "62m5mhz")
+        out.append(f"- **Equalizer AC ({len(ac)} of 45 points)**: boost over the flat code at 31.25 MHz is {fmt(min(b10), 2)} to {fmt(max(b10), 2)} dB for code 10 "
+                   f"and {fmt(min(b11), 2)} to {fmt(max(b11), 2)} dB for code 11, against the 9.1 dB more the 100 m channel loses there than at 1 MHz; "
+                   f"at 62.5 MHz code 11 gives {fmt(min(b11h), 2)} to {fmt(max(b11h), 2)} dB against 14.1 dB.")
+    flat = length_stats(results, 0)
+    if flat["n"]:
+        ends = {amp: next((r["transient"]["codes"]["00"]["sequence"]["errors"] for _, r in graded_decks(results, 0, amp)), None) for amp in EXTRA_AMPS}
+        c = flat["counts"]
+        out.append(f"- **0 m, 1.00 V peak ({flat['n']} of 45 points)**: code 00 (flat) matches the launched sequence at {c['00']} points, codes 01 / 10 / 11 at "
+                   f"{c['01']} / {c['10']} / {c['11']}. At the launch endpoints (tt / 27 C / 3.30 V) code 00 makes {ends[0.95]} errors at 0.95 V and {ends[1.05]} at 1.05 V.")
+    far = length_stats(results, 100)
+    if far["n"]:
+        c = far["counts"]
+        out.append(f"- **100 m, 1.00 V peak ({far['n']} of 45 points)**: codes 00 / 01 / 10 / 11 match the launched sequence at {c['00']} / {c['01']} / {c['10']} / {c['11']} points; "
+                   f"the fewest errors are {far['fewest'][0]} of 2047 (code {far['fewest'][1]}, deck {far['fewest'][2]}), and {zero_share(far)} % of the wrong UIs are zero-level UIs. "
+                   + (f"The largest eye between adjacent levels behind a boosted code is {fmt(far['eye'][0], 4)} mV ({fmt(far['eye'][1], 3)} of the outer amplitude), "
+                      f"while {far['positive']} of {far['margins']} code-points have a positive slicing margin at the +/- 120 mV thresholds (the closest, {1e3 * far['best_margin_v']:.0f} mV)."
+                      if far["eye"] else "No boosted code opens the eye."))
+    inter = [r for _, r in graded_decks(results, INTERMEDIATE_LEN_M)]
+    if inter:
+        r = inter[0]
+        out.append(f"- **{INTERMEDIATE_LEN_M} m, 1.00 V peak (tt / 27 C / 3.30 V)**: errors of codes 00 / 01 / 10 / 11 are "
+                   + " / ".join(str(r["transient"]["codes"][c]["sequence"]["errors"]) for c in EYE_CODES) + ".")
+    a0, a100 = nominal_deck(results, 0), nominal_deck(results, 100)
+    if a0 and a100:
+        norm = lambda r, c: r["transient"]["codes"][c]["eye"]["height_norm"]  # noqa: E731
+        out.append(f"- **Negative controls (tt / 27 C / 3.30 V, 1.00 V peak)**: at 100 m the bypassed equalizer (code 00) leaves {fmt(norm(a100, '00'), 3)} of the outer amplitude between adjacent levels "
+                   f"against {fmt(norm(a100, '01'), 3)} and {fmt(norm(a100, '10'), 3)} for codes 01 and 10, and {fmt(norm(a0, '00'), 3)} for code 00 at 0 m.")
+    controls = [(uid, r) for uid, r in results.items() if "transient" in r]
+    if controls:
+        strong = sum(r["transient"]["control"]["errors"] > r["transient"]["codes"]["11"]["sequence"]["errors"] for _, r in controls)
+        out.append(f"- **Threshold control**: {strong} of {len(controls)} decks with a transient have more errors from the swapped reference than from code 11 with the right one"
+                   + ("." if strong == len(controls) else "; every other deck is listed under Failures."))
+    for mode, launch in ((0, "1.05 V peak MLT-3"), (1, "2.80 V peak Manchester")):
+        units_here = [r for _, r in by_group(results, "term") if r.get("mode10") == mode and "terminal" in r]
+        if units_here:
+            bad = sorted({f.split(":")[0] for r in units_here if not r["terminal"]["within_limits"] for f in r["terminal"]["failures"]})
+            out.append(f"- **Terminal voltages at 3.63 V, {launch}**: {sum(r['terminal']['within_limits'] for r in units_here)} of {len(units_here)} points are inside the D10 limits"
+                       + (f"; the others fail on {', '.join(bad)} (see the table)." if bad else "."))
+    return ["## Summary", ""] + out + [""] if out else ["## Summary", ""]
+
+
+
+
 EYE_CODES = ("00", "01", "10", "11")
 
 
@@ -564,7 +719,7 @@ def replay_section(results: dict[str, dict]) -> list[str]:
             if "transient" not in r:
                 out.append(head + " | ".join(["--"] * 7) + " |")
                 continue
-            cells = [fmt(r["transient"]["latency_ns"], 1), f"{fmt(m.get('vpin_p_min'), 4)} / {fmt(m.get('vpin_p_max'), 4)}"]
+            cells = [fmt_ns(r["transient"]["latency_ns"]), f"{fmt(m.get('vpin_p_min'), 4)} / {fmt(m.get('vpin_p_max'), 4)}"]
             for c in EYE_CODES:
                 e, s = r["transient"]["codes"][c]["eye"], r["transient"]["codes"][c]["sequence"]
                 cells.append(f"{fmt(e['height_mv'], 4)} / {s['errors']} / {fmt(s['timing_margin_ns'], 2)}")
@@ -600,7 +755,7 @@ def eye_section(results: dict[str, dict]) -> list[str]:
                 for code in EYE_CODES:
                     e = r["transient"]["codes"][code]["eye"]
                     lv = e["levels_v"]
-                    out.append(f"| {len_m} m | {amp:g} | {code} | {fmt(r['transient']['latency_ns'], 1)} | {fmt(e['phase_rel_ns'], 2)} | {fmt(e['height_mv'], 4)} | "
+                    out.append(f"| {len_m} m | {amp:g} | {code} | {fmt_ns(r['transient']['latency_ns'])} | {fmt(e['phase_rel_ns'], 2)} | {fmt(e['height_mv'], 4)} | "
                                f"{fmt(1e3 * e['amplitude_v'], 4)} | {fmt(e['height_norm'], 3)} | {fmt(e['eye_width_ns'], 2)} | {fmt(1e3 * e['margin_v'], 3)} | "
                                f"{fmt(e['slicing_width_ns'], 2)} | {fmt(1e3 * lv['p'], 0)} / {fmt(1e3 * lv['z'], 0)} / {fmt(1e3 * lv['n'], 0)} |")
     out += ["", "Intermediate length (tt / 27 C / 3.30 V, 1.00 V peak):", "",
@@ -637,9 +792,9 @@ def sequence_section(results: dict[str, dict]) -> list[str]:
             for code in EYE_CODES:
                 s = r["transient"]["codes"][code]["sequence"]
                 passing[code] += s["errors"] == 0
-                cells += [f"{s['errors']}" + (f" ({s['both_high']} both)" if s["both_high"] else ""), fmt(s["timing_margin_ns"], 2)]
+                cells += [errors_cell(s), fmt(s["timing_margin_ns"], 2)]
             ok = [code for code in EYE_CODES if r["transient"]["codes"][code]["sequence"]["errors"] == 0]
-            out.append(f"| {pvt(r['point'])} | {fmt(r['transient']['latency_ns'], 1)} | " + " | ".join(cells) + f" | {', '.join(ok) or 'none'} |")
+            out.append(f"| {pvt(r['point'])} | {fmt_ns(r['transient']['latency_ns'])} | " + " | ".join(cells) + f" | {', '.join(ok) or 'none'} |")
         out += ["", f"Zero-error points per code at {len_m} m: " + ", ".join(f"{c}: {n} of {counted}" for c, n in passing.items()) + "."]
     out += ["### Launch endpoints at tt / 27 C / 3.30 V", "",
             "| length | launch peak (V) | errors 00 / 01 / 10 / 11 |", "|---|---|---|"]
@@ -659,12 +814,11 @@ def one_fixed_setting(results: dict[str, dict]) -> list[str]:
     out = ["## Does one fixed equalizer setting cover 0 to 100 m?", ""]
     table = {}
     for len_m in LENGTHS:
-        decks = [r for _, r in transient_decks(results, len_m) if "transient" in r and abs(r.get("amp", 1.0) - 1.0) < 1e-9]
-        decks += [r for _, r in full_decks(results, len_m) if "transient" in r] if not decks else []
-        table[len_m] = {c: sum(r["transient"]["codes"][c]["sequence"]["errors"] == 0 for r in decks) for c in EYE_CODES}
+        decks = graded_decks(results, len_m) or [(uid, r) for uid, r in full_decks(results, len_m) if "transient" in r]
+        table[len_m] = {c: sum(r["transient"]["codes"][c]["sequence"]["errors"] == 0 for _, r in decks) for c in EYE_CODES}
         table[len_m]["_n"] = len(decks)
     inter = [(uid, r) for uid, r in nominal_only(transient_decks(results, INTERMEDIATE_LEN_M)) if "transient" in r]
-    cover = [c for c in EYE_CODES if all(table[l][c] == table[l]["_n"] and table[l]["_n"] for l in LENGTHS)]
+    cover = [c for c in EYE_CODES if all(table[len_m][c] == table[len_m]["_n"] and table[len_m]["_n"] for len_m in LENGTHS)]
     out += ["A setting covers a length when its slicer outputs match the launched sequence at every scored UI at every one of the 45 points (and at 50 m for the one point run):", ""]
     out += ["| code | 0 m: zero-error points | 100 m: zero-error points | 50 m (tt / 27 C / 3.30 V) |", "|---|---|---|---|"]
     for c in EYE_CODES:
@@ -676,20 +830,19 @@ def one_fixed_setting(results: dict[str, dict]) -> list[str]:
     elif cover:
         out.append(f"**Yes: one fixed setting (b1 b0 = {', '.join(cover)}) covers 0 to 100 m** on the points run.")
     else:
-        best = {l: max(table[l][c] for c in EYE_CODES) for l in LENGTHS}
-        need = []
-        for l in LENGTHS:
-            need += [c for c in EYE_CODES if table[l][c] == table[l]["_n"]]
-        covering = {l: [c for c in EYE_CODES if table[l][c] == table[l]["_n"]] for l in LENGTHS}
+        best = {len_m: max(table[len_m][c] for c in EYE_CODES) for len_m in LENGTHS}
+        covering = {len_m: [c for c in EYE_CODES if table[len_m][c] == table[len_m]["_n"]] for len_m in LENGTHS}
         out.append(f"**No.** The best single setting has zero errors at {best[0]} of {table[0]['_n']} point(s) at 0 m and {best[100]} of {table[100]['_n']} at 100 m. "
                    f"Settings with zero errors at every point of one length: 0 m: {', '.join(covering[0]) or 'none'}; 100 m: {', '.join(covering[100]) or 'none'}.")
         if covering[0] and covering[100]:
             out.append("Two settings cover the two lengths on the points run (one per length); the adaptation loop that would choose between them is out of scope.")
         elif covering[0]:
+            far = length_stats(results, 100, with_full=True)
             out.append("No setting decodes 100 m on the points run, so the number of settings needed is not bounded by this record: at least two (the flat code for 0 m and a "
-                       "boosted code behind the channel), and the boosted codes' eye at 100 m, about 0.2 V between adjacent levels, does not keep the zero level inside "
-                       "the 120 mV thresholds. The channel removes 9.1 dB more at 31.25 MHz than at 1 MHz and 14.1 dB more at 62.5 MHz (spec section 4.4); the equalizer "
-                       "must put that back, and a single-pole shelf cannot follow a square-root loss (the #49 record's shortfall at 62.5 MHz).")
+                       f"boosted code behind the channel). At 100 m the boosted codes open the eye between adjacent levels to {fmt(far['eye'][0], 4)} mV at most ({fmt(far['eye'][1], 3)} of the outer amplitude), "
+                       f"but {zero_share(far)} % of the wrong UIs are zero-level UIs and {far['positive']} of {far['margins']} code-points keep every scored UI clear of the +/- 120 mV thresholds "
+                       "(a slicing margin above zero): the channel's ISI moves the zero level by more than the thresholds allow. The channel removes 9.1 dB more at 31.25 MHz than at 1 MHz and 14.1 dB more at 62.5 MHz (spec section 4.4); the equalizer "
+                       "must put that back, and a single-pole shelf cannot follow a square-root loss (the #49 record's shortfall at 62.5 MHz). A design change (wider or adaptive thresholds, or less zero-level ISI) is needed and is not in this record.")
         else:
             out.append("No setting decodes 0 m on the points run; see the eye and sequence tables.")
     return out + [""]
@@ -706,7 +859,7 @@ def control_section(results: dict[str, dict]) -> list[str]:
             for code in EYE_CODES:
                 e, s = r["transient"]["codes"][code]["eye"], r["transient"]["codes"][code]["sequence"]
                 out.append(f"| {len_m} m | {code} | {fmt(e['height_mv'], 4)} | {fmt(1e3 * e['amplitude_v'], 4)} | {fmt(e['height_norm'], 3)} | {fmt(e['eye_width_ns'], 2)} | {s['errors']} |")
-    for kind, decks in (("full deck", [(u, r) for l in LENGTHS for u, r in full_decks(results, l)]),):
+    for kind, decks in (("full deck", [(u, r) for len_m in LENGTHS for u, r in full_decks(results, len_m)]),):
         for uid, r in decks:
             if "transient" not in r:
                 continue
@@ -723,7 +876,8 @@ def control_section(results: dict[str, dict]) -> list[str]:
                 continue
             c, ref = r["transient"]["control"], r["transient"]["codes"]["11"]["sequence"]["errors"]
             verdict = "fails as required" if c["errors"] > ref else ("uninformative: the reference already fails" if ref else "CONTROL PASSES")
-            out.append(f"| {len_m} m | {pvt(r['point'])} | {c['errors']} | {ref} | {c['errors_by_phase']} | {verdict} |")
+            amp = r.get("amp", 1.0)
+            out.append(f"| {len_m} m{'' if abs(amp - 1.0) < 1e-9 else f' @ {amp:g} V peak'} | {pvt(r['point'])} | {c['errors']} | {ref} | {c['errors_by_phase']} | {verdict} |")
         for uid, r in full_decks(results, len_m):
             if "transient" not in r:
                 continue
@@ -785,7 +939,7 @@ def failures(results: dict[str, dict]) -> list[str]:
         if "transient" in r and not r["transient"]["control"]["errors"]:
             out.append(f"- {uid}: the threshold control did NOT fail")
     if missing:
-        out.append("- Not run (" + ", ".join(f"{g}: {n}" for g, n in sorted(missing.items())) + "): every fleet launch was refused (`batch_no_capacity`, shared vCPU budget) and the grid was not run locally; these points are pending, not passed.")
+        out.append("- Not run (" + ", ".join(f"{g}: {n}" for g, n in sorted(missing.items())) + "): no complete fleet unit came back for these points (see the fleet lines above) and the grid was not run locally; these points are pending, not passed.")
     return sorted(out)
 
 
@@ -793,6 +947,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["stage", "submit", "collect", "local", "units"])
     ap.add_argument("--note", help="for `collect`: a line for the record")
+    ap.add_argument("--resume", action="store_true", help="for `submit`: klt sim --resume, to re-launch the shards a capacity refusal left unlaunched")
     ap.add_argument("rest", nargs="*", help="groups for `submit`, or the unit id for `local`")
     args = ap.parse_args()
     BUILD.mkdir(parents=True, exist_ok=True)
@@ -803,7 +958,7 @@ def main() -> int:
         return 0
     if args.command == "submit":
         groups = args.rest or [g for g in EXPERIMENTS if (BUILD / f"{g}.request.json").exists()]
-        return max(submit(group) for group in groups)
+        return max(submit(group, args.resume) for group in groups)
     if args.command == "local":
         return run_local(args.rest[0])
     if args.command == "units":
