@@ -15,14 +15,16 @@ and swaps only the executor:
 3. :func:`submit` writes one deck-list request and runs ``klt sim`` with
    ``--wait-for-capacity``; the fleet runs each deck verbatim, in its own
    directory, with ``ngspice -b``.
-4. :func:`collect`` parses each unit's captured stdout with the same
-   ``parse_measurements`` a local run uses and copies the stream and the
-   deck into the evidence bundle as ``<corner-id>.log`` / ``.spice``.
+4. :func:`collect` takes each unit's completion verdict from the report
+   (:func:`unit_verdict`), and only for a verified unit parses its captured
+   stdout with the same ``parse_measurements`` a local run uses. The stream
+   and the deck are copied into the evidence bundle as ``<corner-id>.log`` /
+   ``.spice`` either way.
+5. :func:`fleet_environment` derives the record's engine, models and
+   toolchain verdict from what the *worker* reported, never from this host.
 
 Nothing here grades the electrical result: the deck ships byte-for-byte and
-the harness's own checks evaluate the measurements, so a fleet record and a
-local record of the same deck are the same evidence modulo the engine
-instance that ran it (recorded from the fleet's report).
+the harness's own checks evaluate the measurements.
 """
 
 from __future__ import annotations
@@ -32,15 +34,22 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from . import toolchain as toolchain_mod
 from .corners import check_unique_artifact_ids
 from .pdk import Pdk
 from .runner import PointResult, _ERROR_RE, absolute_path, compose_deck, parse_measurements
 
 KLT = "klt"
 CAPACITY_WAIT_S = 600
+#: Stated whole-job wall bound: the fleet's ``sim`` profile ceiling. The decks
+#: run concurrently on one instance, so without it ``klt`` would bound the job
+#: by the serial sum of the per-deck timeouts, far above that ceiling.
+JOB_TIMEOUT_S = 3600
 
 
 class BatchError(RuntimeError):
@@ -93,6 +102,25 @@ def run_grid_batch(
     for path in (tb.include_path, *tb.subckt_paths):
         staged[str(absolute_path(path))] = path.name
         shutil.copyfile(path, decks_dir / path.name)
+    request, decks = build_request(tb, pdk, points, decks_dir, staged, timeout_s, num_threads)
+    request_path = workspace / "request.json"
+    request_path.write_text(json.dumps(request, indent=2) + "\n")
+    report = submit(request_path, workspace / "out", capacity_wait_s)
+    units = {unit.get("id"): unit for unit in report.get("units") or []}
+    results = collect(
+        tb, points, decks, units, workspace / "out", log_dir,
+        report_error=_report_error(report),
+    )
+    return results, report
+
+
+def build_request(
+    tb, pdk: Pdk, points, decks_dir: Path, staged: dict[str, str], timeout_s: int,
+    num_threads: int,
+) -> tuple[dict, dict[str, str]]:
+    """Write every point's relocated deck into ``decks_dir`` and return the
+    ``klt sim`` deck-list request (saved beside ``decks_dir``) and the deck
+    paths by corner id."""
     units = []
     decks: dict[str, str] = {}
     for point in points:
@@ -102,28 +130,25 @@ def run_grid_batch(
         deck_path = decks_dir / f"{point.corner_id}.spice"
         deck_path.write_text(deck)
         decks[point.corner_id] = str(deck_path)
+        # No ``inputs``: ``klt`` stages a relative include found beside the
+        # deck by itself, and a declared input that the deck includes makes
+        # the worker's PDK stamp ``not_comparable`` (stamp_scope_image).
         units.append({
             "id": point.corner_id,
-            "deck": f"decks/{deck_path.name}",
-            "inputs": [f"decks/{path.name}" for path in (tb.include_path, *tb.subckt_paths)],
+            "deck": f"{decks_dir.name}/{deck_path.name}",
             "timeout_s": timeout_s,
         })
     request = {
         "backend": "batch",
         "models": {"pdk": pdk.variant},
         "decks": units,
-        "options": {"threads_per_worker": num_threads},
-        # One instance for the whole grid: the worker runs the decks in its
-        # own core pool, far inside the whole-job ceiling that the serial
-        # bound would trip. Sharding would ask the fleet for one instance per
-        # slice, which a busy fleet refuses (batch_no_capacity).
-        "batch": {"job_ceiling_check": "warn"},
+        "options": {"threads_per_worker": num_threads, "require_pdk_match": True},
+        # One instance for the whole grid (sharding asks the fleet for one per
+        # slice, which a busy fleet refuses). A bound that does not fit the
+        # ceiling is refused before anything is uploaded.
+        "batch": {"job_timeout_s": JOB_TIMEOUT_S, "job_ceiling_check": "enforce"},
     }
-    request_path = workspace / "request.json"
-    request_path.write_text(json.dumps(request, indent=2) + "\n")
-    report = submit(request_path, workspace / "out", capacity_wait_s)
-    units = {unit.get("id"): unit for unit in report.get("units", [])}
-    return collect(tb, points, decks, units, workspace / "out", log_dir), report
+    return request, decks
 
 
 def submit(request_path: Path, outdir: Path, capacity_wait_s: int) -> dict:
@@ -144,38 +169,72 @@ def submit(request_path: Path, outdir: Path, capacity_wait_s: int) -> dict:
     return report
 
 
-def collect(tb, points, decks: dict[str, str], units: dict, outdir: Path,
-            log_dir: Path | None) -> list[PointResult]:
-    """Turn the fleet's per-unit streams into :class:`PointResult` rows.
+def _diagnostics(entry: dict) -> str:
+    return "; ".join(
+        f"{d.get('code')}: {d.get('message')}" for d in entry.get("diagnostics") or []
+    )
 
-    ``units`` is the report's ``units[]`` by id: a unit the fleet never ran
-    carries its diagnostic there (``batch_no_capacity`` and the like), which
-    becomes the point's message.
+
+def _report_error(report: dict) -> str:
+    """Why the request as a whole produced no units, if the report says."""
+    error = report.get("error")
+    if isinstance(error, dict):
+        return f"{error.get('code')}: {error.get('message')}"
+    return str(error) if error else _diagnostics(report)
+
+
+def unit_verdict(unit: dict | None) -> tuple[str, str]:
+    """Did the fleet verify that this deck ran to completion?
+
+    Returns ``("ok", "")`` or a non-ok status and why. The transcript is not
+    the verdict: a unit cut off mid-run can leave a stream that already holds
+    every ``.measure`` line.
+    """
+    if unit is None:
+        return "error", "the fleet's report has no unit for this point"
+    problems = []
+    if unit.get("status") != "pass":
+        problems.append(f"unit status {unit.get('status')!r}")
+    if unit.get("exit_code") != 0:
+        problems.append(f"exit code {unit.get('exit_code')!r}")
+    if unit.get("timed_out"):
+        problems.append("timed out")
+    for key in ("stdout_partial", "stderr_partial"):
+        if unit.get(key):
+            problems.append(f"{key}: completion not verified")
+    if not problems:
+        return "ok", ""
+    detail = _diagnostics(unit)
+    return "error", ", ".join(problems) + (f" ({detail})" if detail else "")
+
+
+def collect(tb, points, decks: dict[str, str], units: dict, outdir: Path,
+            log_dir: Path | None, report_error: str = "") -> list[PointResult]:
+    """Turn the fleet's units and streams into :class:`PointResult` rows.
+
+    ``units`` is the report's ``units[]`` by id. A point is ``ok`` only if
+    :func:`unit_verdict` verifies it and its stream holds every measurement;
+    an unverified point reports no values at all.
     """
     results = []
     for point in points:
-        unit_dir = outdir / point.corner_id
-        stream = unit_dir / "stdout.bin"
+        stream = outdir / point.corner_id / "stdout.bin"
         text = stream.read_text(errors="replace") if stream.is_file() else ""
-        diagnostics = "; ".join(
-            f"{d.get('code')}: {d.get('message')}" for d in units.get(point.corner_id, {}).get("diagnostics", [])
-        )
         if log_dir is not None:
             log_dir.mkdir(parents=True, exist_ok=True)
             (log_dir / f"{point.corner_id}.log").write_text(text or "no stream returned from the fleet\n")
             shutil.copyfile(decks[point.corner_id], log_dir / f"{point.corner_id}.spice")
-        measurements = parse_measurements(text)
-        first_error = next((line.strip() for line in text.splitlines() if _ERROR_RE.match(line)), "")
-        if not stream.is_file():
-            status, message = "error", diagnostics or "the fleet returned no stream for this point"
-        elif first_error:
-            status, message = "failed", first_error
-        elif any(n not in measurements for n in tb.measure):
-            status, message = "failed", "measurements missing from the fleet's stream"
-        elif stream.is_file() and not stream.with_name("stderr.bin").is_file():
-            status, message = "failed", ""
-        else:
-            status, message = "ok", ""
+        unit = units.get(point.corner_id)
+        status, message = unit_verdict(unit)
+        if unit is None and report_error:
+            message = f"{message}: {report_error}"
+        measurements = parse_measurements(text) if status == "ok" else {}
+        if status == "ok":
+            first_error = next((line.strip() for line in text.splitlines() if _ERROR_RE.match(line)), "")
+            if first_error:
+                status, message = "failed", first_error
+            elif any(n not in measurements for n in tb.measure):
+                status, message = "failed", "measurements missing from the fleet's stream"
         results.append(PointResult(
             point=point, status=status, measurements=measurements,
             missing=[n for n in tb.measure if n not in measurements], message=message,
@@ -184,3 +243,56 @@ def collect(tb, points, decks: dict[str, str], units: dict, outdir: Path,
             log_path=log_dir / f"{point.corner_id}.log" if log_dir else None,
         ))
     return results
+
+
+@dataclass(frozen=True)
+class WorkerPdk:
+    """The models a fleet run resolved, in ``Pdk.provenance``'s shape."""
+
+    record: dict
+
+    def provenance(self) -> dict:
+        return self.record
+
+
+def fleet_environment(
+    report: dict, pdk: Pdk, results: list[PointResult], pins: dict, allow_drift: bool
+) -> tuple[list[PointResult], str, WorkerPdk, dict]:
+    """The record's engine, models and toolchain verdict, from the worker.
+
+    Returns ``(results, ngspice, pdk, toolchain_summary)``. The pins are
+    re-evaluated against the worker's engine and PDK stamp; what the report
+    does not state is ``unknown``, which does not satisfy a pin. Unless
+    ``allow_drift``, a drifted run's ``ok`` points are demoted to errors.
+    """
+    env = report.get("environment") or {}
+    worker = (env.get("remote") or {}).get("worker_environment") or {}
+    stamp = worker.get("pdk") or {}
+    words = str(stamp.get("stamp_text") or "").split()
+    if words[:1] == ["open_pdks"] and len(words) > 1:
+        version = words[1]
+    else:
+        version = words[0] if words else "unknown"
+    engine = str(env.get("engine_version") or "")
+    ngspice = f"ngspice-{engine}" if engine else "ngspice (version not reported)"
+    python = ".".join(str(part) for part in sys.version_info[:3])
+    drifts = toolchain_mod.check(version, ngspice, python, pins)
+    if drifts and not allow_drift:
+        reason = "fleet toolchain drift: " + "; ".join(str(d) for d in drifts)
+        results = [
+            replace(r, status="error", message=reason, measurements={},
+                    missing=r.missing + list(r.measurements))
+            if r.status == "ok" else r
+            for r in results
+        ]
+    worker_pdk = WorkerPdk({
+        "name": pdk.name,
+        "path": f"{stamp.get('root')}/{stamp.get('variant')}" if stamp.get("root") else "not reported",
+        "variant": stamp.get("variant") or "variant not reported",
+        "version": version,
+        "discovered_via": (
+            f"batch worker stamp {stamp.get('stamp_scheme')} {stamp.get('stamp_sha256')}"
+            if stamp.get("stamp_sha256") else "batch worker, which reported no stamp"
+        ),
+    })
+    return results, ngspice, worker_pdk, toolchain_mod.summary(drifts, pins, allowed=allow_drift)

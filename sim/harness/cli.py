@@ -56,7 +56,7 @@ from pathlib import Path
 
 from . import HARNESS_VERSION
 from . import toolchain as toolchain_mod
-from .batch import run_grid_batch
+from .batch import fleet_environment, run_grid_batch
 from .corners import (
     Corner,
     CornerSelectionError,
@@ -361,15 +361,15 @@ def _simulate_and_record(
             capacity_wait_s=args.capacity_wait,
         )
         remote = report.get("environment", {}).get("remote") or {}
-        jobs = [fleet.get("job_id") for fleet in remote.get("fleet", [])] if isinstance(remote, dict) else []
-        jobs = jobs or [remote.get("job_id")] if isinstance(remote, dict) else []
         tb.evidence.notes.append(
-            "Executed on the batch fleet as a `klt sim` deck-list request (job id(s): "
-            + ", ".join(str(j) for j in jobs if j) + "); decks were composed by the harness "
-            "and shipped byte-for-byte."
+            "Executed on the batch fleet as a `klt sim` deck-list request (job id: "
+            f"{remote.get('job_id') or 'not reported'}); decks were composed by the harness "
+            "and shipped byte-for-byte. Engine, PDK and toolchain verdict below are the "
+            "worker's."
         )
-        ngspice = f"{report.get('environment', {}).get('engine') or 'ngspice'} "
-        ngspice += str(report.get("environment", {}).get("engine_version") or "(fleet)")
+        results, ngspice, pdk, tc_summary = fleet_environment(
+            report, pdk, results, tc_summary["pins"], args.allow_toolchain_drift
+        )
     else:
         results = run_grid(
             tb, pdk, points, workdir, jobs=args.jobs, log_dir=log_dir, num_threads=args.num_threads

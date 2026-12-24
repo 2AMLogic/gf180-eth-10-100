@@ -1,0 +1,4 @@
+# xschem project rc for design/ -- adds the gf180mcuD device symbols.
+# klt netlist exports PDK_ROOT / PDK into the xschem process when --pdk or
+# --pdk-root is given, so the PDK's own xschemrc agrees with the resolved install.
+source $env(PDK_ROOT)/gf180mcuD/libs.tech/xschem/xschemrc
