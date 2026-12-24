@@ -10,6 +10,16 @@ _None yet._
 
 ## Entries
 
+### 2026-12-24
+
+- **PR #57**: fix(sim): TX line driver -- score the NLP, fix the 10BASE-TX bench bias, re-size the pre-driver and trim ladder (#54)
+- **PR #56**: feat(design): 100BASE-TX receive front end with a 2-bit equalizer and MLT-3 slicers, single-corner record
+- **PR #53**: Clock multiplier: DR-0002, multiphase oscillator and open-loop bench (M45 record blocked on fleet capacity)
+- **PR #52**: feat(design): current-mode TX line driver with 6-bit trim, benches and schematic evidence
+- **Issue #54** (closed): Close the open TX line driver work from #48: rows 10/12/14 failures, 45-point grid, negative controls
+- **Issue #49** (closed): Draw the 100BASE-TX receive equalizer and MLT-3 slicers with a single-corner DC and AC record
+- **Issue #48** (closed): Draw the current-mode TX line driver with 6-bit amplitude trim and simulate it into the reference network
+
 ### 2026-12-22
 
 - **PR #42**: docs: source Clause 28 arbitration defaults
