@@ -11,6 +11,7 @@ T {MP1/MP2/MN1/MN2: n1 = ~(en & x).  MPu/MPcs and MNd/MNcs form a current-starve
 T {g ramps at I_dyn / C_gate; the output current edge is set by that ramp, not by logic speed.} 0 -145 0 0 0.3 0.3 {layer=15}
 T {The pull-up current is a PMOS mirror of pbn; the pull-down is the NMOS mirror of the live} 0 -120 0 0 0.3 0.3 {layer=15}
 T {mode reference (vb100 or vb10), so the slew scales with the mode's reference current.} 0 -95 0 0 0.3 0.3 {layer=15}
+T {MNd (2 um) limits the turn-off's initial pull to the pull-down current, matching the edges.} 0 -50 0 0 0.3 0.3 {layer=15}
 T {Mclamp: CLAMP_M reference units, diode-connected: the ramp stops at the reference VGS.} 0 -70 0 0 0.3 0.3 {layer=15}
 C {devices/ipin.sym} -120 60 0 0 {name=p_en lab=en}
 C {devices/ipin.sym} -120 0 0 0 {name=p_x lab=x}
@@ -142,7 +143,7 @@ lab=avdd}
 C {devices/lab_pin.sym} 750 300 0 0 {name=p3 sig_type=std_logic lab=avdd}
 C {symbols/nfet_03v3.sym} 900 300 0 0 {name=MNd
 L=0.3u
-W=40u
+W=2u
 nf=1
 m=1
 model=nfet_03v3

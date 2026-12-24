@@ -31,8 +31,10 @@ BITS = [f"t100_{k}" for k in range(6)] + [f"t10_{k}" for k in range(6)]
 
 #: Ideal reference currents: one per mode, exactly one live (the bias generator
 #: is out of scope, issue #48). Each reference diode is 4 units, so the 100BASE-TX
-#: unit carries 0.5 mA and the 10BASE-TX unit, 2.5x wider, 1.25 mA.
-I_REF100, I_REF10 = "2.0m", "5.0m"
+#: unit carries 0.6 mA and the 10BASE-TX unit, 2.5x wider, 1.5 mA: the nominal
+#: code 32 (68 units) drives 1.0 V and 2.5 V into the section 4.2 load, whose
+#: MDI voltage is 24.9 ohm x the sink current (issue #54).
+I_REF100, I_REF10 = "2.4m", "6.0m"
 
 
 def header(name: str, what: str) -> list[str]:
@@ -42,10 +44,13 @@ def header(name: str, what: str) -> list[str]:
         "* block and .end. Harness parameters: vdd_val, vdd_nom, temp_c.",
         "* The reference currents are IDEAL sources: the bias generator is out of",
         "* scope (issue #48); every record taken with this bench says so.",
+        "* mode10 is a logic input at vdd_val, and the reference currents switch on",
+        "* its level: record 20261224-121841 multiplied it as if it were 1 V and drew",
+        "* 3.3x the 10BASE-TX reference current (issue #54).",
         "Vavdd avdd 0 {vdd_val}",
         "Vvss vss 0 0",
-        f"Biref100 0 iref100 I=\"(1-v(mode10))*{I_REF100}\"",
-        f"Biref10 0 iref10 I=\"v(mode10)*{I_REF10}\"",
+        f"Biref100 0 iref100 I=\"(v(mode10)<vdd_val/2?{I_REF100}:0)\"",
+        f"Biref10 0 iref10 I=\"(v(mode10)<vdd_val/2?0:{I_REF10})\"",
         "Xload txp txn avdd mdi_p mdi_m eth_tx_testload",
         f"Xdut txp txn avdd vss en mode10 pon non {' '.join(BITS)} iref100 iref10 tx_line_driver",
         "let_mdi_placeholder",
@@ -91,8 +96,13 @@ T_END_MLT3 = T_PATTERN + UI * sum(n for _, n in MLT3_RUNS) + 40
 # bit 0 is - then + (IEEE 802.3 10BASE-T Manchester, either sense).
 MANCHESTER_BYTES = [0xFF, 0x00, 0x55, 0x01]
 HALF = 50.0
-T_NLP = 3600.0
-T_END_10 = T_NLP + 300
+#: The NLP follows the data by 460 ns of idle: the grader calls a gap idle
+#: once the MDI has sat at its middle level for 150 ns (sim/limits/tx_10baset.json),
+#: and the first gap of 160 ns left too little of it once the edges were counted.
+T_NLP = 3900.0
+#: 500 ns of idle after the pulse, so it returns to an idle the grader can see
+#: before the trace ends.
+T_END_10 = T_NLP + 600
 
 
 def manchester_levels() -> list[tuple[float, float]]:
@@ -209,17 +219,24 @@ def main() -> None:
 
     # ---- 10BASE-TX Manchester + NLP ----------------------------------------
     segs_p, segs_n = [], []
-    for lvl, when in manchester_levels():
+    data = manchester_levels()
+    for lvl, when in data:
         (segs_p if lvl < 0 else segs_n).append((when, 1))
         (segs_n if lvl < 0 else segs_p).append((when, 0))
-    segs_p.append((T_NLP, 1))
-    segs_p.append((T_NLP + 100, 0))
+    # Release the line after the last half-bit: without this it stays driven,
+    # there is no idle and no link pulse (records up to 20261224-140729).
+    t_data_end = data[-1][1] + HALF
+    segs_p.append((t_data_end, 0))
+    segs_n.append((t_data_end, 0))
+    # A link pulse is positive at the MDI, which is the ``non`` side.
+    segs_n.append((T_NLP, 1))
+    segs_n.append((T_NLP + 100, 0))
     lines = header("tx_driver_10baset", "10BASE-TX Manchester data and one normal link pulse (row 14; row 26)")
     lines[0] = "* tx_driver_10baset -- 10BASE-TX Manchester data and one NLP into the section 4.2 load"
     lines += [
         "* mode10 high throughout; TX disabled for the first 200 ns, then Manchester",
-        "* data FF 00 55 01 (100 ns and 50 ns plateaus), an idle gap, and one 100 ns",
-        "* normal link pulse. First emission: the first data half-bit.",
+        "* data FF 00 55 01 (100 ns and 50 ns plateaus), a 460 ns idle gap, and one",
+        "* 100 ns normal link pulse. First emission: the first data half-bit.",
         "Vmode mode10 0 {vdd_val}",
         f"Ven en 0 PWL(0 0 {T_EN:g}n 0 {T_EN + 1:g}n {{vdd_val}})",
         pwl("Vpon", "pon", "0", segs_p),

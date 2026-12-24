@@ -194,27 +194,32 @@ def _level_visits(v, levels, tolerance):
 
 
 def find_edges(
-    t, v, *, levels: int = 3, band: float = 0.1, low_pct: float = 0.1, high_pct: float = 0.9
+    t, v, *, levels: int = 3, band: float = 0.1, low_pct: float = 0.1, high_pct: float = 0.9,
+    nominal: list[float] | None = None,
 ) -> list[Edge]:
     """Every transition between two of the waveform's ``levels`` nominal levels.
 
-    A sample is *at* a level when it lies within ``band`` of one level step
-    from it. Walking the waveform, each time the signal is at a level other
-    than the last one it was at, that pair is an edge; samples outside every
-    band (the transition itself, ringing) are skipped, and ringing that
-    returns to the same level is not an edge. ``low_pct`` / ``high_pct``
-    select the two fractions of the edge's own amplitude that bound its
-    duration. A transition that lands a sample inside an *intermediate*
-    level's band is reported as two edges, which is what an MLT-3 stream
-    (adjacent levels only) never does. An edge without samples bracketing
-    the requested crossings raises :class:`WaveformError`.
+    The levels are ``nominal_levels(v, levels)`` unless ``nominal`` gives
+    them (for a slice of a longer waveform, whose own extremes may not be
+    its levels). A sample is *at* a level when it lies within ``band`` of one
+    level step from it. Walking the waveform, each time the signal is at a
+    level other than the last one it was at, that pair is an edge; samples
+    outside every band (the transition itself, ringing) are skipped, and
+    ringing that returns to the same level is not an edge. ``low_pct`` /
+    ``high_pct`` select the two fractions of the edge's own amplitude that
+    bound its duration. A transition that lands a sample inside an
+    *intermediate* level's band is reported as two edges, which is what an
+    MLT-3 stream (adjacent levels only) never does. An edge without samples
+    bracketing the requested crossings raises :class:`WaveformError`.
     """
     _check_waveform("waveform", t, v)
     if not 0 <= low_pct < high_pct <= 1:
         raise WaveformError(f"need 0 <= low_pct < high_pct <= 1, got {low_pct!r}, {high_pct!r}")
     if band <= 0 or band >= 0.5:
         raise WaveformError(f"band must be in (0, 0.5) of a level step, got {band!r}")
-    lv = nominal_levels(v, levels)
+    lv = nominal_levels(v, levels) if nominal is None else list(nominal)
+    if len(lv) < 2:
+        raise WaveformError(f"a waveform needs at least two levels, got {lv!r}")
     step = lv[1] - lv[0]
     if step == 0:
         return []
@@ -679,9 +684,22 @@ def _edge_failures(edges: list[Edge], kind: str, lo: float, hi: float, row: str)
 DEFAULT_10BASET_LIMITS_PATH = Path(__file__).resolve().parent.parent / "limits" / "tx_10baset.json"
 
 
+#: A gap shorter than this, as a multiple of the nominal pulse width, is not
+#: idle: no two link pulses come that close (NLPs 62.5 us apart, FLP pulses
+#: 62.5 us apart) and no Manchester gap is that long.
+MIN_IDLE_PULSES = 1.5
+
+
 @dataclass(frozen=True)
 class Limits10:
-    """Row-14 thresholds read from a JSON config (see :func:`Limits10.load`)."""
+    """Row-14 thresholds read from a JSON config (see :func:`Limits10.load`).
+
+    ``min_idle_s`` is how long the driver must sit at the middle level for a
+    gap to be idle (``MIN_IDLE_PULSES`` times ``pulse_s`` unless the file sets
+    it); ``min_pulses`` is how many link pulses a waveform must have scored
+    before the row is graded (a bench with an NLP sets 1, so an NLP that is
+    missing, merged into the data or too short to be a pulse fails as not
+    measured instead of passing unnoticed)."""
 
     peak_min_v: float
     peak_max_v: float
@@ -697,6 +715,13 @@ class Limits10:
     status: str
     source: str
     path: str
+    min_idle_s: float | None = None
+    min_pulses: int = 0
+
+    @property
+    def idle_s(self) -> float:
+        """The least gap that counts as idle, in seconds."""
+        return MIN_IDLE_PULSES * self.pulse_s if self.min_idle_s is None else self.min_idle_s
 
     @classmethod
     def load(cls, path: str | os.PathLike[str] | None = None) -> "Limits10":
@@ -739,8 +764,14 @@ class Limits10:
         source = doc.get("source", "")
         if not isinstance(source, str):
             raise WaveformError(f"{w}'source' must be a string, got {type(source).__name__}")
+        min_idle = doc.get("min_idle_s")
+        if min_idle is not None:
+            min_idle = _number(doc, "min_idle_s", w, 1e-15, math.inf)
+        min_pulses = doc.get("min_pulses", 0)
+        if isinstance(min_pulses, bool) or not isinstance(min_pulses, int) or min_pulses < 0:
+            raise WaveformError(f"{w}'min_pulses' must be an integer >= 0, got {min_pulses!r}")
         return cls(*peak, halfbit, frac, min_halfbits, pulse, pfrac, low_pct, high_pct, band, row,
-                   status.strip(), source, path)
+                   status.strip(), source, path, min_idle, min_pulses)
 
 
 def halfbit_samples(t, v, edges, *, halfbit: float, sample_frac: float = 0.5) -> list[Hold]:
@@ -769,27 +800,68 @@ def halfbit_samples(t, v, edges, *, halfbit: float, sample_frac: float = 0.5) ->
     return out
 
 
-def pulse_samples(t, v, edges, *, width: float, at: float) -> list[Hold]:
-    """Sample the driven lobe of every pulse ``at`` seconds into it.
+def idle_visits(t, v, *, band: float, min_idle: float) -> list[tuple[int, int]]:
+    """Sample index ranges of the visits to the middle level that lasted at
+    least ``min_idle``.
 
-    A pulse is a plateau between a rising and a falling full-step transition
-    whose duration is within half again of ``width`` (0.5x to 1.5x); each is
-    sampled once, ``at`` after its entering transition's 50 % crossing (the
-    section 2.4 rule for NLP and FLP: 50 ns into each nominal 100 ns pulse).
-    """
+    The middle level is the midpoint of the trace's bottom and top levels:
+    where a two-level driver sits while it transmits nothing. A sample is at a
+    level when within ``band`` of the bottom-to-top swing of it (the tolerance
+    the two-level edge finder uses, though this split has three levels). A
+    transition between the two levels passes through the middle band in a
+    fraction of its own duration, never for ``min_idle``, so a data stream is
+    one visit-free stretch between idles however many half-bits it holds."""
+    lo, hi = min(v), max(v)
+    mid = (lo + hi) / 2
+    return [(first, last) for level, first, last in _level_visits(v, [lo, mid, hi], band * (hi - lo))
+            if level == mid and t[last] - t[first] >= min_idle]
+
+
+def transmissions(t, v, *, band: float, min_idle: float) -> list[tuple[int, int]]:
+    """Sample index ranges of the bursts between the idles of :func:`idle_visits`:
+    each is the trace from one idle's end to the next idle's start, or to a
+    trace end. A flat trace has none."""
+    out: list[tuple[int, int]] = []
+    start = 0
+    for first, last in idle_visits(t, v, band=band, min_idle=min_idle):
+        if first - 1 >= start:
+            out.append((start, first - 1))
+        start = last + 1
+    if len(t) - 1 >= start:
+        out.append((start, len(t) - 1))
+    return out
+
+
+def _pulse_of_transmission(t, v, levels, *, band: float, width: float, at: float) -> Hold | None:
+    """The link pulse of one transmission, or ``None`` when it is not one.
+
+    ``levels`` are the whole trace's ``(bottom, middle, top)``, not the
+    transmission's own. A link pulse (an NLP, or one pulse of an FLP burst) is
+    a transmission that is a single visit to the top level: entered from idle
+    and returned to idle, with no visit to the bottom level and no transition
+    inside. Its duration is taken between the 50 % crossings of the two
+    idle-to-top transitions; it is a pulse when that lies within half again
+    of ``width``. A transmission that touches a trace end has no second
+    crossing and is not scored."""
     if not math.isfinite(width) or width <= 0:
         raise WaveformError(f"width must be above 0, got {width!r}")
     if not math.isfinite(at) or at < 0:
         raise WaveformError(f"at must be >= 0, got {at!r}")
-    out: list[Hold] = []
-    for entering, leaving in pairwise(edges):
-        if not entering.rising or not leaving.falling:
-            continue
-        if not 0.5 * width <= leaving.t_mid - entering.t_mid <= 1.5 * width:
-            continue
-        when = entering.t_mid + at
-        out.append(Hold(entering.v_to, entering.t_mid, leaving.t_mid, when, _value_at(t, v, when)))
-    return out
+    lo, mid, hi = levels
+    visits = [(level, first, last) for level, first, last in _level_visits(v, levels, band * (hi - lo))
+              if level != mid]
+    if [level for level, _, _ in visits] != [hi]:
+        return None
+    half = mid + 0.5 * (hi - mid)
+    _, first, last = visits[0]
+    try:
+        _, t_enter = _crossing(t, v, 0, first, half, True)
+        _, t_leave = _crossing(t, v, last, len(t) - 1, half, False)
+    except WaveformError:
+        return None
+    if not 0.5 * width <= t_leave - t_enter <= 1.5 * width:
+        return None
+    return Hold(hi, t_enter, t_leave, t_enter + at, _value_at(t, v, t_enter + at))
 
 
 @dataclass
@@ -835,13 +907,32 @@ class Metrics10:
 
 def measure_10baset(t, v, limits: Limits10) -> Metrics10:
     """Half-bit and link-pulse samples of one 10BASE-TX differential waveform,
-    measured the way ``limits`` says (a two-level waveform)."""
-    edges = find_edges(t, v, levels=2, band=limits.band, low_pct=limits.low_pct, high_pct=limits.high_pct)
-    return Metrics10(
-        samples=len(t), t_start=t[0], t_end=t[-1], vpp=vpp(v), levels=nominal_levels(v, 2),
-        halfbits=halfbit_samples(t, v, edges, halfbit=limits.halfbit_s, sample_frac=limits.sample_frac),
-        pulses=pulse_samples(t, v, edges, width=limits.pulse_s, at=limits.pulse_frac * limits.pulse_s),
-    )
+    measured the way ``limits`` says (a two-level waveform).
+
+    The trace is cut at its idles into transmissions (see
+    :func:`transmissions`). Every plateau between two transitions of a
+    transmission is sampled as half-bits (:func:`halfbit_samples`); a
+    transmission that is one excursion from idle to idle is a link pulse
+    (:func:`link_pulses`). The first and last plateau of a transmission are
+    entered from or left to idle, so they bound no plateau and are not
+    scored."""
+    _check_waveform("waveform", t, v)
+    halfbits: list[Hold] = []
+    pulses: list[Hold] = []
+    at = limits.pulse_frac * limits.pulse_s
+    levels = nominal_levels(v, 2)
+    for first, last in transmissions(t, v, band=limits.band, min_idle=limits.idle_s):
+        if last - first < 1:
+            continue
+        ts, vs = t[first:last + 1], v[first:last + 1]
+        edges = find_edges(ts, vs, band=limits.band, low_pct=limits.low_pct, high_pct=limits.high_pct,
+                           nominal=levels)
+        halfbits += halfbit_samples(ts, vs, edges, halfbit=limits.halfbit_s, sample_frac=limits.sample_frac)
+        pulse = _pulse_of_transmission(ts, vs, nominal_levels(v, 3), band=limits.band, width=limits.pulse_s, at=at)
+        if pulse is not None:
+            pulses.append(pulse)
+    return Metrics10(samples=len(t), t_start=t[0], t_end=t[-1], vpp=vpp(v), levels=levels,
+                     halfbits=halfbits, pulses=pulses)
 
 
 @dataclass
@@ -882,6 +973,11 @@ def grade_10baset(metrics: Metrics10, limits: Limits10) -> Verdict10:
         failures.append(
             f"{row}only {len(metrics.halfbits)} half-bit sample(s), at least {limits.min_halfbits} expected "
             "(flat or truncated waveform)"
+        )
+    if len(metrics.pulses) < limits.min_pulses:
+        failures.append(
+            f"{row}only {len(metrics.pulses)} link pulse(s) scored, at least {limits.min_pulses} expected "
+            "(missing, merged into the data, or outside half again of the nominal width)"
         )
     for sign, name in ((1, "+"), (-1, "-")):
         if not any(h.level * sign > 0 for h in metrics.all_samples):

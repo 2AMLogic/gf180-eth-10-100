@@ -24,6 +24,13 @@ this script only adds what the fleet needs and what the benches grade:
 provisioned per process corner at 27 C / 3.30 V by `collect` of the trim
 sweep (spec section 6.3); without it the traffic benches run the nominal
 code 32.
+
+`--benches trim` stages and submits one bench alone (the trim sweep first,
+then the traffic benches with its codes).  Two negative controls ride with
+the traffic submission (issue #54): the tt / 27 C / 3.30 V unit of each
+bench with one fault planted -- a 5 % smaller sink current on the positive
+side (every 100-mode p sink scaled), and the 100-mode trim bit 5 held at 1
+-- each graded against the unfaulted unit of the same bench and point.
 """
 
 from __future__ import annotations
@@ -67,6 +74,39 @@ DECKS_PER_JOB = 17
 #: reserved for voltage and temperature drift when the code is chosen.
 GUARD_FRAC = 0.4
 PDK_REL = "gf180mcuD"
+#: Threshold voltage of the 6 V NMOS unit (W=50u L=2u) at tt / 27 C, from the
+#: model's operating-point `vth`: the sinks' saturation margin is reported
+#: against it (VDS min minus VGS max minus VTH), a screen, not a row.
+NFET06_VTH0 = 0.70
+#: The benches' ideal reference currents (sim/tx-line-driver/gen_benches.py).
+I_REF100, I_REF10 = "2.4 mA", "6.0 mA"
+#: The negative controls: unit-id suffix -> (bench, fault).
+CONTROLS = {"p95": ("mlt3", "p_current_0.95"), "stuck5": ("trim", "stuck_bit_100_5")}
+CONTROL_POINT = ("tt", 27.0, 3.3)
+
+
+def faulted_dut(text: str, scale: float) -> str:
+    """The DUT netlist with every 100-mode positive-side sink scaled by
+    ``scale``: the offset bank's ``m`` and the six trim banks' ``cnt``.  Seven
+    lines must change, or the netlist is not the one this knows."""
+    text = text.replace("\n+", " ")
+    out, n = re.subn(r"^(XMoff100p .*) m=36$", rf"\g<1> m={36 * scale:g}", text, flags=re.MULTILINE)
+    out, k = re.subn(r"^(XB100p[0-5] .*)cnt=(\d+)$", lambda m: f"{m.group(1)}cnt={int(m.group(2)) * scale:g}", out, flags=re.MULTILINE)
+    if (n, k) != (1, 6):
+        raise SystemExit(f"p_current fault: expected the offset bank and six trim banks, changed {n} and {k}")
+    return out
+
+
+def faulted_fragment(bench: str, fault: str, text: str) -> str:
+    """The bench fragment with ``fault`` planted.  A stuck trim bit is a bench
+    fault (the trim word is the bench's input): the bit's decoder is replaced
+    by a constant at vdd_val."""
+    if fault != "stuck_bit_100_5":
+        raise SystemExit(f"no bench fault {fault!r}")
+    out, n = re.subn(r"^Btb100_5 t100_5 0 V=.*$", "Btb100_5 t100_5 0 V='{vdd_val}'", text, flags=re.MULTILINE)
+    if n != 1:
+        raise SystemExit(f"{fault}: expected one decoder line for t100_5, changed {n}")
+    return out
 
 
 def sha256_file(path: Path) -> str:
@@ -114,8 +154,10 @@ def transport_deck(deck: str, pdk, stage_files: dict[str, Path]) -> str:
     return text
 
 
-def stage(codes: dict[str, dict[str, int]] | None) -> tuple[Path, Path]:
-    """Compose every deck into STAGE and write the request. Returns both paths."""
+def stage(codes: dict[str, dict[str, int]] | None, benches: list[str] | None = None) -> tuple[Path, Path]:
+    """Compose every deck into STAGE and write the request. Returns both paths.
+    ``benches`` names the benches to stage (default: all three); the controls
+    ride with their bench."""
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
@@ -123,12 +165,15 @@ def stage(codes: dict[str, dict[str, int]] | None) -> tuple[Path, Path]:
     stage_files: dict[str, Path] = {}
     decks, units = [], {}
     for bench, experiment in BENCHES.items():
+        if benches and bench not in benches:
+            continue
         tb = tb_mod.load(SIM / experiment / "testbench")
         for path in (tb.netlist, *tb.subckts):
             if path.name in stage_files:
                 continue
             shutil.copyfile(path, STAGE / path.name)
             stage_files[path.name] = path
+        dut = next(path for path in tb.subckts if path.name == "tx_line_driver.spice")
         outputs = [] if bench == "trim" else ["mdi.txt"]
         for point in points():
             params = dict(tb.params)
@@ -141,6 +186,28 @@ def stage(codes: dict[str, dict[str, int]] | None) -> tuple[Path, Path]:
             (STAGE / f"{uid}.spice").write_text(deck)
             units[uid] = {"bench": bench, "point": point.as_dict(), "params": params}
             decks.append({"id": uid, "deck": f"stage/{uid}.spice", "outputs": outputs, "timeout_s": UNIT_TIMEOUT_S})
+            if (point.corner.name, point.temp_c, point.vdd) != CONTROL_POINT:
+                continue
+            for suffix, (fault_bench, fault) in CONTROLS.items():
+                if fault_bench != bench:
+                    continue
+                faulted = deck
+                if fault.startswith("p_current_"):
+                    name = f"tx_line_driver_{suffix}.spice"
+                    (STAGE / name).write_text(faulted_dut(dut.read_text(), float(fault.split("_")[2])))
+                    stage_files[name] = STAGE / name
+                    faulted = deck.replace('"tx_line_driver.spice"', f'"{name}"')
+                else:
+                    name = f"{tb.netlist.stem}_{suffix}.spice"
+                    (STAGE / name).write_text(faulted_fragment(bench, fault, tb.netlist.read_text()))
+                    stage_files[name] = STAGE / name
+                    faulted = deck.replace(f'"{tb.netlist.name}"', f'"{name}"')
+                if faulted == deck:
+                    raise SystemExit(f"{bench} {fault}: the deck did not name the file to fault")
+                fuid = f"{uid}_{suffix}"
+                (STAGE / f"{fuid}.spice").write_text(faulted)
+                units[fuid] = {"bench": bench, "point": point.as_dict(), "params": params, "fault": fault, "baseline": uid}
+                decks.append({"id": fuid, "deck": f"stage/{fuid}.spice", "outputs": outputs, "timeout_s": UNIT_TIMEOUT_S})
     request = {"backend": "batch", "models": {"pdk": PDK_REL}, "decks": decks,
                "options": {"timeout_s": UNIT_TIMEOUT_S, "threads_per_worker": 1}}
     request_path = BUILD / "tx-line-driver.request.json"
@@ -229,6 +296,8 @@ def grade_unit(bench: str, unit_dir: Path, measurements: dict[str, float]) -> di
         result.update({
             "row14": {"passed": verdict.passed, "failures": verdict.failures, "peak_pos": m.peak_pos,
                       "peak_neg": m.peak_neg, "n_halfbits": len(m.halfbits), "n_pulses": len(m.pulses),
+                      "pulse": "none scored" if not m.pulses else ", ".join(f"{h.value:.4g} V" for h in m.pulses),
+                      "pulse_samples": [{"t": h.t_sample, "v": h.value, "width": h.duration} for h in m.pulses],
                       "worst": m.worst},
             "first_emission": None if first is None else {"t": first.t_sample, "peak": abs(first.value),
                                                           "in_window": limits.peak_min_v <= abs(first.value) <= limits.peak_max_v},
@@ -292,14 +361,14 @@ def write_record(fleet: dict, units: dict[str, dict], codes_path: Path | None, n
              *grid_lines(summary, units),
              f"- **Evidence class**: schematic (pre-layout) -- scores no spec row (spec section 2.3); the spec and the limits are `proposed`",
              f"- **DUT**: design/netlist/tx_line_driver.spice (klt netlist --block export of design/tx_line_driver.sch), sha256 {sha256_file(REPO / 'design/netlist/tx_line_driver.spice')[:16]}",
-             f"- **Bias**: IDEAL reference currents (2.0 mA into iref100, 5.0 mA into iref10, one live per mode); the bias generator is out of scope",
+             f"- **Bias**: IDEAL reference currents ({I_REF100} into iref100, {I_REF10} into iref10, one live per mode; gen_benches.py); the bias generator is out of scope",
              f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
              f"- **Trim codes**: {'per-corner provisioned codes from ' + str(codes_path) if codes_path else 'nominal code 32 in both modes'}",
              f"- **Provisioning guard band**: {GUARD_FRAC:g} of each half-window (rows 9 and 14) reserved for drift",
              "", "## Row 10 -- trim sweep (all 64 codes, both modes, into the section 4.2 load)", "",
              "| corner | T | VDD | mode | monotonic | range below / above nominal | largest step | code (27 C / 3.30 V) | verdict |", "|---|---|---|---|---|---|---|---|---|"]
     for uid, res in sorted(units.items()):
-        if not uid.startswith("trim_"):
+        if not uid.startswith("trim_") or "fault" in res:
             continue
         pt = res["point"]
         for mode, v in res["trim"].items():
@@ -310,7 +379,7 @@ def write_record(fleet: dict, units: dict[str, dict], codes_path: Path | None, n
               "| corner | T | VDD | code | +1 peak | -1 peak | sym | rise min/max | fall min/max | mismatch | first emission | row 9 | row 11 | row 12 |",
               "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for uid, res in sorted(units.items()):
-        if not uid.startswith("mlt3_") or "row9" not in res:
+        if not uid.startswith("mlt3_") or "row9" not in res or "fault" in res:
             continue
         pt, r9, r11, r12, fe = res["point"], res["row9"], res["row11"], res["row12"], res["first_emission"]
         e = lambda x: f"{1e9 * x:.2f}" if x is not None else "n/a"  # noqa: E731
@@ -319,19 +388,21 @@ def write_record(fleet: dict, units: dict[str, dict], codes_path: Path | None, n
                      f"{e(r12['mismatch'])} ns | {'n/a' if fe is None else fmt(fe['peak']) + ' V' + ('' if fe['in_window'] else ' OUT')} | "
                      f"{'pass' if r9['passed'] else 'FAIL'} | {'pass' if r11['passed'] else 'FAIL'} | {'pass' if r12['passed'] else 'FAIL'} |")
     lines += ["", "## Row 14 -- 10BASE-TX Manchester data and NLP", "",
-              "| corner | T | VDD | code | + peak | - peak | half-bits | pulses | worst sample | first emission | row 14 |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+              "A link pulse is one excursion from idle back to idle, sampled 50 ns into it; data half-bits are sampled 25 ns into each and are never pulses (grader of this record).", "",
+              "| corner | T | VDD | code | + half-bits | - half-bits | half-bits | NLP sample | first emission | row 14 |", "|---|---|---|---|---|---|---|---|---|---|"]
     for uid, res in sorted(units.items()):
-        if not uid.startswith("10baset_") or "row14" not in res:
+        if not uid.startswith("10baset_") or "row14" not in res or "fault" in res:
             continue
         pt, r14, fe = res["point"], res["row14"], res["first_emission"]
         lines.append(f"| {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {res['code']} | {fmt(r14['peak_pos'])} | {fmt(r14['peak_neg'])} | "
-                     f"{r14['n_halfbits']} | {r14['n_pulses']} | {fmt(r14['worst'])} V | "
+                     f"{r14['n_halfbits']} | {r14['pulse']} | "
                      f"{'n/a' if fe is None else fmt(fe['peak']) + ' V' + ('' if fe['in_window'] else ' OUT')} | {'pass' if r14['passed'] else 'FAIL'} |")
     lines += ["", "## Row 26 -- signed terminal voltages in normal traffic (6 V devices at the pins)", "",
-              "Extrema over the whole run of each unit (the disabled period adds none). Limits: |VGS|, |VGD| <= 6.0 V; |VDS| <= 6.6 V.", "",
-              "| bench | corner | T | VDD | device | VGS max | VGD max | VGD min | VDS max | VDS min | pin min | pin max | within limits |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+              f"Extrema over the whole run of each unit (the disabled period adds none). Limits: |VGS|, |VGD| <= 6.0 V; |VDS| <= 6.6 V. Output compliance: VDS min minus (VGS max minus VTH), VTH = {NFET06_VTH0:g} V (the unit's tt / 27 C operating point); above 0 V the sink stays in saturation, and it is a screen, not a row.", "",
+              "| bench | corner | T | VDD | device | VGS max | VGD max | VGD min | VDS max | VDS min | compliance | within limits |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    compliance = []
     for uid, res in sorted(units.items()):
-        if uid.startswith("trim_") or "ungraded" in res:
+        if uid.startswith("trim_") or "ungraded" in res or "fault" in res:
             continue
         pt, m = res["point"], res["measurements"]
         mode = "100" if uid.startswith("mlt3_") else "10"
@@ -339,13 +410,27 @@ def write_record(fleet: dict, units: dict[str, dict], codes_path: Path | None, n
             g = lambda k: m.get(f"{k}{mode}{pol}_max", m.get(f"{k}{mode}{pol}_min"))  # noqa: E731
             vgd_max, vgd_min, vds_max, vds_min = g("vgd"), m.get(f"vgd{mode}{pol}_min"), g("vds"), m.get(f"vds{mode}{pol}_min")
             ok = (g("vgs") or 0) <= 6.0 and (vgd_max or 0) <= 6.0 and (vgd_min or 0) >= -6.0 and (vds_max or 0) <= 6.6 and (vds_min or 0) >= -0.3
+            vds_min = m.get(f"vds{mode}{pol}_min")
+            margin = None if vds_min is None or g("vgs") is None else vds_min - (g("vgs") - NFET06_VTH0)
+            if margin is not None:
+                compliance.append((pt["vdd"], margin, uid, f"{mode}-mode {pol}"))
             lines.append(f"| {uid.split('_')[0]} | {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {mode}-mode {pol} sink | {fmt(g('vgs'))} | {fmt(vgd_max)} | {fmt(vgd_min)} | "
-                         f"{fmt(vds_max)} | {fmt(vds_min)} | {fmt(m.get(f'vpin_{pin}_min'))} | {fmt(m.get(f'vpin_{pin}_max'))} | {'yes' if ok else 'NO'} |")
+                         f"{fmt(vds_max)} | {fmt(vds_min)} | {fmt(margin)} V{' (negative: out of saturation)' if margin is not None and margin < 0 else ''} | {'yes' if ok else 'NO'} |")
+    if compliance:
+        lines += ["", "Output compliance by supply (the smallest margin over the grid at each rail):", ""]
+        for vdd in sorted({c[0] for c in compliance}):
+            worst = min((c for c in compliance if c[0] == vdd), key=lambda c: c[1])
+            lines.append(f"- {vdd:g} V: {fmt(worst[1])} V ({worst[3]} sink, {worst[2]}); {sum(1 for c in compliance if c[0] == vdd and c[1] < 0)} of "
+                         f"{sum(1 for c in compliance if c[0] == vdd)} sinks below 0 V")
     dis = [(uid, max(abs(res["measurements"].get("mdi_dis_pos", 0)), abs(res["measurements"].get("mdi_dis_neg", 0))))
            for uid, res in units.items() if "mdi_dis_pos" in res["measurements"]]
     lines += ["", "## TX disabled (en low, before the first emission)", "",
               f"Bound: |MDI| <= 10 mV. Reason: 30x below the 300 mV excursion the 10BASE-T receiver rejects (row 19) and far under the 0.20 Vpp signal-detect de-assert threshold (row 18), so a disabled driver cannot be taken for a link. "
               + (f"Measured maximum {1e3 * max(d for _, d in dis):.3g} mV over {len(dis)} units." if dis else "Not measured."), ""]
+    lines += ["", "## Negative controls (one fault planted at tt / 27 C / 3.30 V)", "",
+              "Each faulted unit is graded beside the unfaulted unit of the same bench and point, its baseline. A control counts when the baseline passes the check and the faulted unit fails it.", "",
+              "| control | fault | check | baseline | faulted | failure |", "|---|---|---|---|---|---|"]
+    lines += control_lines(units)
     fails = []
     for uid, res in units.items():
         if "ungraded" in res:
@@ -361,7 +446,7 @@ def write_record(fleet: dict, units: dict[str, dict], codes_path: Path | None, n
     lines += ["", "## Still missing for each row", "",
               "- Rows 9, 10, 14: the extra 36 M81 points (res_ff, res_ss, mimcap_ff, mimcap_ss -- they matter once the bias generator's resistors exist), 200-draw mismatch Monte Carlo at every point, the section 4.2-4.3 load and transformer tolerance endpoints, and any extracted netlist.",
               "- Row 11: mismatch Monte Carlo (the sink and reference units are drawn from the same corner here).",
-              "- Row 12: the turn-off edge has no clamp tail and is shorter than the turn-on; the rise/fall mismatch is graded and reported, not waived.",
+              "- Row 12: the turn-on ends in the clamp's knee and the turn-off is a linear ramp; the pre-driver is sized to match them (issue #54) and the mismatch is graded and reported over the grid, not waived.",
               "- Row 13 (jitter), row 15 (10BASE-TX edge and jitter screening), row 16, row 23 and row 27: no bench in this record.",
               "- Row 26: fault and power-sequencing cases of section 6.6 (open, shorted, +/-20 % line-side load; reset and power-up ordering) -- normal traffic only here -- and the pre-driver's 3.3 V devices are not tabulated.",
               "- FLP: not scored (an NLP is); the Clause 14 waveform mask and fixture are not modelled.",
@@ -375,6 +460,40 @@ def write_record(fleet: dict, units: dict[str, dict], codes_path: Path | None, n
                               "guard_frac": GUARD_FRAC, "units": units, "fleet": summary},
                              indent=1, default=str) + "\n")
     return md
+
+
+def control_lines(units: dict[str, dict]) -> list[str]:
+    """One line per faulted unit: the check it plants its fault under, the
+    baseline's verdict on it and the faulted unit's."""
+    out = []
+    for uid, res in units.items():
+        fault = res.get("fault")
+        if not fault:
+            continue
+        base = units.get(res["baseline"], {})
+        if fault == "p_current_0.95":
+            what, check, key = "every 100-mode p sink at 0.95x its current", "row 11 (symmetry 98-102 %)", "row11"
+        else:
+            what, check, key = "100-mode trim bit 5 held at 1", "row 10 monotonicity alone", "trim"
+        if key not in res or key not in base:
+            out.append(f"| {uid} | {what} | {check} | {res['status']} | {res['status']} | not graded (baseline {base.get('status', 'missing')}) |")
+            continue
+        if key == "trim":
+            # Graded on monotonicity alone: the unfaulted ladder does not meet
+            # the row 10 range (record 20261224-140729), so a whole-row verdict
+            # could not attribute the failure to the fault.
+            b, r = base[key]["100"], res[key]["100"]
+            base_ok, fault_ok = b["monotonic"], r["monotonic"]
+            btext = f"{'pass' if b['passed'] else 'FAIL'}, range {100 * b['range_low_frac']:.1f} % / {100 * b['range_high_frac']:.1f} %, monotonic {'yes' if b['monotonic'] else 'no'}"
+            rtext = f"{'FAIL' if not r['passed'] else 'pass'}, range {100 * r['range_low_frac']:.1f} % / {100 * r['range_high_frac']:.1f} %, monotonic {'yes' if r['monotonic'] else 'NO'}"
+        else:
+            b, r = base[key], res[key]
+            btext = f"{'pass' if b['passed'] else 'FAIL'}, {fmt(b['symmetry_pct'])} %"
+            rtext = f"{'FAIL' if not r['passed'] else 'pass'}, {fmt(r['symmetry_pct'])} %"
+            base_ok, fault_ok = b["passed"], r["passed"]
+        shown = "yes" if base_ok and not fault_ok else ("NO: the baseline does not pass" if not base_ok else "NO: the fault is not caught")
+        out.append(f"| {uid} | {what} | {check} | {btext} | {rtext} | {shown}: {'; '.join(r['failures'][:2]) or 'none'} |")
+    return out
 
 
 def report_mod_git() -> dict:
@@ -401,6 +520,8 @@ def collect(codes_path: Path | None, note: str | None = None) -> int:
         res = {"bench": bench, "point": {"corner": point["corner"], "temp_c": point["temp_c"], "vdd": point["vdd"]},
                "code": meta["params"].get("code100" if bench == "mlt3" else "code10"),
                "measurements": measurements, "status": status_by_id.get(uid, "missing"), "where": str(unit_dir.relative_to(REPO))}
+        if meta.get("fault"):
+            res["fault"], res["baseline"] = meta["fault"], meta["baseline"]
         if not stdout.exists():
             continue
         # A unit that ran and yielded nothing to grade is reported, never dropped.
@@ -427,13 +548,17 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("command", choices=["stage", "submit", "collect", "local"])
     ap.add_argument("--codes", type=Path, help="per-corner provisioned codes (from collect)")
+    ap.add_argument("--benches", help="for `stage`: a comma-separated subset of mlt3,10baset,trim")
     ap.add_argument("--note", help="for `collect`: a line for the record, e.g. what it supersedes and why")
     ap.add_argument("unit", nargs="?", help="unit id for `local`")
     args = ap.parse_args()
     BUILD.mkdir(parents=True, exist_ok=True)
     if args.command == "stage":
         codes = json.loads(args.codes.read_text()) if args.codes else None
-        request, stage_dir = stage(codes)
+        benches = args.benches.split(",") if args.benches else None
+        if benches and set(benches) - set(BENCHES):
+            raise SystemExit(f"unknown bench in --benches {args.benches!r}; known: {', '.join(BENCHES)}")
+        request, stage_dir = stage(codes, benches)
         print(f"staged {len(json.loads(request.read_text())['decks'])} decks in {stage_dir}; request {request}")
         return 0
     if args.command == "submit":

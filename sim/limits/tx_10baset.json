@@ -11,7 +11,16 @@
     "            half-bit boundary).  min_halfbits: a waveform with fewer scored",
     "            half-bits fails ungraded.",
     "  pulse_s   nominal link pulse width (100 ns); pulse_frac: where to sample",
-    "            the driven lobe (spec section 2.4: 50 ns into each pulse).",
+    "            the driven lobe (spec section 2.4: 50 ns into each pulse). A link",
+    "            pulse is a transmission of its own: one excursion from idle",
+    "            (the middle level) back to idle, 0.5x to 1.5x of pulse_s wide",
+    "            between its 50 % crossings. Data half-bits are plateaus between",
+    "            two transitions of a longer transmission and are never pulses.",
+    "  min_idle_s  optional: the least gap at the middle level that is idle",
+    "            (default 1.5 x pulse_s: no two link pulses come that close and",
+    "            no Manchester gap is that long).",
+    "  min_pulses  a waveform with fewer scored link pulses fails ungraded, so",
+    "            an NLP that is missing or merged into the data cannot pass",
     "  edge      how a two-level waveform's transitions are found (low/high",
     "            fractions of the step, and the band around a level)."
   ],
@@ -24,5 +33,6 @@
   "min_halfbits": 4,
   "pulse_s": 100e-9,
   "pulse_frac": 0.5,
+  "min_pulses": 1,
   "edge": { "low_pct": 0.1, "high_pct": 0.9, "band": 0.1 }
 }

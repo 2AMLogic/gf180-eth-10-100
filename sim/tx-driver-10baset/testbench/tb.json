@@ -24,7 +24,7 @@
     "code10": 32
   },
   "analyses": [
-    "tran 0.5n 3900n 0 0.5n",
+    "tran 0.5n 4500n 0 0.5n",
     "let mdi = v(mdi_p) - v(mdi_m)",
     "meas tran dis_pos MAX v(mdi) FROM=20n TO=200n",
     "meas tran dis_neg MIN v(mdi) FROM=20n TO=200n",

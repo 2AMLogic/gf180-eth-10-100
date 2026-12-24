@@ -12,6 +12,7 @@ import copy
 import importlib.util
 import json
 import math
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -534,31 +535,126 @@ def test_halfbit_samples_score_every_plateau_including_short_ones():
     assert abs(samples[2].t_sample - samples[1].t_sample - halfbit) < 1e-12
 
 
-def test_pulse_samples_find_a_100ns_pulse_and_skip_long_plateaus():
-    pulse = 100e-9
-    t = [i * 0.5e-9 for i in range(int(600e-9 / 0.5e-9) + 1)]
-    v = _two_level(t, [0.0] + [1.0] * 4 + [0.0], pulse)  # a 400 ns plateau: not a pulse
-    edges = tw.find_edges(t, v, levels=2)
-    assert tw.pulse_samples(t, v, edges, width=pulse, at=50e-9) == []
-    t = [i * 0.5e-9 for i in range(int(600e-9 / 0.5e-9) + 1)]
-    v = _two_level(t, [0.0] * 2 + [1.0] * 1 + [0.0] * 3, pulse)
-    edges = tw.find_edges(t, v, levels=2)
-    (sample,) = tw.pulse_samples(t, v, edges, width=pulse, at=50e-9)
-    # 50 ns after the entering edge's 50 % point (200 ns + half of its 40 ns ramp)
-    assert round(sample.level) == 1 and abs(sample.t_sample - 270e-9) < 1e-12
+def _manchester_nlp(halfbit, pulse=2.5, gap=4, tail=5, data=(2.5, -2.5, -2.5, 2.5, 2.5, -2.5, 2.5, -2.5, -2.5, 2.5)):
+    """A 10BASE-TX trace on a 1 ns grid: ten Manchester half-bits at +/-2.5 V
+    (100 ns plateaus among the 50 ns ones), an idle gap of ``gap`` half-bits
+    at 0 V, one positive pulse of two half-bits at ``pulse`` V, then ``tail``
+    half-bits of idle. Every change of level ramps over 0.4 half-bits, so a
+    level is reached 20 ns into its half-bit and a 50 % crossing sits 10 ns
+    after the half-bit boundary. The trace starts on its first level."""
+    levels = [*data] + [0.0] * gap + [pulse] * 2 + [0.0] * tail
+    t = [i * 1e-9 for i in range(int(len(levels) * halfbit / 1e-9) + 1)]
+    return t, _two_level(t, levels, halfbit)
 
 
-def test_grade_10baset_fails_a_short_or_low_pulse():
+PULSE_T = (14 + 0.2) * 50e-9 + 50e-9  # the pulse's sample time: 10 data and 4 idle half-bits, 10 ns into its ramp, 50 ns
+
+
+def test_an_ideal_manchester_and_nlp_trace_passes_and_scores_the_pulse_once():
     limits = tw.Limits10.load()
-    halfbit = limits.halfbit_s
+    t, v = _manchester_nlp(limits.halfbit_s)
+    metrics = tw.measure_10baset(t, v, limits)
+    # The first and last data half-bits are entered from and left to idle:
+    # eight plateaus bounded by two transitions, the 100 ns ones counted twice.
+    assert [round(h.level * 10) / 10 for h in metrics.halfbits] == [-2.5, -2.5, 2.5, 2.5, -2.5, 2.5, -2.5, -2.5]
+    assert all(abs(abs(h.value) - 2.5) < 1e-9 for h in metrics.halfbits)
+    # The pulse is one excursion from idle to idle: one sample, 50 ns into it,
+    # and none of the data half-bits is taken for one.
+    (pulse,) = metrics.pulses
+    assert pulse.level == 2.5 and abs(pulse.value - 2.5) < 1e-9
+    assert abs(pulse.t_enter - 710e-9) < 1e-12 and abs(pulse.duration - 100e-9) < 1e-12
+    assert abs(pulse.t_sample - PULSE_T) < 1e-12
+    verdict = tw.grade_10baset(metrics, limits)
+    assert verdict.passed, verdict.failures
+
+
+@pytest.mark.parametrize("pulse", [2.1, 3.0])
+def test_an_out_of_window_nlp_fails_row_14_by_its_own_sample(pulse):
+    limits = tw.Limits10.load()
+    t, v = _manchester_nlp(limits.halfbit_s, pulse=pulse)
+    verdict = tw.grade_waveform_10baset(t, v, limits)
+    assert not verdict.passed
+    # The pulse enters at the 50 % crossing of its own 20 ns ramp from idle
+    # toward the top level of the trace, then is sampled 50 ns in.
+    top = max(2.5, pulse)
+    half = (top - 2.5) / 2 + 0.5 * (top - (top - 2.5) / 2)
+    when = 14 * 50e-9 + 20e-9 * half / pulse + 50e-9
+    assert verdict.failures == [
+        f"row 14: pulse sample {pulse:.6g} V at t={when * 1e9:.4g} ns outside [2.2, 2.8] V"
+    ]
+
+
+def test_fifty_nanosecond_half_bits_are_never_link_pulses():
+    """Record 20261224-121841-dd37eae scored 19 "pulses" of about 0.03 V, each
+    a 50 ns data half-bit sampled 50 ns in, on the next transition."""
+    limits = tw.Limits10.load()
     t = [i * 1e-9 for i in range(2000)]
-    good = _two_level(t, [2.5, -2.5, -2.5, 2.5, 2.5, -2.5], halfbit)
-    assert tw.grade_waveform_10baset(t, good, limits).passed
-    low = _two_level(t, [2.5, -2.5, -2.5, 2.1, 2.5, -2.5], halfbit)
-    verdict = tw.grade_waveform_10baset(t, low, limits)
-    assert not verdict.passed and verdict.failures[0].startswith("row 14:")
+    data = _two_level(t, [2.5, -2.5] * 20, limits.halfbit_s)
+    metrics = tw.measure_10baset(t, data, limits)
+    assert metrics.pulses == [] and len(metrics.halfbits) == 38
+    assert all(abs(abs(h.value) - 2.5) < 1e-9 for h in metrics.halfbits)
+    # A 100 ns positive plateau inside the data is not one either.
+    data = _two_level(t, [2.5, -2.5, -2.5, 2.5, 2.5, -2.5, 2.5, 2.5, 0.0, 0.0], limits.halfbit_s)
+    assert tw.measure_10baset(t, data, limits).pulses == []
+
+
+def test_a_pulse_behind_a_gap_shorter_than_an_idle_is_not_scored():
+    limits = tw.Limits10.load()
+    assert limits.idle_s == 150e-9
+    # A 100 ns gap is not idle: the last data plateau and the pulse are one
+    # transmission, which has no leaving transition, and the NLP the bench
+    # meant to send is not scored at all.
+    t, v = _manchester_nlp(limits.halfbit_s, gap=2)
+    metrics = tw.measure_10baset(t, v, limits)
+    assert metrics.pulses == [] and len(metrics.halfbits) == 8
+    assert all(abs(abs(h.value) - 2.5) < 1e-9 for h in metrics.halfbits)
+    # A 150 ns gap is the idle width, but its in-band part is shorter once the
+    # ramps are left out; a 200 ns gap is the first that is idle.
+    t, v = _manchester_nlp(limits.halfbit_s, gap=3)
+    assert tw.measure_10baset(t, v, limits).pulses == []
+    t, v = _manchester_nlp(limits.halfbit_s, gap=4)
+    assert len(tw.measure_10baset(t, v, limits).pulses) == 1
+
+
+def test_a_pulse_cut_by_the_trace_end_or_outside_half_again_is_not_scored():
+    limits = tw.Limits10.load()
+    t, v = _manchester_nlp(limits.halfbit_s, tail=0)
+    assert tw.measure_10baset(t, v, limits).pulses == []
+    # One 30 ns excursion: outside 0.5x to 1.5x of the 100 ns nominal width.
+    t = [i * 0.5e-9 for i in range(2000)]
+    v = [0.0] * 1300 + [2.5] * 60 + [0.0] * 640
+    assert tw.measure_10baset(t, v, limits).pulses == []
+    # A 400 ns excursion is not a pulse either.
+    v = [0.0] * 600 + [2.5] * 800 + [0.0] * 600
+    assert tw.measure_10baset(t, v, limits).pulses == []
+
+
+def test_grade_10baset_fails_a_trace_without_its_expected_pulse():
+    limits = tw.Limits10.load()
+    assert limits.min_pulses == 1
+    t, v = _manchester_nlp(limits.halfbit_s, tail=0)
+    verdict = tw.grade_waveform_10baset(t, v, limits)
+    assert not verdict.passed
+    assert verdict.failures == ["row 14: only 0 link pulse(s) scored, at least 1 expected "
+                                "(missing, merged into the data, or outside half again of the nominal width)"]
+    t = [i * 1e-9 for i in range(2000)]
     flat = [0.0] * len(t)
-    assert not tw.grade_waveform_10baset(t, flat, limits).passed
+    verdict = tw.grade_waveform_10baset(t, flat, limits)
+    assert not verdict.passed and "only 0 half-bit sample(s)" in verdict.failures[0]
+    assert "only 0 link pulse(s)" in verdict.failures[1]
+    assert "no + plateau was scored" in verdict.failures[2]
+
+
+def test_a_lone_pulse_trace_does_not_crash_the_two_level_finder():
+    """A trace with no data has the idle as its bottom level, so no idle and no
+    pulse can be told from it: the grade fails on what is missing instead of
+    raising."""
+    limits = tw.Limits10.load()
+    t = [i * 1e-9 for i in range(1000)]
+    v = [0.0] * 400 + [2.5] * 100 + [0.0] * 500
+    verdict = tw.grade_waveform_10baset(t, v, limits)
+    assert verdict.metrics.pulses == []
+    assert not verdict.passed and "only 0 link pulse(s)" in verdict.failures[1]
 
 
 def test_limits10_and_trim_reject_bad_files(tmp_path):
@@ -614,24 +710,124 @@ def test_trim_sweep_needs_64_finite_codes():
         tw.LimitsTrim.load().nominal("unknown")
 
 
-def test_campaign_record_tabulates_a_trim_unit_and_keeps_counts_apart(tmp_path, monkeypatch):
+def _campaign(monkeypatch, tmp_path):
     path = Path(__file__).resolve().parent.parent / "tx-line-driver" / "campaign.py"
     spec = importlib.util.spec_from_file_location("tx_campaign", path)
     campaign = importlib.util.module_from_spec(spec)
     monkeypatch.setenv("GF180_PDK_PATH", str(tmp_path))  # never read: no PDK here
     spec.loader.exec_module(campaign)
     monkeypatch.setattr(campaign, "RECORDS", tmp_path)
+    return campaign
+
+
+def test_negative_control_faults_change_the_sinks_or_the_one_bit(tmp_path, monkeypatch):
+    """The controls plant their fault in the committed netlist or fragment by
+    name; a netlist they no longer recognise is refused, never half-faulted."""
+    campaign = _campaign(monkeypatch, tmp_path)
+    sim = Path(__file__).resolve().parent.parent
+    dut = (sim.parent / "design" / "netlist" / "tx_line_driver.spice").read_text().replace("\n+", " ")
+    faulted = campaign.faulted_dut(dut, 0.95)
+    changed = [l for l, f in zip(dut.splitlines(), faulted.splitlines(), strict=True) if l != f]
+    assert len(changed) == 7 and all(l.split()[0].startswith(("XMoff100p", "XB100p")) for l in changed)
+    assert " m=34.2" in faulted and "cnt=30.4" in faulted and "cnt=0.95" in faulted
+    assert "XMoff100p txp vgp100 vss vss nfet_06v0" in faulted and any(l.startswith("XMoff100p ") and l.endswith(" m=34.2") for l in faulted.splitlines())
+    assert any(l.startswith("XMoff100n ") and l.endswith(" m=36") for l in faulted.splitlines())
+    assert "XB100n5 vgn100 t100_5 avdd txn vss txdrv_bit w=50u l=2u cnt=32" in faulted
+    with pytest.raises(SystemExit):
+        campaign.faulted_dut(dut.replace(" m=36", " m=35"), 0.95)
+    fragment = (sim / "tx-driver-trim" / "testbench" / "tx_driver_trim.spice").read_text()
+    stuck = campaign.faulted_fragment("trim", "stuck_bit_100_5", fragment)
+    assert [f for l, f in zip(fragment.splitlines(), stuck.splitlines(), strict=True) if l != f] == [
+        "Btb100_5 t100_5 0 V='{vdd_val}'"
+    ]
+    with pytest.raises(SystemExit):
+        campaign.faulted_fragment("trim", "stuck_bit_100_9", fragment)
+
+
+def test_control_table_grades_each_fault_against_its_baseline(tmp_path, monkeypatch):
+    campaign = _campaign(monkeypatch, tmp_path)
+    point = {"corner": "tt", "temp_c": 27.0, "vdd": 3.3}
+    trim_pass = {"passed": True, "monotonic": True, "range_low_frac": 0.53, "range_high_frac": 0.46, "failures": []}
+    trim_fail = {"passed": False, "monotonic": False, "range_low_frac": 0.0, "range_high_frac": 0.1,
+                 "failures": ["row 10: + peak not monotonic at code 32: 1.4 V after 1.5 V"]}
+    units = {
+        "mlt3_tt_27c_3.30v": {"point": point, "status": "local (pass)", "measurements": {},
+                              "row11": {"passed": True, "symmetry_pct": 100.6, "failures": []}},
+        "mlt3_tt_27c_3.30v_p95": {"point": point, "status": "local (pass)", "measurements": {}, "fault": "p_current_0.95",
+                                  "baseline": "mlt3_tt_27c_3.30v",
+                                  "row11": {"passed": False, "symmetry_pct": 95.0, "failures": ["row 11: symmetry 95 % outside [98, 102] %"]}},
+        "trim_tt_27c_3.30v": {"point": point, "status": "local (pass)", "measurements": {}, "trim": {"100": trim_pass}},
+        "trim_tt_27c_3.30v_stuck5": {"point": point, "status": "local (pass)", "measurements": {}, "fault": "stuck_bit_100_5",
+                                     "baseline": "trim_tt_27c_3.30v", "trim": {"100": trim_fail}},
+        "mlt3_ff_125c_3.63v_p95": {"point": point, "status": "missing", "measurements": {}, "fault": "p_current_0.95",
+                                   "baseline": "mlt3_ff_125c_3.63v"},
+    }
+    lines = campaign.control_lines(units)
+    assert lines[0].startswith("| mlt3_tt_27c_3.30v_p95 | every 100-mode p sink at 0.95x its current | row 11 (symmetry 98-102 %) | "
+                              "pass, 100.6 % | FAIL, 95 % | yes: row 11: symmetry 95 % outside [98, 102] % |")
+    assert lines[1].startswith("| trim_tt_27c_3.30v_stuck5 | 100-mode trim bit 5 held at 1 | row 10 monotonicity alone | "
+                              "pass, range 53.0 % / 46.0 %, monotonic yes | FAIL, range 0.0 % / 10.0 %, monotonic NO | yes: row 10: + peak not monotonic")
+    assert "| not graded (baseline missing) |" in lines[2]
+    # A baseline that does not pass, or a fault that is not caught, is said so.
+    units["mlt3_tt_27c_3.30v"]["row11"]["passed"] = False
+    assert "NO: the baseline does not pass" in campaign.control_lines(units)[0]
+    units["mlt3_tt_27c_3.30v"]["row11"]["passed"] = True
+    units["mlt3_tt_27c_3.30v_p95"]["row11"].update(passed=True, failures=[])
+    assert "NO: the fault is not caught: none |" in campaign.control_lines(units)[0]
+    # The stuck bit is graded on monotonicity alone: a baseline short on range
+    # still counts, a non-monotonic one does not.
+    trim_pass["passed"] = False
+    assert "| yes: row 10: + peak not monotonic" in campaign.control_lines(units)[1]
+    trim_pass["monotonic"] = False
+    assert "NO: the baseline does not pass" in campaign.control_lines(units)[1]
+
+
+def test_10baset_bench_stimulus_sends_one_positive_nlp_after_an_idle():
+    """The bench's own PWL sources, taken as an ideal +/-2.5 V driver: the line
+    is released after the data and the grader scores the one link pulse."""
+    bench = Path(__file__).resolve().parent.parent / "tx-driver-10baset" / "testbench"
+    fragment = (bench / "tx_driver_10baset.spice").read_text()
+    sources = {}
+    for line in fragment.splitlines():
+        if line.startswith(("Vpon ", "Vnon ")):
+            tokens = line[line.index("PWL(") + 4:line.rindex(")")].split()
+            sources[line.split()[0]] = [(float(x.rstrip("n")) * 1e-9, 0.0 if y == "0" else 1.0)
+                                        for x, y in zip(tokens[::2], tokens[1::2], strict=True)]
+
+    def at(points, when):
+        for (t0, y0), (t1, y1) in pairwise(points):
+            if t0 <= when <= t1 and t1 > t0:
+                return y0 + (y1 - y0) * (when - t0) / (t1 - t0)
+        return points[-1][1]
+
+    tran = json.loads((bench / "tb.json").read_text())["analyses"][0].split()
+    end = float(tran[2].rstrip("n")) * 1e-9
+    t = [k * 0.5e-9 for k in range(int(end / 0.5e-9) + 1)]
+    # ``non`` drives the MDI positive, ``pon`` negative.
+    v = [2.5 * (at(sources["Vnon"], x) - at(sources["Vpon"], x)) for x in t]
+    metrics = tw.measure_10baset(t, v, tw.Limits10.load())
+    assert len(metrics.pulses) == 1
+    assert metrics.pulses[0].value == pytest.approx(2.5)
+    assert tw.grade_10baset(metrics, tw.Limits10.load()).passed
+
+
+def test_campaign_record_tabulates_a_trim_unit_and_keeps_counts_apart(tmp_path, monkeypatch):
+    campaign = _campaign(monkeypatch, tmp_path)
     verdict = tw.grade_trim(_sweep(flip_at=40), tw.LimitsTrim.load()).as_dict()
     units = {"trim_tt_27c_3.30v": {"point": {"corner": "tt", "temp_c": 27.0, "vdd": 3.3},
                                    "status": "local (passed)", "measurements": {}, "trim": {"100": verdict}}}
     fleet = {"status": "error", "unit_count": 135, "passed": 0, "errored": 135, "timed_out": 0,
              "environment": {"remote": {"shards": [{"job_id": "j", "state": "failed",
                                                     "remote": {"error": "shared vCPU budget exceeded"}}]}}}
+    units["trim_tt_27c_3.30v_stuck5"] = {**units["trim_tt_27c_3.30v"], "fault": "stuck_bit_100_5", "baseline": "trim_tt_27c_3.30v"}
     text = campaign.write_record(fleet, units, None, "why").read_text()
     assert "135 submitted / 0 passed / 135 errored / 0 timed out" in text
-    assert "of which 1 are single local debug points" in text
+    assert "of which 2 are single local debug points" in text
     assert "| tt | 27 C | 3.3 V | 100 | NO |" in text
     assert "- trim_tt_27c_3.30v: row 10 mode 100:" in text
+    # The faulted unit sits in the controls table, not the grid's.
+    assert text.count("| tt | 27 C | 3.3 V | 100 | NO |") == 1
+    assert "| trim_tt_27c_3.30v_stuck5 | 100-mode trim bit 5 held at 1 |" in text
     assert "not submitted" in campaign.write_record({}, units, None).read_text()
 
 

@@ -107,7 +107,7 @@ C {symbols/nfet_06v0.sym} 560 60 0 0 {name=MNsr100
 L=2u
 W=70u
 nf=1
-m=10
+m=15
 model=nfet_06v0
 spiceprefix=X
 }
@@ -127,7 +127,7 @@ C {symbols/nfet_06v0.sym} 560 240 0 0 {name=MNsr10
 L=2u
 W=70u
 nf=1
-m=10
+m=15
 model=nfet_06v0
 spiceprefix=X
 }
@@ -147,7 +147,7 @@ C {symbols/pfet_03v3.sym} 760 60 0 0 {name=MPbn
 L=1u
 W=100u
 nf=1
-m=4
+m=6
 model=pfet_03v3
 spiceprefix=X
 }
@@ -167,7 +167,7 @@ C {symbols/nfet_06v0.sym} 760 240 0 0 {name=Moff100p
 L=2u
 W=50u
 nf=1
-m=47
+m=36
 model=nfet_06v0
 spiceprefix=X
 }
@@ -187,7 +187,7 @@ C {symbols/nfet_06v0.sym} 960 240 0 0 {name=Moff100n
 L=2u
 W=50u
 nf=1
-m=47
+m=36
 model=nfet_06v0
 spiceprefix=X
 }
@@ -207,7 +207,7 @@ C {symbols/nfet_06v0.sym} 1160 240 0 0 {name=Moff10p
 L=2u
 W=62.5u
 nf=1
-m=94
+m=72
 model=nfet_06v0
 spiceprefix=X
 }
@@ -227,7 +227,7 @@ C {symbols/nfet_06v0.sym} 1360 240 0 0 {name=Moff10n
 L=2u
 W=62.5u
 nf=1
-m=94
+m=72
 model=nfet_06v0
 spiceprefix=X
 }

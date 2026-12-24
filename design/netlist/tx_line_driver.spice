@@ -31,19 +31,19 @@ XMref10 iref10 iref10 vss vss nfet_06v0 L=2u W=62.5u nf=1 ad='int((nf+1)/2) * W/
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=8
 XCbyp10 iref10 vss cap_mim_2f0_m3m4_noshield c_width=112u c_length=112u m=1
 XMNsr100 pbn iref100 vss vss nfet_06v0 L=2u W=70u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
-+ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=10
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=15
 XMNsr10 pbn iref10 vss vss nfet_06v0 L=2u W=70u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
-+ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=10
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=15
 XMPbn avdd pbn pbn avdd pfet_03v3 L=1u W=100u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
-+ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=4
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=6
 XMoff100p txp vgp100 vss vss nfet_06v0 L=2u W=50u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
-+ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=47
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=36
 XMoff100n txn vgn100 vss vss nfet_06v0 L=2u W=50u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
-+ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=47
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=36
 XMoff10p txp vgp10 vss vss nfet_06v0 L=2u W=62.5u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
-+ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=94
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=72
 XMoff10n txn vgn10 vss vss nfet_06v0 L=2u W=62.5u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
-+ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=94
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=72
 XMPmode avdd mode10 mode100 avdd pfet_03v3 L=0.3u W=4u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
 XMNmode mode100 mode10 vss vss nfet_03v3 L=0.3u W=4u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
@@ -88,8 +88,8 @@ XB10n2 vgn10 t10_2 avdd txn vss txdrv_bit w=62.5u l=2u cnt=8
 XB10n3 vgn10 t10_3 avdd txn vss txdrv_bit w=62.5u l=2u cnt=16
 XB10n4 vgn10 t10_4 avdd txn vss txdrv_bit w=62.5u l=2u cnt=32
 XB10n5 vgn10 t10_5 avdd txn vss txdrv_bit w=62.5u l=2u cnt=64
-XPDp vgp pon en avdd vss pbn iref100 iref10 txdrv_pre cs_w=70u cs_m=3 cs_l=2u clamp_m=14 cl_w=50u cl_l=2u pm_w=100u pm_m=4 pm_l=1u
-XPDn vgn non en avdd vss pbn iref100 iref10 txdrv_pre cs_w=70u cs_m=3 cs_l=2u clamp_m=14 cl_w=50u cl_l=2u pm_w=100u pm_m=4 pm_l=1u
+XPDp vgp pon en avdd vss pbn iref100 iref10 txdrv_pre cs_w=70u cs_m=2 cs_l=2u clamp_m=21 cl_w=50u cl_l=2u pm_w=100u pm_m=6 pm_l=1u
+XPDn vgn non en avdd vss pbn iref100 iref10 txdrv_pre cs_w=70u cs_m=2 cs_l=2u clamp_m=21 cl_w=50u cl_l=2u pm_w=100u pm_m=6 pm_l=1u
 .ends
 
 * expanding   symbol:  txdrv_bit.sym # of pins=5
@@ -117,7 +117,7 @@ XMNbn bn b vss vss nfet_03v3 L=0.3u W=2u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' 
 * expanding   symbol:  txdrv_pre.sym # of pins=8
 ** sym_path: design/txdrv_pre.sym
 ** sch_path: design/txdrv_pre.sch
-.subckt txdrv_pre g x en avdd vss pbn vb100 vb10  cs_w=70u cs_m=3 cs_l=2u clamp_m=14 cl_w=50u cl_l=2u pm_w=100u pm_m=4 pm_l=1u
+.subckt txdrv_pre g x en avdd vss pbn vb100 vb10  cs_w=70u cs_m=2 cs_l=2u clamp_m=21 cl_w=50u cl_l=2u pm_w=100u pm_m=6 pm_l=1u
 *.ipin en
 *.ipin x
 *.ipin avdd
@@ -138,7 +138,7 @@ XMPcs avdd pbn ps avdd pfet_03v3 L=pm_l W=pm_w nf=1 ad='int((nf+1)/2) * W/nf * 0
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=pm_m
 XMPu ps n1 g avdd pfet_03v3 L=0.3u W=60u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=2
-XMNd g n1 ns vss nfet_03v3 L=0.3u W=40u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
+XMNd g n1 ns vss nfet_03v3 L=0.3u W=2u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
 XMNcs1 ns vb100 vss vss nfet_06v0 L=cs_l W=cs_w nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=cs_m
