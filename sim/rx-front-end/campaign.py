@@ -8,9 +8,9 @@ this script only adds what the fleet needs and what the benches grade:
   stage    compose one deck per unit into sim/rx-front-end/_build/stage/ and
            write one `klt sim` deck-list request per group beside them
            (`line`, `ac`, `term`, and `replay` once the line group's pin
-           waveforms are in). The decks' includes are
-           rewritten for transport: PDK files become $PDK_ROOT/gf180mcuD/...
-           and every repo file is staged by basename.
+           waveforms are in). The decks' includes are relocated for
+           transport (sim/harness/batch.relocate): PDK files become
+           $PDK_ROOT/gf180mcuD/... and every repo file is staged by basename.
   submit   `klt sim <request> --backend batch --wait-for-capacity 600`: the
            batch fleet, never a local ngspice grid on a dispatch host.
   collect  grade every unit under _build/ and write the append-only record
@@ -46,7 +46,6 @@ import datetime as dt
 import hashlib
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -61,6 +60,7 @@ SIM = HERE.parent
 REPO = SIM.parent
 sys.path.insert(0, str(SIM))
 
+from harness import batch  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import report, runner, testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, resolve_corners, supply_points  # noqa: E402
@@ -166,38 +166,16 @@ def line_waveform(len_m: float) -> list[tuple[float, float]] | None:
     return [(t * 1e9, v) for t, v in zip(times, columns[0])]
 
 
-def transport_deck(deck: str, pdk, stage_files: dict[str, Path]) -> str:
-    """Rewrite the composed deck's absolute includes for the fleet: PDK files
-    under $PDK_ROOT, every other include by its staged basename."""
-    pdk_root = Path(pdk.path).parent
-
-    def rewrite(match: re.Match) -> str:
-        directive, path = match.group(1), match.group(2)
-        target = Path(path)
-        if target.is_relative_to(pdk_root):
-            rel = target.relative_to(pdk_root).as_posix()
-            if not rel.startswith(PDK_REL + "/"):
-                raise SystemExit(f"{target} is under the PDK root but not {PDK_REL}")
-            return f'{directive} "$PDK_ROOT/{rel}"'
-        if target.name not in stage_files or stage_files[target.name] != target:
-            raise SystemExit(f"{target} is neither a PDK file nor a staged input")
-        return f'{directive} "{target.name}"'
-
-    text = re.sub(r'^(\.(?:include|lib)\s+)"([^"]+)"', rewrite, deck, flags=re.MULTILINE)
-    absolute = re.findall(r'"(/[^"]*)"', text)
-    if absolute:
-        raise SystemExit(f"deck still names absolute paths: {absolute}")
-    return text
-
-
 def stage() -> dict[str, Path]:
     """Compose every deck whose inputs exist into STAGE and write one request
     per group. The replay group needs the line group's pin waveforms, so it
     is staged once they are in (`stage` again after `submit line`)."""
+    pdk = pdk_mod.find_pdk(SIM)
+    if pdk.variant != PDK_REL:
+        raise SystemExit(f"the PDK found is {pdk.variant}, not {PDK_REL} as the request names")
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
-    pdk = pdk_mod.find_pdk(SIM)
     stage_files: dict[str, Path] = {}
     decks: dict[str, list] = {group: [] for group in EXPERIMENTS}
     loaded = {}
@@ -223,7 +201,11 @@ def stage() -> dict[str, Path]:
         point = PvtPoint(resolve_corners([meta["point"]["corner"]])[0], meta["point"]["temp_c"], meta["point"]["vdd"])
         params = {k: v for k, v in {**tb.params, **meta["params"]}.items() if k in tb.params or k in meta["params"]}
         variant = dataclasses.replace(tb, params=params)
-        deck = transport_deck(runner.compose_deck(variant, pdk, point, num_threads=1), pdk, stage_files)
+        try:
+            deck, _ = batch.relocate(runner.compose_deck(variant, pdk, point, num_threads=1), pdk,
+                                     {str(path): name for name, path in stage_files.items()})
+        except batch.BatchError as exc:
+            raise SystemExit(f"{uid}: {exc}") from None
         (STAGE / f"{uid}.spice").write_text(deck)
         decks[meta["group"]].append({"id": uid, "deck": f"stage/{uid}.spice", "outputs": list(meta["outputs"]),
                                      "timeout_s": TIMEOUTS[meta["group"]]})

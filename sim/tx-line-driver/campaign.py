@@ -7,8 +7,9 @@ this script only adds what the fleet needs and what the benches grade:
 
   stage    compose one deck per PVT point per bench into sim/tx-line-driver/_build/
            and write the `klt sim` deck-list request beside them. The decks'
-           includes are rewritten for transport: PDK files become
-           $PDK_ROOT/gf180mcuD/... and every repo file is staged by basename.
+           includes are relocated for transport (sim/harness/batch.relocate):
+           PDK files become $PDK_ROOT/gf180mcuD/... and every repo file is
+           staged by basename.
   submit   `klt sim <request> --backend batch --wait-for-capacity 600` (the
            batch fleet; never a local ngspice grid on a dispatch host).
   collect  parse each unit's measurements, grade the waveforms with
@@ -56,6 +57,7 @@ SIM = HERE.parent
 REPO = SIM.parent
 sys.path.insert(0, str(SIM))
 
+from harness import batch  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import report, runner, testbench as tb_mod  # noqa: E402
 from harness.corners import Corner, PvtPoint, resolve_corners, supply_points  # noqa: E402
@@ -130,38 +132,16 @@ def unit_id(bench: str, point: PvtPoint) -> str:
     return f"{bench}_{point.corner_id}"
 
 
-def transport_deck(deck: str, pdk, stage_files: dict[str, Path]) -> str:
-    """Rewrite the composed deck's absolute includes for the fleet: PDK files
-    under $PDK_ROOT, every other include by its staged basename."""
-    pdk_root = Path(pdk.path).parent
-
-    def rewrite(match: re.Match) -> str:
-        directive, path = match.group(1), match.group(2)
-        target = Path(path)
-        if target.is_relative_to(pdk_root):
-            rel = target.relative_to(pdk_root).as_posix()
-            if not rel.startswith(PDK_REL + "/"):
-                raise SystemExit(f"{target} is under the PDK root but not {PDK_REL}")
-            return f'{directive} "$PDK_ROOT/{rel}"'
-        if target.name not in stage_files or stage_files[target.name] != target:
-            raise SystemExit(f"{target} is neither a PDK file nor a staged input")
-        return f'{directive} "{target.name}"'
-
-    text = re.sub(r'^(\.(?:include|lib)\s+)"([^"]+)"', rewrite, deck, flags=re.MULTILINE)
-    absolute = re.findall(r'"(/[^"]*)"', text)
-    if absolute:
-        raise SystemExit(f"deck still names absolute paths: {absolute}")
-    return text
-
-
 def stage(codes: dict[str, dict[str, int]] | None, benches: list[str] | None = None) -> tuple[Path, Path]:
     """Compose every deck into STAGE and write the request. Returns both paths.
     ``benches`` names the benches to stage (default: all three); the controls
     ride with their bench."""
+    pdk = pdk_mod.find_pdk(SIM)
+    if pdk.variant != PDK_REL:
+        raise SystemExit(f"the PDK found is {pdk.variant}, not {PDK_REL} as the request names")
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
-    pdk = pdk_mod.find_pdk(SIM)
     stage_files: dict[str, Path] = {}
     decks, units = [], {}
     for bench, experiment in BENCHES.items():
@@ -181,8 +161,12 @@ def stage(codes: dict[str, dict[str, int]] | None, benches: list[str] | None = N
                 pair = (codes or {}).get(point.corner.name, {"100": 32, "10": 32})
                 params["code100"], params["code10"] = pair["100"], pair["10"]
             variant = dataclasses.replace(tb, params=params)
-            deck = transport_deck(runner.compose_deck(variant, pdk, point, num_threads=1), pdk, stage_files)
             uid = unit_id(bench, point)
+            try:
+                deck, _ = batch.relocate(runner.compose_deck(variant, pdk, point, num_threads=1), pdk,
+                                         {str(path): name for name, path in stage_files.items()})
+            except batch.BatchError as exc:
+                raise SystemExit(f"{uid}: {exc}") from None
             (STAGE / f"{uid}.spice").write_text(deck)
             units[uid] = {"bench": bench, "point": point.as_dict(), "params": params}
             decks.append({"id": uid, "deck": f"stage/{uid}.spice", "outputs": outputs, "timeout_s": UNIT_TIMEOUT_S})
