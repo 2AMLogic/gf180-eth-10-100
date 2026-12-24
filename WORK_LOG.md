@@ -12,6 +12,8 @@ _None yet._
 
 ### 2026-12-22
 
+- **PR #42**: docs: source Clause 28 arbitration defaults
+- **Issue #41** (closed): Source the provisional Clause 28 arbitration timers and acknowledge burst count
 - **PR #40**: feat(rtl): add Clause 28 auto-negotiation with FLP bursts, arbitration and parallel detection
 - **Issue #36** (closed): Add Clause 28 auto-negotiation: FLP bursts, arbitration and parallel detection
 - **PR #38**: feat(rtl): add the 10BASE-T digital line side with Manchester coding, link integrity and jabber
