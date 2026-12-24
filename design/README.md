@@ -27,3 +27,13 @@ klt netlist tx_line_driver.sch -o netlist/tx_line_driver.spice --block \
 
 The bias generator is not designed yet: `iref100` / `iref10` take one ideal
 reference current each (2.0 mA and 5.0 mA), exactly one live, set by `mode10`.
+
+Until a cell is captured in xschem and exported with `klt netlist`, its
+schematic netlist is committed here by hand and frozen into every `sim/` record
+that uses it through the manifest's `subckts`:
+
+- [`clock_multiplier/vco.spice`](clock_multiplier/vco.spice) — the 125 MHz clock
+  multiplier's multiphase oscillator ([DR-0002](../spec/decision-records/DR-0002-clock-multiplier-oscillator.md)):
+  `vco` (four stages, eight phases, one control pin) and `vco_delay_cell`
+  (NMOS pair, PMOS diode loads, cross-coupled PMOS latch). Sizing is the
+  `.param` line in the cell. Simulated open-loop by `sim/vco-tuning/`.

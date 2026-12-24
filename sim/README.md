@@ -67,6 +67,22 @@ the record it supersedes rather than editing it.
   repointing the experiment would only re-baseline evidence that says
   nothing about the spec.
 
+- `vco-tuning/` — the open-loop bench of the 125 MHz clock multiplier's
+  oscillator ([DR-0002](../spec/decision-records/DR-0002-clock-multiplier-oscillator.md),
+  issue #50). `gen_tb.py` writes `testbench/tb.json` and the netlist
+  fragment from one stimulus definition (never edit them by hand): one
+  transient per PVT point, a VCTL staircase of seven steps from 0.9 V to
+  VDD − 0.2 V, each with a second half-window at VDD − 0.1 V, so every point
+  reports its tuning curve, the control voltage and both margins at 125 MHz,
+  the gain, the phase-spacing error, the supply sensitivity and the current.
+  The design it simulates is `design/clock_multiplier/vco.spice`, named in
+  the manifest's `subckts` and frozen with each run. The bench starts every
+  point from a quiet state (no `.ic`, no `uic`) and checks the start-up time,
+  the control-range margins and the phase-spacing limit of DR-0002; it is
+  open-loop schematic evidence and scores no row. Its two negative controls
+  (`gen_tb.py --extra-load`, `--stair-top`) are exercised in
+  `tests/test_vco_tuning.py`.
+
 ## Running it
 
 From `sim/` (`--num-threads 1` keeps each ngspice to one core on a shared host):
@@ -76,6 +92,19 @@ python3 -m harness.cli list
 python3 -m harness.cli run smoke-tx-channel --corners tt --no-write --jobs 2 --num-threads 1
 python3 -m harness.cli selftest smoke-tx-channel --jobs 2 --num-threads 1
 python3 -m harness.cli run smoke-tx-channel --jobs 2 --num-threads 1      # records the 45-point matrix
+```
+
+The 45-point grids are not run on a dispatch worker. There, the same
+command with `--backend batch` ships the harness-composed decks to the
+batch fleet as one `klt sim` deck-list request (`harness/batch.py`,
+`--wait-for-capacity 600` built in), and the record names the fleet's job.
+The evidence bundle and the frozen inputs are the same either way. A fleet
+point counts only if its unit is reported complete (`pass`, exit 0, no
+timeout or partial stream), and the record's engine, PDK stamp and toolchain
+verdict are the worker's, not the submitting host's:
+
+```
+python3 -m harness.cli run vco-tuning --backend batch --num-threads 1
 ```
 
 A testbench that instantiates a shared subcircuit names it in its manifest
