@@ -7,7 +7,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-22T23:19:32Z (snapshot; compare against live labels)_
+_Generated: 2026-12-24T00:04:18Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -42,7 +42,7 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#41**: Source the provisional Clause 28 arbitration timers and acknowledge burst count
+_None._
 
 ## PRs Awaiting Review
 
@@ -60,7 +60,7 @@ _None._
 
 Issues carrying `loom:curated`.
 
-- **#41**: Source the provisional Clause 28 arbitration timers and acknowledge burst count *(curated)*
+_None._
 
 ## Proposed (Architect / Hermit)
 
@@ -78,11 +78,11 @@ _None._
 | Very important | 0 |
 | Important | 0 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
+| In Progress (`loom:building`) | 0 |
 | Held, no other bucket | 2 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 1 |
+| Curated | 0 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
