@@ -1,0 +1,305 @@
+{
+  "name": "rx_fe_terminal",
+  "description": "Spec section 6.6 RX fixture at the maximum launch: signed terminal voltages of the receive front end's pin-facing followers and equalizer pair (issue #55; DR-0001 D9 and D10).",
+  "claim": "None. Schematic-level characterization of design/netlist/eth_rx_fe.spice (klt netlist export of design/eth_rx_fe.sch). Scores no spec row (spec section 2.3); row 17 (100BASE-TX RX cable reach and BER) is not claimed.",
+  "netlist": "rx_fe_terminal.spice",
+  "subckts": [
+    "../../models/transformer_ct.spice",
+    "../../models/ref_network.spice",
+    "../../models/thevenin_launch.spice",
+    "../../../design/netlist/eth_rx_fe.spice"
+  ],
+  "netlist_provenance": "schematic",
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "mos"
+  ],
+  "params": {
+    "mode10": "0",
+    "code_b1": "1",
+    "code_b0": "1"
+  },
+  "analyses": [
+    "tran 0.5n 16608n"
+  ],
+  "options": [
+    "klu",
+    "method=gear",
+    "abstol=1e-10"
+  ],
+  "measure": {
+    "vgs_mfp_max": "vecmax(v(rxp)-v(xd00.fp))",
+    "vgs_mfp_min": "vecmin(v(rxp)-v(xd00.fp))",
+    "vgd_mfp_max": "vecmax(v(rxp)-v(avdd))",
+    "vgd_mfp_min": "vecmin(v(rxp)-v(avdd))",
+    "vgb_mfp_max": "vecmax(v(rxp)-v(vss))",
+    "vgb_mfp_min": "vecmin(v(rxp)-v(vss))",
+    "vds_mfp_max": "vecmax(v(avdd)-v(xd00.fp))",
+    "vds_mfp_min": "vecmin(v(avdd)-v(xd00.fp))",
+    "vbs_mfp_max": "vecmax(v(vss)-v(xd00.fp))",
+    "vbs_mfp_min": "vecmin(v(vss)-v(xd00.fp))",
+    "vbd_mfp_max": "vecmax(v(vss)-v(avdd))",
+    "vbd_mfp_min": "vecmin(v(vss)-v(avdd))",
+    "vgs_mfn_max": "vecmax(v(rxn)-v(xd00.fn))",
+    "vgs_mfn_min": "vecmin(v(rxn)-v(xd00.fn))",
+    "vgd_mfn_max": "vecmax(v(rxn)-v(avdd))",
+    "vgd_mfn_min": "vecmin(v(rxn)-v(avdd))",
+    "vgb_mfn_max": "vecmax(v(rxn)-v(vss))",
+    "vgb_mfn_min": "vecmin(v(rxn)-v(vss))",
+    "vds_mfn_max": "vecmax(v(avdd)-v(xd00.fn))",
+    "vds_mfn_min": "vecmin(v(avdd)-v(xd00.fn))",
+    "vbs_mfn_max": "vecmax(v(vss)-v(xd00.fn))",
+    "vbs_mfn_min": "vecmin(v(vss)-v(xd00.fn))",
+    "vbd_mfn_max": "vecmax(v(vss)-v(avdd))",
+    "vbd_mfn_min": "vecmin(v(vss)-v(avdd))",
+    "vgs_mep_max": "vecmax(v(xd00.fp)-v(xd00.esp))",
+    "vgs_mep_min": "vecmin(v(xd00.fp)-v(xd00.esp))",
+    "vgd_mep_max": "vecmax(v(xd00.fp)-v(eqp))",
+    "vgd_mep_min": "vecmin(v(xd00.fp)-v(eqp))",
+    "vgb_mep_max": "vecmax(v(xd00.fp)-v(vss))",
+    "vgb_mep_min": "vecmin(v(xd00.fp)-v(vss))",
+    "vds_mep_max": "vecmax(v(eqp)-v(xd00.esp))",
+    "vds_mep_min": "vecmin(v(eqp)-v(xd00.esp))",
+    "vbs_mep_max": "vecmax(v(vss)-v(xd00.esp))",
+    "vbs_mep_min": "vecmin(v(vss)-v(xd00.esp))",
+    "vbd_mep_max": "vecmax(v(vss)-v(eqp))",
+    "vbd_mep_min": "vecmin(v(vss)-v(eqp))",
+    "vgs_men_max": "vecmax(v(xd00.fn)-v(xd00.esn))",
+    "vgs_men_min": "vecmin(v(xd00.fn)-v(xd00.esn))",
+    "vgd_men_max": "vecmax(v(xd00.fn)-v(eqn))",
+    "vgd_men_min": "vecmin(v(xd00.fn)-v(eqn))",
+    "vgb_men_max": "vecmax(v(xd00.fn)-v(vss))",
+    "vgb_men_min": "vecmin(v(xd00.fn)-v(vss))",
+    "vds_men_max": "vecmax(v(eqn)-v(xd00.esn))",
+    "vds_men_min": "vecmin(v(eqn)-v(xd00.esn))",
+    "vbs_men_max": "vecmax(v(vss)-v(xd00.esn))",
+    "vbs_men_min": "vecmin(v(vss)-v(xd00.esn))",
+    "vbd_men_max": "vecmax(v(vss)-v(eqn))",
+    "vbd_men_min": "vecmin(v(vss)-v(eqn))",
+    "vpin_p_max": "vecmax(v(rxp))",
+    "vpin_p_min": "vecmin(v(rxp))",
+    "vpin_n_max": "vecmax(v(rxn))",
+    "vpin_n_min": "vecmin(v(rxn))",
+    "mdi_max": "vecmax(v(mdi))",
+    "mdi_min": "vecmin(v(mdi))",
+    "i_mfp_max": "vecmax(abs(@m.xd00.xmfp.m0[id]))",
+    "i_mfn_max": "vecmax(abs(@m.xd00.xmfn.m0[id]))",
+    "i_mep_max": "vecmax(abs(@m.xd00.xmep.m0[id]))",
+    "i_men_max": "vecmax(abs(@m.xd00.xmen.m0[id]))"
+  },
+  "checks": {
+    "vgs_mfp_max": {
+      "max": 6.0,
+      "description": "VGS max of 6 V follower MFP, gate at RXP: |VGS| <= 6 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgs_mfp_min": {
+      "min": -6.0,
+      "description": "VGS min of 6 V follower MFP, gate at RXP: |VGS| <= 6 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgd_mfp_max": {
+      "max": 6.0,
+      "description": "VGD max of 6 V follower MFP, gate at RXP: |VGD| <= 6 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgd_mfp_min": {
+      "min": -6.0,
+      "description": "VGD min of 6 V follower MFP, gate at RXP: |VGD| <= 6 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgb_mfp_max": {
+      "max": 6.0,
+      "description": "VGB max of 6 V follower MFP, gate at RXP: |VGB| <= 6 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgb_mfp_min": {
+      "min": -6.0,
+      "description": "VGB min of 6 V follower MFP, gate at RXP: |VGB| <= 6 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vds_mfp_max": {
+      "max": 6.6,
+      "description": "VDS max of 6 V follower MFP, gate at RXP: |VDS| <= 6.6 V (drain-bias limit, DR-0001 D10)"
+    },
+    "vds_mfp_min": {
+      "min": -6.6,
+      "description": "VDS min of 6 V follower MFP, gate at RXP: |VDS| <= 6.6 V (drain-bias limit, DR-0001 D10)"
+    },
+    "vbs_mfp_max": {
+      "max": 0.3,
+      "description": "VBS max of 6 V follower MFP, gate at RXP: its body junction never forward-biases beyond 0.3 V (DR-0001 D10)"
+    },
+    "vbs_mfp_min": {
+      "min": -6.6,
+      "description": "VBS min of 6 V follower MFP, gate at RXP: reverse body-junction bias within the 6.6 V drain-bias screen (DR-0001 D10)"
+    },
+    "vbd_mfp_max": {
+      "max": 0.3,
+      "description": "VBD max of 6 V follower MFP, gate at RXP: its body junction never forward-biases beyond 0.3 V (DR-0001 D10)"
+    },
+    "vbd_mfp_min": {
+      "min": -6.6,
+      "description": "VBD min of 6 V follower MFP, gate at RXP: reverse body-junction bias within the 6.6 V drain-bias screen (DR-0001 D10)"
+    },
+    "vgs_mfn_max": {
+      "max": 6.0,
+      "description": "VGS max of 6 V follower MFN, gate at RXN: |VGS| <= 6 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgs_mfn_min": {
+      "min": -6.0,
+      "description": "VGS min of 6 V follower MFN, gate at RXN: |VGS| <= 6 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgd_mfn_max": {
+      "max": 6.0,
+      "description": "VGD max of 6 V follower MFN, gate at RXN: |VGD| <= 6 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgd_mfn_min": {
+      "min": -6.0,
+      "description": "VGD min of 6 V follower MFN, gate at RXN: |VGD| <= 6 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgb_mfn_max": {
+      "max": 6.0,
+      "description": "VGB max of 6 V follower MFN, gate at RXN: |VGB| <= 6 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgb_mfn_min": {
+      "min": -6.0,
+      "description": "VGB min of 6 V follower MFN, gate at RXN: |VGB| <= 6 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vds_mfn_max": {
+      "max": 6.6,
+      "description": "VDS max of 6 V follower MFN, gate at RXN: |VDS| <= 6.6 V (drain-bias limit, DR-0001 D10)"
+    },
+    "vds_mfn_min": {
+      "min": -6.6,
+      "description": "VDS min of 6 V follower MFN, gate at RXN: |VDS| <= 6.6 V (drain-bias limit, DR-0001 D10)"
+    },
+    "vbs_mfn_max": {
+      "max": 0.3,
+      "description": "VBS max of 6 V follower MFN, gate at RXN: its body junction never forward-biases beyond 0.3 V (DR-0001 D10)"
+    },
+    "vbs_mfn_min": {
+      "min": -6.6,
+      "description": "VBS min of 6 V follower MFN, gate at RXN: reverse body-junction bias within the 6.6 V drain-bias screen (DR-0001 D10)"
+    },
+    "vbd_mfn_max": {
+      "max": 0.3,
+      "description": "VBD max of 6 V follower MFN, gate at RXN: its body junction never forward-biases beyond 0.3 V (DR-0001 D10)"
+    },
+    "vbd_mfn_min": {
+      "min": -6.6,
+      "description": "VBD min of 6 V follower MFN, gate at RXN: reverse body-junction bias within the 6.6 V drain-bias screen (DR-0001 D10)"
+    },
+    "vgs_mep_max": {
+      "max": 3.63,
+      "description": "VGS max of 3.3 V equalizer device MEP, gate at the P follower's source: |VGS| <= 3.63 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgs_mep_min": {
+      "min": -3.63,
+      "description": "VGS min of 3.3 V equalizer device MEP, gate at the P follower's source: |VGS| <= 3.63 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgd_mep_max": {
+      "max": 3.63,
+      "description": "VGD max of 3.3 V equalizer device MEP, gate at the P follower's source: |VGD| <= 3.63 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgd_mep_min": {
+      "min": -3.63,
+      "description": "VGD min of 3.3 V equalizer device MEP, gate at the P follower's source: |VGD| <= 3.63 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgb_mep_max": {
+      "max": 3.63,
+      "description": "VGB max of 3.3 V equalizer device MEP, gate at the P follower's source: |VGB| <= 3.63 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgb_mep_min": {
+      "min": -3.63,
+      "description": "VGB min of 3.3 V equalizer device MEP, gate at the P follower's source: |VGB| <= 3.63 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vds_mep_max": {
+      "max": 3.63,
+      "description": "VDS max of 3.3 V equalizer device MEP, gate at the P follower's source: |VDS| <= 3.63 V (drain-bias limit, DR-0001 D10)"
+    },
+    "vds_mep_min": {
+      "min": -3.63,
+      "description": "VDS min of 3.3 V equalizer device MEP, gate at the P follower's source: |VDS| <= 3.63 V (drain-bias limit, DR-0001 D10)"
+    },
+    "vbs_mep_max": {
+      "max": 0.3,
+      "description": "VBS max of 3.3 V equalizer device MEP, gate at the P follower's source: its body junction never forward-biases beyond 0.3 V (DR-0001 D10)"
+    },
+    "vbs_mep_min": {
+      "min": -3.63,
+      "description": "VBS min of 3.3 V equalizer device MEP, gate at the P follower's source: reverse body-junction bias within the 3.63 V drain-bias screen (DR-0001 D10)"
+    },
+    "vbd_mep_max": {
+      "max": 0.3,
+      "description": "VBD max of 3.3 V equalizer device MEP, gate at the P follower's source: its body junction never forward-biases beyond 0.3 V (DR-0001 D10)"
+    },
+    "vbd_mep_min": {
+      "min": -3.63,
+      "description": "VBD min of 3.3 V equalizer device MEP, gate at the P follower's source: reverse body-junction bias within the 3.63 V drain-bias screen (DR-0001 D10)"
+    },
+    "vgs_men_max": {
+      "max": 3.63,
+      "description": "VGS max of 3.3 V equalizer device MEN, gate at the N follower's source: |VGS| <= 3.63 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgs_men_min": {
+      "min": -3.63,
+      "description": "VGS min of 3.3 V equalizer device MEN, gate at the N follower's source: |VGS| <= 3.63 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgd_men_max": {
+      "max": 3.63,
+      "description": "VGD max of 3.3 V equalizer device MEN, gate at the N follower's source: |VGD| <= 3.63 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgd_men_min": {
+      "min": -3.63,
+      "description": "VGD min of 3.3 V equalizer device MEN, gate at the N follower's source: |VGD| <= 3.63 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgb_men_max": {
+      "max": 3.63,
+      "description": "VGB max of 3.3 V equalizer device MEN, gate at the N follower's source: |VGB| <= 3.63 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vgb_men_min": {
+      "min": -3.63,
+      "description": "VGB min of 3.3 V equalizer device MEN, gate at the N follower's source: |VGB| <= 3.63 V (gate-to-node limit, DR-0001 D10)"
+    },
+    "vds_men_max": {
+      "max": 3.63,
+      "description": "VDS max of 3.3 V equalizer device MEN, gate at the N follower's source: |VDS| <= 3.63 V (drain-bias limit, DR-0001 D10)"
+    },
+    "vds_men_min": {
+      "min": -3.63,
+      "description": "VDS min of 3.3 V equalizer device MEN, gate at the N follower's source: |VDS| <= 3.63 V (drain-bias limit, DR-0001 D10)"
+    },
+    "vbs_men_max": {
+      "max": 0.3,
+      "description": "VBS max of 3.3 V equalizer device MEN, gate at the N follower's source: its body junction never forward-biases beyond 0.3 V (DR-0001 D10)"
+    },
+    "vbs_men_min": {
+      "min": -3.63,
+      "description": "VBS min of 3.3 V equalizer device MEN, gate at the N follower's source: reverse body-junction bias within the 3.63 V drain-bias screen (DR-0001 D10)"
+    },
+    "vbd_men_max": {
+      "max": 0.3,
+      "description": "VBD max of 3.3 V equalizer device MEN, gate at the N follower's source: its body junction never forward-biases beyond 0.3 V (DR-0001 D10)"
+    },
+    "vbd_men_min": {
+      "min": -3.63,
+      "description": "VBD min of 3.3 V equalizer device MEN, gate at the N follower's source: reverse body-junction bias within the 3.63 V drain-bias screen (DR-0001 D10)"
+    }
+  },
+  "evidence": {
+    "record_kind": "characterization",
+    "data_provenance": "simulated: ngspice transient, schematic netlist, ideal bias currents and an ideal tracking threshold reference (bias generator out of scope); the launch and magnetics are the spec section 4 models at nominal values",
+    "extra": {
+      "dut": "design/netlist/eth_rx_fe.spice",
+      "ideal_bias": "IDEAL current sources inside the DUT: IFP and IFN 100 uA (followers), IEQ 200 uA (equalizer tail), ISP and IRP 100 uA per slicer pair",
+      "ideal_reference": "IDEAL reference tracking: every instance's vrefp / vrefn is an ideal voltage pair centred on that instance's own equalizer output common mode, +/- 0.06 V (120 mV across, the #49 bench's reference); the bias generator and the threshold generator are out of scope",
+      "fixture": "the section 4.4 far-end source into an electrically short lossless 100 ohm link (a direct connection), the DUT's RX transformer and 49.9 ohm pair at AVDD",
+      "limits": "DR-0001 D10: |gate-to-node| <= 6.0 V and |VDS| <= 6.6 V for the 6 V followers, 3.63 V for the 3.3 V pair; no body junction forward-biased beyond 0.3 V"
+    },
+    "notes": [
+      "Row 26 is not claimed: this is the RX maximum-launch case at one supply (3.63 V), not the M81 fixture matrix of section 6.6, and junction currents are not tabulated.",
+      "The AC asks for the terminal voltages at 3.63 V; the record runs every MOS corner and temperature at that supply."
+    ]
+  }
+}

@@ -1,0 +1,81 @@
+{
+  "name": "rx_fe_direct",
+  "description": "100BASE-TX scrambled MLT-3 with no channel (0 m) into the DUT's RX magnetics and the receive front end in one simulation: the eye at the slicer input and the slicer outputs against the launched sequence (issue #55; DR-0001 D9). The check of the replay bench.",
+  "claim": "None. Schematic-level characterization of design/netlist/eth_rx_fe.spice (klt netlist export of design/eth_rx_fe.sch). Scores no spec row (spec section 2.3); row 17 (100BASE-TX RX cable reach and BER) is not claimed.",
+  "netlist": "rx_fe_direct.spice",
+  "subckts": [
+    "../../models/transformer_ct.spice",
+    "../../models/ref_network.spice",
+    "../../models/thevenin_launch.spice",
+    "../../../design/netlist/eth_rx_fe.spice"
+  ],
+  "netlist_provenance": "schematic",
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "mos"
+  ],
+  "params": {
+    "amp": "1.0",
+    "sab_b1": "0",
+    "sab_b0": "0"
+  },
+  "analyses": [
+    "set interp",
+    "tran 1n 32784n 16368n",
+    "let vd00 = v(eqp00)-v(eqn00)",
+    "let vd01 = v(eqp01)-v(eqn01)",
+    "let vd10 = v(eqp10)-v(eqn10)",
+    "let vd11 = v(eqp11)-v(eqn11)",
+    "let d00 = v(sp00) + 3*v(sn00)",
+    "let d01 = v(sp01) + 3*v(sn01)",
+    "let d10 = v(sp10) + 3*v(sn10)",
+    "let d11 = v(sp11) + 3*v(sn11)",
+    "let dx = v(spx) + 3*v(snx)",
+    "wrdata eye.txt d00 d01 d10 d11 dx vd00 vd01 vd10 vd11"
+  ],
+  "options": [
+    "klu",
+    "method=gear",
+    "abstol=1e-10"
+  ],
+  "measure": {
+    "vpin_p_max": "vecmax(v(rxp))",
+    "vpin_p_min": "vecmin(v(rxp))",
+    "vpin_n_max": "vecmax(v(rxn))",
+    "vpin_n_min": "vecmin(v(rxn))",
+    "eq_cm00": "mean(v(eqp00))",
+    "fp_max": "vecmax(v(xd00.fp))",
+    "fp_min": "vecmin(v(xd00.fp))",
+    "st_max": "vecmax(v(xd00.st))",
+    "st_min": "vecmin(v(xd00.st))",
+    "sp_high_v": "vecmax(v(sp00))",
+    "sp_low_v": "vecmin(v(sp00))",
+    "sn_high_v": "vecmax(v(sn00))",
+    "sn_low_v": "vecmin(v(sn00))"
+  },
+  "checks": {},
+  "evidence": {
+    "record_kind": "characterization",
+    "data_provenance": "simulated: ngspice transient, schematic netlist, ideal bias currents and an ideal tracking threshold reference (bias generator out of scope); the launch, channel and magnetics are the spec section 4 models at nominal values",
+    "extra": {
+      "dut": "design/netlist/eth_rx_fe.spice",
+      "ideal_bias": "IDEAL current sources inside the DUT: IFP and IFN 100 uA (followers), IEQ 200 uA (equalizer tail), ISP and IRP 100 uA per slicer pair",
+      "ideal_reference": "IDEAL reference tracking: every instance's vrefp / vrefn is an ideal voltage pair centred on that instance's own equalizer output common mode, +/- 0.06 V (120 mV across, the #49 bench's reference); the bias generator and the threshold generator are out of scope",
+      "stimulus": "4094 bits of scrambled IDLE from the reset state (seed 0x7FF), 8 ns UI, 5 ns linear edges; scored: bits 2047 to 4093 (one scrambler period) after 2047 UI of settling",
+      "output_grid": "1 ns (set interp) from one UI before the scored window opens at the pins; eye.txt holds sp + 3 sn per instance and v(eqp) - v(eqn) per code",
+      "control": "instance x: the reference pair swapped, so each threshold sits on the wrong side of the zero level; its sequence comparison must fail",
+      "launch": "the section 4.4 Thevenin source; amp is the loaded launch peak at the far-end MDI; mdi_max / mdi_min record what the deck realized"
+    },
+    "notes": [
+      "'Best phase' is one fixed sampling phase per run (a 1 ns grid, 8 phases per UI) with a constant latency, chosen with the launched sequence known; no CDR is modelled.",
+      "The eye is the differential voltage v(eqp) - v(eqn) at the slicer input over the scored UIs; eye height is the smaller opening between adjacent levels at the best phase, normalised to the outer-level amplitude.",
+      "The magnetics and termination are at their nominal section 4.1 / 4.3 values; no tolerance sweep."
+    ]
+  }
+}
