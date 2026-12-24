@@ -7,11 +7,13 @@ MLT-3 slicing thresholds (issue #49). Three sheets: ``eth_rx_fe`` (top),
 ``rx_slicer`` (instantiated twice) and ``rx_inv`` (inside each slicer).
 Sheets are generated, never edited by hand, with the placement helpers of
 ``gen_tx_line_driver.py``: every symbol pin gets a wire stub and a label,
-and nets join by label. Run from the repository root:
+and nets join by label. Run both commands from ``design/`` (from the
+repository root xschem does not find ``rx_slicer.sym`` and ``klt netlist``
+fails on an unresolved symbol):
 
-    python3 design/gen_rx_front_end.py
-    klt netlist design/eth_rx_fe.sch -o design/netlist/eth_rx_fe.spice --block \\
-        --rcfile design/xschemrc --pdk gf180mcuD --pdk-root <pinned open_pdks root> \\
+    python3 gen_rx_front_end.py
+    klt netlist eth_rx_fe.sch -o netlist/eth_rx_fe.spice --block \\
+        --rcfile xschemrc --pdk gf180mcuD --pdk-root <pinned open_pdks root> \\
         --relative-paths [--check]
 
 Circuit. ``MFP`` / ``MFN`` (``nfet_06v0``) are source followers whose gates
@@ -37,13 +39,16 @@ first cut), so the branches use 4 pF of MIM (45 um x 45 um) each.
 Each slicer is a signal pair and a reference pair sharing two drains with a
 ``pfet_03v3`` mirror load, then an inverter. The reference pair carries the
 same tail current as the signal pair, so the output changes when
-v(inp) - v(inn) crosses v(refn) - v(refp) (about +126 mV at the equalizer
-output for the bench's 120 mV reference). The reference stays inside the
+v(inp) - v(inn) crosses v(refp) - v(refn) (about -125 mV at the equalizer
+output for the bench's 120 mV reference, where refp = vrefn and
+refn = vrefp). The reference stays inside the
 pairs' linear range; past it both pairs saturate and the output current
 would collapse, so a larger threshold needs degeneration or a scaled pair.
 The two instances share the reference pins and differ only in which
 equalizer output goes to ``inp``: ``XSLP`` slices the positive threshold
-onto ``sp``, ``XSLN`` the negative one onto ``sn``.
+onto ``sp``, ``XSLN`` the negative one onto ``sn``. Those signs are at the
+pins; the equalizer inverts, so ``sp`` is high while v(eqp) - v(eqn) is below
+-(v(vrefp) - v(vrefn)) and ``sn`` while it is above +(v(vrefp) - v(vrefn)).
 
 Ideal elements inside the subcircuit, each a placeholder for the bias
 generator of a later record: the current sources ``IFP`` ``IFN`` ``IEQ``
@@ -73,7 +78,8 @@ EQ_W, EQ_L, I_EQ = "40u", "0.5u", "200u"
 RL_W, RL_L = "1u", "36.6u"
 RS_W, RS_L = "1u", "13.8u"
 #: Boost branches: the weak one (b0) and the strong one (b1), and their
-#: switches. ppolyf_u is 350 ohm/square at 1 um width.
+#: switches. ppolyf_u measures about 370 ohm per drawn um of length at 1 um width
+#: (the 36.6 um load is 13.6 kohm at the recorded operating point).
 RZA_W, RZA_L = "1u", "6.5u"
 RZB_W, RZB_L = "1u", "2.4u"
 C_W, C_L = "45u", "45u"
@@ -149,13 +155,13 @@ def inv_sheet() -> str:
 def slicer_sheet() -> str:
     """rx_slicer: signal pair and reference pair into a mirror load, then rx_inv.
 
-    out goes high while v(inp) - v(inn) is below v(refn) - v(refp).
+    out goes high while v(inp) - v(inn) is below v(refp) - v(refn).
     """
     out = [tx.header().rstrip("\n"),
            tx.text("rx_slicer -- one MLT-3 threshold: signal pair and reference pair share two drains", 0, -200),
            tx.text("MSP / MSN take the equalizer outputs, MRP / MRN the reference; the pfet mirror copies the oa", 0, -170),
            tx.text("current into ob and rx_inv restores ob. Each pair has its own ideal tail (a bias-generator", 0, -145),
-           tx.text("placeholder). out is high while v(inp) - v(inn) is below v(refn) - v(refp).", 0, -120)]
+           tx.text("placeholder). out is high while v(inp) - v(inn) is below v(refp) - v(refn).", 0, -120)]
     for n, (dx, dy) in SLICER_PINS.items():
         out += tx.pin(n, dx, dy, "opin" if n == "out" else "iopin" if n in ("avdd", "vss") else "ipin")
     n3 = dict(L=SL_L, W=SL_W, nf=1, m=1, model="nfet_03v3", spiceprefix="X")
@@ -184,8 +190,8 @@ def top_sheet() -> str:
            tx.text("shelves up. At 31.25 MHz against 1 MHz (tt, 27 C, 3.30 V): b1 b0 = 00 flat (-0.3 dB), 01 +6.8 dB, 10 +9.3 dB,", 0, -200),
            tx.text("11 +10.9 dB; over the flat code's tilt that is 7.1, 9.6 and 11.2 dB against the channel's 9.1 dB.", 0, -185),
            tx.text("Slicers: XSLP puts eqp on inp (sp high above the positive threshold), XSLN puts eqn on inp (sn high", 0, -160),
-           tx.text("below the negative one); both take vrefn on refp and vrefp on refn, so the thresholds are", 0, -135),
-           tx.text("v(vrefp) - v(vrefn) at the equalizer output and its negative.", 0, -120),
+           tx.text("below the negative one); both take vrefn on refp and vrefp on refn. At the equalizer output (inverted from the pins) sp is high", 0, -135),
+           tx.text("while v(eqp) - v(eqn) < -(v(vrefp) - v(vrefn)), sn while v(eqp) - v(eqn) > +(v(vrefp) - v(vrefn)).", 0, -120),
            tx.text("Ideal placeholders for the bias generator: IFP, IFN, IEQ and the slicer tails (current sources);", 0, -105),
            tx.text("vrefp / vrefn arrive as ideal voltages from the bench.", 0, -90)]
     for i, n in enumerate(ports):

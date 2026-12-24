@@ -61,11 +61,13 @@ netlisted with the same `klt netlist` commands on `eth_rx_fe.sch`, output
 - `rx_slicer.sch` -- one MLT-3 threshold: a signal pair and a reference pair
   (`nfet_03v3`, W 20 um, L 0.5 um, an ideal 100 uA tail each) sharing two
   drains, a `pfet_03v3` mirror load, and `rx_inv`. The output is high while
-  v(inp) - v(inn) is below v(refn) - v(refp). `XSLP` puts `eqp` on `inp`
+  v(inp) - v(inn) is below v(refp) - v(refn). `XSLP` puts `eqp` on `inp`
   (`sp` high above the positive threshold) and `XSLN` puts `eqn` there (`sn`
   high below the negative one); both take `vrefn` on `refp` and `vrefp` on
-  `refn`, so the thresholds are v(vrefp) - v(vrefn) at the equalizer output
-  and its negative. The reference has to stay inside the pairs' linear
+  `refn`. The positive and negative signs are at the pins; the equalizer
+  inverts, so at its output `sp` is high while v(eqp) - v(eqn) is below
+  -(v(vrefp) - v(vrefn)) and `sn` while it is above +(v(vrefp) - v(vrefn)).
+  The reference has to stay inside the pairs' linear
   range: past it both pairs saturate, their differential currents cancel and
   the output loses drive. A larger threshold needs degeneration or a scaled
   pair, which belongs to the threshold-generation record.

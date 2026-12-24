@@ -14,8 +14,8 @@ T {(RZA + CA on b0, RZB + CB on b1): a branch is open at DC and takes over above
 T {shelves up. At 31.25 MHz against 1 MHz (tt, 27 C, 3.30 V): b1 b0 = 00 flat (-0.3 dB), 01 +6.8 dB, 10 +9.3 dB,} 0 -200 0 0 0.3 0.3 {layer=15}
 T {11 +10.9 dB; over the flat code's tilt that is 7.1, 9.6 and 11.2 dB against the channel's 9.1 dB.} 0 -185 0 0 0.3 0.3 {layer=15}
 T {Slicers: XSLP puts eqp on inp (sp high above the positive threshold), XSLN puts eqn on inp (sn high} 0 -160 0 0 0.3 0.3 {layer=15}
-T {below the negative one); both take vrefn on refp and vrefp on refn, so the thresholds are} 0 -135 0 0 0.3 0.3 {layer=15}
-T {v(vrefp) - v(vrefn) at the equalizer output and its negative.} 0 -120 0 0 0.3 0.3 {layer=15}
+T {below the negative one); both take vrefn on refp and vrefp on refn. At the equalizer output (inverted from the pins) sp is high} 0 -135 0 0 0.3 0.3 {layer=15}
+T {while v(eqp) - v(eqn) < -(v(vrefp) - v(vrefn)), sn while v(eqp) - v(eqn) > +(v(vrefp) - v(vrefn)).} 0 -120 0 0 0.3 0.3 {layer=15}
 T {Ideal placeholders for the bias generator: IFP, IFN, IEQ and the slicer tails (current sources);} 0 -105 0 0 0.3 0.3 {layer=15}
 T {vrefp / vrefn arrive as ideal voltages from the bench.} 0 -90 0 0 0.3 0.3 {layer=15}
 C {devices/iopin.sym} 0 0 0 0 {name=p_rxp lab=rxp}

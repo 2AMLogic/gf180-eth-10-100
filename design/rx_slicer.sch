@@ -9,7 +9,7 @@ E {}
 T {rx_slicer -- one MLT-3 threshold: signal pair and reference pair share two drains} 0 -200 0 0 0.3 0.3 {layer=15}
 T {MSP / MSN take the equalizer outputs, MRP / MRN the reference; the pfet mirror copies the oa} 0 -170 0 0 0.3 0.3 {layer=15}
 T {current into ob and rx_inv restores ob. Each pair has its own ideal tail (a bias-generator} 0 -145 0 0 0.3 0.3 {layer=15}
-T {placeholder). out is high while v(inp) - v(inn) is below v(refn) - v(refp).} 0 -120 0 0 0.3 0.3 {layer=15}
+T {placeholder). out is high while v(inp) - v(inn) is below v(refp) - v(refn).} 0 -120 0 0 0.3 0.3 {layer=15}
 C {devices/ipin.sym} -120 -90 0 0 {name=p_inp lab=inp}
 C {devices/ipin.sym} -120 -30 0 0 {name=p_inn lab=inn}
 C {devices/ipin.sym} -120 30 0 0 {name=p_refp lab=refp}
