@@ -78,6 +78,8 @@ PDK_REL = "gf180mcuD"
 #: model's operating-point `vth`: the sinks' saturation margin is reported
 #: against it (VDS min minus VGS max minus VTH), a screen, not a row.
 NFET06_VTH0 = 0.70
+#: The benches' ideal reference currents (sim/tx-line-driver/gen_benches.py).
+I_REF100, I_REF10 = "2.4 mA", "6.0 mA"
 #: The negative controls: unit-id suffix -> (bench, fault).
 CONTROLS = {"p95": ("mlt3", "p_current_0.95"), "stuck5": ("trim", "stuck_bit_100_5")}
 CONTROL_POINT = ("tt", 27.0, 3.3)
@@ -359,7 +361,7 @@ def write_record(fleet: dict, units: dict[str, dict], codes_path: Path | None, n
              *grid_lines(summary, units),
              f"- **Evidence class**: schematic (pre-layout) -- scores no spec row (spec section 2.3); the spec and the limits are `proposed`",
              f"- **DUT**: design/netlist/tx_line_driver.spice (klt netlist --block export of design/tx_line_driver.sch), sha256 {sha256_file(REPO / 'design/netlist/tx_line_driver.spice')[:16]}",
-             f"- **Bias**: IDEAL reference currents (2.0 mA into iref100, 5.0 mA into iref10, one live per mode); the bias generator is out of scope",
+             f"- **Bias**: IDEAL reference currents ({I_REF100} into iref100, {I_REF10} into iref10, one live per mode; gen_benches.py); the bias generator is out of scope",
              f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
              f"- **Trim codes**: {'per-corner provisioned codes from ' + str(codes_path) if codes_path else 'nominal code 32 in both modes'}",
              f"- **Provisioning guard band**: {GUARD_FRAC:g} of each half-window (rows 9 and 14) reserved for drift",

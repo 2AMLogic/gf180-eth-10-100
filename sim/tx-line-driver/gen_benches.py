@@ -96,7 +96,10 @@ T_END_MLT3 = T_PATTERN + UI * sum(n for _, n in MLT3_RUNS) + 40
 # bit 0 is - then + (IEEE 802.3 10BASE-T Manchester, either sense).
 MANCHESTER_BYTES = [0xFF, 0x00, 0x55, 0x01]
 HALF = 50.0
-T_NLP = 3600.0
+#: The NLP follows the data by 460 ns of idle: the grader calls a gap idle
+#: once the MDI has sat at its middle level for 150 ns (sim/limits/tx_10baset.json),
+#: and the first gap of 160 ns left too little of it once the edges were counted.
+T_NLP = 3900.0
 T_END_10 = T_NLP + 300
 
 
@@ -223,8 +226,8 @@ def main() -> None:
     lines[0] = "* tx_driver_10baset -- 10BASE-TX Manchester data and one NLP into the section 4.2 load"
     lines += [
         "* mode10 high throughout; TX disabled for the first 200 ns, then Manchester",
-        "* data FF 00 55 01 (100 ns and 50 ns plateaus), an idle gap, and one 100 ns",
-        "* normal link pulse. First emission: the first data half-bit.",
+        "* data FF 00 55 01 (100 ns and 50 ns plateaus), a 460 ns idle gap, and one",
+        "* 100 ns normal link pulse. First emission: the first data half-bit.",
         "Vmode mode10 0 {vdd_val}",
         f"Ven en 0 PWL(0 0 {T_EN:g}n 0 {T_EN + 1:g}n {{vdd_val}})",
         pwl("Vpon", "pon", "0", segs_p),
