@@ -90,8 +90,8 @@ Here the spacing error measured on the schematic is below 1 ps at every
 control step (the limit is 100 ps, M7); in silicon it will be set by device
 mismatch, which no corner simulates (spec §2.2).
 
-The outputs swing between `VDD − VGS` of the diode load and `VDD` (about 1.2 V
-at the 125 MHz point), not rail to rail. Each phase needs a differential to
+Each output swings between `VDD − VGS` of the diode load and `VDD` (about
+1.3 V at the nominal 125 MHz point, 2.6 V differentially), not rail to rail. Each phase needs a differential to
 CMOS buffer before the CDR or the PCS can use it; those buffers are not
 designed and are an open item.
 
@@ -100,8 +100,8 @@ designed and are an open item.
 The control voltage gates the four NMOS tails directly: there is no mirror, no
 second bias pin and no resistor. The tail current is
 ½·β·(W/L)·(VCTL − VTH)², the delay is roughly C·ΔV/I, and the measured tuning
-curve is close to linear in VCTL around 125 MHz (gain 100 to 325 MHz/V over
-the 45 points, see the record).
+curve is close to linear in VCTL around 125 MHz, with a gain of 85 MHz/V at
+the slow extreme and 291 MHz/V at the fast one (single-point probes below).
 
 The control range is 0.9 V to VDD − 0.2 V:
 
@@ -178,19 +178,43 @@ schematic error is below 1 ps.
 ## Evidence
 
 - `design/clock_multiplier/vco.spice` — the hand-netlisted schematic netlist
-  (`vco`, `vco_delay_cell`). No xschem capture yet.
+  (`vco`, `vco_delay_cell`); sizing is the cell's `.param` line. No xschem
+  capture yet.
 - `sim/vco-tuning/` — the open-loop bench: one transient per point, a VCTL
   staircase of seven steps from 0.9 V to VDD − 0.2 V, each with a second
   half-window at VDD − 0.1 V, giving the tuning curve, the control voltage and
   margins at 125 MHz, the gain, the phase-spacing error, the supply
-  sensitivity and the current at every one of the 45 points of M45. The
-  records are under `sim/vco-tuning/records/`.
-- Corners: M45. The design has no resistor and no MIM capacitor, so the
-  passive corners of spec §2.1 do not apply to it; the loop filter of the
-  closed-loop record will.
-- Negative controls (`sim/tests/test_vco_tuning.py`): one stage output loaded
-  with 30 fF fails the phase-spacing check; a staircase moved below the
-  125 MHz point fails the control-range margin check.
+  sensitivity and the current at every point. Corners: M45. The design has no
+  resistor and no MIM capacitor, so the passive corners of spec §2.1 do not
+  apply to it; the loop filter of the closed-loop record will.
+- **The M45 record does not exist yet.** Every `klt sim` submission of the
+  grid on 2026-12-24 was refused by the batch fleet for capacity
+  (`batch_no_capacity`: 448 to 1056 vCPU in flight against a shared 224 vCPU
+  budget, with launch reservations up to 29 h old). The first attempt's
+  record, `sim/vco-tuning/records/20261224-105306-b885f29.md`, is kept as the
+  evidence of that (status error, 0 of 45 points). The repository's dispatch
+  rules keep multi-corner grids off the local host, so the grid was not run
+  there. The command that records it once the fleet admits the job is
+  `python3 -m harness.cli run vco-tuning --backend batch --num-threads 1
+  --supersedes 20261224-105306-b885f29` from `sim/`.
+- **Single-point probes of the committed design** (unrecorded local runs, one
+  PVT point each, the same bench): they show the design is sized to meet the
+  criteria, and they are not the M45 evidence.
+
+  | Point | VCTL at 125 MHz | Margin low / high | Gain (MHz/V) | Supply sensitivity (MHz/V) | Current at 125 MHz | Phase-spacing error | First crossing after the ramp |
+  |---|---|---|---|---|---|---|---|
+  | tt, 27 °C, 3.3 V | 1.52 V | 28 % / 72 % | 162 | 4.1 | 79 µA | < 1 ps | 22 ns |
+  | ff, −40 °C, 3.63 V | 1.18 V | 11 % / 89 % | 291 | 1.1 | 27 µA | < 1 ps | 20 ns |
+  | ss, 125 °C, 2.97 V | 2.10 V | 64 % / 36 % | 85 | 10.3 | 162 µA | < 1 ps | 26 ns |
+
+  The fast, cold, high-supply point is the one that sets the tail sizing: at
+  2.0 µm its low margin was 9.8 %, at 1.8 µm it is 11 %. The lowest staircase
+  step keeps oscillating at the slow point (12 MHz), so the control range's
+  lower edge is inside the oscillator's working region everywhere probed.
+- Negative controls (`sim/tests/test_vco_tuning.py`, one point each): one
+  stage output loaded with 30 fF fails the phase-spacing check; a staircase
+  capped at 1.3 V, below the 125 MHz point, fails the control-range margin
+  check. The nominal point passes every check of the bench.
 
 ## Consequences
 
@@ -201,9 +225,13 @@ schematic error is below 1 ps.
   MIM capacitor (which brings the M81 passive corners with it), xschem capture
   and `klt netlist` export of the schematic, layout, and mismatch Monte Carlo
   for the phase spacing (M3, M4).
-- The oscillator's current at the 125 MHz point is a few hundred microamps at
-  most over the grid (the record reports it per point), within the 3 mW
-  allowance of DR-0001 D11, and the cell uses no capacitor, so the multiplier's
-  area will be set by the loop filter.
+- The oscillator's current at the 125 MHz point is 27 to 162 µA at the
+  probed points, under 0.6 mW, within the 3 mW allowance of DR-0001 D11; the
+  cell uses no capacitor, so the multiplier's area will be set by the loop
+  filter.
+- The acceptance criteria of #50 that need the 45-point record (125 MHz
+  reached inside the control range at every point, with gain, phase-spacing
+  error, supply sensitivity and current reported per point) stay open until
+  the fleet admits the grid.
 - If the CDR record (#47) sets a phase count other than eight, M2 is
   superseded by a new record; the delay cell and the control stage carry over.

@@ -10,7 +10,7 @@
 * complementary outputs of stages 0..3. PH(k+4) lags PH(k) by T/2.
 
 .subckt vco_delay_cell inp inn outp outn vdd vss vctl
-.param p_wt=2.2u p_lt=2u p_wn=6u p_ln=0.5u p_wd=2u p_ld=0.5u p_wl=3u p_ll=0.35u
+.param p_wt=1.8u p_lt=2u p_wn=6u p_ln=0.5u p_wd=2u p_ld=0.5u p_wl=3u p_ll=0.35u
 XTail tail  vctl vss vss nfet_03v3 w={p_wt} l={p_lt}
 MNp   outp  inp  tail vss nfet_03v3 w={p_wn} l={p_ln}
 MNn   outn  inn  tail vss nfet_03v3 w={p_wn} l={p_ln}
