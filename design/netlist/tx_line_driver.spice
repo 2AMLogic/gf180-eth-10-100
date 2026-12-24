@@ -64,7 +64,7 @@ XMPd10p vgp10 mode100 vss vss nfet_03v3 L=0.3u W=10u nf=1 ad='int((nf+1)/2) * W/
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
 XMPd10n vgn10 mode100 vss vss nfet_03v3 L=0.3u W=10u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
-XB100p0 vgp100 avdd avdd txp vss txdrv_bit w=50u l=2u cnt=1
+XB100p0 vgp100 t100_0 avdd txp vss txdrv_bit w=50u l=2u cnt=1
 XB100p1 vgp100 t100_1 avdd txp vss txdrv_bit w=50u l=2u cnt=2
 XB100p2 vgp100 t100_2 avdd txp vss txdrv_bit w=50u l=2u cnt=4
 XB100p3 vgp100 t100_3 avdd txp vss txdrv_bit w=50u l=2u cnt=8
@@ -72,13 +72,13 @@ XB100p4 vgp100 t100_4 avdd txp vss txdrv_bit w=50u l=2u cnt=16
 XB100p5 vgp100 t100_5 avdd txp vss txdrv_bit w=50u l=2u cnt=32
 XB100n0 vgn100 t100_0 avdd txn vss txdrv_bit w=50u l=2u cnt=1
 XB100n1 vgn100 t100_1 avdd txn vss txdrv_bit w=50u l=2u cnt=2
-XB100n2 vgn10 t100_2 avdd txn vss txdrv_bit w=50u l=2u cnt=4
+XB100n2 vgn100 t100_2 avdd txn vss txdrv_bit w=50u l=2u cnt=4
 XB100n3 vgn100 t100_3 avdd txn vss txdrv_bit w=50u l=2u cnt=8
 XB100n4 vgn100 t100_4 avdd txn vss txdrv_bit w=50u l=2u cnt=16
 XB100n5 vgn100 t100_5 avdd txn vss txdrv_bit w=50u l=2u cnt=32
 XB10p0 vgp10 t10_0 avdd txp vss txdrv_bit w=62.5u l=2u cnt=2
 XB10p1 vgp10 t10_1 avdd txp vss txdrv_bit w=62.5u l=2u cnt=4
-XB10p2 vss t10_2 avdd txp vss txdrv_bit w=62.5u l=2u cnt=8
+XB10p2 vgp10 t10_2 avdd txp vss txdrv_bit w=62.5u l=2u cnt=8
 XB10p3 vgp10 t10_3 avdd txp vss txdrv_bit w=62.5u l=2u cnt=16
 XB10p4 vgp10 t10_4 avdd txp vss txdrv_bit w=62.5u l=2u cnt=32
 XB10p5 vgp10 t10_5 avdd txp vss txdrv_bit w=62.5u l=2u cnt=64

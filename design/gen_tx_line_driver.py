@@ -229,7 +229,7 @@ def top_sheet() -> str:
             row = 2 * (0 if mode == "100" else 1) + (0 if pol == "p" else 1)
             for k in range(6):
                 nets = {"vb": g, "b": f"t{mode}_{k}", "d": d, "avdd": "avdd", "vss": "vss"}
-                out += block("txdrv_bit.sym", f"XB{mode}{pol}{k}", 1720 + 280 * k, 60 + 280 * row, nets, BIT_PINS, w=w, l=l, cnt=mu * 2 ** k)
+                out += block("txdrv_bit.sym", f"XB{mode}{pol}{k}", 2600 + 280 * k, 60 + 280 * row, nets, BIT_PINS, w=w, l=l, cnt=mu * 2 ** k)
     # pre-drivers
     out += block("txdrv_pre.sym", "XPDp", 1720, 1300, {"en": "en", "x": "pon", "avdd": "avdd", "vss": "vss", "vb100": "iref100", "vb10": "iref10", "pbn": "pbn", "g": "vgp"}, PRE_PINS)
     out += block("txdrv_pre.sym", "XPDn", 2200, 1300, {"en": "en", "x": "non", "avdd": "avdd", "vss": "vss", "vb100": "iref100", "vb10": "iref10", "pbn": "pbn", "g": "vgn"}, PRE_PINS)
