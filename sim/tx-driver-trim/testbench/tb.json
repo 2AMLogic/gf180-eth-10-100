@@ -22,6 +22,7 @@
   "params": {},
   "analyses": [
     "tran 1n 26100n 0 1n",
+    "let mdi = v(mdi_p) - v(mdi_m)",
     "meas tran c100_0_neg FIND v(mdi) AT=250n",
     "meas tran c100_0_pos FIND v(mdi) AT=350n",
     "meas tran c100_1_neg FIND v(mdi) AT=450n",

@@ -331,7 +331,7 @@ def write_record(fleet: dict, units: dict[str, dict], codes_path: Path | None, n
               "Extrema over the whole run of each unit (the disabled period adds none). Limits: |VGS|, |VGD| <= 6.0 V; |VDS| <= 6.6 V.", "",
               "| bench | corner | T | VDD | device | VGS max | VGD max | VGD min | VDS max | VDS min | pin min | pin max | within limits |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for uid, res in sorted(units.items()):
-        if uid.startswith("trim_"):
+        if uid.startswith("trim_") or "ungraded" in res:
             continue
         pt, m = res["point"], res["measurements"]
         mode = "100" if uid.startswith("mlt3_") else "10"
@@ -348,6 +348,8 @@ def write_record(fleet: dict, units: dict[str, dict], codes_path: Path | None, n
               + (f"Measured maximum {1e3 * max(d for _, d in dis):.3g} mV over {len(dis)} units." if dis else "Not measured."), ""]
     fails = []
     for uid, res in units.items():
+        if "ungraded" in res:
+            fails.append(f"- {uid}: {res['ungraded']}")
         for row in ("row9", "row11", "row12", "row14"):
             if row in res and not res[row]["passed"]:
                 fails.append(f"- {uid}: {row}: " + "; ".join(res[row]["failures"][:3]))
@@ -399,11 +401,14 @@ def collect(codes_path: Path | None, note: str | None = None) -> int:
         res = {"bench": bench, "point": {"corner": point["corner"], "temp_c": point["temp_c"], "vdd": point["vdd"]},
                "code": meta["params"].get("code100" if bench == "mlt3" else "code10"),
                "measurements": measurements, "status": status_by_id.get(uid, "missing"), "where": str(unit_dir.relative_to(REPO))}
-        if not measurements:
+        if not stdout.exists():
             continue
-        if bench == "trim" and measurements:
+        # A unit that ran and yielded nothing to grade is reported, never dropped.
+        if not measurements or (bench != "trim" and not (unit_dir / "mdi.txt").exists()):
+            res["ungraded"] = "ran but produced no gradable measurements"
+        elif bench == "trim":
             res["trim"] = {mode: v.as_dict() for mode, v in grade_trim(measurements).items()}
-        elif measurements and (unit_dir / "mdi.txt").exists():
+        else:
             res.update(grade_unit(bench, unit_dir, measurements))
         units[uid] = res
     md = write_record(fleet, units, codes_path, note)

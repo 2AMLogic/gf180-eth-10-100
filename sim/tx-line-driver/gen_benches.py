@@ -272,7 +272,7 @@ def main() -> None:
         f"Bcode10 code10 0 V='max(0,min(63,floor((time-{T0_10:g}n)/{PER:g}n)))'",
     ]
     lines += bit_sources("100", "v(code)") + bit_sources("10", "v(code10)")
-    measure, analyses = {}, [f"tran 1n {T_END:g}n 0 1n"]
+    measure, analyses = {}, [f"tran 1n {T_END:g}n 0 1n", "let mdi = v(mdi_p) - v(mdi_m)"]
     for mode, t0 in (("100", T0_100), ("10", T0_10)):
         for c in range(64):
             for pol, off in (("neg", 50), ("pos", 150)):

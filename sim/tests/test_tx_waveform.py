@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+import json
 import math
 from pathlib import Path
 
@@ -632,3 +633,14 @@ def test_campaign_record_tabulates_a_trim_unit_and_keeps_counts_apart(tmp_path, 
     assert "| tt | 27 C | 3.3 V | 100 | NO |" in text
     assert "- trim_tt_27c_3.30v: row 10 mode 100:" in text
     assert "not submitted" in campaign.write_record({}, units, None).read_text()
+
+
+@pytest.mark.parametrize("bench", ["tx-driver-mlt3", "tx-driver-10baset", "tx-driver-trim"])
+def test_driver_benches_define_mdi_before_measuring_it(bench):
+    """ngspice exits 0 when ``meas`` names an undefined vector, so a bench that
+    forgets the ``let`` yields no measurements and still "passes"."""
+    path = Path(__file__).resolve().parent.parent / bench / "testbench" / "tb.json"
+    analyses = json.loads(path.read_text())["analyses"]
+    uses = [i for i, line in enumerate(analyses) if "v(mdi)" in line]
+    defines = [i for i, line in enumerate(analyses) if line.startswith("let mdi =")]
+    assert uses and defines and defines[0] < uses[0]
