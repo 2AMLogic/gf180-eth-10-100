@@ -79,6 +79,29 @@ currents are current sources inside the subcircuit (`IFP` / `IFN` 100 uA,
 arrives as two ideal voltages from the bench. The bias generator is not
 designed yet.
 
+What the single-corner record shows (tt / 27 C / 3.30 V, ideal bias and
+reference; `sim/rx-fe-dc-ac/records/20261224-133631-14f6f1a.md`). Gain is the
+differential output at `eqp` / `eqn` per volt of differential input at the
+pins; the channel is 100 m of Cat 5 (spec section 4.4), which loses 1.9,
+11.0 and 16.0 dB at 1, 31.25 and 62.5 MHz:
+
+| `b1 b0` | 1 MHz | 31.25 MHz | 62.5 MHz | tilt 31.25 MHz vs 1 MHz | boost over flat | shortfall vs the 9.1 dB loss difference |
+|---|---|---|---|---|---|---|
+| 00 flat | 3.41 dB | 3.11 dB | 2.37 dB | -0.3 dB | -- | -- |
+| 01 RZA | 3.56 dB | 10.32 dB | 9.75 dB | +6.8 dB | +7.1 dB | +2.0 dB |
+| 10 RZB | 3.52 dB | 12.80 dB | 13.07 dB | +9.3 dB | +9.6 dB | -0.5 dB (0.5 dB over) |
+| 11 both | 3.79 dB | 14.67 dB | 14.49 dB | +10.9 dB | +11.2 dB | -2.1 dB (2.1 dB over) |
+
+Against the 14.1 dB the channel takes at 62.5 MHz every code falls short:
+by 6.9, 3.5 and 2.4 dB. A single-pole shelf cannot follow a square-root
+loss; a second zero would.
+
+Operating point: follower outputs 1.84 V, pair sources 0.80 V, tail 0.28 V,
+equalizer outputs 1.94 V (DC gain -1.48). The slicers switch at +84.4 mV
+(`sp` rising) and -84.4 mV (`sn` falling) at the pins, where the equalizer
+output is -125 mV and +125 mV for the 120 mV reference, and their outputs
+swing 0 to 3.24 V.
+
 Two things the single-corner record does not cover, both left to the records
 that own them. The followers shift by one VGS, which grows as the pin rises
 and the follower enters triode: at tt / 27 C / 3.63 V with the ideal bias the
