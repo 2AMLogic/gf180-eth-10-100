@@ -32,6 +32,12 @@ Verilog sources.
   1.28 us windows at 50 MHz, releases it after 16 quiet ones. Bench
   `verification/test_signal_detect.py`. It does not drive `link_ready_100`
   yet (combining it with CDR lock is top-level work).
+- `eth_10baset_squelch.v` -- the digital qualification of the 10BASE-T squelch
+  comparator (`design/eth_rx_squelch.sch`, issue #66): pulse width, alternation
+  and a fixed delay, ahead of `eth_10baset.rx_in` and `eth_autoneg.rx_pulse`.
+  The rules and the analog/digital split are in `design/README.md`; its bench
+  is `verification/test_10baset_squelch.py`
+  (`request-squelch.json`). No spec row is claimed as met by it.
 - `eth_autoneg.v` -- IEEE 802.3 Clause 28 auto-negotiation: the fast link
   pulse (FLP) burst generator (33 pulse positions: 17 clock pulses, a data
   pulse between them for every 1 of the link code word, D0 first), an FLP
