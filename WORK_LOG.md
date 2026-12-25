@@ -12,6 +12,9 @@ _None yet._
 
 ### 2026-12-24
 
+- **PR #63**: feat(sim): RX front end through the channel: the whole campaign on the batch fleet, every grid graded (issue #55)
+- **PR #62**: refactor(sim): stage the campaigns' decks through harness.batch.relocate
+- **Issue #61** (closed): Replace the two copied transport_deck() functions in the sim campaigns with harness.batch.relocate()
 - **PR #59**: feat(sim): RX front end through the 100 m channel: line/replay transient benches, terminal bench, AC grid and grader (issue #55)
 - **PR #57**: fix(sim): TX line driver -- score the NLP, fix the 10BASE-TX bench bias, re-size the pre-driver and trim ladder (#54)
 - **PR #56**: feat(design): 100BASE-TX receive front end with a 2-bit equalizer and MLT-3 slicers, single-corner record
