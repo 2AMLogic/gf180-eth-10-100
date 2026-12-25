@@ -136,18 +136,19 @@ to 10 mV past the VBD screen at 11 of 15 (issue #64). The earlier record
 netlist (W 20 um slicer pairs, 120 mV reference).
 
 `20261225-224532-ddd1df7` is the same campaign on this netlist, the
-mirrored tails fed by an ideal 50 uA on `ibias`. At tt / 27 C / 3.30 V the equalizer's output common
-mode sits at 1.97 V (1.94 V with ideal tails) and the slicers switch at 450
-to 468 mV at their input over the 45-point DC sweep; the boost over the grid
-is 8 to 11 dB for code 10 and 9.7 to 12 dB for code 11 at 31.25 MHz. **The
-sequence check no longer passes at 100 m.** No code matches the launched
-sequence in the replay deck at tt / 27 C / 3.30 V: code 10 makes 6 errors of
-2047 at 1.00 V peak, 11 at 0.95 V and 5 at 1.05 V, and code 11 makes 2, 2
-and 3. The full deck agrees on code 10 (6 errors); there code 11 makes 0 with
-the analog eye closed (3.6 mV high, -142 mV of slicing margin), so it is not
-a pass. The eye behind code 10 at 100 m is 157 mV high against 213 mV with
-ideal tails. At 0 m code 00 makes 0 errors at 0.95, 1.00 and 1.05 V, and at
-50 m codes 01 and 10 make 0. The record does not establish the cause.
+mirrored tails fed by an ideal 50 uA on `ibias`. At tt / 27 C / 3.30 V the
+equalizer's output common mode sits at 1.97 V (1.94 V with ideal tails) and
+the slicers switch at 450 to 468 mV at their input over the 45-point DC
+sweep; the boost over the grid is 8 to 11 dB for code 10 and 9.7 to 12 dB
+for code 11 at 31.25 MHz. **The sequence check no longer passes at 100
+m.** No code matches the launched sequence in the replay deck at
+tt / 27 C / 3.30 V: code 10 makes 6 errors of 2047 at 1.00 V peak, 11 at
+0.95 V and 5 at 1.05 V, and code 11 makes 2, 2 and 3. The full deck agrees
+on code 10 (6 errors); there code 11 makes 0 with the analog eye closed
+(3.6 mV high, -142 mV of slicing margin), so it is not a pass. The eye
+behind code 10 at 100 m is 157 mV high against 213 mV with ideal tails. At
+0 m code 00 makes 0 errors at 0.95, 1.00 and 1.05 V, and at 50 m codes 01
+and 10 make 0. The record does not establish the cause.
 
 The terminal voltages are re-recorded on the fleet: the 1.05 V MLT-3
 launch is inside D10 at 15 of 15 points, and the 2.80 V Manchester launch
