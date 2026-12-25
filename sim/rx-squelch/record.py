@@ -191,7 +191,7 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
     detail += ["", f"- **Link pulses** (100 ns at 585 mV and 2.80 V, 5 ns and 31.25 ns edges): link_pulse width {span(link)} ns, rx_data width {span(data)} ns, against eth_10baset's 50 to 200 ns detect window.",
                f"- **25 ns noise** (both signs, 1 ns and 5 ns edges, 585 mV): widest comparator pulse {span(r['cases'][noise]['raw_max_width_ns'] for r in tran.values())} ns; the width filter rejects every pulse under 30 ns.",
                "- **Polarity**: for the inverted frames rx_data is the exact complement of the launched bits; eth_10baset does not decode a swapped pair (polarity correction is not part of this block), so its bit comparison is applied to the non-inverted frames only. The inverted ones are compared half bit by half bit at rx_data.",
-               "- **Before carrier**: the first positive excursions of a frame also appear on link_pulse.", ""]
+               "- **Delay**: the outputs leave the RTL through a 48-cycle delay line, so carrier is decided before the frame's first half bit comes out; 'carrier on' and 'carrier off' are the edges of that gate.", ""]
 
     stats = ["## Squelch threshold under mismatch (200 local-mismatch draws per point, DC, differential volts)", "",
              "| point | positive mean / sigma | 3 sigma range | negative mean / sigma | 3 sigma range | sample extrema (both signs) | data threshold mean +/- 3 sigma |",
@@ -251,12 +251,14 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
     table = ["## Per-point transient verdicts", "", "| point | " + " | ".join(case_names) + " |",
              "|---|" + "---|" * len(case_names)]
     for uid, r in sorted(results.items()):
-        if r["group"] != "tran":
+        if r["group"] != "tran" or r["status"] != "ok":
             continue
-        cells = ["pass" if k["pass"] else "FAIL" for k in r["cases"]] if r["status"] == "ok" else [r["status"]] * len(case_names)
+        cells = ["pass" if k["pass"] else "FAIL" for k in r["cases"]]
         table.append(f"| {pvt(r['point'])} | " + " | ".join(cells) + " |")
     bad = [f"- {u}: {r['status']}: {r['message']}" for u, r in sorted(results.items()) if r["status"] != "ok"]
-    if bad:
+    if bad and fleet.get("local"):
+        table += ["", f"Not run: the other {len(bad)} units of the {2 * total} (the whole M45 and resistor-corner grid but tt 27 C 3.30 V)."]
+    elif bad:
         table += ["", "Ungraded units:", "", *bad]
 
     method = ["## Method", "",
@@ -264,7 +266,7 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
               "- Grading: each comparator output is thresholded at AVDD/2 on the 1 ns grid and replayed through rtl/eth_10baset_squelch.v and rtl/eth_10baset.v in Icarus at a 10 ns clock, once for each of the ten 1 ns clock phases. A case passes only if it passes at all ten. The raw comparator outputs are kept beside this record (run-length form).",
               "- Data check: rx_data sampled at the middle of every half bit, at one constant latency per run, against the launched level.",
               "- MC: DC sweep of the pin differential (2 mV step, interpolated), sw_stat_mismatch=1, sw_stat_global=0, setseed 1, 200 draws.",
-              "- Reproduce: `python3 sim/rx-squelch/gen_benches.py`, then `campaign.py stage`, `submit`, `collect`.", ""]
+              "- Reproduce: `python3 sim/rx-squelch/gen_benches.py`, then `campaign.py stage`, `submit`, `collect` (or `local <unit>` and `collect --local`).", ""]
 
     c.RECORDS.mkdir(exist_ok=True)
     md = c.RECORDS / f"{rid}.md"
