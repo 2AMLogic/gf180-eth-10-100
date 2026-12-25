@@ -26,7 +26,22 @@ def test_the_committed_sheet_is_what_the_generator_writes(tmp_path):
     spec.loader.exec_module(module)
     module.HERE = tmp_path
     module.main()
-    assert (tmp_path / "eth_sig_det.sch").read_text() == (DESIGN / "eth_sig_det.sch").read_text()
+    for name in ("eth_sig_det.sch", "sd_slicer.sch", "sd_slicer.sym"):
+        assert (tmp_path / name).read_text() == (DESIGN / name).read_text(), name
+
+
+def test_no_subcircuit_name_is_reused_with_another_body():
+    """A deck may include the detector beside the front end: ngspice keeps one
+    definition per name, so a shared name has to mean the same circuit."""
+    def bodies(text):
+        return {m[1]: [line for line in m[0].splitlines() if not line.startswith("*")]
+                for m in re.finditer(r"^\.subckt (\S+) .*?^\.ends", text, re.M | re.S)}
+
+    fe = bodies((DESIGN / "netlist" / "eth_rx_fe.spice").read_text())
+    sd = bodies(NETLIST)
+    assert "sd_slicer" in sd
+    for name in fe.keys() & sd.keys():
+        assert sd[name] == fe[name], name
 
 
 def test_every_device_on_a_pin_is_thick_oxide():

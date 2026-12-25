@@ -27,8 +27,8 @@ XMSON vr sel vron avdd pfet_03v3 L=0.35u W=4u nf=1 ad='int((nf+1)/2) * W/nf * 0.
 XMSOF vr selb vroff avdd pfet_03v3 L=0.35u W=4u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
 XSEL sel avdd selb vss rx_inv
-XCP fp fn frh frl avdd dp vss rx_slicer
-XCN fn fp frh frl avdd dn vss rx_slicer
+XCP fp fn frh frl avdd dp vss sd_slicer
+XCN fn fp frh frl avdd dn vss sd_slicer
 .ends
 
 * expanding   symbol:  rx_inv.sym # of pins=4
@@ -46,10 +46,10 @@ XMP out in avdd avdd pfet_03v3 L=0.28u W=6u nf=1 ad='int((nf+1)/2) * W/nf * 0.18
 .ends
 
 
-* expanding   symbol:  rx_slicer.sym # of pins=7
-** sym_path: design/rx_slicer.sym
-** sch_path: design/rx_slicer.sch
-.subckt rx_slicer inp inn refp refn avdd out vss
+* expanding   symbol:  sd_slicer.sym # of pins=7
+** sym_path: design/sd_slicer.sym
+** sch_path: design/sd_slicer.sch
+.subckt sd_slicer inp inn refp refn avdd out vss
 *.ipin inp
 *.ipin inn
 *.ipin refp

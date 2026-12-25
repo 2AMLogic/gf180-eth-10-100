@@ -1,0 +1,57 @@
+# Spec coverage
+
+One line per row of the target table in
+[`spec/target-spec.md`](../spec/target-spec.md) section 3, indexed against its
+latest committed record (section 2.3; signoff, section 6.5). **No row passes
+or fails yet**: nothing has been run on an extracted netlist, and the spec
+itself is `proposed`.
+
+## States
+
+| State | Meaning |
+|---|---|
+| no evidence | No committed record holds a result for the row. A bench alone does not count. |
+| interim (schematic) | A committed schematic or pre-layout record holds a result bearing on the row. It scores nothing, whether or not the numbers meet the bound. |
+| pass | The bound holds over the row's whole matrix, with its statistics, on the DRC-clean, LVS-matched, extracted top-level netlist. |
+| fail | That same qualifying evidence misses the bound. |
+
+## Updating
+
+A change that commits a record updates the affected rows here, from the record.
+A newer record does not always replace everything in an older one: where a miss
+stands only in an earlier record, the note links it. `tests/test_spec_coverage.py`
+holds the row numbers, names, states and links; it does not read results, so the
+notes are only as good as the author's reading. **DUT commit** is the commit on
+the linked record's Git line. Links are relative to `sim/`.
+
+## Rows
+
+| # | Name | State | Latest record | DUT commit | Note |
+|---|---|---|---|---|---|
+| 1 | Supply | no evidence | — | — | A range condition, verified through the other rows. |
+| 2 | Temperature | no evidence | — | — | A range condition, verified through the other rows. |
+| 3 | PVT and statistical matrix | no evidence | — | — | The verification matrix; no row has run all of it. |
+| 4 | Signaling modes | no evidence | — | — | A cocotb bench is in `verification/` (100BASE-TX line coding, 10BASE-T), but no result is recorded. |
+| 5 | MAC interface | no evidence | — | — | No RMII interface or bench yet. |
+| 6 | Management interface | no evidence | — | — | A cocotb bench is in `verification/` (MDC/MDIO), but no result is recorded. |
+| 7 | Auto-Negotiation | no evidence | — | — | A cocotb bench is in `verification/` (auto-negotiation), but no result is recorded. |
+| 8 | Reference clock | no evidence | — | — | No committed record. |
+| 9 | 100BASE-TX TX differential peak voltage | interim (schematic) | [20261224-141917-96a7ae2](tx-line-driver/records/20261224-141917-96a7ae2.md) | `96a7ae2` | Misses the bound at ss / 125 °C / 2.97 V (+1 0.743 V, −1 0.746 V peak; no provisioned trim code there), recorded in [20261224-140729-42e7d63](tx-line-driver/records/20261224-140729-42e7d63.md). The linked record holds tt only for this row, and it passes. Local points; 45-point grid pending, M81 and mismatch MC not run. |
+| 10 | TX amplitude trim | interim (schematic) | [20261224-141917-96a7ae2](tx-line-driver/records/20261224-141917-96a7ae2.md) | `96a7ae2` | Misses the ≥ ±40 % range: above nominal is 36.8 % / 34.9 % (100 / 10 mode) at tt. [20261224-140729-42e7d63](tx-line-driver/records/20261224-140729-42e7d63.md) also records misses at ss, fs and sf (negative range above nominal at ss / 125 °C / 2.97 V); ff passes. Grid, M81 and mismatch MC not run. |
+| 11 | 100BASE-TX TX voltage symmetry | interim (schematic) | [20261224-141917-96a7ae2](tx-line-driver/records/20261224-141917-96a7ae2.md) | `96a7ae2` | Within bound at tt (linked) and at ff / −40 °C / 3.63 V and ss / 125 °C / 2.97 V ([20261224-140729-42e7d63](tx-line-driver/records/20261224-140729-42e7d63.md)). Local points only; 45-point grid and mismatch MC not run. |
+| 12 | 100BASE-TX TX rise and fall time | interim (schematic) | [20261224-141917-96a7ae2](tx-line-driver/records/20261224-141917-96a7ae2.md) | `96a7ae2` | Passes at tt (linked). Misses away from tt, recorded in [20261224-140729-42e7d63](tx-line-driver/records/20261224-140729-42e7d63.md): edges under 3.0 ns at ff / −40 °C / 3.63 V; edges 5.2–6.1 ns and mismatch 0.90 ns at ss / 125 °C / 2.97 V. 45-point grid pending. |
+| 13 | 100BASE-TX TX jitter | no evidence | — | — | No bench. The [VCO record](vco-tuning/records/20261224-105306-b885f29.md) has status error and does not claim this row. |
+| 14 | 10BASE-T TX differential peak voltage | interim (schematic) | [20261224-141917-96a7ae2](tx-line-driver/records/20261224-141917-96a7ae2.md) | `96a7ae2` | Misses the 2.2 V floor at ss / 125 °C / 2.97 V (data and NLP about 1.86 V); tt and ff pass. Local points; 45-point grid, M81 and mismatch MC not run. |
+| 15 | 10BASE-T TX rise/fall time and jitter | no evidence | — | — | No bench. |
+| 16 | MDI return loss | no evidence | — | — | No bench. |
+| 17 | 100BASE-TX RX cable reach and BER | interim (schematic) | [20261224-221956-c0592d3](rx-front-end/records/20261224-221956-c0592d3.md) | `c0592d3` | The record does not claim this row and holds no BER estimate. Misses: at 100 m no boost code matches the launched sequence at any of 45 points (fewest errors 262 of 2047). M45 only; M81 and mismatch MC not run. |
+| 18 | 100BASE-TX signal detect | interim (schematic) | [20261225-154406-098d525](rx-signal-detect/records/20261225-154406-098d525.md) | `098d525` | The record does not claim this row. Within its bounds at tt / 27 C / 3.30 V, with ideal bias currents and threshold levels: assert 20.5 µs, release 21.8 µs, no assertion for link pulses or 0.18 Vpp, threshold 118–200 mV peak (mean ∓/+ 3 σ, 200 mismatch draws). 0.18 Vpp is 65.6 µs of analog with its hit stream replayed to 2 ms. The other 44 M45 points are pending. |
+| 19 | 10BASE-T receiver | no evidence | — | — | No committed record of the 10BASE-T receiver. |
+| 20 | CDR lock and tracking | no evidence | — | — | No bench. |
+| 21 | RX elasticity | no evidence | — | — | No committed record. |
+| 22 | Digital protocol conformance | no evidence | — | — | cocotb benches are in `verification/` (no RMII timing), but no result is recorded. |
+| 23 | Active system power | no evidence | — | — | No power record. |
+| 24 | AREA | no evidence | — | — | No layout. |
+| 25 | AREA-EFF | no evidence | — | — | No layout. |
+| 26 | Device terminal voltages and junction bias | interim (schematic) | [20261225-154406-098d525](rx-signal-detect/records/20261225-154406-098d525.md) | `098d525` | Signal detect pins and comparator inputs are inside the DR-0001 D10 limits at tt / 27 C / 3.63 V with ±2.80 V (linked; other 14 terminal points pending). RX front end misses ([20261224-221956-c0592d3](rx-front-end/records/20261224-221956-c0592d3.md)): at 3.63 V with 2.80 V peak Manchester only 5 of 15 points are inside the DR-0001 D10 limits (equalizer body-drain below −3.63 V); 1.05 V MLT-3 is inside at 15 of 15. TX normal traffic is within limits in [20261224-141917-96a7ae2](tx-line-driver/records/20261224-141917-96a7ae2.md) and [20261224-140729-42e7d63](tx-line-driver/records/20261224-140729-42e7d63.md). TX fault and reset cases, the TX pre-driver devices and junction current are not covered. |
+| 27 | Electromigration | no evidence | — | — | No bench and no layout. |

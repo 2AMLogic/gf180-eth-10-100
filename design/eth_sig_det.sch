@@ -191,7 +191,7 @@ C {devices/lab_pin.sym} 2030 40 0 0 {name=p2 sig_type=std_logic lab=selb}
 N 1900 110 1900 140 {
 lab=vss}
 C {devices/lab_pin.sym} 1900 140 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {rx_slicer.sym} 2300 100 0 0 {name=XCP
+C {sd_slicer.sym} 2300 100 0 0 {name=XCP
 
 }
 N 2180 10 2150 -20 {
@@ -215,7 +215,7 @@ C {devices/lab_pin.sym} 2450 100 0 0 {name=p5 sig_type=std_logic lab=dp}
 N 2300 250 2300 280 {
 lab=vss}
 C {devices/lab_pin.sym} 2300 280 0 0 {name=p6 sig_type=std_logic lab=vss}
-C {rx_slicer.sym} 2700 100 0 0 {name=XCN
+C {sd_slicer.sym} 2700 100 0 0 {name=XCN
 
 }
 N 2580 10 2550 -20 {

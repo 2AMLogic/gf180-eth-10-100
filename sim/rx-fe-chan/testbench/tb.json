@@ -66,10 +66,10 @@
   "checks": {},
   "evidence": {
     "record_kind": "characterization",
-    "data_provenance": "simulated: ngspice transient, schematic netlist, ideal bias currents and an ideal tracking threshold reference (bias generator out of scope); the launch, channel and magnetics are the spec section 4 models at nominal values",
+    "data_provenance": "simulated: ngspice transient, schematic netlist, ideal bias input currents and an ideal tracking threshold reference (bias generator left out); the launch, channel and magnetics are the spec section 4 models at nominal values",
     "extra": {
       "dut": "design/netlist/eth_rx_fe.spice",
-      "ideal_bias": "IDEAL current sources inside the DUT: IFP and IFN 100 uA (followers), IEQ 200 uA (equalizer tail), ISP and IRP 100 uA per slicer pair",
+      "ideal_bias": "IDEAL 50 uA current source into each DUT instance's ibias port; the DUT mirrors it into its tails (followers 2x, equalizer tail 4x, each slicer pair 2x)",
       "ideal_reference": "IDEAL reference tracking: every instance's vrefp / vrefn is an ideal voltage pair centred on that instance's own equalizer output common mode, +/- 0.06 V (120 mV across, the #49 bench's reference); the bias generator and the threshold generator are out of scope",
       "stimulus": "4094 bits of scrambled IDLE from the reset state (seed 0x7FF), 8 ns UI, 5 ns linear edges; scored: bits 2047 to 4093 (one scrambler period) after 2047 UI of settling",
       "output_grid": "1 ns (set interp) from one UI before the scored window opens at the pins; eye.txt holds sp + 3 sn per instance and v(eqp) - v(eqn) per code",

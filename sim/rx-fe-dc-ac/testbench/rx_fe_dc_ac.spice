@@ -2,9 +2,9 @@
 * Netlist FRAGMENT: the harness supplies models, corners, .temp, the .control
 * block and .end. Harness parameters: vdd_val, vdd_nom, temp_c.
 * Schematic evidence (spec section 2.3): no extraction, no mismatch; scores no row.
-* IDEAL elements, placeholders for the bias generator (out of scope): the DUT's
-* current sources (followers 100 uA each, equalizer tail 200 uA, slicer tails
-* 100 uA each) and the threshold reference vrefp / vrefn of this fragment.
+* IDEAL elements: 50 uA into each instance's ibias port (standing for the bias generator,
+* which these benches leave out; the DUT's tails mirror it) and the threshold reference
+* vrefp / vrefn of this fragment.
 Vavdd avdd 0 {vdd_val}
 Vvss vss 0 0
 * The pins sit at the rail common mode. Vd carries the differential: the vcvs pair
@@ -19,13 +19,17 @@ Vvrefp vrefp 0 {vrefp}
 Vvrefn vrefn 0 {vrefn}
 Vb1_00 b1_00 0 0
 Vb0_00 b0_00 0 0
-Xd00 rxp rxn avdd vss vrefp vrefn b0_00 b1_00 eqp00 eqn00 sp00 sn00 eth_rx_fe
+Iib_00 avdd ibias_00 50u
+Xd00 rxp rxn avdd vss vrefp vrefn b0_00 b1_00 eqp00 eqn00 sp00 sn00 ibias_00 eth_rx_fe
 Vb1_01 b1_01 0 0
 Vb0_01 b0_01 0 {vdd_val}
-Xd01 rxp rxn avdd vss vrefp vrefn b0_01 b1_01 eqp01 eqn01 sp01 sn01 eth_rx_fe
+Iib_01 avdd ibias_01 50u
+Xd01 rxp rxn avdd vss vrefp vrefn b0_01 b1_01 eqp01 eqn01 sp01 sn01 ibias_01 eth_rx_fe
 Vb1_10 b1_10 0 {vdd_val}
 Vb0_10 b0_10 0 0
-Xd10 rxp rxn avdd vss vrefp vrefn b0_10 b1_10 eqp10 eqn10 sp10 sn10 eth_rx_fe
+Iib_10 avdd ibias_10 50u
+Xd10 rxp rxn avdd vss vrefp vrefn b0_10 b1_10 eqp10 eqn10 sp10 sn10 ibias_10 eth_rx_fe
 Vb1_11 b1_11 0 {vdd_val}
 Vb0_11 b0_11 0 {vdd_val}
-Xd11 rxp rxn avdd vss vrefp vrefn b0_11 b1_11 eqp11 eqn11 sp11 sn11 eth_rx_fe
+Iib_11 avdd ibias_11 50u
+Xd11 rxp rxn avdd vss vrefp vrefn b0_11 b1_11 eqp11 eqn11 sp11 sn11 ibias_11 eth_rx_fe

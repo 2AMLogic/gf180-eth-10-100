@@ -170,10 +170,10 @@
   "checks": {},
   "evidence": {
     "record_kind": "characterization",
-    "data_provenance": "simulated: ngspice, schematic netlist, ideal bias currents and an ideal threshold reference (bias generator out of scope)",
+    "data_provenance": "simulated: ngspice, schematic netlist, ideal bias input currents and an ideal threshold reference (bias generator left out)",
     "extra": {
       "dut": "design/netlist/eth_rx_fe.spice",
-      "ideal_bias": "IDEAL current sources inside the DUT: IFP and IFN 100 uA (followers), IEQ 200 uA (equalizer tail), ISP and IRP 100 uA per slicer pair",
+      "ideal_bias": "IDEAL 50 uA current source into each DUT instance's ibias port; the DUT mirrors it into its tails (followers 2x, equalizer tail 4x, each slicer pair 2x)",
       "ideal_reference": "vrefp = 2.0 V and vrefn = 1.88 V from the bench (120 mV around the equalizer output common mode)",
       "boost_codes": "b1 b0 of instances 00, 01, 10, 11: flat, RZA branch, RZB branch, both",
       "channel_loss_db": "section 4.4, 100 m Cat 5: 1.9 dB at 1 MHz, 11.0 dB at 31.25 MHz, 16.0 dB at 62.5 MHz; loss differences against 1 MHz: 9.1 and 14.1 dB"
