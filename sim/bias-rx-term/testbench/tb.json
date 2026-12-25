@@ -1,0 +1,58 @@
+{
+  "name": "bias_rx_term",
+  "description": "RX term bench with the real bias generator on every instance's ibias (issue #65).",
+  "claim": "None. Schematic-level evidence for the bias generator (issue #65; DR-0001 D12); the spec is `proposed`. Scores no row (spec section 2.3).",
+  "netlist": "bias_rx_term.spice",
+  "subckts": [
+    "../../models/transformer_ct.spice",
+    "../../models/ref_network.spice",
+    "../../models/thevenin_launch.spice",
+    "../../../design/netlist/bandgap_top.inc.spice",
+    "../../../design/netlist/bias_gen.spice",
+    "../../../design/netlist/eth_rx_fe.spice"
+  ],
+  "netlist_provenance": "schematic",
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "m81"
+  ],
+  "params": {
+    "mode10": "0",
+    "code_b1": "1",
+    "code_b0": "1"
+  },
+  "analyses": [
+    "tran 0.5n 16608n",
+    "meas tran st_min min v(xd00.st)",
+    "meas tran st_max max v(xd00.st)",
+    "meas tran rxp_min min v(rxp)"
+  ],
+  "options": [
+    "method=gear",
+    "abstol=1e-10",
+    "wnflag=1"
+  ],
+  "measure": {
+    "st_min": "st_min",
+    "st_max": "st_max",
+    "rxp_min": "rxp_min"
+  },
+  "checks": {},
+  "evidence": {
+    "record_kind": "characterization",
+    "data_provenance": "simulated: ngspice, schematic netlist, pinned bandgap netlist",
+    "extra": {
+      "dut": "design/netlist/bias_gen.spice",
+      "reference": "design/netlist/bandgap_top.inc.spice"
+    },
+    "notes": [
+      "Schematic evidence (spec section 2.3): no extraction, no mismatch."
+    ]
+  }
+}

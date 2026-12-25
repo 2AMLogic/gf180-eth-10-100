@@ -49,7 +49,7 @@
     "data_provenance": "simulated: ngspice transient of the spec section 4 launch, channel and magnetics at nominal values; no DUT",
     "extra": {
       "dut": "design/netlist/eth_rx_fe.spice",
-      "ideal_bias": "IDEAL current sources inside the DUT: IFP and IFN 100 uA (followers), IEQ 200 uA (equalizer tail), ISP and IRP 100 uA per slicer pair",
+      "ideal_bias": "IDEAL 50 uA current source into each DUT instance's ibias port; the DUT mirrors it into its tails (followers 2x, equalizer tail 4x, each slicer pair 2x)",
       "pin_load": "a fixed 100f capacitor per pin stands in for the followers' gate capacitance; the full benches with the DUT in the deck check it"
     },
     "notes": [
