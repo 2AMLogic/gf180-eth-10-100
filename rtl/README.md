@@ -26,6 +26,12 @@ Verilog sources.
   spec is ratified (issue #1); integration into a top level and the pad are
   not modelled. `eth_autoneg.v` drives its status inputs in that block's
   bench only.
+- `eth_signal_detect.v` -- the digital half of the 100BASE-TX signal detect
+  (issue #67; analog half `design/eth_sig_det.sch`): captures the
+  comparators' narrow hit pulses and asserts `sd` after 16 consecutive active
+  1.28 us windows at 50 MHz, releases it after 16 quiet ones. Bench
+  `verification/test_signal_detect.py`. It does not drive `link_ready_100`
+  yet (combining it with CDR lock is top-level work).
 - `eth_10baset_squelch.v` -- the digital qualification of the 10BASE-T squelch
   comparator (`design/eth_rx_squelch.sch`, issue #66): pulse width, alternation
   and a fixed delay, ahead of `eth_10baset.rx_in` and `eth_autoneg.rx_pulse`.

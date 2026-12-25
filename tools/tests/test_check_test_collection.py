@@ -13,6 +13,9 @@ from tools import check_test_collection as collection
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHECKER = REPO_ROOT / "tools" / "check_test_collection.py"
+COCOTB_TESTBENCHES = tuple(
+    sorted(f"verification/{p.name}" for p in (REPO_ROOT / "verification").glob("test_*.py"))
+)
 HYGIENE_SUITE = "tools/tests"
 TEST_SUITES = ("sim/tests", "verification/tests")
 MARKER = "not simulator"
@@ -180,11 +183,7 @@ class CollectionCheckTests(unittest.TestCase):
         self.assertEqual(result.stdout, "")
 
     def test_cocotb_testbench_is_not_collected_as_a_unit_test(self) -> None:
-        testbenches = tuple(
-            path.relative_to(REPO_ROOT).as_posix()
-            for path in (REPO_ROOT / "verification").glob("test_*.py")
-        )
-        self.assertTrue(testbenches)
+        self.assertTrue(COCOTB_TESTBENCHES)
         status, node_ids = collection.collect(REPO_ROOT, "verification", MARKER)
         self.assertEqual(status, 0)
         self.assertTrue(node_ids)
@@ -192,7 +191,7 @@ class CollectionCheckTests(unittest.TestCase):
             [
                 node_id
                 for node_id in node_ids
-                if any(node_id.startswith(testbench) for testbench in testbenches)
+                if any(node_id.startswith(testbench) for testbench in COCOTB_TESTBENCHES)
             ],
             [],
         )
