@@ -112,6 +112,21 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   first record (`20261224-162028-62f8fad`) holds seven single local points
   with every grid refused by the fleet; `20261224-221956-c0592d3` is the
   whole campaign (175 units) on the fleet and supersedes it.
+- `mdi-return-loss/` — differential return loss at the MDI (spec row 16,
+  issue #68). `gen_tb.py` writes `testbench/tb.json` and the netlist fragment
+  (never edit them by hand). One AC deck per PVT point holds two copies of the
+  powered port (`ref_network.spice` with both DUT netlists attached): one
+  driven at the TX pair by a balanced 100 ohm source with the driver
+  quiescent, one driven at the RX pair with the front end active, each with
+  the other pair's MDI terminated in 100 ohm. It reports the minimum over
+  1-31.25 MHz and its frequency, then sweeps a lumped capacitance from each
+  die pin to `vss` for the largest value that still meets 12 dB. The same deck
+  reads an ideal 100 ohm load (at least 40 dB) and an ideal 50 ohm load
+  (9.5 dB, failing the limit) as calibration and negative control. **The
+  result is schematic-level interim evidence and scores no row**: row 16 is
+  graded on the extracted front end. Transformer and back-termination values
+  are nominal; the spec section 4.2 tolerance endpoints are not swept, and
+  there is no package model. The bias and reference currents are ideal.
 - `smoke-tx-channel/` — the harness acceptance experiment: an ideal source
   and a CMOS push-pull pair each drive the channel fixture. Not a PHY
   sub-block and not a spec claim; it proves the corner plumbing and the
