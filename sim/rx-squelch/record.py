@@ -26,10 +26,18 @@ CASE_GROUPS = {"sub-threshold 300 mV": "sub", "valid Manchester": "data", "25 ns
                "link pulses": "nlp", "control (squelch disabled)": "control"}
 
 
-def load_group(group: str) -> tuple[dict, dict]:
-    path = c.BUILD / f"{group}-report.json"
-    fleet = json.loads(path.read_text())
-    return fleet, {u["id"]: u for u in fleet.get("units") or []}
+def load_report(local: bool) -> tuple[dict, dict]:
+    """The fleet's report, or, with ``local``, the single debug units run on
+    this host (``campaign.py local``)."""
+    if not local:
+        fleet = json.loads((c.BUILD / "report.json").read_text())
+        return fleet, {u["id"]: u for u in fleet.get("units") or []}
+    units, env = {}, {}
+    for path in sorted(c.BUILD.glob("local-*/report.json")):
+        one = json.loads(path.read_text())
+        env = one.get("environment", {})
+        units.update({u["id"]: u for u in one.get("units") or []})
+    return {"environment": env, "local": True}, units
 
 
 def parse_draws(text: str) -> dict[str, list[float]]:
@@ -71,6 +79,10 @@ def terminal_extrema(m: dict) -> dict:
 
 
 def fleet_line(fleet: dict) -> str:
+    if fleet.get("local"):
+        return ("NOT RUN. The batch fleet refused every launch for capacity (batch_no_capacity / "
+                "batch_concurrency_cap) from 17:35 UTC on 2026-12-25 to the time of this record. "
+                "The units below are single debug points run on the dispatch host; the grid is pending")
     env = fleet.get("environment", {}).get("remote", {})
     shards = env.get("shards") or [env]
     jobs = ", ".join(str(s.get("job_id")) for s in shards if s.get("job_id"))
@@ -78,13 +90,13 @@ def fleet_line(fleet: dict) -> str:
             f"{fleet.get('errored')} errored / {fleet.get('timed_out')} timed out; jobs {jobs}")
 
 
-def collect() -> int:
+def collect(local: bool = False) -> int:
     points = c.points()
-    fleets, results, codes_all = {}, {}, {}
+    results, codes_all = {}, {}
+    fleet, by_id = load_report(local)
     with tempfile.TemporaryDirectory() as tmp:
         vvp = grading.build(Path(tmp))
         for group in c.GROUPS:
-            fleets[group], by_id = load_group(group)
             for point in points:
                 uid = f"{group}_{point.corner_id}"
                 status, message = batch.unit_verdict(by_id.get(uid))
@@ -92,7 +104,7 @@ def collect() -> int:
                 results[uid] = entry
                 if status != "ok":
                     continue
-                stream = c.find_unit(group, uid, "stdout.bin")
+                stream = c.find_unit(uid, "stdout.bin", local)
                 text = stream.read_text(errors="replace")
                 entry["measurements"] = runner.parse_measurements(text)
                 if group == "mc":
@@ -100,7 +112,7 @@ def collect() -> int:
                     if any(len(entry["draws"].get(k, [])) != 200 for k in ("tp", "tn", "td")):
                         entry["status"], entry["message"] = "failed", "fewer than 200 draws in the stream"
                 else:
-                    code = c.find_unit(group, uid, "code.txt")
+                    code = c.find_unit(uid, "code.txt", local)
                     if code is None:
                         entry["status"], entry["message"] = "failed", "no code.txt"
                         continue
@@ -109,7 +121,7 @@ def collect() -> int:
                     codes_all[uid] = [(t, v) for t, v in enumerate(codes) if t == 0 or v != codes[t - 1]]
                     entry["cases"] = grading.grade(code, vvp)
                     entry["terminals"] = terminal_extrema(entry["measurements"])
-    return write(fleets, results, codes_all)
+    return write(fleet, results, codes_all)
 
 
 def pvt(p: dict) -> str:
@@ -121,7 +133,7 @@ def span(values) -> str:
     return f"{min(values):g} to {max(values):g}" if values else "n/a"
 
 
-def write(fleets: dict, results: dict, codes_all: dict) -> int:
+def write(fleet: dict, results: dict, codes_all: dict) -> int:
     git = report.git_provenance(c.REPO)
     rid = report.format_record_id(git["short"], dt.datetime.now(dt.timezone.utc))
     netlist = c.REPO / "design/netlist/eth_rx_squelch.spice"
@@ -129,22 +141,24 @@ def write(fleets: dict, results: dict, codes_all: dict) -> int:
     tran = {u: r for u, r in results.items() if r["group"] == "tran" and r["status"] == "ok"}
     mc = {u: r for u, r in results.items() if r["group"] == "mc" and r["status"] == "ok"}
     total = len(c.points())
-    env = fleets["tran"].get("environment", {})
+    env = fleet.get("environment", {})
 
     head = [f"# 10BASE-T receive comparator with squelch -- schematic-level interim evidence ({rid})", "",
             "- **Evidence class**: schematic (pre-layout), interim -- **no spec row is scored** (spec section 2.3). The spec is `proposed`.",
             f"- **DUT**: design/netlist/eth_rx_squelch.spice (klt netlist --block export of design/eth_rx_squelch.sch), sha256 {dut}; rtl/eth_10baset_squelch.v",
             "- **Ideal elements**: the nine tail current sources inside the DUT (three per comparator, 100 uA each); the RX pins are driven by ideal voltage sources about AVDD (spec section 4.4 direct-pin rule: channel, magnetics and termination bypassed)",
             "- **Coding order**: the bench drives today's RTL order (a 1 is high then low), the reverse of IEEE 802.3 (issue #45)",
-            f"- **Matrix**: M45 plus res_ff and res_ss at the nine temperature-supply points ({total} points): the threshold string and the loads are on-chip resistors. No MIM capacitor is in the block.",
+            f"- **Matrix requested**: M45 plus res_ff and res_ss at the nine temperature-supply points ({total} points): the threshold string and the loads are on-chip resistors. No MIM capacitor is in the block.",
             f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
-            f"- **Engine**: ngspice {env.get('engine_version')} on the batch fleet",
-            f"- **Fleet, transient**: {fleet_line(fleets['tran'])}",
-            f"- **Fleet, mismatch MC**: {fleet_line(fleets['mc'])}",
+            f"- **Engine**: ngspice {env.get('engine_version')} on the batch fleet" if not fleet.get("local") else f"- **Engine**: ngspice {env.get('engine_version')}, local single units",
+            f"- **Fleet** (one request, both groups): {fleet_line(fleet)}",
             f"- **Units graded**: transient {len(tran)} of {total}, MC {len(mc)} of {total}", ""]
 
     summary = ["## Verdicts (this schematic evidence only)", "",
                "| check | points passing | notes |", "|---|---|---|"]
+    if len(tran) < total or len(mc) < total:
+        summary[1:1] = ["", f"**PARTIAL: {len(tran)} of {total} transient and {len(mc)} of {total} mismatch points graded. "
+                        "Nothing below is an M45 result.**"]
     case_names = [k[0] for k in st.CASES]
     per_case = {}
     for i, name in enumerate(case_names):
@@ -200,15 +214,15 @@ def write(fleets: dict, results: dict, codes_all: dict) -> int:
         dhigh.append(hi)
         stats.append(f"| {pvt(r['point'])} | {cells[0]} | {cells[1]} | {cells[2]} | {cells[3]} | {ex[0]:.3f} to {ex[1]:.3f} | {lo:.3f} to {hi:.3f} |")
     mc_ok = len(mc) == total and not outside
-    mc_line = (f"**3-sigma squelch threshold over every point and both signs: {min(lows) * 1000:.0f} to {max(highs) * 1000:.0f} mV "
+    mc_line = (f"**3-sigma squelch threshold over the {len(mc)} graded point(s) and both signs: {min(lows) * 1000:.0f} to {max(highs) * 1000:.0f} mV "
                f"({'inside' if not outside else 'NOT inside'} 300 to 585 mV)**; margins {(min(lows) - LOW_MV) * 1000:.0f} mV below and "
                f"{(HIGH_MV - max(highs)) * 1000:.0f} mV above. Sample extrema {min(extrema) * 1000:.0f} to {max(extrema) * 1000:.0f} mV. "
                f"Data (polarity) threshold, 3 sigma: {min(dlow) * 1000:.0f} to {max(dhigh) * 1000:.0f} mV.") if mc else "No MC unit graded."
     ref = "mc_tt_27c_3.30v"
     common = ""
     if ref in mc:
-        rs = [corr(mc[ref]["draws"]["tp"], r["draws"]["tp"]) for u, r in mc.items() if u != ref]
-        common = (f"One seed per deck, so a draw is the same simulated unit at every point: the correlation of the positive "
+        rs = [] if len(mc) < 2 else [corr(mc[ref]["draws"]["tp"], r["draws"]["tp"]) for u, r in mc.items() if u != ref]
+        common = "" if not rs else (f"One seed per deck, so a draw is the same simulated unit at every point: the correlation of the positive "
                   f"threshold's draws with tt 27 C 3.30 V is {min(rs):.2f} to {max(rs):.2f} over the other points.")
     stats += ["", mc_line, "", common,
               "Normality of the tails was not tested beyond the extrema of 200 draws.",
