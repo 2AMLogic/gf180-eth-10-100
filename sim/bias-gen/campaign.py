@@ -263,9 +263,9 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     if note:
         L.append(f"- **Note**: {note}")
     covered = {exp: sum(bool(u["measurements"]) for u in by(exp)) for exp in (*BIAS_BENCHES, *TRIM_BENCHES.values())}
-    total = len(points())
-    if any(n != total for n in covered.values()):
-        L.append(f"- **INCOMPLETE: this is not an M81 result.** Points with measurements, of {total}: "
+    n_points = len(points())
+    if any(n != n_points for n in covered.values()):
+        L.append(f"- **INCOMPLETE: this is not an M81 result.** Points with measurements, of {n_points}: "
                  + ", ".join(f"{e} {n}" for e, n in covered.items())
                  + ". Every minimum / maximum, count and worst case below covers only those points; the rest of the grid is pending, not passed.")
     L += [f"- **Units**: " + "; ".join(
@@ -276,7 +276,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
           f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
           "- **Grid**: M81 (spec section 2.1); BJT and diode models follow the process corner (ff / ss) and are typical elsewhere",
           "- Not covered: mismatch Monte Carlo, extracted parasitics, supply noise / PSRR, load and magnetics tolerance.",
-          "", f"## Output currents ({covered[BIAS_BENCHES[0]]} of {total} M81 points)", "",
+          "", f"## Output currents ({covered[BIAS_BENCHES[0]]} of {n_points} M81 points)", "",
           "| quantity | mode | min (corner) | tt / 27 C / 3.30 V | max (corner) |", "|---|---|---|---|---|"]
     for mode in ("100", "10"):
         live = "i100" if mode == "100" else "i10"
@@ -334,7 +334,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
           f"- Released with the supply up from pbias = vcas = bandgap fb = VDD and vfb = vref = 0: {len(recovered)} of {len(ran_dead)} points run reach the operating-point current within 1 % by 399 us."
           + ("" if len(recovered) == len(ran_dead) else f" Not: {', '.join(sorted(cid(u) for u in ran_dead if cid(u) not in recovered))}."),
           "", "## TX peak with the code calibrated at 27 C / 3.30 V per process corner (spec section 6.3)", "",
-          f"Derived from 64-code trim sweeps, with real and ideal bias, simulated at {covered[TRIM_BENCHES['real']]} and {covered[TRIM_BENCHES['ideal']]} of {total} points (no point is interpolated): the code each corner's 27 C / 3.30 V sweep selects (closest to 1.00 / 2.50 V inside the guard-banded window) is held and the two polarities are read at it. The sweep drives 100 ns halves, not traffic. Windows: 0.95-1.05 V (100), 2.2-2.8 V (10). The bias generator and bandgap are untrimmed (bandgap trim code 32). In the real-bias sweep the mode-10 phase starts 2 us later than in the issue #48 bench: the generator takes about 0.5 us to settle after the mode switch, and that bench reads the first 10BASE-TX code 100 ns after it.", "",
+          f"Derived from 64-code trim sweeps, with real and ideal bias, simulated at {covered[TRIM_BENCHES['real']]} and {covered[TRIM_BENCHES['ideal']]} of {n_points} points (no point is interpolated): the code each corner's 27 C / 3.30 V sweep selects (closest to 1.00 / 2.50 V inside the guard-banded window) is held and the two polarities are read at it. The sweep drives 100 ns halves, not traffic. Windows: 0.95-1.05 V (100), 2.2-2.8 V (10). The bias generator and bandgap are untrimmed (bandgap trim code 32). In the real-bias sweep the mode-10 phase starts 2 us later than in the issue #48 bench: the generator takes about 0.5 us to settle after the mode switch, and that bench reads the first 10BASE-TX code 100 ns after it.", "",
           "| corner | mode | code real | code ideal | real: inside / run | ideal: inside / run |", "|---|---|---|---|---|---|"]
     inside = lambda rows, b: f"{sum(r[b]['result'] == 'pass' for r in rows)} / {sum(r[b]['result'] != 'not run' for r in rows)}"  # noqa: E731
     for corner in [c.name for c in resolve_corners(["m81"])]:
