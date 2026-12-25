@@ -103,7 +103,7 @@ the record it supersedes rather than editing it.
   first record (`20261224-162028-62f8fad`) holds seven single local points
   with every grid refused by the fleet; `20261224-221956-c0592d3` is the
   whole campaign (175 units) on the fleet on the previous netlist (120 mV
-  threshold) and supersedes it; `RECORD_STEM` supersedes that
+  threshold) and supersedes it; `20261225-145408-1af846e` supersedes that
   for the changed netlist, with the AC, terminal and line units from the
   fleet and the tt / 27 C / 3.30 V replay decks run singly, the rest of the
   transient grid pending fleet capacity.
