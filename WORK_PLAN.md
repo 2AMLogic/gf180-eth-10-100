@@ -7,7 +7,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-24T14:46:00Z (snapshot; compare against live labels)_
+_Generated: 2026-12-25T06:01:01Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -26,6 +26,7 @@ _None._
 
 - **#45**: 10BASE-T Manchester polarity is reversed relative to IEEE 802.3 (transmit, receive and golden model)
 - **#46**: Add the RMII interface with TX and RX elasticity buffers, and run the cocotb benches in CI
+- **#50**: Start the 125 MHz clock multiplier: architecture record, multiphase oscillator and tuning range over corners
 
 ## Ready
 
@@ -34,6 +35,9 @@ Human-approved issues (`loom:issue`) ready for implementation — excluding held
 - **#45**: 10BASE-T Manchester polarity is reversed relative to IEEE 802.3 (transmit, receive and golden model)
 - **#46**: Add the RMII interface with TX and RX elasticity buffers, and run the cocotb benches in CI
 - **#47**: Design the 100BASE-TX phase-picking CDR: decision record, RTL and lock and jitter bench
+- **#55**: Verify the 100BASE-TX receive front end through the 100 m channel: eye, sequence, grid and terminal voltages
+- **#67**: Design the 100BASE-TX signal-detect circuit and bench its row 18 thresholds and timing
+- **#69**: Add sim/spec-coverage.md indexing all 27 spec rows, with a test that keeps it complete
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -45,7 +49,7 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#55**: Verify the 100BASE-TX receive front end through the 100 m channel: eye, sequence, grid and terminal voltages
+_None._
 
 ## PRs Awaiting Review
 
@@ -66,9 +70,13 @@ Issues carrying `loom:curated`.
 - **#45**: 10BASE-T Manchester polarity is reversed relative to IEEE 802.3 (transmit, receive and golden model) *(curated)*
 - **#46**: Add the RMII interface with TX and RX elasticity buffers, and run the cocotb benches in CI *(curated)*
 - **#47**: Design the 100BASE-TX phase-picking CDR: decision record, RTL and lock and jitter bench *(curated)*
-- **#50**: Start the 125 MHz clock multiplier: architecture record, multiphase oscillator and tuning range over corners *(curated)* *(held)*
+- **#50**: Start the 125 MHz clock multiplier: architecture record, multiphase oscillator and tuning range over corners *(curated)*
 - **#51**: Build the digital top level and synthesize it at the 3.3 V corners in place of the smoke stub *(curated)* *(held)*
 - **#55**: Verify the 100BASE-TX receive front end through the 100 m channel: eye, sequence, grid and terminal voltages *(curated)*
+- **#65**: Design the bias generator from the pinned gf180-bandgap reference and replace the ideal current sources *(curated)*
+- **#67**: Design the 100BASE-TX signal-detect circuit and bench its row 18 thresholds and timing *(curated)*
+- **#68**: Add an MDI return-loss bench for the TX and RX pairs over 1 to 31.25 MHz (spec row 16) *(curated)*
+- **#69**: Add sim/spec-coverage.md indexing all 27 spec rows, with a test that keeps it complete *(curated)*
 
 ## Proposed (Architect / Hermit)
 
@@ -84,13 +92,13 @@ _None._
 |------|-------|
 | Operator merge-risk holds | 0 |
 | Very important | 0 |
-| Important | 2 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 3 |
-| In Progress (`loom:building`) | 1 |
-| Held, no other bucket | 2 |
+| Important | 3 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 6 |
+| In Progress (`loom:building`) | 0 |
+| Held, no other bucket | 3 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 6 |
+| Curated | 10 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
