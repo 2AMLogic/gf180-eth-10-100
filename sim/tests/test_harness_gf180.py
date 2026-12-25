@@ -21,7 +21,7 @@ from harness.pdk import Pdk, PdkNotFound
 SIM_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = SIM_DIR.parent
 SECTION_RE = re.compile(r"^(typical|ff|ss|fs|sf)$|^(res|bjt|diode|moscap|mimcap)_(typical|ff|ss)$")
-PASSIVE_CORNERS = ("res_ff", "res_ss", "bjt_ff", "bjt_ss")
+PASSIVE_CORNERS = ("res_ff", "res_ss", "bjt_ff", "bjt_ss", "mimcap_ff", "mimcap_ss")
 
 
 def fake_pdk(root: Path, sources: str | None = "open_pdks deadbeef\n") -> Pdk:
@@ -75,7 +75,9 @@ class TestGf180Corners:
         assert [(p.temp_c, p.vdd) for p in grid[:3]] == [(-40.0, 2.97), (-40.0, 3.3), (-40.0, 3.63)]
         assert len(corners.default_pvt_grid("tt")) == 9
         assert len(corners.default_pvt_grid(["tt", "ff"])) == 18
-        assert len(corners.default_pvt_grid("full")) == 81
+        assert len(corners.default_pvt_grid("full")) == 99
+        m81 = corners.default_pvt_grid("m81")
+        assert len(m81) == 81 and {p.corner.name for p in m81} >= {"res_ff", "res_ss", "mimcap_ff", "mimcap_ss"}
         assert len(corners.default_pvt_grid("mos", temperatures=[27.0])) == 15
         with pytest.raises(corners.CornerSelectionError):
             corners.default_pvt_grid("typical")

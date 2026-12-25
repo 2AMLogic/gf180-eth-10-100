@@ -1,0 +1,33 @@
+* tx_driver_10baset -- 10BASE-TX Manchester data and one NLP into the section 4.2 load
+* Netlist FRAGMENT: the harness supplies models, corners, .temp, the .control
+* block and .end. Harness parameters: vdd_val, vdd_nom, temp_c.
+Vavdd avdd 0 {vdd_val}
+Vvss vss 0 0
+* The voltage reference is the pinned gf180-bandgap (reuse.lock.json), the currents
+* are design/bias_gen.sch's. Vbvdd supplies those two alone.
+Xbg bvdd 0 vref bandgap_top
+Vbvdd bvdd 0 {vdd_val}
+Xbias bvdd 0 vref mode10 iref100 iref10 irx bias_gen
+* the generator's receive output into a diode-like load (no RX in this bench)
+Vrx irx 0 0.75
+Xload txp txn avdd mdi_p mdi_m eth_tx_testload
+Xdut txp txn avdd vss en mode10 pon non t100_0 t100_1 t100_2 t100_3 t100_4 t100_5 t10_0 t10_1 t10_2 t10_3 t10_4 t10_5 iref100 iref10 tx_line_driver
+* mode10 high throughout; TX disabled for the first 200 ns, then Manchester
+* data FF 00 55 01 (100 ns and 50 ns plateaus), a 460 ns idle gap, and one
+* 100 ns normal link pulse. First emission: the first data half-bit.
+Vmode mode10 0 {vdd_val}
+Ven en 0 PWL(0 0 200n 0 201n {vdd_val})
+Vpon pon 0 PWL(0 0 289.5n 0 290.5n {vdd_val} 339.5n {vdd_val} 340.5n 0 389.5n 0 390.5n {vdd_val} 439.5n {vdd_val} 440.5n 0 489.5n 0 490.5n {vdd_val} 539.5n {vdd_val} 540.5n 0 589.5n 0 590.5n {vdd_val} 639.5n {vdd_val} 640.5n 0 689.5n 0 690.5n {vdd_val} 739.5n {vdd_val} 740.5n 0 789.5n 0 790.5n {vdd_val} 839.5n {vdd_val} 840.5n 0 889.5n 0 890.5n {vdd_val} 939.5n {vdd_val} 940.5n 0 989.5n 0 990.5n {vdd_val} 1089.5n {vdd_val} 1090.5n 0 1139.5n 0 1140.5n {vdd_val} 1189.5n {vdd_val} 1190.5n 0 1239.5n 0 1240.5n {vdd_val} 1289.5n {vdd_val} 1290.5n 0 1339.5n 0 1340.5n {vdd_val} 1389.5n {vdd_val} 1390.5n 0 1439.5n 0 1440.5n {vdd_val} 1489.5n {vdd_val} 1490.5n 0 1539.5n 0 1540.5n {vdd_val} 1589.5n {vdd_val} 1590.5n 0 1639.5n 0 1640.5n {vdd_val} 1689.5n {vdd_val} 1690.5n 0 1739.5n 0 1740.5n {vdd_val} 1789.5n {vdd_val} 1790.5n 0 1839.5n 0 1840.5n {vdd_val} 1889.5n {vdd_val} 1890.5n 0 1989.5n 0 1990.5n {vdd_val} 2089.5n {vdd_val} 2090.5n 0 2189.5n 0 2190.5n {vdd_val} 2289.5n {vdd_val} 2290.5n 0 2389.5n 0 2390.5n {vdd_val} 2489.5n {vdd_val} 2490.5n 0 2589.5n 0 2590.5n {vdd_val} 2689.5n {vdd_val} 2690.5n 0 2739.5n 0 2740.5n {vdd_val} 2789.5n {vdd_val} 2790.5n 0 2839.5n 0 2840.5n {vdd_val} 2889.5n {vdd_val} 2890.5n 0 2939.5n 0 2940.5n {vdd_val} 2989.5n {vdd_val} 2990.5n 0 3039.5n 0 3040.5n {vdd_val} 3089.5n {vdd_val} 3090.5n 0 3139.5n 0 3140.5n {vdd_val} 3189.5n {vdd_val} 3190.5n 0 3239.5n 0 3240.5n {vdd_val} 3289.5n {vdd_val} 3290.5n 0 3389.5n 0 3390.5n {vdd_val} 3439.5n {vdd_val} 3440.5n 0)
+Vnon non 0 PWL(0 0 239.5n 0 240.5n {vdd_val} 289.5n {vdd_val} 290.5n 0 339.5n 0 340.5n {vdd_val} 389.5n {vdd_val} 390.5n 0 439.5n 0 440.5n {vdd_val} 489.5n {vdd_val} 490.5n 0 539.5n 0 540.5n {vdd_val} 589.5n {vdd_val} 590.5n 0 639.5n 0 640.5n {vdd_val} 689.5n {vdd_val} 690.5n 0 739.5n 0 740.5n {vdd_val} 789.5n {vdd_val} 790.5n 0 839.5n 0 840.5n {vdd_val} 889.5n {vdd_val} 890.5n 0 939.5n 0 940.5n {vdd_val} 989.5n {vdd_val} 990.5n 0 1089.5n 0 1090.5n {vdd_val} 1139.5n {vdd_val} 1140.5n 0 1189.5n 0 1190.5n {vdd_val} 1239.5n {vdd_val} 1240.5n 0 1289.5n 0 1290.5n {vdd_val} 1339.5n {vdd_val} 1340.5n 0 1389.5n 0 1390.5n {vdd_val} 1439.5n {vdd_val} 1440.5n 0 1489.5n 0 1490.5n {vdd_val} 1539.5n {vdd_val} 1540.5n 0 1589.5n 0 1590.5n {vdd_val} 1639.5n {vdd_val} 1640.5n 0 1689.5n 0 1690.5n {vdd_val} 1739.5n {vdd_val} 1740.5n 0 1789.5n 0 1790.5n {vdd_val} 1839.5n {vdd_val} 1840.5n 0 1889.5n 0 1890.5n {vdd_val} 1989.5n {vdd_val} 1990.5n 0 2089.5n 0 2090.5n {vdd_val} 2189.5n {vdd_val} 2190.5n 0 2289.5n 0 2290.5n {vdd_val} 2389.5n {vdd_val} 2390.5n 0 2489.5n 0 2490.5n {vdd_val} 2589.5n {vdd_val} 2590.5n 0 2689.5n 0 2690.5n {vdd_val} 2739.5n {vdd_val} 2740.5n 0 2789.5n 0 2790.5n {vdd_val} 2839.5n {vdd_val} 2840.5n 0 2889.5n 0 2890.5n {vdd_val} 2939.5n {vdd_val} 2940.5n 0 2989.5n 0 2990.5n {vdd_val} 3039.5n {vdd_val} 3040.5n 0 3089.5n 0 3090.5n {vdd_val} 3139.5n {vdd_val} 3140.5n 0 3189.5n 0 3190.5n {vdd_val} 3239.5n {vdd_val} 3240.5n 0 3289.5n 0 3290.5n {vdd_val} 3389.5n {vdd_val} 3390.5n 0 3899.5n 0 3900.5n {vdd_val} 3999.5n {vdd_val} 4000.5n 0)
+Btb100_0 t100_0 0 V='{vdd_val*(floor(code100/1)-2*floor(code100/2))}'
+Btb100_1 t100_1 0 V='{vdd_val*(floor(code100/2)-2*floor(code100/4))}'
+Btb100_2 t100_2 0 V='{vdd_val*(floor(code100/4)-2*floor(code100/8))}'
+Btb100_3 t100_3 0 V='{vdd_val*(floor(code100/8)-2*floor(code100/16))}'
+Btb100_4 t100_4 0 V='{vdd_val*(floor(code100/16)-2*floor(code100/32))}'
+Btb100_5 t100_5 0 V='{vdd_val*(floor(code100/32)-2*floor(code100/64))}'
+Btb10_0 t10_0 0 V='{vdd_val*(floor(code10/1)-2*floor(code10/2))}'
+Btb10_1 t10_1 0 V='{vdd_val*(floor(code10/2)-2*floor(code10/4))}'
+Btb10_2 t10_2 0 V='{vdd_val*(floor(code10/4)-2*floor(code10/8))}'
+Btb10_3 t10_3 0 V='{vdd_val*(floor(code10/8)-2*floor(code10/16))}'
+Btb10_4 t10_4 0 V='{vdd_val*(floor(code10/16)-2*floor(code10/32))}'
+Btb10_5 t10_5 0 V='{vdd_val*(floor(code10/32)-2*floor(code10/64))}'

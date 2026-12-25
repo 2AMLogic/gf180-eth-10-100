@@ -1,0 +1,94 @@
+** klt-netlist-inputs: {"pdk_variant": "gf180mcuD", "rcfile": "xschemrc", "xschem_version": "3.4.7"}
+** sch_path: design/eth_rx_fe.sch
+* Frozen ideal-tail comparison netlist (issue #65). Slicer pairs follow the DUT (W 4 um, L 1 um, issue #55), so it differs only in bias.
+.subckt eth_rx_fe rxp rxn avdd vss vrefp vrefn b0 b1 eqp eqn sp sn
+*.iopin rxp
+*.iopin rxn
+*.iopin avdd
+*.iopin vss
+*.ipin vrefp
+*.ipin vrefn
+*.ipin b0
+*.ipin b1
+*.iopin eqp
+*.iopin eqn
+*.opin sp
+*.opin sn
+XMFP avdd rxp fp vss nfet_06v0 L=0.7u W=20u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+XMFN avdd rxn fn vss nfet_06v0 L=0.7u W=20u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+IFP fp vss 100u
+IFN fn vss 100u
+XMEP eqp fp esp vss nfet_03v3 L=0.5u W=40u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+XMEN eqn fn esn vss nfet_03v3 L=0.5u W=40u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+XRLP eqp avdd avdd ppolyf_u r_width=1u r_length=36.6u m=1
+XRLN eqn avdd avdd ppolyf_u r_width=1u r_length=36.6u m=1
+XRSA st esp avdd ppolyf_u r_width=1u r_length=13.8u m=1
+XRSB st esn avdd ppolyf_u r_width=1u r_length=13.8u m=1
+XCA1 esp ma1 cap_mim_2f0_m3m4_noshield c_width=45u c_length=45u m=1
+XRZA1 na1 ma1 avdd ppolyf_u r_width=1u r_length=6.5u m=1
+XMSWA1 na1 b0 st vss nfet_03v3 L=0.35u W=40u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+XCA2 esn ma2 cap_mim_2f0_m3m4_noshield c_width=45u c_length=45u m=1
+XRZA2 na2 ma2 avdd ppolyf_u r_width=1u r_length=6.5u m=1
+XMSWA2 na2 b0 st vss nfet_03v3 L=0.35u W=40u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+XCB1 esp mb1 cap_mim_2f0_m3m4_noshield c_width=45u c_length=45u m=1
+XRZB1 nb1 mb1 avdd ppolyf_u r_width=1u r_length=2.4u m=1
+XMSWB1 nb1 b1 st vss nfet_03v3 L=0.35u W=40u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+XCB2 esn mb2 cap_mim_2f0_m3m4_noshield c_width=45u c_length=45u m=1
+XRZB2 nb2 mb2 avdd ppolyf_u r_width=1u r_length=2.4u m=1
+XMSWB2 nb2 b1 st vss nfet_03v3 L=0.35u W=40u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+IEQ st vss 200u
+XSLP eqp eqn vrefn vrefp avdd sp vss rx_slicer
+XSLN eqn eqp vrefn vrefp avdd sn vss rx_slicer
+.ends
+
+* expanding   symbol:  rx_slicer.sym # of pins=7
+** sym_path: design/rx_slicer.sym
+** sch_path: design/rx_slicer.sch
+.subckt rx_slicer inp inn refp refn avdd out vss
+*.ipin inp
+*.ipin inn
+*.ipin refp
+*.ipin refn
+*.iopin avdd
+*.opin out
+*.iopin vss
+XMSP oa inp ns vss nfet_03v3 L=1u W=4u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+XMSN ob inn ns vss nfet_03v3 L=1u W=4u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+ISP ns vss 100u
+XMRP ob refp nr vss nfet_03v3 L=1u W=4u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+XMRN oa refn nr vss nfet_03v3 L=1u W=4u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+IRP nr vss 100u
+XMPM oa oa avdd avdd pfet_03v3 L=1u W=20u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+XMPO ob oa avdd avdd pfet_03v3 L=1u W=20u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+XI ob avdd out vss rx_inv
+.ends
+
+
+* expanding   symbol:  rx_inv.sym # of pins=4
+** sym_path: design/rx_inv.sym
+** sch_path: design/rx_inv.sch
+.subckt rx_inv in avdd out vss
+*.ipin in
+*.iopin avdd
+*.iopin out
+*.iopin vss
+XMN out in vss vss nfet_03v3 L=0.28u W=2u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+XMP out in avdd avdd pfet_03v3 L=0.28u W=6u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
++ ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
+.ends
+
