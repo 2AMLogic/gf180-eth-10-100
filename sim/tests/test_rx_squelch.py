@@ -4,6 +4,7 @@ issue asks for. No PDK, no simulator."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import sys
 from pathlib import Path
@@ -12,8 +13,12 @@ REPO = Path(__file__).resolve().parents[2]
 BENCH = REPO / "sim" / "rx-squelch"
 sys.path.insert(0, str(BENCH))
 
-import gen_benches as gen  # noqa: E402
 import stimuli as st  # noqa: E402
+
+# other campaigns have a gen_benches.py too: load this one under its own name
+_spec = importlib.util.spec_from_file_location("rx_squelch_gen_benches", BENCH / "gen_benches.py")
+gen = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gen)
 
 
 def test_committed_benches_match_the_generator():
