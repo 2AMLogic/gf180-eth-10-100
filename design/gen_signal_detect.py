@@ -4,9 +4,10 @@
 
 The sheets reuse the receive front end's inverter sheet (rx_inv, written by
 gen_rx_front_end.py) and its placement helpers. The comparator, sd_slicer, is
-the front end's two-pair slicer with ideal tail current sources: rx_slicer
-itself now mirrors a bias current on an ``ibn`` port (issue #65), which this
-block does not take yet. Generated, never edited by hand. From design/:
+the front end's two-pair slicer topology with ideal tail current sources and
+its own pair sizes: rx_slicer itself now mirrors a bias current on an ``ibn``
+port (issue #65), which this block does not take yet, and has rescaled pairs
+(issue #55). Generated, never edited by hand. From design/:
 
     python3 gen_signal_detect.py
     klt netlist eth_sig_det.sch -o netlist/eth_sig_det.spice --block \\
@@ -40,8 +41,10 @@ HERE = Path(__file__).resolve().parent
 
 #: Followers: the front end's pin followers, same size and current.
 FOL_W, FOL_L, I_FOL = rx.FOL_W, rx.FOL_L, "100u"
-#: Comparator: the front end's slicer sizes, with an ideal current per tail.
-SL_W, SL_L, I_SL = rx.SL_W, rx.SL_L, "100u"
+#: Comparator: its own pair sizes, with an ideal current per tail. Not taken
+#: from the front end, whose slicer pairs were rescaled for a 450 mV
+#: threshold (issue #55): the detector was simulated with these.
+SL_W, SL_L, I_SL = "20u", "0.5u", "100u"
 SLICER_PINS = {n: xy for n, xy in rx.SLICER_PINS.items() if n != "ibn"}
 #: Threshold-select pass devices.
 SW_W, SW_L = "4u", "0.35u"

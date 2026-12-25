@@ -6,7 +6,7 @@
 * Schematic evidence (spec section 2.3): no extraction, no mismatch; scores no row; row 26 is not claimed.
 * IDEAL elements: 50 uA into each instance's ibias port (standing for the bias generator, which
 * these benches leave out; the DUT's tails mirror it) and the threshold
-* reference vrefp / vrefn (an IDEAL pair tracking the equalizer output common mode at +/- 0.06 V).
+* reference vrefp / vrefn (an IDEAL pair tracking the equalizer output common mode at +/- 0.225 V).
 * The section 4.4 far-end source (100 ohm Thevenin, calibrated into 100 ohm) feeds an electrically
 * short lossless 100 ohm link -- a direct connection -- into the DUT's RX transformer and 49.9 ohm pair.
 * mode10 = 0: 1.05 V peak MLT-3, one 2047-bit scrambler period of scrambled IDLE, 5 ns linear edges.
@@ -401,8 +401,8 @@ Xrx rxp rxn avdd mdi 0 eth_xfmr_ct
 Xterm rxp rxn avdd eth_ct_termination
 Vb1 b1 0 {code_b1}
 Vb0 b0 0 {code_b0}
-Brefp vrefp 0 V='0.5*(v(eqp)+v(eqn))+0.06'
-Brefn vrefn 0 V='0.5*(v(eqp)+v(eqn))-0.06'
+Brefp vrefp 0 V='0.5*(v(eqp)+v(eqn))+0.225'
+Brefn vrefn 0 V='0.5*(v(eqp)+v(eqn))-0.225'
 Xd00 rxp rxn avdd vss vrefp vrefn b0 b1 eqp eqn sp sn ibias_00 eth_rx_fe
 * The voltage reference is the pinned gf180-bandgap (reuse.lock.json), the currents
 * are design/bias_gen.sch's. Vbvdd supplies those two alone.

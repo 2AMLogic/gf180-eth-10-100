@@ -38,9 +38,9 @@ and the shortfall of each setting against the 9.1 dB (31.25 MHz) and 14.1 dB
 
 Ideal elements, stated in every record taken with this bench: the 50 uA bias
 input of each instance (``ibias``; the DUT's tails are transistor mirrors of
-it, issue #65) and the threshold reference (vrefp / vrefn, two ideal voltages
-from this fragment). The bias generator itself (design/bias_gen.sch) is
-characterized by sim/bias-gen/ and is not part of these benches.
+it, issue #65) and the threshold reference (an ideal vrefp / vrefn pair per
+instance, from this fragment). The bias generator itself (design/bias_gen.sch)
+is characterized by sim/bias-gen/ and is not part of these benches.
 """
 
 from __future__ import annotations
@@ -60,10 +60,6 @@ FRAGMENT = "rx_fe_dc_ac.spice"
 #: RZA branch, 10 the RZB branch, 11 both. The instance and its nodes carry
 #: the two bits: Xd01 drives eqp01 / eqn01 / sp01 / sn01.
 CODES = (("00", 0, 0), ("01", 0, 1), ("10", 1, 0), ("11", 1, 1))
-
-#: Threshold reference: 120 mV around the equalizer's output common mode
-#: (avdd - 100 uA x 13.6 kohm = 1.94 V at nominal). An ideal voltage pair.
-VREF_P, VREF_N = "2.0", "1.88"
 
 #: Section 4.4 channel, 100 m Cat 5: alpha(f) = 1.84 sqrt(f) + 0.023 f dB
 #: with f in MHz. The spec quotes 1.9, 11.0 and 16.0 dB at 1, 31.25 and
@@ -112,14 +108,16 @@ def fragment() -> tuple[list[str], list[str], dict[str, str], dict[str, str]]:
         "Vd vd 0 0 ac 1",
         "Ep rxp cm vd 0 0.5",
         "En rxn cm vd 0 -0.5",
-        "Vvrefp vrefp 0 {vrefp}",
-        "Vvrefn vrefn 0 {vrefn}",
+        "* IDEAL threshold reference: each instance's vrefp / vrefn is a voltage pair centred on that",
+        f"* instance's own equalizer output common mode, +/- {VTH} V ({THRESHOLD_MV} mV across).",
     ]
     for tag, b1, b0 in CODES:
         lines.append(f"Vb1_{tag} b1_{tag} 0 {level(b1)}")
         lines.append(f"Vb0_{tag} b0_{tag} 0 {level(b0)}")
+        lines.append(f"Brefp_{tag} vrefp_{tag} 0 V='0.5*(v(eqp{tag})+v(eqn{tag}))+{VTH}'")
+        lines.append(f"Brefn_{tag} vrefn_{tag} 0 V='0.5*(v(eqp{tag})+v(eqn{tag}))-{VTH}'")
         lines.append(f"Iib_{tag} avdd ibias_{tag} {I_BIAS}")
-        lines.append(f"Xd{tag} rxp rxn avdd vss vrefp vrefn b0_{tag} b1_{tag} eqp{tag} eqn{tag} sp{tag} sn{tag} ibias_{tag} eth_rx_fe")
+        lines.append(f"Xd{tag} rxp rxn avdd vss vrefp_{tag} vrefn_{tag} b0_{tag} b1_{tag} eqp{tag} eqn{tag} sp{tag} sn{tag} ibias_{tag} eth_rx_fe")
     analyses = ["op", "ac lin 4000 50k 200meg"]
     for tag, _, _ in CODES:
         analyses.append(f"let g{tag} = mag(v(eqp{tag})-v(eqn{tag}))")
@@ -183,7 +181,7 @@ def fragment() -> tuple[list[str], list[str], dict[str, str], dict[str, str]]:
         "vgs_fol": "@m.xd00.xmfp.m0[vgs]",
         "vgs_eq": "@m.xd00.xmep.m0[vgs]",
     })
-    return lines, analyses, measure, {"vrefp": VREF_P, "vrefn": VREF_N}
+    return lines, analyses, measure, {}
 
 
 def generate(directory: Path | None = None) -> Path:
@@ -196,7 +194,7 @@ def generate(directory: Path | None = None) -> Path:
                "The 45-point grid, the transient eye and sequence benches and the terminal-voltage checks are issue #55.",
                "The adaptation loop, signal detect, the 10BASE-T receiver, noise and the BER estimate are out of scope.",
                "shortfall = channel loss difference - boost over the flat setting; positive means the setting boosts less than the channel removes."],
-        extra={"ideal_reference": f"vrefp = {VREF_P} V and vrefn = {VREF_N} V from the bench (120 mV around the equalizer output common mode)",
+        extra={"ideal_reference": IDEAL_REFERENCE_TRACKING,
                "boost_codes": "b1 b0 of instances 00, 01, 10, 11: flat, RZA branch, RZB branch, both",
                "channel_loss_db": "section 4.4, 100 m Cat 5: 1.9 dB at 1 MHz, 11.0 dB at 31.25 MHz, 16.0 dB at 62.5 MHz; loss differences against 1 MHz: 9.1 and 14.1 dB"})
 
@@ -243,6 +241,7 @@ def write_experiment(experiment: str, lines: list[str], analyses: list[str], mea
 # ---------------------------------------------------------------------------
 
 sys.path.insert(0, str(SIM))
+from measure import rx_eye as eye  # noqa: E402
 from measure import rx_pattern as pat  # noqa: E402
 
 AC_GRID = "rx-fe-ac-grid"
@@ -261,10 +260,11 @@ DATA_PROVENANCE = "simulated: ngspice, schematic netlist, ideal bias input curre
 IDEAL_BIAS = "IDEAL 50 uA current source into each DUT instance's ibias port; the DUT mirrors it into its tails (followers 2x, equalizer tail 4x, each slicer pair 2x)"
 NOTES = ["Schematic evidence (spec section 2.3): no extraction, no mismatch; scores no row, and row 17 is not claimed.",
          "The adaptation loop, signal detect, the 10BASE-T receiver, noise and the BER estimate are out of scope."]
-#: The threshold reference of the transient benches: each instance's vrefp /
-#: vrefn is an IDEAL voltage pair centred on that instance's own equalizer
-#: output common mode, +/- VTH (120 mV across, the #49 bench's reference).
-VTH = "0.06"
+#: The threshold reference of every bench: each instance's vrefp / vrefn is an
+#: IDEAL voltage pair centred on that instance's own equalizer output common
+#: mode, +/- VTH, so it spans the grader's threshold (eye.VTH).
+VTH = f"{eye.VTH / 2:g}"
+THRESHOLD_MV = f"{eye.VTH * 1e3:g}"
 #: The channel's propagation delay (spec section 4.4), used only to place
 #: the kept output window after the latency.
 CHANNEL_DELAY_NS = 535.0
@@ -274,7 +274,7 @@ CODES = (("00", 0, 0), ("01", 0, 1), ("10", 1, 0), ("11", 1, 1))
 SABOTAGE = "x"
 IDEAL_REFERENCE_TRACKING = (f"IDEAL reference tracking: every instance's vrefp / vrefn is an ideal voltage pair "
                             f"centred on that instance's own equalizer output common mode, +/- {VTH} V "
-                            f"(120 mV across, the #49 bench's reference); the bias generator and the threshold "
+                            f"({THRESHOLD_MV} mV across); the bias generator and the threshold "
                             f"generator are out of scope")
 
 
@@ -283,9 +283,9 @@ def instances(sab_bits: tuple[int, int]) -> list[str]:
     its own tracking reference pair."""
     out = ["* Five instances of the front end share the pins and the bias: the four boost codes and one",
            "* negative control. Each instance's vrefp / vrefn is an IDEAL pair centred on that instance's",
-           f"* own equalizer output common mode at +/- {VTH} V (the reference the #49 bench used at tt).",
+           f"* own equalizer output common mode at +/- {VTH} V.",
            "* Instance x is the control: its reference pair is swapped, so sp fires while v(eqp) - v(eqn) is",
-           "* below +120 mV and sn while it is above -120 mV: each threshold sits on the wrong side of the",
+           f"* below +{THRESHOLD_MV} mV and sn while it is above -{THRESHOLD_MV} mV: each threshold sits on the wrong side of the",
            "* zero level, and a sequence comparison against it must fail."]
     for tag, b1, b0 in CODES:
         out += [f"Vb1_{tag} b1_{tag} 0 {b1}", f"Vb0_{tag} b0_{tag} 0 {b0}",
@@ -572,7 +572,7 @@ def generate_all(directory: Path | None = None) -> list[Path]:
         description="100BASE-TX receive front end over the 45-point grid (M45): operating point, equalizer AC response for every boost code and the two slicer thresholds (issue #55; DR-0001 D9).",
         notes=["The 45-point grid of issue #55; the same fragment as rx-fe-dc-ac (issue #49), whose single-corner record is kept.",
                "shortfall = channel loss difference - boost over the flat setting; positive means the setting boosts less than the channel removes."],
-        extra={"ideal_reference": f"vrefp = {VREF_P} V and vrefn = {VREF_N} V from the bench (120 mV around the tt / 27 C / 3.30 V output common mode; the thresholds are read from the DC sweep, not from a tracking reference)",
+        extra={"ideal_reference": IDEAL_REFERENCE_TRACKING,
                "boost_codes": "b1 b0 of instances 00, 01, 10, 11: flat, RZA branch, RZB branch, both",
                "channel_loss_db": "section 4.4, 100 m Cat 5: 1.9 dB at 1 MHz, 11.0 dB at 31.25 MHz, 16.0 dB at 62.5 MHz; loss differences against 1 MHz: 9.1 and 14.1 dB"}))
     for with_channel, experiment, latency in ((False, DIRECT, 0.0), (True, CHAN, CHANNEL_DELAY_NS)):
