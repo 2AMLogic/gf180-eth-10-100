@@ -5,6 +5,8 @@ not claim pins the worker did not show."""
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -92,6 +94,41 @@ def test_the_request_states_a_job_bound_and_requires_the_pdk_match(tmp_path, mon
     (unit,) = request["decks"]
     assert unit["timeout_s"] <= request["batch"]["job_timeout_s"]
     assert "inputs" not in unit and unit["id"] in paths
+
+
+def test_klt_is_shown_the_harness_pdk_install_as_pdk_root(tmp_path, monkeypatch):
+    """The request requires a PDK stamp match, and ``klt`` stamps the install
+    its own search order picks -- which on a host with several installs is
+    not always the one the harness checked against the pins."""
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(command=command, env=kwargs["env"])
+        (tmp_path / "report.json").write_text('{"units": []}')
+        return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+    monkeypatch.setattr(batch.subprocess, "run", fake_run)
+    batch.submit(tmp_path / "request.json", tmp_path / "out", 600, pdk_root=Path("/pinned/pdk"))
+    assert seen["env"]["PDK_ROOT"] == "/pinned/pdk"
+    assert seen["env"]["PATH"] == os.environ["PATH"]
+    assert "--wait-for-capacity" in seen["command"] and "600" in seen["command"]
+    batch.submit(tmp_path / "request.json", tmp_path / "out", 600)
+    assert seen["env"] is None
+
+
+def test_the_grid_run_hands_klt_the_pdk_it_resolved(tmp_path, monkeypatch):
+    pdk = _pdk(tmp_path)
+    pdk.path.mkdir()
+    fragment = tmp_path / "tb.spice"
+    fragment.write_text("* fragment\n")
+    roots = []
+    monkeypatch.setattr(batch, "build_request", lambda *a: ({"decks": []}, {}))
+    monkeypatch.setattr(
+        batch, "submit", lambda *a, pdk_root: roots.append(pdk_root) or {"units": []})
+    batch.run_grid_batch(
+        SimpleNamespace(include_path=fragment, subckt_paths=(), measure={}),
+        pdk, _points(), tmp_path, None)
+    assert roots == [pdk.path.parent]
 
 
 def _report(engine="46", stamp="open_pdks abc123"):

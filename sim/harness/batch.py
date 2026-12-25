@@ -14,7 +14,9 @@ and swaps only the executor:
    referenced by basename.
 3. :func:`submit` writes one deck-list request and runs ``klt sim`` with
    ``--wait-for-capacity``; the fleet runs each deck verbatim, in its own
-   directory, with ``ngspice -b``.
+   directory, with ``ngspice -b``. ``klt`` is given the harness's PDK
+   install as ``$PDK_ROOT``, so the stamp match the request requires is
+   judged against the install the pins were checked on.
 4. :func:`collect` takes each unit's completion verdict from the report
    (:func:`unit_verdict`), and only for a verified unit parses its captured
    stdout with the same ``parse_measurements`` a local run uses. The stream
@@ -105,7 +107,7 @@ def run_grid_batch(
     request, decks = build_request(tb, pdk, points, decks_dir, staged, timeout_s, num_threads)
     request_path = workspace / "request.json"
     request_path.write_text(json.dumps(request, indent=2) + "\n")
-    report = submit(request_path, workspace / "out", capacity_wait_s)
+    report = submit(request_path, workspace / "out", capacity_wait_s, pdk_root=pdk.path.parent)
     units = {unit.get("id"): unit for unit in report.get("units") or []}
     results = collect(
         tb, points, decks, units, workspace / "out", log_dir,
@@ -151,15 +153,27 @@ def build_request(
     return request, decks
 
 
-def submit(request_path: Path, outdir: Path, capacity_wait_s: int) -> dict:
-    """Run ``klt sim`` on ``request_path`` and return its report envelope."""
+def submit(
+    request_path: Path, outdir: Path, capacity_wait_s: int, pdk_root: Path | None = None
+) -> dict:
+    """Run ``klt sim`` on ``request_path`` and return its report envelope.
+
+    ``pdk_root`` is the parent of the PDK variant the harness resolved. It
+    goes to ``klt`` as ``$PDK_ROOT``, because the request requires a PDK
+    stamp match and ``klt`` takes the expected stamp from the install its own
+    search order picks -- which on a host with several installs (a volare
+    and a ciel one, say) need not be the one the harness checked against
+    the pins. Without it a worker running the pinned PDK can be reported
+    as a mismatch.
+    """
     report_path = absolute_path(request_path.parent / "report.json")
     command = [
         KLT, "sim", str(absolute_path(request_path)), "--wait-for-capacity", str(capacity_wait_s),
         "-o", str(absolute_path(outdir)), "--report-out", str(report_path), "--format", "json",
     ]
     print("submitting to the batch fleet: " + " ".join(command[:4]) + " ...", flush=True)
-    proc = subprocess.run(command, capture_output=True, text=True, check=False)
+    env = {**os.environ, "PDK_ROOT": str(pdk_root)} if pdk_root is not None else None
+    proc = subprocess.run(command, capture_output=True, text=True, check=False, env=env)
     if not report_path.is_file():
         raise BatchError(
             f"klt sim exited {proc.returncode} without a report:\n{proc.stderr[-2000:]}\n{proc.stdout[-2000:]}"

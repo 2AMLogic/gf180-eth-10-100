@@ -610,6 +610,7 @@
     "let vc_target = vc_0+s_bracket*vc_span/6",
     "let margin_lo = (vc_target-vc_0)/vc_span",
     "let margin_hi = (vc_6-vc_target)/vc_span",
+    "let n_rise = (f_1a > f_0a ? 1 : 0)+(f_2a > f_1a ? 1 : 0)+(f_3a > f_2a ? 1 : 0)+(f_4a > f_3a ? 1 : 0)+(f_5a > f_4a ? 1 : 0)+(f_6a > f_5a ? 1 : 0)",
     "let kvco = (s_bracket < 1 ? (f_1a-f_0a)/(vc_1-vc_0) : (s_bracket < 2 ? (f_2a-f_1a)/(vc_2-vc_1) : (s_bracket < 3 ? (f_3a-f_2a)/(vc_3-vc_2) : (s_bracket < 4 ? (f_4a-f_3a)/(vc_4-vc_3) : (s_bracket < 5 ? (f_5a-f_4a)/(vc_5-vc_4) : (f_6a-f_5a)/(vc_6-vc_5))))))/1e6",
     "let ps = (s_bracket < 1 ? ps_0 : (s_bracket < 2 ? ps_1 : (s_bracket < 3 ? ps_2 : (s_bracket < 4 ? ps_3 : (s_bracket < 5 ? ps_4 : ps_5)))))/1e6",
     "let perr_op = (s_bracket < 1 ? perr_0a : (s_bracket < 2 ? perr_1a : (s_bracket < 3 ? perr_2a : (s_bracket < 4 ? perr_3a : (s_bracket < 5 ? perr_4a : perr_5a)))))",
@@ -671,6 +672,7 @@
     "vc_target": "vc_target",
     "margin_lo": "margin_lo",
     "margin_hi": "margin_hi",
+    "n_rise": "n_rise",
     "kvco": "kvco",
     "ps": "ps",
     "perr_op": "perr_op",
@@ -695,6 +697,10 @@
     "perr_op": {
       "max": 1e-10,
       "description": "largest deviation of one adjacent-phase interval from T/8, at the control step that brackets 125 MHz (DR-0002 phase-spacing limit; perr_max over every step is reported, not checked: at the lowest steps the ring runs at the edge of oscillation and its crossings are not clean)"
+    },
+    "n_rise": {
+      "min": 6,
+      "description": "adjacent control steps, out of 6, whose frequency rises with VCTL; the bracket sum that places the control voltage and its margins (s_bracket, vc_target) is a position only when the staircase rises at every step (PR #53 review)"
     }
   },
   "evidence": {
@@ -705,7 +711,8 @@
       "Target frequency": "125 MHz",
       "Supply sensitivity step": "-0.1 V in the second half of every control step",
       "Phase-spacing limit": "100 ps (DR-0002 jitter split)",
-      "Per-point table columns": "vc_target,margin_lo,margin_hi,kvco,ps,perr_op,i_dd_op,t_start,f_lo,f_hi"
+      "Per-point table columns": "vc_target,margin_lo,margin_hi,kvco,ps,perr_op,i_dd_op,t_start,f_lo,f_hi,n_rise",
+      "Per-point table units": "vc_target in V (control voltage that reaches the target); margin_lo, margin_hi as a fraction of the control span (vc_span, in V); kvco and ps in MHz/V; perr_op in s; i_dd_op in A (supply current at the operating step); t_start in s; f_lo, f_hi in Hz (first and last control step at the point's supply); n_rise a count"
     }
   }
 }
