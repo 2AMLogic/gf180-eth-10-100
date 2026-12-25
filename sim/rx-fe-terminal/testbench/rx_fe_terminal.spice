@@ -4,8 +4,8 @@
 * Harness parameters: vdd_val, vdd_nom, temp_c. Bench parameters: mode10 (0: 100BASE-TX, 1: 10BASE-TX),
 * code_b1 / code_b0 (the instance's boost code).
 * Schematic evidence (spec section 2.3): no extraction, no mismatch; scores no row; row 26 is not claimed.
-* IDEAL elements, placeholders for the bias generator (out of scope): the DUT's current sources
-* (followers 100 uA each, equalizer tail 200 uA, slicer tails 100 uA each) and the threshold
+* IDEAL elements: 50 uA into each instance's ibias port (standing for the bias generator, which
+* these benches leave out; the DUT's tails mirror it) and the threshold
 * reference vrefp / vrefn (an IDEAL pair tracking the equalizer output common mode at +/- 0.225 V).
 * The section 4.4 far-end source (100 ohm Thevenin, calibrated into 100 ohm) feeds an electrically
 * short lossless 100 ohm link -- a direct connection -- into the DUT's RX transformer and 49.9 ohm pair.
@@ -403,4 +403,5 @@ Vb1 b1 0 {code_b1}
 Vb0 b0 0 {code_b0}
 Brefp vrefp 0 V='0.5*(v(eqp)+v(eqn))+0.225'
 Brefn vrefn 0 V='0.5*(v(eqp)+v(eqn))-0.225'
-Xd00 rxp rxn avdd vss vrefp vrefn b0 b1 eqp eqn sp sn eth_rx_fe
+Iib_00 avdd ibias_00 50u
+Xd00 rxp rxn avdd vss vrefp vrefn b0 b1 eqp eqn sp sn ibias_00 eth_rx_fe

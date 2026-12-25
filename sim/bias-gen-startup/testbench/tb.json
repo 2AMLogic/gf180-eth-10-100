@@ -1,0 +1,72 @@
+{
+  "name": "bias_gen_startup",
+  "description": "Bias generator start-up from a 10 us supply ramp, then 100 to 10 mode at 400 us (issue #65).",
+  "claim": "None. Schematic-level evidence for the bias generator (issue #65; DR-0001 D12); the spec is `proposed`. Scores no row (spec section 2.3).",
+  "netlist": "bias_gen_startup.spice",
+  "subckts": [
+    "../../../design/netlist/bandgap_top.inc.spice",
+    "../../../design/netlist/bias_gen.spice",
+    "../../../design/netlist/tx_line_driver.spice",
+    "../../../design/netlist/eth_rx_fe.spice"
+  ],
+  "netlist_provenance": "schematic",
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "m81"
+  ],
+  "params": {},
+  "analyses": [
+    "tran 0.1u 500u",
+    "meas tran f100 find i(vi100) at=399u",
+    "meas tran frx find i(virx) at=399u",
+    "meas tran f10 find i(vi10) at=499u",
+    "let a = i(vi100)",
+    "let b = i(virx)",
+    "let c = i(vi10)",
+    "meas tran pk100 max a",
+    "meas tran pkrx max b",
+    "meas tran pk10 max c",
+    "meas tran pkfb max v(xb.vfb)",
+    "let e100 = abs(a-f100)-0.01*f100",
+    "let erx = abs(b-frx)-0.01*frx",
+    "let e10 = abs(c-f10)-0.01*f10",
+    "meas tran t100 when e100=0 cross=last from=0 to=399u",
+    "meas tran trx when erx=0 cross=last from=0 to=399u",
+    "meas tran t10 when e10=0 cross=last from=400u to=500u"
+  ],
+  "options": [
+    "method=gear",
+    "abstol=1e-10",
+    "wnflag=1"
+  ],
+  "measure": {
+    "f100": "tran1.f100",
+    "frx": "tran1.frx",
+    "f10": "tran1.f10",
+    "pk100": "tran1.pk100",
+    "pkrx": "tran1.pkrx",
+    "pk10": "tran1.pk10",
+    "pkfb": "tran1.pkfb",
+    "t100": "tran1.t100",
+    "trx": "tran1.trx",
+    "t10": "tran1.t10"
+  },
+  "checks": {},
+  "evidence": {
+    "record_kind": "characterization",
+    "data_provenance": "simulated: ngspice, schematic netlist, pinned bandgap netlist",
+    "extra": {
+      "dut": "design/netlist/bias_gen.spice",
+      "reference": "design/netlist/bandgap_top.inc.spice"
+    },
+    "notes": [
+      "Schematic evidence (spec section 2.3): no extraction, no mismatch."
+    ]
+  }
+}

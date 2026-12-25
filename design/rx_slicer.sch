@@ -8,8 +8,8 @@ S {}
 E {}
 T {rx_slicer -- one MLT-3 threshold: signal pair and reference pair share two drains} 0 -200 0 0 0.3 0.3 {layer=15}
 T {MSP / MSN take the equalizer outputs, MRP / MRN the reference; the pfet mirror copies the oa} 0 -170 0 0 0.3 0.3 {layer=15}
-T {current into ob and rx_inv restores ob. Each pair has its own ideal tail (a bias-generator} 0 -145 0 0 0.3 0.3 {layer=15}
-T {placeholder). out is high while v(inp) - v(inn) is below v(refp) - v(refn).} 0 -120 0 0 0.3 0.3 {layer=15}
+T {current into ob and rx_inv restores ob. Each pair has its own tail, a mirror of the diode that} 0 -145 0 0 0.3 0.3 {layer=15}
+T {sets ibn. out is high while v(inp) - v(inn) is below v(refp) - v(refn).} 0 -120 0 0 0.3 0.3 {layer=15}
 C {devices/ipin.sym} -120 -90 0 0 {name=p_inp lab=inp}
 C {devices/ipin.sym} -120 -30 0 0 {name=p_inn lab=inn}
 C {devices/ipin.sym} -120 30 0 0 {name=p_refp lab=refp}
@@ -17,6 +17,7 @@ C {devices/ipin.sym} -120 90 0 0 {name=p_refn lab=refn}
 C {devices/iopin.sym} 0 -150 0 0 {name=p_avdd lab=avdd}
 C {devices/opin.sym} 120 0 0 0 {name=p_out lab=out}
 C {devices/iopin.sym} 0 150 0 0 {name=p_vss lab=vss}
+C {devices/ipin.sym} -120 150 0 0 {name=p_ibn lab=ibn}
 C {symbols/nfet_03v3.sym} 240 40 0 0 {name=MSP
 L=1u
 W=4u
@@ -57,15 +58,26 @@ C {devices/lab_pin.sym} 460 100 0 0 {name=p2 sig_type=std_logic lab=ns}
 N 460 40 490 40 {
 lab=vss}
 C {devices/lab_pin.sym} 490 40 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {devices/isource.sym} 340 240 0 0 {name=ISP
-value=100u
+C {symbols/nfet_03v3.sym} 340 240 0 0 {name=MTSP
+L=1u
+W=40u
+nf=1
+m=2
+model=nfet_03v3
+spiceprefix=X
 }
-N 340 210 340 180 {
+N 320 240 290 240 {
+lab=ibn}
+C {devices/lab_pin.sym} 290 240 0 0 {name=p0 sig_type=std_logic lab=ibn}
+N 360 210 360 180 {
 lab=ns}
-C {devices/lab_pin.sym} 340 180 0 0 {name=p_ns sig_type=std_logic lab=ns}
-N 340 270 340 300 {
+C {devices/lab_pin.sym} 360 180 0 0 {name=p1 sig_type=std_logic lab=ns}
+N 360 270 360 300 {
 lab=vss}
-C {devices/lab_pin.sym} 340 300 0 0 {name=p_vss sig_type=std_logic lab=vss}
+C {devices/lab_pin.sym} 360 300 0 0 {name=p2 sig_type=std_logic lab=vss}
+N 360 240 390 240 {
+lab=vss}
+C {devices/lab_pin.sym} 390 240 0 0 {name=p3 sig_type=std_logic lab=vss}
 C {symbols/nfet_03v3.sym} 700 40 0 0 {name=MRP
 L=1u
 W=4u
@@ -106,15 +118,26 @@ C {devices/lab_pin.sym} 920 100 0 0 {name=p2 sig_type=std_logic lab=nr}
 N 920 40 950 40 {
 lab=vss}
 C {devices/lab_pin.sym} 950 40 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {devices/isource.sym} 800 240 0 0 {name=IRP
-value=100u
+C {symbols/nfet_03v3.sym} 800 240 0 0 {name=MTRP
+L=1u
+W=40u
+nf=1
+m=2
+model=nfet_03v3
+spiceprefix=X
 }
-N 800 210 800 180 {
+N 780 240 750 240 {
+lab=ibn}
+C {devices/lab_pin.sym} 750 240 0 0 {name=p0 sig_type=std_logic lab=ibn}
+N 820 210 820 180 {
 lab=nr}
-C {devices/lab_pin.sym} 800 180 0 0 {name=p_nr sig_type=std_logic lab=nr}
-N 800 270 800 300 {
+C {devices/lab_pin.sym} 820 180 0 0 {name=p1 sig_type=std_logic lab=nr}
+N 820 270 820 300 {
 lab=vss}
-C {devices/lab_pin.sym} 800 300 0 0 {name=p_vss sig_type=std_logic lab=vss}
+C {devices/lab_pin.sym} 820 300 0 0 {name=p2 sig_type=std_logic lab=vss}
+N 820 240 850 240 {
+lab=vss}
+C {devices/lab_pin.sym} 850 240 0 0 {name=p3 sig_type=std_logic lab=vss}
 C {symbols/pfet_03v3.sym} 1160 40 0 0 {name=MPM
 L=1u
 W=20u

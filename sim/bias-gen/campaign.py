@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""Stage, run and grade the bias generator campaign (issue #65).
+
+  stage    compose one deck per unit (sim/harness/runner.compose_deck, relocated
+           by sim/harness/batch.relocate) and one `klt sim` request per group
+  submit   `klt sim <request> --backend batch --wait-for-capacity 600`
+  collect  grade every unit and write the append-only record under records/
+  local    one unit on this host (a debug point, never a grid)
+
+Groups: `bias` (the four generator benches over M81), `trim` (the 64-code sweep
+with the real and with the ideal bias over M81), `typ` (TX traffic and RX
+benches, real and ideal, at tt / 27 C / 3.30 V; TX codes from --codes).
+
+  python3 sim/bias-gen/campaign.py stage [--codes codes.json]
+  python3 sim/bias-gen/campaign.py submit bias|trim|typ
+  python3 sim/bias-gen/campaign.py collect [--note TEXT]
+  python3 sim/bias-gen/campaign.py local <unit-id>
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import dataclasses
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+os.environ.setdefault("GF180_PDK_PATH", str(Path.home() / ".ciel" / "gf180mcuD"))
+
+HERE = Path(__file__).resolve().parent
+SIM = HERE.parent
+REPO = SIM.parent
+sys.path.insert(0, str(SIM))
+
+from harness import batch, report, runner  # noqa: E402
+from harness import pdk as pdk_mod  # noqa: E402
+from harness import testbench as tb_mod  # noqa: E402
+from harness.corners import PvtPoint, resolve_corners, supply_points  # noqa: E402
+from measure import tx_waveform as tw  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("tx_campaign", SIM / "tx-line-driver" / "campaign.py")
+txc = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(txc)
+
+BUILD = HERE / "_build"
+STAGE = BUILD / "stage"
+RECORDS = HERE / "records"
+CAPACITY_WAIT_S = 600
+#: (per-unit timeout s, decks per fleet job). A job runs its decks in waves of
+#: POOL; the whole-job bound is stated, so klt does not take the serial sum. Few
+#: large jobs: a launch per 9 decks ran into the fleet's instance cap.
+GROUPS = {"bias": (380, 54), "trim": (380, 27), "typ": (1500, 10)}
+POOL = 8
+JOB_TIMEOUT_S = 3600
+MAX_CONCURRENT_JOBS = 6
+BIAS_BENCHES = ("bias-gen-op", "bias-gen-startup", "bias-gen-dead", "bias-gen-eq")
+TRIM_BENCHES = {"real": "bias-tx-trim", "ideal": "tx-driver-trim"}
+TRAFFIC = {"mlt3": {"real": "bias-tx-mlt3", "ideal": "tx-driver-mlt3"},
+           "10baset": {"real": "bias-tx-10baset", "ideal": "tx-driver-10baset"}}
+OUTPUTS = {"bias-gen-eq": ["eq.txt"], "bias-tx-mlt3": ["mdi.txt"], "tx-driver-mlt3": ["mdi.txt"],
+           "bias-tx-10baset": ["mdi.txt"], "tx-driver-10baset": ["mdi.txt"]}
+TYP = ("tt", 27.0, 3.3)
+#: DR-0001 D11's allowance for reference and bias.
+ALLOWANCE_W = 1e-3
+
+
+def points() -> list[PvtPoint]:
+    return [PvtPoint(c, t, v) for c in resolve_corners(["m81"]) for t in (-40.0, 27.0, 125.0)
+            for v in supply_points(3.3, 0.1)]
+
+
+def typ_point() -> PvtPoint:
+    return PvtPoint(resolve_corners([TYP[0]])[0], TYP[1], TYP[2])
+
+
+def plan(codes: dict | None) -> list[tuple[str, str, str, PvtPoint, dict]]:
+    """``(group, unit id, experiment, point, parameter overrides)``."""
+    out = []
+    for point in points():
+        out += [("bias", f"{b}_{point.corner_id}", b, point, {}) for b in BIAS_BENCHES]
+        out += [("trim", f"{e}_{point.corner_id}", e, point, {}) for e in TRIM_BENCHES.values()]
+    point = typ_point()
+    for bench, pair in TRAFFIC.items():
+        for bias, exp in pair.items():
+            code = (codes or {}).get(bias, {}).get(TYP[0], {"100": 32, "10": 32})
+            over = {"code100": code["100"], "code10": 0} if bench == "mlt3" else {"code100": 0, "code10": code["10"]}
+            out.append(("typ", f"{exp}_{point.corner_id}", exp, point, over))
+    for suffix in ("", "-ideal"):
+        out.append(("typ", f"bias-rx-ac{suffix}_{point.corner_id}", f"bias-rx-ac{suffix}", point, {}))
+        for mode in ("0", "1"):
+            out.append(("typ", f"bias-rx-term{suffix}-m{mode}_{point.corner_id}", f"bias-rx-term{suffix}", point, {"mode10": mode}))
+    return out
+
+
+def stage(codes: dict | None) -> None:
+    pdk = pdk_mod.find_pdk(SIM)
+    if pdk.variant != "gf180mcuD":
+        raise SystemExit(f"the PDK found is {pdk.variant}, not gf180mcuD")
+    if STAGE.exists():
+        shutil.rmtree(STAGE)
+    STAGE.mkdir(parents=True)
+    files: dict[str, Path] = {}
+    decks: dict[str, list] = {g: [] for g in GROUPS}
+    units, benches = {}, {}
+    for group, uid, exp, point, over in plan(codes):
+        tb = benches.setdefault(exp, tb_mod.load(SIM / exp / "testbench"))
+        for path in (tb.netlist, *tb.subckts):
+            if path.name not in files:
+                shutil.copyfile(path, STAGE / path.name)
+                files[path.name] = path
+            elif files[path.name].read_bytes() != path.read_bytes():
+                raise SystemExit(f"two different inputs are both named {path.name}")
+        variant = dataclasses.replace(tb, params={**tb.params, **over})
+        deck, _ = batch.relocate(runner.compose_deck(variant, pdk, point, num_threads=1), pdk,
+                                 {str(path): name for name, path in files.items()})
+        (STAGE / f"{uid}.spice").write_text(deck)
+        units[uid] = {"group": group, "experiment": exp, "point": point.as_dict(), "params": dict(variant.params)}
+        decks[group].append({"id": uid, "deck": f"stage/{uid}.spice", "outputs": OUTPUTS.get(exp, []),
+                             "timeout_s": GROUPS[group][0]})
+    for group, items in decks.items():
+        request = {"backend": "batch", "models": {"pdk": "gf180mcuD"}, "decks": items,
+                   "options": {"timeout_s": GROUPS[group][0], "threads_per_worker": 1, "max_workers": POOL},
+                   "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
+        (BUILD / f"{group}.request.json").write_text(json.dumps(request, indent=1) + "\n")
+    (BUILD / "units.json").write_text(json.dumps(units, indent=1) + "\n")
+    print({g: len(v) for g, v in decks.items()})
+
+
+def submit(group: str, resume: bool) -> int:
+    cmd = ["klt", "sim", str(BUILD / f"{group}.request.json"), "--backend", "batch",
+           "--wait-for-capacity", str(CAPACITY_WAIT_S), "--max-units-per-job", str(GROUPS[group][1]),
+           "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS),
+           "--format", "json", "-o", str(BUILD / f"out-{group}"), "--report-out", str(BUILD / f"report-{group}.json"),
+           *(["--resume"] if resume else [])]
+    with open(BUILD / f"transcript-{group}.log", "a") as fh:
+        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
+    (BUILD / f"stdout-{group}.json").write_text(done.stdout)
+    print(f"klt sim {group} exit {done.returncode}")
+    return done.returncode
+
+
+def run_local(uid: str) -> int:
+    meta = json.loads((BUILD / "units.json").read_text())[uid]
+    request = json.loads((BUILD / f"{meta['group']}.request.json").read_text())
+    request["decks"] = [d for d in request["decks"] if d["id"] == uid]
+    request["backend"] = "local"
+    one = BUILD / f"local-{uid}.request.json"
+    one.write_text(json.dumps(request))
+    out = BUILD / f"local-{uid}"
+    env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", PDK_ROOT=str(pdk_mod.find_pdk(SIM).path.parent))
+    done = subprocess.run(["klt", "sim", str(one), "--backend", "local", "--format", "json", "-o", str(out),
+                           "--report-out", str(out / "report.json")], capture_output=True, text=True, cwd=REPO, env=env, check=False)
+    print(f"klt sim exit {done.returncode}")
+    return done.returncode
+
+
+# ---------------------------------------------------------------------------
+# grading
+# ---------------------------------------------------------------------------
+
+def unit_dir(group: str, uid: str) -> tuple[Path, bool]:
+    """A unit's output directory: the fleet's, else a local debug point's."""
+    fleet = BUILD / f"out-{group}" / uid
+    if (fleet / "stdout.bin").exists():
+        return fleet, False
+    return BUILD / f"local-{uid}" / uid, True
+
+
+def equilibria(path: Path) -> list[float]:
+    """vfb values where the forcing source's current changes sign."""
+    rows = [tuple(map(float, line.split()[:2])) for line in path.read_text().splitlines() if line.strip()]
+    return [x1 - y1 * (x1 - x0) / (y1 - y0) for (x0, y0), (x1, y1) in zip(rows, rows[1:]) if (y0 > 0) != (y1 > 0)]
+
+
+def load_units() -> dict[str, dict]:
+    status = {}
+    for group in GROUPS:
+        path = BUILD / f"report-{group}.json"
+        if path.exists():
+            status.update({u["id"]: u["status"] for u in json.loads(path.read_text()).get("units", [])})
+    units = {}
+    for uid, meta in json.loads((BUILD / "units.json").read_text()).items():
+        where, local = unit_dir(meta["group"], uid)
+        stdout = where / "stdout.bin"
+        m = runner.parse_measurements(stdout.read_bytes().decode("utf-8", errors="replace")) if stdout.exists() else {}
+        res = {**meta, "status": "local" if local and stdout.exists() else status.get(uid, "missing"), "measurements": m}
+        exp = meta["experiment"]
+        if m and exp == "bias-gen-eq" and (where / "eq.txt").exists():
+            res["equilibria_v"] = equilibria(where / "eq.txt")
+        if m and exp in TRIM_BENCHES.values() and "c100_63_pos" in m and "c10_63_neg" in m:
+            res["trim"] = {k: v.as_dict() for k, v in txc.grade_trim(m).items()}
+        for bench, pair in TRAFFIC.items():
+            if exp in pair.values() and m and (where / "mdi.txt").exists():
+                res.update(txc.grade_unit(bench, where, m))
+                res["measurements"] = m
+        units[uid] = res
+    return units
+
+
+def codes_of(units: dict[str, dict]) -> dict:
+    """{"real"|"ideal": {corner: {"100": code, "10": code}}} from the 27 C / 3.30 V sweeps."""
+    codes: dict = {}
+    for bias, exp in TRIM_BENCHES.items():
+        for u in units.values():
+            p = u["point"]
+            if u["experiment"] == exp and "trim" in u and p["temp_c"] == 27 and abs(p["vdd"] - 3.3) < 1e-9:
+                codes.setdefault(bias, {})[p["corner"]] = {mode: v["code"] for mode, v in u["trim"].items()}
+    return codes
+
+
+def windows() -> dict[str, tuple[float, float]]:
+    a, b = tw.Limits.load(), tw.Limits10.load()
+    return {"100": (a.peak_min_v, a.peak_max_v), "10": (b.peak_min_v, b.peak_max_v)}
+
+
+def calibrated(units: dict[str, dict], codes: dict) -> list[dict]:
+    """Every M81 point and mode: the peaks at the process corner's 27 C / 3.30 V code."""
+    out = []
+    win = windows()
+    for point in points():
+        for mode in ("100", "10"):
+            row = {"corner": point.corner.name, "temp_c": point.temp_c, "vdd": point.vdd, "mode": mode}
+            for bias, exp in TRIM_BENCHES.items():
+                u = units.get(f"{exp}_{point.corner_id}", {})
+                code = codes.get(bias, {}).get(point.corner.name, {}).get(mode, "missing")
+                if "trim" not in u or code == "missing":
+                    row[bias] = {"result": "not run"}
+                elif code is None:
+                    row[bias] = {"result": "FAIL", "why": "no code qualifies at 27 C / 3.30 V"}
+                else:
+                    pos, neg = (abs(u["measurements"][f"c{mode}_{code}_{s}"]) for s in ("pos", "neg"))
+                    ok = all(win[mode][0] <= x <= win[mode][1] for x in (pos, neg))
+                    row[bias] = {"result": "pass" if ok else "FAIL", "code": code, "pos": pos, "neg": neg}
+            out.append(row)
+    return out
+
+
+def cid(u: dict) -> str:
+    return u["point"]["corner_id"]
+
+
+def spread(units: list[dict], key: str, scale: float) -> str:
+    vals = [(u["measurements"][key] * scale, cid(u)) for u in units if key in u["measurements"]]
+    if not vals:
+        return "n/a | n/a | n/a"
+    typ = next((u["measurements"][key] * scale for u in units if (u["point"]["corner"], u["point"]["temp_c"], u["point"]["vdd"]) == TYP and key in u["measurements"]), None)
+    lo, hi = min(vals), max(vals)
+    return f"{lo[0]:.4g} ({lo[1]}) | {'n/a' if typ is None else f'{typ:.4g}'} | {hi[0]:.4g} ({hi[1]})"
+
+
+def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: dict, git: dict, note: str | None) -> str:
+    by = lambda exp: [u for u in units.values() if u["experiment"] == exp]  # noqa: E731
+    op, st, dead, eq = (by(b) for b in BIAS_BENCHES)
+    sha = lambda p: hashlib.sha256((REPO / p).read_bytes()).hexdigest()[:16]  # noqa: E731
+    have = lambda group: [u for u in units.values() if u["group"] == group]  # noqa: E731
+    L = [f"# Bias generator -- schematic evidence ({record_id})", ""]
+    if note:
+        L.append(f"- **Note**: {note}")
+    covered = {exp: sum(bool(u["measurements"]) for u in by(exp)) for exp in (*BIAS_BENCHES, *TRIM_BENCHES.values())}
+    n_points = len(points())
+    if any(n != n_points for n in covered.values()):
+        L.append(f"- **INCOMPLETE: this is not an M81 result.** Points with measurements, of {n_points}: "
+                 + ", ".join(f"{e} {n}" for e, n in covered.items())
+                 + ". Every minimum / maximum, count and worst case below covers only those points; the rest of the grid is pending, not passed.")
+    L += [f"- **Units**: " + "; ".join(
+        f"{g}: {sum(bool(u['measurements']) for u in have(g))} of {len(have(g))} returned measurements"
+        f" ({sum(u['status'] == 'local' for u in have(g))} local)" for g in GROUPS),
+          "- **Evidence class**: schematic (pre-layout); scores no spec row (spec section 2.3); spec and limits are `proposed`",
+          f"- **DUT**: design/netlist/bias_gen.spice sha256 {sha('design/netlist/bias_gen.spice')}; reference design/netlist/bandgap_top.inc.spice sha256 {sha('design/netlist/bandgap_top.inc.spice')} (reuse.lock.json); TX {sha('design/netlist/tx_line_driver.spice')}; RX {sha('design/netlist/eth_rx_fe.spice')}",
+          f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
+          "- **Grid**: M81 (spec section 2.1); BJT and diode models follow the process corner (ff / ss) and are typical elsewhere",
+          "- Not covered: mismatch Monte Carlo, extracted parasitics, supply noise / PSRR, load and magnetics tolerance.",
+          "", f"## Output currents ({covered[BIAS_BENCHES[0]]} of {n_points} M81 points)", "",
+          "| quantity | mode | min (corner) | tt / 27 C / 3.30 V | max (corner) |", "|---|---|---|---|---|"]
+    for mode in ("100", "10"):
+        live = "i100" if mode == "100" else "i10"
+        for label, key, scale in ((f"into driver `iref{mode}`, mA", live, 1e3), ("into RX `ibias` (`irx`), uA", "irx", 1e6),
+                                  ("off driver reference, uA", "i10" if mode == "100" else "i100", 1e6),
+                                  ("RX follower tail (each), uA", "ifp", 1e6), ("RX equalizer tail, uA", "ieq", 1e6),
+                                  ("RX slicer tail (each), uA", "isp", 1e6), ("generator + bandgap supply current, mA", "ibias", 1e3)):
+            L.append(f"| {label} | {mode} | {spread(op, f'{key}_m{mode}', scale)} |")
+    L += ["", "## Supply current against DR-0001 D11 (about 1 mW for reference and bias)", "",
+          "The supply current includes the delivered reference currents, which the generator sources from its own supply. `overhead` is what is left after subtracting them.", "",
+          "| mode | total mW, max | overhead mW, min / max | total against 1 mW |", "|---|---|---|---|"]
+    for mode in ("100", "10"):
+        total, over = [], []
+        for u in op:
+            m = u["measurements"]
+            if f"ibias_m{mode}" not in m:
+                continue
+            total.append(m[f"ibias_m{mode}"] * u["point"]["vdd"])
+            over.append((m[f"ibias_m{mode}"] - m[f"i100_m{mode}"] - m[f"i10_m{mode}"] - m[f"irx_m{mode}"]) * u["point"]["vdd"])
+        if total:
+            L.append(f"| {mode} | {1e3 * max(total):.3g} | {1e3 * min(over):.3g} / {1e3 * max(over):.3g} | {max(total) / ALLOWANCE_W:.3g}x (over) |"
+                     if max(total) > ALLOWANCE_W else f"| {mode} | {1e3 * max(total):.3g} | {1e3 * min(over):.3g} / {1e3 * max(over):.3g} | inside |")
+    L += ["", "## Loop stability (stimulus between vfb and the OTA gate)", "",
+          "| quantity | mode | min (corner) | tt / 27 C / 3.30 V | max (corner) |", "|---|---|---|---|---|"]
+    for mode in ("100", "10"):
+        for label, key, scale in (("phase margin, deg", "pm", 1), ("unity-gain frequency, MHz", "fu", 1e-6), ("DC loop gain, dB", "dcg", 1)):
+            L.append(f"| {label} | {mode} | {spread(op, f'{key}_m{mode}', scale)} |")
+    L += ["", "## Start-up (10 us supply ramp, mode 100; switch to mode 10 at 400 us)", "",
+          "Times are the last crossing of the +/-1 % band around the current at 399 us (499 us for mode 10), from the start of the ramp (from 400 us for the switch). Peaks are over the whole run.", "",
+          "| quantity | min (corner) | tt / 27 C / 3.30 V | max (corner) |", "|---|---|---|---|"]
+    for u in st:
+        if "t10" in u["measurements"]:
+            u["measurements"]["t10_after"] = u["measurements"]["t10"] - 400e-6
+    for label, key, scale in (("iref100 settle, us", "t100", 1e6), ("irx settle, us", "trx", 1e6), ("iref10 settle after switch, us", "t10_after", 1e6),
+                              ("iref100 peak, mA", "pk100", 1e3), ("iref10 peak, mA", "pk10", 1e3), ("irx peak, uA", "pkrx", 1e6), ("vfb peak, V", "pkfb", 1)):
+        L.append(f"| {label} | {spread(st, key, scale)} |")
+    opm = {cid(u): u["measurements"] for u in op}
+    reach = []
+    for u in st:
+        m, ref = u["measurements"], opm.get(cid(u), {})
+        if "f100" in m and "i100_m100" in ref:
+            reach.append(max(abs(m["f100"] / ref["i100_m100"] - 1), abs(m["frx"] / ref["irx_m100"] - 1), abs(m["f10"] / ref["i10_m10"] - 1)))
+    unsettled = [cid(u) for u in st if u["measurements"] and not {"t100", "trx", "t10"} <= u["measurements"].keys()]
+    L += ["", f"- Currents at the end of the ramp run against the DC operating point of the same corner: worst difference {100 * max(reach):.3g} % over {len(reach)} points." if reach else "- Final currents: not compared.",
+          f"- Points without a settle time: {', '.join(unsettled) or 'none'} ({len(st) - sum(not u['measurements'] for u in st)} of {len(st)} points ran).",
+          "", "## Zero-current state", ""]
+    n_eq = [(len(u["equilibria_v"]), cid(u), u["equilibria_v"]) for u in eq if "equilibria_v" in u]
+    bad = [f"{c} ({n})" for n, c, _ in n_eq if n != 1]
+    where = [v for n, _, vs in n_eq for v in vs]
+    ran_dead = [u for u in dead if u["measurements"]]
+    recovered = [cid(u) for u in ran_dead if "f100" in u["measurements"] and "i100_m100" in opm.get(cid(u), {})
+                 and abs(u["measurements"]["f100"] / opm[cid(u)]["i100_m100"] - 1) < 0.01]
+    L += [f"- Forced-vfb sweep, 0 to 2 V: {len(n_eq)} points run; points with other than one equilibrium: {', '.join(bad) or 'none'}"
+          + (f"; the equilibrium lies at {min(where):.4f} to {max(where):.4f} V (the sweep step is 5 mV)." if where else "."),
+          f"- Released with the supply up from pbias = vcas = bandgap fb = VDD and vfb = vref = 0: {len(recovered)} of {len(ran_dead)} points run reach the operating-point current within 1 % by 399 us."
+          + ("" if len(recovered) == len(ran_dead) else f" Not: {', '.join(sorted(cid(u) for u in ran_dead if cid(u) not in recovered))}."),
+          "", "## TX peak with the code calibrated at 27 C / 3.30 V per process corner (spec section 6.3)", "",
+          f"Derived from 64-code trim sweeps, with real and ideal bias, simulated at {covered[TRIM_BENCHES['real']]} and {covered[TRIM_BENCHES['ideal']]} of {n_points} points (no point is interpolated): the code each corner's 27 C / 3.30 V sweep selects (closest to 1.00 / 2.50 V inside the guard-banded window) is held and the two polarities are read at it. The sweep drives 100 ns halves, not traffic. Windows: 0.95-1.05 V (100), 2.2-2.8 V (10). The bias generator and bandgap are untrimmed (bandgap trim code 32). In the real-bias sweep the mode-10 phase starts 2 us later than in the issue #48 bench: the generator takes about 0.5 us to settle after the mode switch, and that bench reads the first 10BASE-TX code 100 ns after it.", "",
+          "| corner | mode | code real | code ideal | real: inside / run | ideal: inside / run |", "|---|---|---|---|---|---|"]
+    inside = lambda rows, b: f"{sum(r[b]['result'] == 'pass' for r in rows)} / {sum(r[b]['result'] != 'not run' for r in rows)}"  # noqa: E731
+    for corner in [c.name for c in resolve_corners(["m81"])]:
+        for mode in ("100", "10"):
+            rows = [r for r in cal if r["corner"] == corner and r["mode"] == mode]
+            code = lambda b: codes.get(b, {}).get(corner, {}).get(mode, "not run")  # noqa: E731
+            L.append(f"| {corner} | {mode} | {code('real')} | {code('ideal')} | {inside(rows, 'real')} | {inside(rows, 'ideal')} |")
+    L += ["", "| corner | T | VDD | mode | real +/- V | real | ideal +/- V | ideal |", "|---|---|---|---|---|---|---|---|"]
+    missing = [r for r in cal if r["real"]["result"] == "not run" and r["ideal"]["result"] == "not run"]
+    if missing:
+        L.append(f"| _{len(missing)} point-mode rows not run_ | | | | | | | |")
+    for r in cal:
+        if r in missing:
+            continue
+        v = lambda b: f"{r[b]['pos']:.4g} / {r[b]['neg']:.4g}" if "pos" in r[b] else r[b].get("why", "--")  # noqa: E731
+        L.append(f"| {r['corner']} | {r['temp_c']:g} C | {r['vdd']:g} V | {r['mode']} | {v('real')} | {r['real']['result']} | {v('ideal')} | {r['ideal']['result']} |")
+    L += ["", "## Row 10 range, real against ideal bias (min over the points run of each corner's 9)", "",
+          "| corner | mode | real: range below / above nominal, % | ideal | monotonic (real) |", "|---|---|---|---|---|"]
+    for corner in [c.name for c in resolve_corners(["m81"])]:
+        for mode in ("100", "10"):
+            cell, mono = [], "n/a"
+            for bias, exp in TRIM_BENCHES.items():
+                vs = [u["trim"][mode] for u in by(exp) if "trim" in u and u["point"]["corner"] == corner]
+                cell.append(f"{100 * min(v['range_low_frac'] for v in vs):.1f} / {100 * min(v['range_high_frac'] for v in vs):.1f}" if vs else "n/a")
+                if bias == "real" and vs:
+                    mono = "yes" if all(v["monotonic"] for v in vs) else "NO"
+            L.append(f"| {corner} | {mode} | {cell[0]} | {cell[1]} | {mono} |")
+    L += typical_lines(units)
+    L += ["", "## Units with no measurements", ""]
+    empty = [f"- {uid}: {u['status']}" for uid, u in units.items() if not u["measurements"]]
+    if len(empty) > 20:
+        empty = [f"- {len(empty)} units; each is listed with its status in the JSON beside this record."]
+    L += (empty or ["None."]) + [""]
+    return "\n".join(L)
+
+
+def typical_lines(units: dict[str, dict]) -> list[str]:
+    point = typ_point().corner_id
+    get = lambda name: units.get(f"{name}_{point}", {})  # noqa: E731
+    g = lambda x: "n/a" if x is None else f"{x:.4g}"  # noqa: E731
+    L = ["", "## Typical corner (tt / 27 C / 3.30 V): TX traffic, real against ideal bias", "",
+         "Each bias at its own tt code from the trim sweep.", "",
+         "| quantity | real | ideal |", "|---|---|---|"]
+    mr, mi = get("bias-tx-mlt3"), get("tx-driver-mlt3")
+    tr, ti = get("bias-tx-10baset"), get("tx-driver-10baset")
+    L.append(f"| code (100 / 10) | {mr.get('params', {}).get('code100')} / {tr.get('params', {}).get('code10')} | {mi.get('params', {}).get('code100')} / {ti.get('params', {}).get('code10')} |")
+    for label, pair, row, key, scale in (
+            ("100: +1 peak, V", (mr, mi), "row9", "peak_pos", 1), ("100: -1 peak, V", (mr, mi), "row9", "peak_neg", 1),
+            ("100: symmetry, %", (mr, mi), "row11", "symmetry_pct", 1), ("100: rise max, ns", (mr, mi), "row12", "rise_max", 1e9),
+            ("100: fall max, ns", (mr, mi), "row12", "fall_max", 1e9), ("100: rise/fall mismatch, ns", (mr, mi), "row12", "mismatch", 1e9),
+            ("10: + half-bit peak, V", (tr, ti), "row14", "peak_pos", 1), ("10: - half-bit peak, V", (tr, ti), "row14", "peak_neg", 1)):
+        vals = [u.get(row, {}).get(key) for u in pair]
+        L.append(f"| {label} | " + " | ".join(g(None if v is None else v * scale) for v in vals) + " |")
+    for label, pair, row in (("row 9", (mr, mi), "row9"), ("row 11", (mr, mi), "row11"), ("row 12", (mr, mi), "row12"), ("row 14", (tr, ti), "row14")):
+        L.append(f"| {label} | " + " | ".join("n/a" if row not in u else "pass" if u[row]["passed"] else "FAIL" for u in pair) + " |")
+    L += ["", "## Typical corner: RX dc/ac and terminal benches, real against ideal bias", "",
+          "`ideal` is the previous DUT netlist with current sources inside (sim/bias-gen/reference/). The equalizer tail minimum is the lowest v(st) of flat-or-boosted code b1 b0 = 11 over the terminal bench's transient.", "",
+          "| quantity | real | ideal |", "|---|---|---|"]
+    r, i = get("bias-rx-ac"), get("bias-rx-ac-ideal")
+    for key, label in (("v_st", "equalizer tail node, V (DC, pins at VDD)"), ("v_fp", "follower output, V"), ("v_slicer_ns", "slicer tail node, V"),
+                       ("eq_out_cm_v", "equalizer output CM, V"), ("eq_gain_dc", "equalizer DC gain, V/V"),
+                       *((f"gain{c}_{f}_db", f"gain code {c} at {f}, dB") for c in ("00", "01", "10", "11") for f in ("1mhz", "31m25mhz", "62m5mhz")),
+                       ("th_sp_in_v", "sp threshold at the pins, V"), ("th_sn_in_v", "sn threshold at the pins, V"),
+                       ("i_tail_fol", "follower tail current, A"), ("i_tail_eq", "equalizer tail current, A"), ("i_tail_slicer", "slicer tail current, A")):
+        L.append(f"| {label} | {g(r.get('measurements', {}).get(key))} | {g(i.get('measurements', {}).get(key))} |")
+    for mode, what in (("0", "100BASE-TX, 1.05 V peak"), ("1", "10BASE-T, 2.80 V peak")):
+        r, i = get(f"bias-rx-term-m{mode}"), get(f"bias-rx-term-ideal-m{mode}")
+        for key, label in (("rxp_min", "lowest RXP pin, V"), ("st_min", "equalizer tail minimum, V"), ("st_max", "equalizer tail maximum, V")):
+            L.append(f"| {what}: {label} | {g(r.get('measurements', {}).get(key))} | {g(i.get('measurements', {}).get(key))} |")
+    return L
+
+
+def collect(note: str | None) -> int:
+    units = load_units()
+    codes = codes_of(units)
+    cal = calibrated(units, codes)
+    git = report.git_provenance(REPO)
+    record_id = report.format_record_id(git["short"], dt.datetime.now(dt.timezone.utc))
+    RECORDS.mkdir(parents=True, exist_ok=True)
+    md = RECORDS / f"{record_id}.md"
+    if md.exists():
+        raise SystemExit(f"{md} exists; records are append-only")
+    md.write_text(record_text(record_id, units, cal, codes, git, note))
+    jobs = {}
+    for group in GROUPS:
+        path = BUILD / f"report-{group}.json"
+        if path.exists():
+            rep = json.loads(path.read_text())
+            jobs[group] = {"status": rep.get("status"), "shards": [
+                {"job_id": s.get("job_id"), "state": s.get("state")}
+                for s in rep.get("environment", {}).get("remote", {}).get("shards", [])]}
+    slim = {uid: {k: v for k, v in u.items() if k != "trim"} for uid, u in units.items()}
+    for u in slim.values():
+        if u["experiment"] in TRIM_BENCHES.values():
+            u["measurements"] = {k: float(f"{v:.5g}") for k, v in u["measurements"].items()}
+    md.with_suffix(".json").write_text(json.dumps({"record_id": record_id, "git": git, "note": note, "jobs": jobs,
+                                                    "codes": codes, "calibrated": cal, "units": slim},
+                                                   separators=(",", ":"), default=str) + "\n")
+    print(f"wrote {md}")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", choices=["stage", "submit", "collect", "codes", "local"])
+    ap.add_argument("arg", nargs="?", help="group for `submit`, unit id for `local`")
+    ap.add_argument("--codes", type=Path)
+    ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--note")
+    args = ap.parse_args()
+    BUILD.mkdir(parents=True, exist_ok=True)
+    if args.command == "stage":
+        stage(json.loads(args.codes.read_text()) if args.codes else None)
+        return 0
+    if args.command == "submit":
+        return submit(args.arg, args.resume)
+    if args.command == "local":
+        return run_local(args.arg)
+    if args.command == "codes":
+        codes = codes_of(load_units())
+        (BUILD / "codes.json").write_text(json.dumps(codes, indent=1) + "\n")
+        print(codes)
+        return 0
+    return collect(args.note)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

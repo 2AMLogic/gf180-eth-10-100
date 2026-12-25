@@ -566,7 +566,7 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
              *([f"- **Note**: {note}"] if note else []),
              "- **Evidence class**: schematic (pre-layout) -- scores no spec row (spec section 2.3); **row 17 is not claimed**. The spec and the limits are `proposed`.",
              f"- **DUT**: design/netlist/eth_rx_fe.spice (klt netlist --block export of design/eth_rx_fe.sch), sha256 {dut}",
-             "- **Bias**: IDEAL current sources inside the DUT (followers 100 uA each, equalizer tail 200 uA, slicer tails 100 uA each); the bias generator is out of scope",
+             "- **Bias**: IDEAL 50 uA into each instance's ibias port, mirrored into the tails by the DUT; the bias generator is left out",
              f"- **Reference**: every bench gives every instance an IDEAL vrefp / vrefn pair tracking its own equalizer output common mode at +/- {gen.VTH} V ({gen.THRESHOLD_MV} mV across); the threshold generator is out of scope",
              f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}", ""]
     for group, name in () if fleet_lines is not None else (("line", "line benches"), ("full", "full decks"), ("replay", "replay transient grid"), ("ac", "AC grid"), ("term", "terminal voltages"),

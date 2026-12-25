@@ -134,6 +134,8 @@ CORNERS: dict[str, Corner] = {
     "res_ss": _passive_only("res_ss", "res", "res_ss", "resistors slow (high rho), rest typical"),
     "bjt_ff": _passive_only("bjt_ff", "bjt", "bjt_ff", "BJTs fast, rest typical"),
     "bjt_ss": _passive_only("bjt_ss", "bjt", "bjt_ss", "BJTs slow, rest typical"),
+    "mimcap_ff": _passive_only("mimcap_ff", "mimcap", "mimcap_ff", "MIM capacitance fast (low), rest typical"),
+    "mimcap_ss": _passive_only("mimcap_ss", "mimcap", "mimcap_ss", "MIM capacitance slow (high), rest typical"),
 }
 
 CORNER_SETS: dict[str, tuple[str, ...]] = {
@@ -141,8 +143,11 @@ CORNER_SETS: dict[str, tuple[str, ...]] = {
     "tt": ("tt",),
     # The five classic MOS corners -- the default.
     "mos": ("tt", "ff", "ss", "fs", "sf"),
-    # Everything: the MOS corners plus the resistor / BJT skews.
-    "full": ("tt", "ff", "ss", "fs", "sf", "res_ff", "res_ss", "bjt_ff", "bjt_ss"),
+    # Everything: the MOS corners plus the resistor / BJT / MIM skews.
+    "full": ("tt", "ff", "ss", "fs", "sf", "res_ff", "res_ss", "bjt_ff", "bjt_ss", "mimcap_ff", "mimcap_ss"),
+    # spec/target-spec.md section 2.1: the rows that depend on an on-chip
+    # resistor or MIM capacitor; x 9 temperature-supply points = 81.
+    "m81": ("tt", "ff", "ss", "fs", "sf", "res_ff", "res_ss", "mimcap_ff", "mimcap_ss"),
 }
 DEFAULT_CORNER_SET = "mos"
 

@@ -289,10 +289,10 @@
   },
   "evidence": {
     "record_kind": "characterization",
-    "data_provenance": "simulated: ngspice transient, schematic netlist, ideal bias currents and an ideal tracking threshold reference (bias generator out of scope); the launch and magnetics are the spec section 4 models at nominal values",
+    "data_provenance": "simulated: ngspice transient, schematic netlist, ideal bias input currents and an ideal tracking threshold reference (bias generator left out); the launch and magnetics are the spec section 4 models at nominal values",
     "extra": {
       "dut": "design/netlist/eth_rx_fe.spice",
-      "ideal_bias": "IDEAL current sources inside the DUT: IFP and IFN 100 uA (followers), IEQ 200 uA (equalizer tail), ISP and IRP 100 uA per slicer pair",
+      "ideal_bias": "IDEAL 50 uA current source into each DUT instance's ibias port; the DUT mirrors it into its tails (followers 2x, equalizer tail 4x, each slicer pair 2x)",
       "ideal_reference": "IDEAL reference tracking: every instance's vrefp / vrefn is an ideal voltage pair centred on that instance's own equalizer output common mode, +/- 0.225 V (450 mV across); the bias generator and the threshold generator are out of scope",
       "fixture": "the section 4.4 far-end source into an electrically short lossless 100 ohm link (a direct connection), the DUT's RX transformer and 49.9 ohm pair at AVDD",
       "limits": "DR-0001 D10: |gate-to-node| <= 6.0 V and |VDS| <= 6.6 V for the 6 V followers, 3.63 V for the 3.3 V pair; no body junction forward-biased beyond 0.3 V"

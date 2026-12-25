@@ -1,0 +1,24 @@
+* bias_gen_eq -- vfb forced; every zero of i(vf) is an equilibrium
+* Netlist FRAGMENT: the harness supplies models, corners, .temp, the .control
+* block and .end. Harness parameters: vdd_val, vdd_nom, temp_c.
+* The voltage reference is the pinned gf180-bandgap (reuse.lock.json), the currents
+* are design/bias_gen.sch's. Vbvdd supplies those two alone.
+Xbg bvdd 0 vref bandgap_top
+Xb bvdd 0 vref mode10 i100 i10 irx bias_gen
+Vbvdd bvdd 0 {vdd_val}
+Vm mode10 0 0
+* 0 V probes: the current delivered into each consumer.
+Vi100 i100 p100 0
+Vi10 i10 p10 0
+Virx irx prx 0
+* Loads: the TX driver (disabled; its reference diodes and 25 pF bypasses) and the
+* RX front end (its ibias diode and tails), pins at the rail common mode.
+Vavdd avdd 0 {vdd_val}
+Xd txp txn avdd 0 0 mode10 0 0 0 0 0 0 0 0 0 0 0 0 0 0 p100 p10 tx_line_driver
+Vtp txp 0 {vdd_val}
+Vtn txn 0 {vdd_val}
+Xr rxp rxp avdd 0 vrp vrn 0 0 eqp eqn sp sn prx eth_rx_fe
+Vrxp rxp 0 {vdd_val}
+Vvrp vrp 0 2.0
+Vvrn vrn 0 1.88
+Vf xb.vfb 0 1.2

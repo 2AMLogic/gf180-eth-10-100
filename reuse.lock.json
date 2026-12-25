@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "imports": [
+    {
+      "from": "2AMLogic/gf180-bandgap",
+      "commit": "83c660c2e3d97e350ad2ca56d80027425f3ed950",
+      "license": "Apache-2.0",
+      "mode": "vendored",
+      "note": "DR-0001 D12: the bandgap is adopted as the voltage reference (issue #65). Upstream files are committed verbatim; `derived` files are generated from them by the named script.",
+      "files": [
+        {
+          "upstream": "design/netlist/bandgap_top.spice",
+          "local": "third_party/gf180-bandgap/design/netlist/bandgap_top.spice",
+          "sha256": "0de347fc37cae8a2be5f07880208cabbe397895f9f7a09785f62c207b214520c"
+        },
+        {
+          "upstream": "LICENSE",
+          "local": "third_party/gf180-bandgap/LICENSE",
+          "sha256": "d47483eb3e7e0b8cdc6f5252d857935661943f6c10bcecf49ae4b8dfe8c26317"
+        }
+      ],
+      "derived": [
+        {
+          "local": "design/netlist/bandgap_top.inc.spice",
+          "from": "design/netlist/bandgap_top.spice",
+          "by": "design/gen_bandgap_include.py",
+          "sha256": "ccd11d76155a08324e6ecba8e84f7f2893968debde8a3888c20dcf7737028119"
+        }
+      ]
+    }
+  ]
+}

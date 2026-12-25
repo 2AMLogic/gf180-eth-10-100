@@ -51,10 +51,11 @@ onto ``sp``, ``XSLN`` the negative one onto ``sn``. Those signs are at the
 pins; the equalizer inverts, so ``sp`` is high while v(eqp) - v(eqn) is below
 -(v(vrefp) - v(vrefn)) and ``sn`` while it is above +(v(vrefp) - v(vrefn)).
 
-Ideal elements inside the subcircuit, each a placeholder for the bias
-generator of a later record: the current sources ``IFP`` ``IFN`` ``IEQ``
-and the four slicer tails. The threshold reference ``vrefp`` / ``vrefn``
-arrives from the bench as ideal voltages.
+Tail currents are mirrors of one input current: ``ibias`` takes 50 uA from
+the bias generator (design/bias_gen.sch, port ``irx``; issue #65) into the
+diode ``MBN``, and every tail is a multiple of that unit (followers 2,
+equalizer 4, each slicer pair 2). The threshold reference ``vrefp`` /
+``vrefn`` still arrives from the bench as ideal voltages.
 """
 
 from __future__ import annotations
@@ -73,9 +74,9 @@ CAP = "symbols/cap_mim_2f0fF.sym"
 MIM = "cap_mim_2f0_m3m4_noshield"
 
 #: Pin followers (6 V thick oxide at the pins, DR-0001 D9).
-FOL_W, FOL_L, I_FOL = "20u", "0.7u", "100u"
+FOL_W, FOL_L, M_FOL = "20u", "0.7u", 2
 #: Equalizer pair, its tail, its loads and its flat degeneration.
-EQ_W, EQ_L, I_EQ = "40u", "0.5u", "200u"
+EQ_W, EQ_L, M_EQ = "40u", "0.5u", 4
 RL_W, RL_L = "1u", "36.6u"
 RS_W, RS_L = "1u", "13.8u"
 #: Boost branches: the weak one (b0) and the strong one (b1), and their
@@ -88,15 +89,19 @@ SW_W, SW_L = "40u", "0.35u"
 #: Slicer: input and reference pairs, their tails, the mirror load. The pairs
 #: are scaled small (W/L = 4) so their linear range holds the 450 mV threshold
 #: of issue #55: at 50 uA a side the reference pair is not yet fully steered.
-SL_W, SL_L, I_SL = "4u", "1u", "100u"
+SL_W, SL_L, M_SL = "4u", "1u", 2
 MR_W, MR_L = "20u", "1u"
+#: Tail mirror unit (nfet_03v3), one unit per 50 uA. A 3.3 V device because the
+#: equalizer tail node sits near 0.3 V.
+BN_W, BN_L = "40u", "1u"
 #: Slicer output inverter.
 INV_NW, INV_PW, INV_L = "2u", "6u", "0.28u"
 
 #: Pin offsets (dx, dy) on the sheet for each generated symbol, in the
 #: symbol's pin order (the order the netlist's @pinlist emits).
 SLICER_PINS = {"inp": (-120, -90), "inn": (-120, -30), "refp": (-120, 30), "refn": (-120, 90),
-               "avdd": (0, -150), "out": (120, 0), "vss": (0, 150)}
+               "avdd": (0, -150), "out": (120, 0), "vss": (0, 150),
+               "ibn": (-120, 150)}
 INV_PINS = {"in": (-100, 0), "avdd": (0, -70), "out": (100, 0), "vss": (0, 70)}
 
 
@@ -131,16 +136,10 @@ def cap(name: str, x: int, y: int, top: str, bottom: str, **attrs) -> list[str]:
     return out
 
 
-def isrc(name: str, x: int, y: int, p: str, m: str, value: str) -> list[str]:
-    """One ideal current source (devices/isource.sym): p at (x, y-30), m at (x, y+30).
-
-    SPICE `I p m value` draws `value` from p into m, so p is the sink node.
-    """
-    out = [f"C {{devices/isource.sym}} {x} {y} 0 0 {{name={name}\nvalue={value}\n}}"]
-    for px, py, lx, ly, net in ((x, y - 30, x, y - 60, p), (x, y + 30, x, y + 60, m)):
-        out.append(f"N {px} {py} {lx} {ly} {{\nlab={net}}}")
-        out.append(f"C {{devices/lab_pin.sym}} {lx} {ly} 0 0 {{name=p_{net} sig_type=std_logic lab={net}}}")
-    return out
+def tail(name: str, x: int, y: int, node: str, mult: int, gate: str) -> list[str]:
+    """One tail sink: ``mult`` mirror units from ``node`` to vss, gate at ``gate``."""
+    return tx.mos(NMOS3, name, x, y, {"G": gate, "D": node, "S": "vss", "B": "vss"},
+                  L=BN_L, W=BN_W, nf=1, m=mult, model="nfet_03v3", spiceprefix="X")
 
 
 def inv_sheet() -> str:
@@ -163,17 +162,17 @@ def slicer_sheet() -> str:
     out = [tx.header().rstrip("\n"),
            tx.text("rx_slicer -- one MLT-3 threshold: signal pair and reference pair share two drains", 0, -200),
            tx.text("MSP / MSN take the equalizer outputs, MRP / MRN the reference; the pfet mirror copies the oa", 0, -170),
-           tx.text("current into ob and rx_inv restores ob. Each pair has its own ideal tail (a bias-generator", 0, -145),
-           tx.text("placeholder). out is high while v(inp) - v(inn) is below v(refp) - v(refn).", 0, -120)]
+           tx.text("current into ob and rx_inv restores ob. Each pair has its own tail, a mirror of the diode that", 0, -145),
+           tx.text("sets ibn. out is high while v(inp) - v(inn) is below v(refp) - v(refn).", 0, -120)]
     for n, (dx, dy) in SLICER_PINS.items():
         out += tx.pin(n, dx, dy, "opin" if n == "out" else "iopin" if n in ("avdd", "vss") else "ipin")
     n3 = dict(L=SL_L, W=SL_W, nf=1, m=1, model="nfet_03v3", spiceprefix="X")
     out += tx.mos(NMOS3, "MSP", 240, 40, {"G": "inp", "D": "oa", "S": "ns", "B": "vss"}, **n3)
     out += tx.mos(NMOS3, "MSN", 440, 40, {"G": "inn", "D": "ob", "S": "ns", "B": "vss"}, **n3)
-    out += isrc("ISP", 340, 240, "ns", "vss", I_SL)
+    out += tail("MTSP", 340, 240, "ns", M_SL, "ibn")
     out += tx.mos(NMOS3, "MRP", 700, 40, {"G": "refp", "D": "ob", "S": "nr", "B": "vss"}, **n3)
     out += tx.mos(NMOS3, "MRN", 900, 40, {"G": "refn", "D": "oa", "S": "nr", "B": "vss"}, **n3)
-    out += isrc("IRP", 800, 240, "nr", "vss", I_SL)
+    out += tail("MTRP", 800, 240, "nr", M_SL, "ibn")
     m3 = dict(L=MR_L, W=MR_W, nf=1, m=1, model="pfet_03v3", spiceprefix="X")
     out += pmos("MPM", 1160, 40, {"G": "oa", "D": "oa", "S": "avdd", "B": "avdd"}, **m3)
     out += pmos("MPO", 1360, 40, {"G": "oa", "D": "ob", "S": "avdd", "B": "avdd"}, **m3)
@@ -183,7 +182,7 @@ def slicer_sheet() -> str:
 
 def top_sheet() -> str:
     """eth_rx_fe: followers, equalizer, two slicers."""
-    ports = ["rxp", "rxn", "avdd", "vss", "vrefp", "vrefn", "b0", "b1", "eqp", "eqn", "sp", "sn"]
+    ports = ["rxp", "rxn", "avdd", "vss", "vrefp", "vrefn", "b0", "b1", "eqp", "eqn", "sp", "sn", "ibias"]
     out = [tx.header().rstrip("\n"),
            tx.text("eth_rx_fe -- 100BASE-TX receive front end: continuous-time equalizer and two MLT-3 thresholds (DR-0001 D9; issue #49)", 0, -330),
            tx.text("MFP / MFN: nfet_06v0 followers with the RXP / RXN pins on their gates at rail common mode; fp / fn sit one VGS", 0, -300),
@@ -195,15 +194,15 @@ def top_sheet() -> str:
            tx.text("Slicers: XSLP puts eqp on inp (sp high above the positive threshold), XSLN puts eqn on inp (sn high", 0, -160),
            tx.text("below the negative one); both take vrefn on refp and vrefp on refn. At the equalizer output (inverted from the pins) sp is high", 0, -135),
            tx.text("while v(eqp) - v(eqn) < -(v(vrefp) - v(vrefn)), sn while v(eqp) - v(eqn) > +(v(vrefp) - v(vrefn)).", 0, -120),
-           tx.text("Ideal placeholders for the bias generator: IFP, IFN, IEQ and the slicer tails (current sources);", 0, -105),
+           tx.text("ibias takes 50 uA from the bias generator into MBN; MTFP, MTFN, MTEQ and the slicer tails mirror it;", 0, -105),
            tx.text("vrefp / vrefn arrive as ideal voltages from the bench.", 0, -90)]
     for i, n in enumerate(ports):
-        out += tx.pin(n, 0, 40 * i, "iopin" if n in ("rxp", "rxn", "eqp", "eqn", "avdd", "vss") else "ipin" if n in ("vrefp", "vrefn", "b0", "b1") else "opin")
+        out += tx.pin(n, 0, 40 * i, "iopin" if n in ("rxp", "rxn", "eqp", "eqn", "avdd", "vss", "ibias") else "ipin" if n in ("vrefp", "vrefn", "b0", "b1") else "opin")
     fol = dict(L=FOL_L, W=FOL_W, nf=1, m=1, model="nfet_06v0", spiceprefix="X")
     out += tx.mos(NMOS6, "MFP", 400, 40, {"G": "rxp", "D": "avdd", "S": "fp", "B": "vss"}, **fol)
     out += tx.mos(NMOS6, "MFN", 600, 40, {"G": "rxn", "D": "avdd", "S": "fn", "B": "vss"}, **fol)
-    out += isrc("IFP", 500, 240, "fp", "vss", I_FOL)
-    out += isrc("IFN", 700, 240, "fn", "vss", I_FOL)
+    out += tail("MTFP", 500, 240, "fp", M_FOL, "ibias")
+    out += tail("MTFN", 700, 240, "fn", M_FOL, "ibias")
     eq = dict(L=EQ_L, W=EQ_W, nf=1, m=1, model="nfet_03v3", spiceprefix="X")
     out += tx.mos(NMOS3, "MEP", 960, 40, {"G": "fp", "D": "eqp", "S": "esp", "B": "vss"}, **eq)
     out += tx.mos(NMOS3, "MEN", 1160, 40, {"G": "fn", "D": "eqn", "S": "esn", "B": "vss"}, **eq)
@@ -219,8 +218,9 @@ def top_sheet() -> str:
         out += cap(f"C{side}", x, 260, src, f"m{side.lower()}", W=C_W, L=C_L)
         out += res(f"RZ{side}", x, 460, {"P": f"m{side.lower()}", "M": f"n{side.lower()}", "B": "avdd"}, W=rz_w, L=rz_l, m=1)
         out += tx.mos(NMOS3, f"MSW{side}", x, 700, {"G": gate, "D": f"n{side.lower()}", "S": "st", "B": "vss"}, **sw)
-    out += isrc("IEQ", 1760, 700, "st", "vss", I_EQ)
-    common = {"refp": "vrefn", "refn": "vrefp", "avdd": "avdd", "vss": "vss"}
+    out += tail("MTEQ", 1760, 700, "st", M_EQ, "ibias")
+    out += tail("MBN", 1760, 900, "ibias", 1, "ibias")
+    common = {"refp": "vrefn", "refn": "vrefp", "avdd": "avdd", "vss": "vss", "ibn": "ibias"}
     out += tx.block("rx_slicer.sym", "XSLP", 3000, 300, {"inp": "eqp", "inn": "eqn", "out": "sp", **common}, SLICER_PINS)
     out += tx.block("rx_slicer.sym", "XSLN", 3400, 300, {"inp": "eqn", "inn": "eqp", "out": "sn", **common}, SLICER_PINS)
     return "\n".join(out) + "\n"
@@ -232,7 +232,7 @@ def main() -> None:
     (HERE / "rx_slicer.sym").write_text(tx.symbol("rx_slicer", [("inp", "l", -120, -90, "in"), ("inn", "l", -120, -30, "in"),
                                                                  ("refp", "l", -120, 30, "in"), ("refn", "l", -120, 90, "in"),
                                                                  ("avdd", "t", 0, -150, "inout"), ("out", "r", 120, 0, "out"),
-                                                                 ("vss", "b", 0, 150, "inout")], ""))
+                                                                 ("vss", "b", 0, 150, "inout"), ("ibn", "l", -120, 150, "in")], ""))
     (HERE / "rx_inv.sch").write_text(inv_sheet())
     (HERE / "rx_slicer.sch").write_text(slicer_sheet())
     (HERE / "eth_rx_fe.sch").write_text(top_sheet())
