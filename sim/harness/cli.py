@@ -297,6 +297,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     if not args.no_write and not _supersedes_ok(tb, args.supersedes):
         return 2
 
+    tb.evidence.notes.extend(n.strip() for n in getattr(args, "note", []) if n.strip())
+
     started = _dt.datetime.now(_dt.timezone.utc)
     git = git_provenance(SIM_DIR.parent)
 
@@ -601,6 +603,9 @@ def build_parser() -> argparse.ArgumentParser:
                             "(default: sim/<slug>/_build/)")
     p_run.add_argument("--claim", default="")
     p_run.add_argument("--supersedes", default="")
+    p_run.add_argument("--note", action="append", default=[],
+                       help="text recorded verbatim as a **Note** line, e.g. why this run "
+                            "supersedes an earlier record; repeatable")
     p_run.add_argument("--subset-reason", default="",
                        help="why this recorded run covers only part of the mandated PVT "
                             "matrix; required (nonblank) for a recorded subset, recorded "

@@ -284,6 +284,10 @@ or the run is refused before anything is created (exit 2, error listing the
 nearest existing ids). Blank means no supersession; `--no-write` and
 `--sabotage` runs skip the check.
 
+**`--note <text>`** (repeatable) records the text verbatim as a `**Note**`
+line, for example why a run supersedes an earlier record; `--supersedes`
+itself carries only the id.
+
 ### Where a run writes
 
 | Output | Location |
