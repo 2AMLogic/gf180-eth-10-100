@@ -1,7 +1,7 @@
 # design
 
 Schematics (xschem), generated (`gen_tx_line_driver.py`,
-`gen_rx_front_end.py`) and netlisted with `klt netlist` (never a raw
+`gen_rx_front_end.py`, `gen_bias_gen.py`) and netlisted with `klt netlist` (never a raw
 `xschem` run). Never edit a sheet or a netlist by hand; regenerate it.
 
 ## TX line driver (issue #48)
@@ -28,8 +28,9 @@ klt netlist tx_line_driver.sch -o netlist/tx_line_driver.spice --block \
     --rcfile xschemrc --pdk gf180mcuD --pdk-root <pinned open_pdks root> --relative-paths --check
 ```
 
-The bias generator is not designed yet: `iref100` / `iref10` take one ideal
-reference current each (2.0 mA and 5.0 mA), exactly one live, set by `mode10`.
+`iref100` / `iref10` take one reference current each (2.4 mA and 6.0 mA),
+exactly one live, set by `mode10`; the bias generator below supplies them.
+The TX benches of issue #48 still drive them from ideal sources.
 `<pinned open_pdks root>` above is the install root that contains
 `gf180mcuD` (`~/.ciel` on the dispatch workers), not the variant directory.
 
@@ -41,7 +42,7 @@ netlisted with the same `klt netlist` commands on `eth_rx_fe.sch`, output
 `netlist/eth_rx_fe.spice`.
 
 - `eth_rx_fe.sch` -- the 100BASE-TX receive front end of DR-0001 D9. Ports:
-  `rxp rxn avdd vss vrefp vrefn b0 b1 eqp eqn sp sn`.
+  `rxp rxn avdd vss vrefp vrefn b0 b1 eqp eqn sp sn ibias`.
   - `MFP` / `MFN` (`nfet_06v0`, W 20 um, L 0.7 um) are source followers whose
     gates are the RXP / RXN pins at rail common mode, the 6 V thick-oxide
     inputs D9 asks for. Their sources sit one VGS (1.46 V at tt) lower, inside
@@ -59,7 +60,7 @@ netlisted with the same `klt netlist` commands on `eth_rx_fe.sch`, output
     45 um, `cap_mim_2f0_m3m4_noshield`): at 153 fF (the 8.55 um square of
     the first cut) the corners sit near 100 MHz and nothing moves in band.
 - `rx_slicer.sch` -- one MLT-3 threshold: a signal pair and a reference pair
-  (`nfet_03v3`, W 20 um, L 0.5 um, an ideal 100 uA tail each) sharing two
+  (`nfet_03v3`, W 20 um, L 0.5 um, a mirrored 100 uA tail each) sharing two
   drains, a `pfet_03v3` mirror load, and `rx_inv`. The output is high while
   v(inp) - v(inn) is below v(refp) - v(refn). `XSLP` puts `eqp` on `inp`
   (`sp` high above the positive threshold) and `XSLN` puts `eqn` there (`sn`
@@ -75,14 +76,15 @@ netlisted with the same `klt netlist` commands on `eth_rx_fe.sch`, output
   slicer.
 - `netlist/eth_rx_fe.spice` -- the exported block netlist the bench includes.
 
-Ideal placeholders, stated in every record taken with this cell: the bias
-currents are current sources inside the subcircuit (`IFP` / `IFN` 100 uA,
-`IEQ` 200 uA, `ISP` / `IRP` 100 uA per slicer) and the threshold reference
-arrives as two ideal voltages from the bench. The bias generator is not
-designed yet.
+Tail currents are `nfet_03v3` mirrors (W 40 um, L 1 um per 50 uA unit) of one
+50 uA input on `ibias`, into the diode `MBN`: followers 2 units, equalizer
+tail 4, each slicer pair 2. The threshold reference still arrives as two ideal
+voltages from the bench. Records up to issue #55 were taken with ideal current
+sources inside the cell (100 / 200 / 100 uA); the benches as generated now
+drive `ibias` from an ideal 50 uA source.
 
-What the single-corner record shows (tt / 27 C / 3.30 V, ideal bias and
-reference; `sim/rx-fe-dc-ac/records/20261224-133631-14f6f1a.md`). Gain is the
+What the single-corner record shows (tt / 27 C / 3.30 V, ideal tail sources
+and reference; `sim/rx-fe-dc-ac/records/20261224-133631-14f6f1a.md`). Gain is the
 differential output at `eqp` / `eqn` per volt of differential input at the
 pins; the channel is 100 m of Cat 5 (spec section 4.4), which loses 1.9,
 11.0 and 16.0 dB at 1, 31.25 and 62.5 MHz:
@@ -111,8 +113,9 @@ sources sit at 2.98 V for the 4.68 V pin and 3.27 V for the 5.03 V pin of
 spec section 6.6, under the 3.63 V thin-oxide gate bound but not by much,
 and that is one operating point, not the row 26 evidence of issue #55. On
 the low side the equalizer's tail node falls to 0.18 V at the 2.58 V pin
-(100BASE-TX) and 0.08 V at the 2.23 V pin (10BASE-TX), too little headroom
-for a real tail current source at the 10BASE-TX minimum.
+(100BASE-TX) and 0.08 V at the 2.23 V pin (10BASE-TX), with ideal tails,
+which was too little headroom for a real tail current source at the 10BASE-TX
+minimum; the record under "Bias generator" reports the mirrored tail there.
 
 What issue #55 adds (`sim/rx-front-end/records/`, schematic evidence with
 the same ideal bias and an ideal threshold reference tracking each
@@ -124,6 +127,24 @@ over a scrambler period) while every boosted code fails there, and behind
 zero level wanders past the 120 mV thresholds (310 to 450 wrong UIs of
 2047, all at the zero level). The 45-point grids were refused by the batch
 fleet when the record was taken and are pending; the record says so.
+
+## Bias generator (issue #65)
+
+- `bias_gen.sch` -- ports `avdd vss vref mode10 iref100 iref10 irx`. An OTA
+  drives a cascoded `pfet_03v3` master until the voltage across `RREF`
+  (`ppolyf_u`, 2 um x 133.5 um) equals `vref`, so the unit current is
+  `vref / R` = 50 uA and the reference sees one MOS gate. Outputs are unit
+  ratios: 48 (`iref100`, 2.4 mA), 120 (`iref10`, 6.0 mA), 1 (`irx`, 50 uA).
+  `mode10` puts the unused output's cascode gate at `avdd`. The OTA tail has its
+  own resistor, so the loop has no self-biased zero-current state.
+- The reference is the sibling `gf180-bandgap`, pinned in `reuse.lock.json`
+  (DR-0001 D12). The upstream netlist is committed verbatim under
+  `third_party/`; `gen_bandgap_include.py` derives the includable
+  `netlist/bandgap_top.inc.spice`. Decks that include it need `.options wnflag=1`.
+- Regenerate with `python3 gen_bias_gen.py`, then the `klt netlist` commands
+  above on `bias_gen.sch`, output `netlist/bias_gen.spice`.
+- Evidence: `sim/bias-gen/records/` (benches `sim/bias-*/`, run with
+  `sim/bias-gen/campaign.py`).
 
 ## Hand-committed netlists
 

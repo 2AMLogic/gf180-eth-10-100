@@ -16,7 +16,7 @@ T {11 +10.9 dB; over the flat code's tilt that is 7.1, 9.6 and 11.2 dB against t
 T {Slicers: XSLP puts eqp on inp (sp high above the positive threshold), XSLN puts eqn on inp (sn high} 0 -160 0 0 0.3 0.3 {layer=15}
 T {below the negative one); both take vrefn on refp and vrefp on refn. At the equalizer output (inverted from the pins) sp is high} 0 -135 0 0 0.3 0.3 {layer=15}
 T {while v(eqp) - v(eqn) < -(v(vrefp) - v(vrefn)), sn while v(eqp) - v(eqn) > +(v(vrefp) - v(vrefn)).} 0 -120 0 0 0.3 0.3 {layer=15}
-T {Ideal placeholders for the bias generator: IFP, IFN, IEQ and the slicer tails (current sources);} 0 -105 0 0 0.3 0.3 {layer=15}
+T {ibias takes 50 uA from the bias generator into MBN; MTFP, MTFN, MTEQ and the slicer tails mirror it;} 0 -105 0 0 0.3 0.3 {layer=15}
 T {vrefp / vrefn arrive as ideal voltages from the bench.} 0 -90 0 0 0.3 0.3 {layer=15}
 C {devices/iopin.sym} 0 0 0 0 {name=p_rxp lab=rxp}
 C {devices/iopin.sym} 0 40 0 0 {name=p_rxn lab=rxn}
@@ -30,6 +30,7 @@ C {devices/iopin.sym} 0 320 0 0 {name=p_eqp lab=eqp}
 C {devices/iopin.sym} 0 360 0 0 {name=p_eqn lab=eqn}
 C {devices/opin.sym} 0 400 0 0 {name=p_sp lab=sp}
 C {devices/opin.sym} 0 440 0 0 {name=p_sn lab=sn}
+C {devices/iopin.sym} 0 480 0 0 {name=p_ibias lab=ibias}
 C {symbols/nfet_06v0.sym} 400 40 0 0 {name=MFP
 L=0.7u
 W=20u
@@ -70,24 +71,46 @@ C {devices/lab_pin.sym} 620 100 0 0 {name=p2 sig_type=std_logic lab=fn}
 N 620 40 650 40 {
 lab=vss}
 C {devices/lab_pin.sym} 650 40 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {devices/isource.sym} 500 240 0 0 {name=IFP
-value=100u
+C {symbols/nfet_03v3.sym} 500 240 0 0 {name=MTFP
+L=1u
+W=40u
+nf=1
+m=2
+model=nfet_03v3
+spiceprefix=X
 }
-N 500 210 500 180 {
+N 480 240 450 240 {
+lab=ibias}
+C {devices/lab_pin.sym} 450 240 0 0 {name=p0 sig_type=std_logic lab=ibias}
+N 520 210 520 180 {
 lab=fp}
-C {devices/lab_pin.sym} 500 180 0 0 {name=p_fp sig_type=std_logic lab=fp}
-N 500 270 500 300 {
+C {devices/lab_pin.sym} 520 180 0 0 {name=p1 sig_type=std_logic lab=fp}
+N 520 270 520 300 {
 lab=vss}
-C {devices/lab_pin.sym} 500 300 0 0 {name=p_vss sig_type=std_logic lab=vss}
-C {devices/isource.sym} 700 240 0 0 {name=IFN
-value=100u
+C {devices/lab_pin.sym} 520 300 0 0 {name=p2 sig_type=std_logic lab=vss}
+N 520 240 550 240 {
+lab=vss}
+C {devices/lab_pin.sym} 550 240 0 0 {name=p3 sig_type=std_logic lab=vss}
+C {symbols/nfet_03v3.sym} 700 240 0 0 {name=MTFN
+L=1u
+W=40u
+nf=1
+m=2
+model=nfet_03v3
+spiceprefix=X
 }
-N 700 210 700 180 {
+N 680 240 650 240 {
+lab=ibias}
+C {devices/lab_pin.sym} 650 240 0 0 {name=p0 sig_type=std_logic lab=ibias}
+N 720 210 720 180 {
 lab=fn}
-C {devices/lab_pin.sym} 700 180 0 0 {name=p_fn sig_type=std_logic lab=fn}
-N 700 270 700 300 {
+C {devices/lab_pin.sym} 720 180 0 0 {name=p1 sig_type=std_logic lab=fn}
+N 720 270 720 300 {
 lab=vss}
-C {devices/lab_pin.sym} 700 300 0 0 {name=p_vss sig_type=std_logic lab=vss}
+C {devices/lab_pin.sym} 720 300 0 0 {name=p2 sig_type=std_logic lab=vss}
+N 720 240 750 240 {
+lab=vss}
+C {devices/lab_pin.sym} 750 240 0 0 {name=p3 sig_type=std_logic lab=vss}
 C {symbols/nfet_03v3.sym} 960 40 0 0 {name=MEP
 L=0.5u
 W=40u
@@ -388,15 +411,46 @@ C {devices/lab_pin.sym} 2660 760 0 0 {name=p2 sig_type=std_logic lab=st}
 N 2660 700 2690 700 {
 lab=vss}
 C {devices/lab_pin.sym} 2690 700 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {devices/isource.sym} 1760 700 0 0 {name=IEQ
-value=200u
+C {symbols/nfet_03v3.sym} 1760 700 0 0 {name=MTEQ
+L=1u
+W=40u
+nf=1
+m=4
+model=nfet_03v3
+spiceprefix=X
 }
-N 1760 670 1760 640 {
+N 1740 700 1710 700 {
+lab=ibias}
+C {devices/lab_pin.sym} 1710 700 0 0 {name=p0 sig_type=std_logic lab=ibias}
+N 1780 670 1780 640 {
 lab=st}
-C {devices/lab_pin.sym} 1760 640 0 0 {name=p_st sig_type=std_logic lab=st}
-N 1760 730 1760 760 {
+C {devices/lab_pin.sym} 1780 640 0 0 {name=p1 sig_type=std_logic lab=st}
+N 1780 730 1780 760 {
 lab=vss}
-C {devices/lab_pin.sym} 1760 760 0 0 {name=p_vss sig_type=std_logic lab=vss}
+C {devices/lab_pin.sym} 1780 760 0 0 {name=p2 sig_type=std_logic lab=vss}
+N 1780 700 1810 700 {
+lab=vss}
+C {devices/lab_pin.sym} 1810 700 0 0 {name=p3 sig_type=std_logic lab=vss}
+C {symbols/nfet_03v3.sym} 1760 900 0 0 {name=MBN
+L=1u
+W=40u
+nf=1
+m=1
+model=nfet_03v3
+spiceprefix=X
+}
+N 1740 900 1710 900 {
+lab=ibias}
+C {devices/lab_pin.sym} 1710 900 0 0 {name=p0 sig_type=std_logic lab=ibias}
+N 1780 870 1780 840 {
+lab=ibias}
+C {devices/lab_pin.sym} 1780 840 0 0 {name=p1 sig_type=std_logic lab=ibias}
+N 1780 930 1780 960 {
+lab=vss}
+C {devices/lab_pin.sym} 1780 960 0 0 {name=p2 sig_type=std_logic lab=vss}
+N 1780 900 1810 900 {
+lab=vss}
+C {devices/lab_pin.sym} 1810 900 0 0 {name=p3 sig_type=std_logic lab=vss}
 C {rx_slicer.sym} 3000 300 0 0 {name=XSLP
 
 }
@@ -421,6 +475,9 @@ C {devices/lab_pin.sym} 3150 300 0 0 {name=p5 sig_type=std_logic lab=sp}
 N 3000 450 3000 480 {
 lab=vss}
 C {devices/lab_pin.sym} 3000 480 0 0 {name=p6 sig_type=std_logic lab=vss}
+N 2880 450 2850 480 {
+lab=ibias}
+C {devices/lab_pin.sym} 2850 480 0 0 {name=p7 sig_type=std_logic lab=ibias}
 C {rx_slicer.sym} 3400 300 0 0 {name=XSLN
 
 }
@@ -445,3 +502,6 @@ C {devices/lab_pin.sym} 3550 300 0 0 {name=p5 sig_type=std_logic lab=sn}
 N 3400 450 3400 480 {
 lab=vss}
 C {devices/lab_pin.sym} 3400 480 0 0 {name=p6 sig_type=std_logic lab=vss}
+N 3280 450 3250 480 {
+lab=ibias}
+C {devices/lab_pin.sym} 3250 480 0 0 {name=p7 sig_type=std_logic lab=ibias}

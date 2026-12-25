@@ -55,6 +55,15 @@ the record it supersedes rather than editing it.
   14: half-bit and link-pulse sampling) and `limits/tx_trim.json` (row 10:
   monotonicity, range, step) hold those thresholds. Every record says that
   the reference currents are ideal and the evidence is schematic.
+- `bias-gen/` — the bias generator (issue #65): `gen_benches.py` authors the
+  generator benches `bias-gen-{op,startup,dead,eq}/` (currents and loop gain,
+  supply ramp and mode switch, release from the zero-current state, forced-vfb
+  equilibrium sweep), the TX benches with the real generator
+  (`bias-tx-{trim,mlt3,10baset}/`) and the RX dc/ac and terminal benches with it
+  and against the frozen ideal-source netlist (`bias-rx-*/`). `campaign.py`
+  (`stage`, `submit bias|trim|typ`, `collect`, `local`) runs them over M81 (the
+  `m81` corner set) on the batch fleet and writes the record under
+  `bias-gen/records/`.
 - `rx-front-end/` — the 100BASE-TX receive front end bench (issue #49):
   `gen_benches.py` authors `rx-fe-dc-ac/`, one `tb.json` + fragment that
   instantiates `design/netlist/eth_rx_fe.spice` four times (the boost codes

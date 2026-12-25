@@ -69,8 +69,6 @@ def intent(monkeypatch, sheet: str) -> dict[str, list[str]]:
         {f"X{name}": [nets["M"], nets["P"], nets["B"]]}) or [])
     monkeypatch.setattr(gen, "cap", lambda name, x, y, top, bottom, **a: want.update(
         {f"X{name}": [top, bottom]}) or [])
-    monkeypatch.setattr(gen, "isrc", lambda name, x, y, p, m, value: want.update(
-        {name: [p, m, value]}) or [])
     monkeypatch.setattr(gen.tx, "block", lambda sym, name, x, y, nets, pins, **a: want.update(
         {name: [nets[p] for p in pins]}) or [])
     getattr(gen, sheet)()
@@ -99,26 +97,30 @@ def test_netlist_connections_match_the_generator(monkeypatch, sheet, subckt, ins
     assert set(got) == set(want)
 
 
-def test_only_the_pin_followers_touch_the_pins_and_only_current_sources_are_ideal():
+def test_only_the_pin_followers_touch_the_pins_and_the_dut_has_no_ideal_element():
     top = netlist_instances("eth_rx_fe")
     for pin, follower in (("rxp", "XMFP"), ("rxn", "XMFN")):
         touching = [name for name, words in top.items() if pin in words[:4]]
         assert touching == [follower], touching
         assert top[follower][4] == "nfet_06v0", "the pin-facing device is the 6 V follower (DR-0001 D9)"
     ideal = {name for name, words in top.items() if not name.startswith("X")}
-    assert sorted(ideal) == ["IEQ", "IFN", "IFP"], sorted(ideal)
+    assert not ideal, sorted(ideal)
     caps = [words for words in top.values() if "cap_mim_2f0_m3m4_noshield" in words]
     assert len(caps) == 4 and all("c_width=45u" in w and "c_length=45u" in w for w in caps)
     resistors = [words for words in top.values() if "ppolyf_u" in words]
     assert len(resistors) == 8
     assert all(name[0] == "X" for name in netlist_instances("rx_inv"))
-    assert sorted(n for n in netlist_instances("rx_slicer") if n[0] != "X") == ["IRP", "ISP"]
+    assert all(name[0] == "X" for name in netlist_instances("rx_slicer"))
+    # every tail is a mirror of the one diode on ibias (issue #65)
+    assert top["XMBN"][:3] == ["ibias", "ibias", "vss"]
+    for name, node in (("XMTFP", "fp"), ("XMTFN", "fn"), ("XMTEQ", "st")):
+        assert top[name][:3] == [node, "ibias", "vss"], name
 
 
 def test_the_slicers_share_the_reference_and_swap_the_signal():
     top = netlist_instances("eth_rx_fe")
     p, n = top["XSLP"], top["XSLN"]
-    assert p[7] == n[7] == "rx_slicer"
+    assert p[7] == n[7] == "ibias" and p[8] == n[8] == "rx_slicer"
     assert p[4] == n[4] == "avdd" and p[6] == n[6] == "vss"
     assert p[2:4] == n[2:4] == ["vrefn", "vrefp"]
     assert p[:2] == ["eqp", "eqn"] and n[:2] == ["eqn", "eqp"]
@@ -163,7 +165,7 @@ def test_the_bench_states_its_ideal_elements_in_the_fragment():
     text = (EXPERIMENT / "testbench" / "rx_fe_dc_ac.spice").read_text()
     assert "IDEAL" in text and "bias generator" in text
     assert "Vvrefp vrefp 0 {vrefp}" in text and "Vvrefn vrefn 0 {vrefn}" in text
-    assert len(re.findall(r"^Xd(00|01|10|11) rxp rxn avdd vss vrefp vrefn b0_\1 b1_\1 eqp\1 eqn\1 sp\1 sn\1 eth_rx_fe$",
+    assert len(re.findall(r"^Xd(00|01|10|11) rxp rxn avdd vss vrefp vrefn b0_\1 b1_\1 eqp\1 eqn\1 sp\1 sn\1 ibias_\1 eth_rx_fe$",
                           text, re.M)) == 4
 
 

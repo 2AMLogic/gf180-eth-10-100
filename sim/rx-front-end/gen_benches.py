@@ -36,10 +36,11 @@ setting's own tilt, the section 4.4 channel loss at the three frequencies,
 and the shortfall of each setting against the 9.1 dB (31.25 MHz) and 14.1 dB
 (62.5 MHz) loss differences.
 
-Ideal elements, stated in every record taken with this bench: the DUT's bias
-currents (current sources inside the subcircuit) and the threshold reference
-(vrefp / vrefn, two ideal voltages from this fragment). The bias generator
-is out of scope.
+Ideal elements, stated in every record taken with this bench: the 50 uA bias
+input of each instance (``ibias``; the DUT's tails are transistor mirrors of
+it, issue #65) and the threshold reference (vrefp / vrefn, two ideal voltages
+from this fragment). The bias generator itself (design/bias_gen.sch) is
+characterized by sim/bias-gen/ and is not part of these benches.
 """
 
 from __future__ import annotations
@@ -78,6 +79,10 @@ CHANNEL_DB = {"1mhz": "1.84*sqrt(1)+0.023*1", "31m25mhz": "1.84*sqrt(31.25)+0.02
 LOSS_DIFF_DB = {"31m25mhz": "9.1", "62m5mhz": "14.1"}
 
 
+#: The DUT's bias input current: the bias generator's ``irx`` output.
+I_BIAS = "50u"
+
+
 def db(x: str) -> str:
     return f"20*log10({x})"
 
@@ -94,9 +99,9 @@ def fragment() -> tuple[list[str], list[str], dict[str, str], dict[str, str]]:
         "* Netlist FRAGMENT: the harness supplies models, corners, .temp, the .control",
         "* block and .end. Harness parameters: vdd_val, vdd_nom, temp_c.",
         "* Schematic evidence (spec section 2.3): no extraction, no mismatch; scores no row.",
-        "* IDEAL elements, placeholders for the bias generator (out of scope): the DUT's",
-        "* current sources (followers 100 uA each, equalizer tail 200 uA, slicer tails",
-        "* 100 uA each) and the threshold reference vrefp / vrefn of this fragment.",
+        "* IDEAL elements: 50 uA into each instance's ibias port (standing for the bias generator,",
+        "* which these benches leave out; the DUT's tails mirror it) and the threshold reference",
+        "* vrefp / vrefn of this fragment.",
         "Vavdd avdd 0 {vdd_val}",
         "Vvss vss 0 0",
         "* The pins sit at the rail common mode. Vd carries the differential: the vcvs pair",
@@ -113,7 +118,8 @@ def fragment() -> tuple[list[str], list[str], dict[str, str], dict[str, str]]:
     for tag, b1, b0 in CODES:
         lines.append(f"Vb1_{tag} b1_{tag} 0 {level(b1)}")
         lines.append(f"Vb0_{tag} b0_{tag} 0 {level(b0)}")
-        lines.append(f"Xd{tag} rxp rxn avdd vss vrefp vrefn b0_{tag} b1_{tag} eqp{tag} eqn{tag} sp{tag} sn{tag} eth_rx_fe")
+        lines.append(f"Iib_{tag} avdd ibias_{tag} {I_BIAS}")
+        lines.append(f"Xd{tag} rxp rxn avdd vss vrefp vrefn b0_{tag} b1_{tag} eqp{tag} eqn{tag} sp{tag} sn{tag} ibias_{tag} eth_rx_fe")
     analyses = ["op", "ac lin 4000 50k 200meg"]
     for tag, _, _ in CODES:
         analyses.append(f"let g{tag} = mag(v(eqp{tag})-v(eqn{tag}))")
@@ -251,8 +257,8 @@ SINGLE_CLAIM = ("None. Schematic-level characterization of design/netlist/eth_rx
 CLAIM = ("None. Schematic-level characterization of design/netlist/eth_rx_fe.spice (klt netlist export of "
          "design/eth_rx_fe.sch). Scores no spec row (spec section 2.3); row 17 (100BASE-TX RX cable reach "
          "and BER) is not claimed.")
-DATA_PROVENANCE = "simulated: ngspice, schematic netlist, ideal bias currents and an ideal threshold reference (bias generator out of scope)"
-IDEAL_BIAS = "IDEAL current sources inside the DUT: IFP and IFN 100 uA (followers), IEQ 200 uA (equalizer tail), ISP and IRP 100 uA per slicer pair"
+DATA_PROVENANCE = "simulated: ngspice, schematic netlist, ideal bias input currents and an ideal threshold reference (bias generator left out)"
+IDEAL_BIAS = "IDEAL 50 uA current source into each DUT instance's ibias port; the DUT mirrors it into its tails (followers 2x, equalizer tail 4x, each slicer pair 2x)"
 NOTES = ["Schematic evidence (spec section 2.3): no extraction, no mismatch; scores no row, and row 17 is not claimed.",
          "The adaptation loop, signal detect, the 10BASE-T receiver, noise and the BER estimate are out of scope."]
 #: The threshold reference of the transient benches: each instance's vrefp /
@@ -285,12 +291,14 @@ def instances(sab_bits: tuple[int, int]) -> list[str]:
         out += [f"Vb1_{tag} b1_{tag} 0 {b1}", f"Vb0_{tag} b0_{tag} 0 {b0}",
                 f"Brefp_{tag} vrefp_{tag} 0 V='0.5*(v(eqp{tag})+v(eqn{tag}))+{VTH}'",
                 f"Brefn_{tag} vrefn_{tag} 0 V='0.5*(v(eqp{tag})+v(eqn{tag}))-{VTH}'",
-                f"Xd{tag} rxp rxn avdd vss vrefp_{tag} vrefn_{tag} b0_{tag} b1_{tag} eqp{tag} eqn{tag} sp{tag} sn{tag} eth_rx_fe"]
+                f"Iib_{tag} avdd ibias_{tag} {I_BIAS}",
+                f"Xd{tag} rxp rxn avdd vss vrefp_{tag} vrefn_{tag} b0_{tag} b1_{tag} eqp{tag} eqn{tag} sp{tag} sn{tag} ibias_{tag} eth_rx_fe"]
     tag = SABOTAGE
     out += [f"Vb1_{tag} b1_{tag} 0 {{sab_b1}}", f"Vb0_{tag} b0_{tag} 0 {{sab_b0}}",
             f"Brefp_{tag} vrefp_{tag} 0 V='0.5*(v(eqp{tag})+v(eqn{tag}))-{VTH}'",
             f"Brefn_{tag} vrefn_{tag} 0 V='0.5*(v(eqp{tag})+v(eqn{tag}))+{VTH}'",
-            f"Xd{tag} rxp rxn avdd vss vrefp_{tag} vrefn_{tag} b0_{tag} b1_{tag} eqp{tag} eqn{tag} sp{tag} sn{tag} eth_rx_fe"]
+            f"Iib_{tag} avdd ibias_{tag} {I_BIAS}",
+                f"Xd{tag} rxp rxn avdd vss vrefp_{tag} vrefn_{tag} b0_{tag} b1_{tag} eqp{tag} eqn{tag} sp{tag} sn{tag} ibias_{tag} eth_rx_fe"]
     return out
 
 
@@ -365,8 +373,8 @@ def transient_fragment(with_channel: bool) -> tuple[list[str], dict[str, str]]:
     magnetics and the five instances of the front end in one deck."""
     name = "rx_fe_chan" if with_channel else "rx_fe_direct"
     lines = launch_front(with_channel, name) + [
-        "* IDEAL elements, placeholders for the bias generator (out of scope): the DUT's current sources",
-        "* (followers 100 uA each, equalizer tail 200 uA, slicer tails 100 uA each) and the threshold",
+        "* IDEAL elements: 50 uA into each instance's ibias port (standing for the bias generator, which",
+        "* these benches leave out; the DUT's tails mirror it) and the threshold",
         "* reference vrefp / vrefn of every instance (see below)."]
     lines += instances((1, 1) if with_channel else (0, 0))
     params = {"amp": "1.0", "sab_b1": "1" if with_channel else "0", "sab_b0": "1" if with_channel else "0"}
@@ -427,8 +435,8 @@ def replay_fragment(diff: list[tuple[float, float]], amplitude: float, tstart: f
         "* on the PVT point -- and its differential pin voltage on the 1 ns grid is this PWL, scaled by amp.",
         "* The channel's trtol sensitivity was checked at 7 (default): 20 and 50 change the first edge by 14 %",
         "* and 45 %, and 3 or a 0.5 ns maximum step change it by under 0.1 %.",
-        "* IDEAL elements, placeholders for the bias generator (out of scope): the DUT's current sources",
-        "* (followers 100 uA each, equalizer tail 200 uA, slicer tails 100 uA each) and the threshold",
+        "* IDEAL elements: 50 uA into each instance's ibias port (standing for the bias generator, which",
+        "* these benches leave out; the DUT's tails mirror it) and the threshold",
         "* reference vrefp / vrefn of every instance (see below).",
         "Vavdd avdd 0 {vdd_val}",
         "Vvss vss 0 0",
@@ -465,7 +473,7 @@ def write_replay(directory: Path, diff: list[tuple[float, float]], len_m: float,
         REPLAY, lines, analyses, measure, params, grid=True, directory=directory, subckts=subckts,
         fragment=f"rx_fe_replay_l{len_m:g}_a{amplitude:.2f}.spice".replace(".", "p"), options=["klu", "method=gear", "abstol=1e-10"],
         description="100BASE-TX scrambled MLT-3: the channel-and-magnetics pin waveform of the line bench replayed into the receive front end -- the eye at the slicer input and the slicer outputs against the launched sequence (issue #55; DR-0001 D9).",
-        data_provenance="simulated: ngspice transient, schematic netlist, ideal bias currents and an ideal tracking threshold reference (bias generator out of scope); the pin waveform is the line bench's response of the spec section 4 launch, channel and magnetics at nominal values",
+        data_provenance="simulated: ngspice transient, schematic netlist, ideal bias input currents and an ideal tracking threshold reference (bias generator left out); the pin waveform is the line bench's response of the spec section 4 launch, channel and magnetics at nominal values",
         extra={"ideal_reference": IDEAL_REFERENCE_TRACKING,
                "stimulus": f"{pat.LAUNCHED_BITS} bits of scrambled IDLE from the reset state (seed 0x7FF), {pat.UI_NS:g} ns UI, {pat.EDGE_NS:g} ns linear launch edges; scored: bits {pat.SCORED_BITS} to {pat.LAUNCHED_BITS - 1} (one scrambler period) after {pat.SCORED_BITS} UI of settling",
                "pin_waveform": f"the line bench's v(rxp) - v(rxn) at {len_m:g} m on a 1 ns grid, scaled to a {amplitude:g} V peak launch (the line is linear)",
@@ -526,8 +534,8 @@ def terminal_fragment() -> tuple[list[str], list[str], dict[str, str], dict, dic
         "* Harness parameters: vdd_val, vdd_nom, temp_c. Bench parameters: mode10 (0: 100BASE-TX, 1: 10BASE-TX),",
         "* code_b1 / code_b0 (the instance's boost code).",
         "* Schematic evidence (spec section 2.3): no extraction, no mismatch; scores no row; row 26 is not claimed.",
-        "* IDEAL elements, placeholders for the bias generator (out of scope): the DUT's current sources",
-        "* (followers 100 uA each, equalizer tail 200 uA, slicer tails 100 uA each) and the threshold",
+        "* IDEAL elements: 50 uA into each instance's ibias port (standing for the bias generator, which",
+        "* these benches leave out; the DUT's tails mirror it) and the threshold",
         f"* reference vrefp / vrefn (an IDEAL pair tracking the equalizer output common mode at +/- {VTH} V).",
         "* The section 4.4 far-end source (100 ohm Thevenin, calibrated into 100 ohm) feeds an electrically",
         "* short lossless 100 ohm link -- a direct connection -- into the DUT's RX transformer and 49.9 ohm pair.",
@@ -547,7 +555,8 @@ def terminal_fragment() -> tuple[list[str], list[str], dict[str, str], dict, dic
               "Vb0 b0 0 {code_b0}",
               f"Brefp vrefp 0 V='0.5*(v(eqp)+v(eqn))+{VTH}'",
               f"Brefn vrefn 0 V='0.5*(v(eqp)+v(eqn))-{VTH}'",
-              "Xd00 rxp rxn avdd vss vrefp vrefn b0 b1 eqp eqn sp sn eth_rx_fe"]
+              f"Iib_00 avdd ibias_00 {I_BIAS}",
+              "Xd00 rxp rxn avdd vss vrefp vrefn b0 b1 eqp eqn sp sn ibias_00 eth_rx_fe"]
     measure, checks = terminal_measurements()
     return lines, [f"tran 0.5n {tstop:g}n"], measure, checks, {"mode10": "0", "code_b1": "1", "code_b0": "1"}
 
@@ -575,7 +584,7 @@ def generate_all(directory: Path | None = None) -> list[Path]:
             options=["klu", "method=gear", "abstol=1e-10"],
             description=(f"100BASE-TX scrambled MLT-3 {'through the section 4.4 channel into ' if with_channel else 'with no channel (0 m) into '}"
                          "the DUT's RX magnetics and the receive front end in one simulation: the eye at the slicer input and the slicer outputs against the launched sequence (issue #55; DR-0001 D9). The check of the replay bench."),
-            data_provenance="simulated: ngspice transient, schematic netlist, ideal bias currents and an ideal tracking threshold reference (bias generator out of scope); the launch, channel and magnetics are the spec section 4 models at nominal values",
+            data_provenance="simulated: ngspice transient, schematic netlist, ideal bias input currents and an ideal tracking threshold reference (bias generator left out); the launch, channel and magnetics are the spec section 4 models at nominal values",
             extra={"ideal_reference": IDEAL_REFERENCE_TRACKING,
                    "stimulus": f"{pat.LAUNCHED_BITS} bits of scrambled IDLE from the reset state (seed 0x7FF), {pat.UI_NS:g} ns UI, {pat.EDGE_NS:g} ns linear edges; scored: bits {pat.SCORED_BITS} to {pat.LAUNCHED_BITS - 1} (one scrambler period) after {pat.SCORED_BITS} UI of settling",
                    "output_grid": "1 ns (set interp) from one UI before the scored window opens at the pins; eye.txt holds sp + 3 sn per instance and v(eqp) - v(eqn) per code",
@@ -601,7 +610,7 @@ def generate_all(directory: Path | None = None) -> list[Path]:
         directory=here(TERMINAL), subckts=(*MODELS[:3], DUT),
         options=["klu", "method=gear", "abstol=1e-10"],
         description="Spec section 6.6 RX fixture at the maximum launch: signed terminal voltages of the receive front end's pin-facing followers and equalizer pair (issue #55; DR-0001 D9 and D10).",
-        data_provenance="simulated: ngspice transient, schematic netlist, ideal bias currents and an ideal tracking threshold reference (bias generator out of scope); the launch and magnetics are the spec section 4 models at nominal values",
+        data_provenance="simulated: ngspice transient, schematic netlist, ideal bias input currents and an ideal tracking threshold reference (bias generator left out); the launch and magnetics are the spec section 4 models at nominal values",
         extra={"ideal_reference": IDEAL_REFERENCE_TRACKING,
                "fixture": "the section 4.4 far-end source into an electrically short lossless 100 ohm link (a direct connection), the DUT's RX transformer and 49.9 ohm pair at AVDD",
                "limits": "DR-0001 D10: |gate-to-node| <= 6.0 V and |VDS| <= 6.6 V for the 6 V followers, 3.63 V for the 3.3 V pair; no body junction forward-biased beyond 0.3 V"},

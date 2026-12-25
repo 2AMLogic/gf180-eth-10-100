@@ -30,3 +30,5 @@ B 5 117.5 -2.5 122.5 2.5 {name=out dir=out}
 T {out} 80 5 0 0 0.2 0.2 {layer=10}
 B 5 -2.5 147.5 2.5 152.5 {name=vss dir=inout}
 T {vss} -15 170 0 0 0.2 0.2 {layer=10}
+B 5 -122.5 147.5 -117.5 152.5 {name=ibn dir=in}
+T {ibn} -105 155 0 0 0.2 0.2 {layer=10}
