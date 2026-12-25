@@ -119,7 +119,7 @@ the low side the equalizer's tail node falls to 0.18 V at the 2.58 V pin
 (100BASE-TX) and 0.08 V at the 2.23 V pin (10BASE-TX), too little headroom
 for a real tail current source at the 10BASE-TX minimum.
 
-What issue #55 adds (`sim/rx-front-end/records/20261225-145408-1af846e`, schematic
+What issue #55 adds (`sim/rx-front-end/records/20261225-170957-86bd157`, schematic
 evidence with the same ideal bias and an ideal 450 mV threshold reference
 tracking each instance's output common mode). At tt / 27 C / 3.30 V with a
 1.00 V peak launch and 5 ns edges the sequence matches over a scrambler

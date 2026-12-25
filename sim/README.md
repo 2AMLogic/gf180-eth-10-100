@@ -106,7 +106,9 @@ the record it supersedes rather than editing it.
   threshold) and supersedes it; `20261225-145408-1af846e` supersedes that
   for the changed netlist, with the AC, terminal and line units from the
   fleet and the tt / 27 C / 3.30 V replay decks run singly, the rest of the
-  transient grid pending fleet capacity.
+  transient grid pending fleet capacity;
+  `20261225-170957-86bd157` supersedes it with corrected report text from the
+  same graded units (`campaign.py rerender`, no new simulation).
 - `smoke-tx-channel/` — the harness acceptance experiment: an ideal source
   and a CMOS push-pull pair each drive the channel fixture. Not a PHY
   sub-block and not a spec claim; it proves the corner plumbing and the
