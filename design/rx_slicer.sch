@@ -18,8 +18,8 @@ C {devices/iopin.sym} 0 -150 0 0 {name=p_avdd lab=avdd}
 C {devices/opin.sym} 120 0 0 0 {name=p_out lab=out}
 C {devices/iopin.sym} 0 150 0 0 {name=p_vss lab=vss}
 C {symbols/nfet_03v3.sym} 240 40 0 0 {name=MSP
-L=0.5u
-W=20u
+L=1u
+W=4u
 nf=1
 m=1
 model=nfet_03v3
@@ -38,8 +38,8 @@ N 260 40 290 40 {
 lab=vss}
 C {devices/lab_pin.sym} 290 40 0 0 {name=p3 sig_type=std_logic lab=vss}
 C {symbols/nfet_03v3.sym} 440 40 0 0 {name=MSN
-L=0.5u
-W=20u
+L=1u
+W=4u
 nf=1
 m=1
 model=nfet_03v3
@@ -67,8 +67,8 @@ N 340 270 340 300 {
 lab=vss}
 C {devices/lab_pin.sym} 340 300 0 0 {name=p_vss sig_type=std_logic lab=vss}
 C {symbols/nfet_03v3.sym} 700 40 0 0 {name=MRP
-L=0.5u
-W=20u
+L=1u
+W=4u
 nf=1
 m=1
 model=nfet_03v3
@@ -87,8 +87,8 @@ N 720 40 750 40 {
 lab=vss}
 C {devices/lab_pin.sym} 750 40 0 0 {name=p3 sig_type=std_logic lab=vss}
 C {symbols/nfet_03v3.sym} 900 40 0 0 {name=MRN
-L=0.5u
-W=20u
+L=1u
+W=4u
 nf=1
 m=1
 model=nfet_03v3

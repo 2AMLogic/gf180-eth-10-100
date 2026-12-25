@@ -105,7 +105,7 @@ def test_the_summary_and_the_fixed_setting_verdict_are_counted_from_the_units(ca
     assert "codes 00 / 01 / 10 / 11 match the launched sequence at 0 / 0 / 0 / 0 points" in summary
     assert "the fewest errors are 200 of 2047 (code 01, deck r100m_a), and 43 % of the wrong UIs are zero-level UIs." in summary
     assert ("The largest eye between adjacent levels behind a boosted code is 200 mV (0.4 of the outer amplitude), "
-            "while 4 of 8 code-points have a positive slicing margin at the +/- 120 mV thresholds (the closest, 10 mV).") in summary
+            "while 4 of 8 code-points have a positive slicing margin at the +/- 450 mV thresholds (the closest, 10 mV).") in summary
     assert "errors of codes 00 / 01 / 10 / 11 are 296 / 302 / 322 / 460." in summary
     assert "the bypassed equalizer (code 00) leaves 0.1 of the outer amplitude between adjacent levels against 0.2 and 0.3 for codes 01 and 10" in summary
     assert "7 of 7 decks with a transient have more errors from the swapped reference than from code 11 with the right one." in summary

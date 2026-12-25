@@ -59,7 +59,7 @@ netlisted with the same `klt netlist` commands on `eth_rx_fe.sch`, output
     45 um, `cap_mim_2f0_m3m4_noshield`): at 153 fF (the 8.55 um square of
     the first cut) the corners sit near 100 MHz and nothing moves in band.
 - `rx_slicer.sch` -- one MLT-3 threshold: a signal pair and a reference pair
-  (`nfet_03v3`, W 20 um, L 0.5 um, an ideal 100 uA tail each) sharing two
+  (`nfet_03v3`, W 4 um, L 1 um, an ideal 100 uA tail each) sharing two
   drains, a `pfet_03v3` mirror load, and `rx_inv`. The output is high while
   v(inp) - v(inn) is below v(refp) - v(refn). `XSLP` puts `eqp` on `inp`
   (`sp` high above the positive threshold) and `XSLN` puts `eqn` there (`sn`
@@ -69,8 +69,12 @@ netlisted with the same `klt netlist` commands on `eth_rx_fe.sch`, output
   -(v(vrefp) - v(vrefn)) and `sn` while it is above +(v(vrefp) - v(vrefn)).
   The reference has to stay inside the pairs' linear
   range: past it both pairs saturate, their differential currents cancel and
-  the output loses drive. A larger threshold needs degeneration or a scaled
-  pair, which belongs to the threshold-generation record.
+  the output loses drive. The threshold is 450 mV (vrefp - vrefn), about half
+  the outer level at the slicer input, so the pairs are scaled to W/L = 4
+  (about 0.38 V overdrive at 50 uA a side; fully steered near 0.54 V). The
+  W 20 um pairs of issue #49, with the 120 mV reference of that issue, sat
+  far below the outer levels and did not decode behind the channel; at
+  450 mV they do not switch cleanly.
 - `rx_inv.sch` -- the CMOS inverter (2 um / 6 um, L 0.28 um) that ends each
   slicer.
 - `netlist/eth_rx_fe.spice` -- the exported block netlist the bench includes.
@@ -81,7 +85,8 @@ currents are current sources inside the subcircuit (`IFP` / `IFN` 100 uA,
 arrives as two ideal voltages from the bench. The bias generator is not
 designed yet.
 
-What the single-corner record shows (tt / 27 C / 3.30 V, ideal bias and
+What the #49 single-corner record shows, on that issue's netlist (W 20 um
+slicer pairs, 120 mV reference; tt / 27 C / 3.30 V, ideal bias and
 reference; `sim/rx-fe-dc-ac/records/20261224-133631-14f6f1a.md`). Gain is the
 differential output at `eqp` / `eqn` per volt of differential input at the
 pins; the channel is 100 m of Cat 5 (spec section 4.4), which loses 1.9,

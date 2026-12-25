@@ -7,7 +7,8 @@ this script only adds what the fleet needs and what the benches grade:
 
   stage    compose one deck per unit into sim/rx-front-end/_build/stage/ and
            write one `klt sim` deck-list request per group beside them
-           (`line`, `ac`, `term`, and `replay` once the line group's pin
+           (`line`, `full`, `ac`, `term`, and `replay` with its
+           `nominal` subset once the line group's pin
            waveforms are in). The decks' includes are relocated for
            transport (sim/harness/batch.relocate): PDK files become
            $PDK_ROOT/gf180mcuD/... and every repo file is staged by basename.
@@ -26,7 +27,8 @@ this script only adds what the fleet needs and what the benches grade:
   python3 sim/rx-front-end/campaign.py collect [--note "..."]
   python3 sim/rx-front-end/campaign.py local <unit-id>
 
-Units, in two stages because a 100 m deck with the channel in it costs half
+Units (the line benches do not contain the DUT, so a design change does not
+re-run them on an unchanged channel), in two stages because a 100 m deck with the channel in it costs half
 an hour of one core: `line0` / `line50` / `line100` drive the launch through
 the channel (none, 50 m, 100 m) and the DUT's RX magnetics once, with a fixed
 capacitor for the DUT's gate loading, and bring the differential pin voltage
@@ -74,7 +76,7 @@ from measure import rx_pattern as pat  # noqa: E402
 sys.path.insert(0, str(HERE))
 import gen_benches as gen  # noqa: E402
 
-EXPERIMENTS = {"line": None, "ac": "rx-fe-ac-grid", "term": "rx-fe-terminal", "replay": "rx-fe-replay"}
+EXPERIMENTS = {"line": None, "full": None, "ac": "rx-fe-ac-grid", "term": "rx-fe-terminal", "replay": "rx-fe-replay"}
 LINE_EXPERIMENTS = {0: "rx-fe-line-direct", 50: "rx-fe-line-chan", 100: "rx-fe-line-chan"}
 FULL_EXPERIMENTS = {0: "rx-fe-direct", 100: "rx-fe-chan"}
 LENGTHS = (0, 100)
@@ -86,15 +88,19 @@ CAPACITY_WAIT_S = 600
 #: Per-unit engine timeouts, s, by group. The whole-job bound is stated
 #: separately (JOB_TIMEOUT_S) so a job may hold more units than the serial
 #: bound of these would allow.
-TIMEOUTS = {"line": 3300, "ac": 120, "term": 600, "replay": 900}
+TIMEOUTS = {"line": 3300, "full": 3300, "ac": 120, "term": 600, "replay": 900}
 #: The fleet's whole-job ceiling is 3600 s (sim profile); a stated bound under it.
 JOB_TIMEOUT_S = 3500
 #: Decks per fleet job by group. A job's units run concurrently on its
-#: instance, in waves of the worker pool. The line group is split 3 + 2 so
-#: that its two long decks (line100 and full100m_tt: 1054 s and 1680 s on the
-#: fleet) never share a wave; the replay grid runs 16 decks per job.
-UNITS_PER_JOB = {"line": 3, "ac": 45, "term": 30, "replay": 16}
-MAX_CONCURRENT_JOBS = {"line": 2, "ac": 1, "term": 1, "replay": 6}
+#: instance, in waves of the worker pool. The line group (the DUT-independent
+#: line benches) and the full group (the two decks with the DUT in them) are
+#: submitted separately; the replay grid runs 16 decks per job.
+UNITS_PER_JOB = {"line": 2, "full": 2, "ac": 45, "term": 30, "replay": 16}
+MAX_CONCURRENT_JOBS = {"line": 2, "full": 1, "ac": 1, "term": 1, "replay": 6}
+#: The replay decks at tt / 27 C / 3.30 V, shippable alone as one job
+#: (`submit nominal`): they decide the sequence criterion, and one instance is
+#: granted when the six of the whole replay grid are not.
+NOMINAL = "nominal"
 #: Worker-pool size staged per group. Without it the fleet worker's pool is
 #: cpu_count // 8 -- two units at a time on the fleet's 16-vCPU instances --
 #: so the 95-deck replay grid states the eight physical cores instead.
@@ -126,6 +132,11 @@ def nominal(point: PvtPoint) -> bool:
     return point.corner.name == NOMINAL_POINT[0] and point.temp_c == NOMINAL_POINT[1] and abs(point.vdd - NOMINAL_POINT[2]) < 1e-9
 
 
+def nominal_unit(meta: dict) -> bool:
+    point = meta["point"]
+    return nominal(PvtPoint(resolve_corners([point["corner"]])[0], point["temp_c"], point["vdd"]))
+
+
 def units() -> dict[str, dict]:
     """Every unit of the campaign: id -> group, experiment, PVT point, params, outputs."""
     grid = points()
@@ -142,7 +153,7 @@ def units() -> dict[str, dict]:
         add(f"line{len_m}", "line", experiment, nominal_point, params, ["pin.txt"], len_m=len_m, amp=1.0)
     for len_m, experiment in FULL_EXPERIMENTS.items():
         params = {"len_m": str(len_m)} if len_m else {}
-        add(f"full{len_m}m_tt", "line", experiment, nominal_point, params, ["eye.txt"], len_m=len_m, amp=1.0, full=True)
+        add(f"full{len_m}m_tt", "full", experiment, nominal_point, params, ["eye.txt"], len_m=len_m, amp=1.0, full=True)
     for p in grid:
         add(f"ac_{p.corner_id}", "ac", EXPERIMENTS["ac"], p)
         if abs(p.vdd - 3.63) < 1e-9:
@@ -231,6 +242,12 @@ def stage() -> dict[str, Path]:
                    "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
         requests[group] = BUILD / f"{group}.request.json"
         requests[group].write_text(json.dumps(request, indent=1) + "\n")
+        if group == "replay":
+            at_nominal = [uid for uid, meta in units().items() if meta["group"] == group and nominal_unit(meta)]
+            one_job = {**request, "decks": [d for d in entries if d["id"] in at_nominal]}
+            if one_job["decks"]:
+                requests[NOMINAL] = BUILD / f"{NOMINAL}.request.json"
+                requests[NOMINAL].write_text(json.dumps(one_job, indent=1) + "\n")
     (BUILD / "units.json").write_text(json.dumps(units(), indent=1) + "\n")
     return requests
 
@@ -254,7 +271,7 @@ def submit(group: str, resume: bool = False) -> int:
     rotate(group)
     request_path = BUILD / f"{group}.request.json"
     cmd = ["klt", "sim", str(request_path), "--backend", "batch", "--wait-for-capacity", str(CAPACITY_WAIT_S),
-           "--max-units-per-job", str(UNITS_PER_JOB[group]), "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS[group]),
+           "--max-units-per-job", str(UNITS_PER_JOB.get(group, 16)), "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS.get(group, 1)),
            "--format", "json", "-o", str(OUT / group), "--report-out", str(BUILD / f"{group}-report.json")]
     if resume:
         cmd.append("--resume")
@@ -393,7 +410,8 @@ def fleet_line(s: dict | None) -> str:
 def unit_dir(uid: str, group: str) -> Path | None:
     """Where a unit's tree landed: the fleet's ``_build/fleet/<group>/<uid>`` or
     a local debug point's ``_build/local-<uid>/<uid>``."""
-    for d in (OUT / group / uid, BUILD / f"local-{uid}" / uid):
+    shipped = [OUT / group / uid] + ([OUT / NOMINAL / uid] if group == "replay" else [])
+    for d in (*shipped, BUILD / f"local-{uid}" / uid):
         if (d / "stdout.bin").exists():
             return d
     return None
@@ -404,7 +422,8 @@ def ac_row(m: dict[str, float]) -> dict:
     return {"gains_db": gains,
             "boost_db": {code: {f: m.get(f"boost{code}_{f}_db") for f in ("31m25mhz", "62m5mhz")} for code in ("01", "10", "11")},
             "shortfall_db": {code: {f: m.get(f"shortfall{code}_{f}_db") for f in ("31m25mhz", "62m5mhz")} for code in ("01", "10", "11")},
-            "thresholds": {"sp_in_v": m.get("th_sp_in_v"), "sn_in_v": m.get("th_sn_in_v"), "eq_out_cm_v": m.get("eq_out_cm_v"),
+            "thresholds": {"sp_in_v": m.get("th_sp_in_v"), "sn_in_v": m.get("th_sn_in_v"),
+                           "sp_eq_v": m.get("eq_at_th_sp_v"), "sn_eq_v": m.get("eq_at_th_sn_v"), "eq_out_cm_v": m.get("eq_out_cm_v"),
                            "v_fp": m.get("v_fp"), "v_st": m.get("v_st")}}
 
 
@@ -454,6 +473,13 @@ def collect(note: str | None = None) -> int:
         fleet, by_id = load_fleet(group)
         fleets[group] = fleet_summary(fleet) or refusal(BUILD / f"{group}-stdout.json", BUILD / f"{group}-transcript.log")
         statuses.update(by_id)
+    # The one-job launch of the nominal replay decks: a unit it completed
+    # stands where the grid's own launch did not complete that unit.
+    fleet, by_id = load_fleet(NOMINAL)
+    fleets[NOMINAL] = fleet_summary(fleet) or refusal(BUILD / f"{NOMINAL}-stdout.json", BUILD / f"{NOMINAL}-transcript.log")
+    for uid, unit_status in by_id.items():
+        if statuses.get(uid, {}).get("status") != "pass":
+            statuses[uid] = unit_status
     for uid, meta in sorted(all_units.items()):
         group = meta["group"]
         unit = unit_dir(uid, group)
@@ -508,10 +534,11 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
              "- **Evidence class**: schematic (pre-layout) -- scores no spec row (spec section 2.3); **row 17 is not claimed**. The spec and the limits are `proposed`.",
              f"- **DUT**: design/netlist/eth_rx_fe.spice (klt netlist --block export of design/eth_rx_fe.sch), sha256 {dut}",
              "- **Bias**: IDEAL current sources inside the DUT (followers 100 uA each, equalizer tail 200 uA, slicer tails 100 uA each); the bias generator is out of scope",
-             "- **Reference**: the AC bench keeps the #49 bench's fixed vrefp / vrefn (2.0 / 1.88 V); the transient and terminal benches give every instance an IDEAL pair tracking its own equalizer output common mode at +/- 60 mV (120 mV across); the threshold generator is out of scope",
+             f"- **Reference**: every bench gives every instance an IDEAL vrefp / vrefn pair tracking its own equalizer output common mode at +/- {gen.VTH} V ({gen.THRESHOLD_MV} mV across); the threshold generator is out of scope",
              f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}", ""]
-    for group, name in (("line", "line benches and full decks"), ("replay", "replay transient grid"), ("ac", "AC grid"), ("term", "terminal voltages")):
-        lines.append(f"- **Fleet grid ({name})**: {fleet_line(fleets[group])}")
+    for group, name in (("line", "line benches"), ("full", "full decks"), ("replay", "replay transient grid"), ("ac", "AC grid"), ("term", "terminal voltages"),
+                        (NOMINAL, "nominal-point replay decks in one job")):
+        lines.append(f"- **Fleet grid ({name})**: {fleet_line(fleets.get(group))}")
         for k, earlier in enumerate(earlier_launches(group), 1):
             lines.append(f"  - earlier launch {k}: {fleet_line(earlier)} The launch above kept its finished units and re-ran what it lost.")
     local = [uid for uid, r in results.items() if r["status"].startswith("local")]
@@ -537,7 +564,7 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
               "The sequence check compares the decoded slicer outputs (`sp` high = +1 at the pins, `sn` high = -1) with the launched level at every scored UI.",
               "- Eye: the differential slicer input v(eqp) - v(eqn) sampled at every scored UI on a 0.25 ns phase grid; eye height = the smaller opening between "
               "adjacent levels at the best phase, normalised to the outer-level amplitude A = (mean -1 level - mean +1 level) / 2; eye width = the contiguous "
-              "phase interval around the best phase on which the height stays positive; slicing margin = the worst distance of a scored sample to the slicer thresholds +/- 120 mV at the best phase for it; slicing width = the interval on which every UI clears them.", ""]
+              f"phase interval around the best phase on which the height stays positive; slicing margin = the worst distance of a scored sample to the slicer thresholds +/- {gen.THRESHOLD_MV} mV at the best phase for it; slicing width = the interval on which every UI clears them.", ""]
     lines += replay_section(results) + ac_section(results) + eye_section(results) + sequence_section(results) + one_fixed_setting(results) + control_section(results) + terminal_section(results)
     lines += ["## Failures", ""] + (failures(results) or ["None."])
     lines += ["", "## Still missing for row 17 and row 26", "",
@@ -569,8 +596,8 @@ def ac_section(results: dict[str, dict]) -> list[str]:
     out = ["## Equalizer AC response over the 45-point grid (next to the 100 m channel loss it must correct)", "",
            "Gain is the differential output at `eqp` / `eqn` per volt of differential input at the pins, from the #49 bench's fragment. The channel loses 1.9, 11.0 and 16.0 dB at 1, 31.25 and 62.5 MHz; "
            "the loss differences against 1 MHz are 9.1 and 14.1 dB. Boost = a code's tilt (31.25 or 62.5 MHz against 1 MHz) minus the flat code's own tilt; shortfall = loss difference - boost.", "",
-           "| corner | T | VDD | gain 00 @ 1 / 31.25 / 62.5 MHz (dB) | gain 01 | gain 10 | gain 11 | boost 01 / 10 / 11 @ 31.25 MHz | boost @ 62.5 MHz | shortfall 10 / 11 @ 31.25 MHz | shortfall 11 @ 62.5 MHz | eq out CM (V) | thresholds +sp / -sn at pins (mV) |",
-           "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+           "| corner | T | VDD | gain 00 @ 1 / 31.25 / 62.5 MHz (dB) | gain 01 | gain 10 | gain 11 | boost 01 / 10 / 11 @ 31.25 MHz | boost @ 62.5 MHz | shortfall 10 / 11 @ 31.25 MHz | shortfall 11 @ 62.5 MHz | eq out CM (V) | thresholds +sp / -sn at pins (mV) | DC switching point sp / sn at slicer input v(eqp)-v(eqn) (mV) |",
+           "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     stats = {"boost10_31": [], "boost11_31": [], "boost11_62": []}
     missing = [r for _, r in by_group(results, "ac") if "ac" not in r]
     if missing:
@@ -591,7 +618,8 @@ def ac_section(results: dict[str, dict]) -> list[str]:
         out.append(f"| {pvt(r['point'])} | {cell('00')} | {cell('01')} | {cell('10')} | {cell('11')} | "
                    f"{' / '.join(fmt(b[c]['31m25mhz'], 2) for c in ('01', '10', '11'))} | {' / '.join(fmt(b[c]['62m5mhz'], 2) for c in ('01', '10', '11'))} | "
                    f"{fmt(s['10']['31m25mhz'], 2)} / {fmt(s['11']['31m25mhz'], 2)} | {fmt(s['11']['62m5mhz'], 2)} | {fmt(t['eq_out_cm_v'], 3)} | "
-                   f"{fmt(1e3 * t['sp_in_v'], 1) if t['sp_in_v'] is not None else 'n/a'} / {fmt(t['sn_in_v'], 4) if t['sn_in_v'] is not None else 'n/a'} |")
+                   f"{fmt(1e3 * t['sp_in_v'], 4) if t['sp_in_v'] is not None else 'n/a'} / {fmt(t['sn_in_v'], 4) if t['sn_in_v'] is not None else 'n/a'} | "
+                   f"{fmt(1e3 * t['sp_eq_v'], 4) if t['sp_eq_v'] is not None else 'n/a'} / {fmt(1e3 * t['sn_eq_v'], 4) if t['sn_eq_v'] is not None else 'n/a'} |")
     out += ["", "Boost ranges over the grid: " + "; ".join(f"{k}: {fmt(min(v), 2)} to {fmt(max(v), 2)} dB over {len(v)} points" if v else f"{k}: no data" for k, v in stats.items()) + ".", ""]
     return out
 
@@ -619,7 +647,7 @@ def length_stats(results: dict[str, dict], len_m: float, with_full: bool = False
     """What the graded replay decks at ``len_m`` (1.00 V peak) show beside
     the per-code pass counts: the wrong UIs in total and at the zero level,
     the fewest errors of a code, the largest eye of a boosted code and the
-    slicing margins at the +/- 120 mV thresholds. With ``with_full`` the
+    slicing margins at the slicer thresholds. With ``with_full`` the
     full decks stand in when no replay deck at ``len_m`` is graded."""
     decks = graded_decks(results, len_m)
     if with_full and not decks:
@@ -669,7 +697,7 @@ def summary_section(results: dict[str, dict]) -> list[str]:
         out.append(f"- **100 m, 1.00 V peak ({far['n']} of 45 points)**: codes 00 / 01 / 10 / 11 match the launched sequence at {c['00']} / {c['01']} / {c['10']} / {c['11']} points; "
                    f"the fewest errors are {far['fewest'][0]} of 2047 (code {far['fewest'][1]}, deck {far['fewest'][2]}), and {zero_share(far)} % of the wrong UIs are zero-level UIs. "
                    + (f"The largest eye between adjacent levels behind a boosted code is {fmt(far['eye'][0], 4)} mV ({fmt(far['eye'][1], 3)} of the outer amplitude), "
-                      f"while {far['positive']} of {far['margins']} code-points have a positive slicing margin at the +/- 120 mV thresholds (the closest, {1e3 * far['best_margin_v']:.0f} mV)."
+                      f"while {far['positive']} of {far['margins']} code-points have a positive slicing margin at the +/- {gen.THRESHOLD_MV} mV thresholds (the closest, {1e3 * far['best_margin_v']:.0f} mV)."
                       if far["eye"] else "No boosted code opens the eye."))
     inter = [r for _, r in graded_decks(results, INTERMEDIATE_LEN_M)]
     if inter:
@@ -740,7 +768,7 @@ def replay_section(results: dict[str, dict]) -> list[str]:
 def eye_section(results: dict[str, dict]) -> list[str]:
     out = ["## Eye at the slicer input (tt / 27 C / 3.30 V; codes 00 flat, 01, 10, 11)", "",
            "Height in mV differential at the best phase and normalised to the outer-level amplitude A; width is the phase interval with both eyes open; the slicing margin is the worst "
-           "distance of a scored sample to the +/- 120 mV slicer thresholds, at its own best phase (with the eye height there).", "",
+           f"distance of a scored sample to the +/- {gen.THRESHOLD_MV} mV slicer thresholds, at its own best phase (with the eye height there).", "",
            "| length | launch peak (V) | code | latency (ns) | best eye phase in UI (ns) | eye height (mV) | A (mV) | height / A | eye width (ns) | slicing margin (mV) | slicing width (ns) | levels P / Z / N (mV) |",
            "|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for len_m in LENGTHS:
@@ -840,9 +868,9 @@ def one_fixed_setting(results: dict[str, dict]) -> list[str]:
             far = length_stats(results, 100, with_full=True)
             out.append("No setting decodes 100 m on the points run, so the number of settings needed is not bounded by this record: at least two (the flat code for 0 m and a "
                        f"boosted code behind the channel). At 100 m the boosted codes open the eye between adjacent levels to {fmt(far['eye'][0], 4)} mV at most ({fmt(far['eye'][1], 3)} of the outer amplitude), "
-                       f"but {zero_share(far)} % of the wrong UIs are zero-level UIs and {far['positive']} of {far['margins']} code-points keep every scored UI clear of the +/- 120 mV thresholds "
+                       f"but {zero_share(far)} % of the wrong UIs are zero-level UIs and {far['positive']} of {far['margins']} code-points keep every scored UI clear of the +/- {gen.THRESHOLD_MV} mV thresholds "
                        "(a slicing margin above zero): the channel's ISI moves the zero level by more than the thresholds allow. The channel removes 9.1 dB more at 31.25 MHz than at 1 MHz and 14.1 dB more at 62.5 MHz (spec section 4.4); the equalizer "
-                       "must put that back, and a single-pole shelf cannot follow a square-root loss (the #49 record's shortfall at 62.5 MHz). A design change (wider or adaptive thresholds, or less zero-level ISI) is needed and is not in this record.")
+                       "must put that back, and a single-pole shelf cannot follow a square-root loss (the AC table's shortfall at 62.5 MHz). The record does not say which change would close it.")
         else:
             out.append("No setting decodes 0 m on the points run; see the eye and sequence tables.")
     return out + [""]
@@ -867,7 +895,7 @@ def control_section(results: dict[str, dict]) -> list[str]:
                 e, s = r["transient"]["codes"][code]["eye"], r["transient"]["codes"][code]["sequence"]
                 out.append(f"| {r['len_m']:g} m ({kind}) | {code} | {fmt(e['height_mv'], 4)} | {fmt(1e3 * e['amplitude_v'], 4)} | {fmt(e['height_norm'], 3)} | {fmt(e['eye_width_ns'], 2)} | {s['errors']} |")
     out += ["", "### One threshold moved to the wrong side of a level (control instance: reference pair swapped)", "",
-            "The control instance in every deck has vrefp / vrefn swapped, so `sp` fires while v(eqp) - v(eqn) is below +120 mV and `sn` while it is above -120 mV: each threshold "
+            f"The control instance in every deck has vrefp / vrefn swapped, so `sp` fires while v(eqp) - v(eqn) is below +{gen.THRESHOLD_MV} mV and `sn` while it is above -{gen.THRESHOLD_MV} mV: each threshold "
             "sits across the zero level. Its sequence comparison must fail wherever the same code (11) with the right reference passes.", "",
             "| length | corner | T | VDD | control errors | errors of code 11 with the right reference | errors per phase (control) | verdict |", "|---|---|---|---|---|---|---|---|"]
     for len_m in LENGTHS:

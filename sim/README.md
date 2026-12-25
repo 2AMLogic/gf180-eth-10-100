@@ -68,8 +68,12 @@ the record it supersedes rather than editing it.
   62.5 MHz, and the shortfall against the 9.1 dB and 14.1 dB loss
   differences. It is a `characterization` record with no checks: the bias
   currents are current sources inside the DUT and the threshold reference
-  (`vrefp` / `vrefn`) is two ideal voltages from the bench, and every record
-  says so. The committed record is the single point tt / 27 C / 3.30 V
+  is an ideal `vrefp` / `vrefn` pair per instance, centred on that instance's
+  equalizer output common mode and spanning the grader's threshold
+  (`measure/rx_eye.py` `VTH`, 450 mV), and every record says so. The committed
+  #49 record predates issue #55's threshold change (it was taken with a
+  120 mV reference on that issue's netlist; its frozen inputs are beside
+  it). It is the single point tt / 27 C / 3.30 V
   (`--subset-reason` carries why); `tests/test_rx_front_end.py` also holds
   the generator, netlist-connectivity and labelling checks of
   `design/eth_rx_fe.sch`.
@@ -151,13 +155,15 @@ The issue #55 benches go through their campaign, never the local grid runner
 the fleet the 100 m line deck took 1054 s, the 100 m full deck 1680 s and a
 replay deck 90 to 135 s). A job's decks run concurrently in waves of the
 fleet worker's pool, which is two without `options.max_workers`; the line
-group is therefore split 3 + 2 and the replay grid stages a pool of eight
-with 16 decks per job:
+benches (no DUT in them) and the two full decks (with it) are separate
+groups of two decks per job, and the replay grid stages a pool of eight with
+16 decks per job:
 
 ```
 python3 sim/rx-front-end/campaign.py stage
-python3 sim/rx-front-end/campaign.py submit line ac term     # one `klt sim` per group
+python3 sim/rx-front-end/campaign.py submit line full ac term     # one `klt sim` per group
 python3 sim/rx-front-end/campaign.py stage                    # now the replay decks exist
+python3 sim/rx-front-end/campaign.py submit nominal            # the tt / 27 C / 3.30 V replay decks, one job
 python3 sim/rx-front-end/campaign.py submit replay
 python3 sim/rx-front-end/campaign.py submit replay --resume   # only when a shard was refused for capacity
 python3 sim/rx-front-end/campaign.py collect
