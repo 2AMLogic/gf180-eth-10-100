@@ -1,1 +1,3 @@
-collect_ignore = ["test_pcs_loopback.py", "test_pcs_line.py", "test_mdio.py", "test_10baset.py", "test_autoneg.py"]
+# The test_*.py files directly in this directory are cocotb testbenches, run by
+# run_cocotb.py; unit tests live in verification/tests/.
+collect_ignore_glob = ["test_*.py"]
