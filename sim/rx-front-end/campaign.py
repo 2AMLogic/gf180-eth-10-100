@@ -20,6 +20,8 @@ this script only adds what the fleet needs and what the benches grade:
            ones (``<stem>.attempt<k>.<ext>``) and the record lists every launch.
   collect  grade every unit under _build/ and write the append-only record
            under sim/rx-front-end/records/.
+  rerender write a superseding record from a committed record's graded units
+           (a wording or formatting fix; no simulation, no re-grading).
   local    one debug point locally (allowed: a single unit, never a grid).
 
   python3 sim/rx-front-end/campaign.py stage
@@ -410,10 +412,15 @@ def fleet_line(s: dict | None) -> str:
             + (f"; jobs {', '.join(str(sh['job_id']) for sh in shards)}" if shards else "") + ".")
 
 
-def unit_dir(uid: str, group: str) -> Path | None:
+def unit_dir(uid: str, group: str, launch: str | None = None) -> Path | None:
     """Where a unit's tree landed: the fleet's ``_build/fleet/<group>/<uid>`` or
-    a local debug point's ``_build/local-<uid>/<uid>``."""
-    shipped = [OUT / group / uid] + ([OUT / NOMINAL / uid] if group == "replay" else [])
+    a local debug point's ``_build/local-<uid>/<uid>``. ``launch`` is the
+    fleet launch whose status the unit carries: only that launch's tree (or a
+    local point's) may be graded under it."""
+    if launch is not None:
+        shipped = [OUT / launch / uid]
+    else:
+        shipped = [OUT / group / uid] + ([OUT / NOMINAL / uid] if group == "replay" else [])
     for d in (*shipped, BUILD / f"local-{uid}" / uid):
         if (d / "stdout.bin").exists():
             return d
@@ -472,10 +479,12 @@ def collect(note: str | None = None) -> int:
     fleets: dict[str, dict | None] = {}
     results: dict[str, dict] = {}
     statuses: dict[str, dict] = {}
+    launches: dict[str, str] = {}
     for group in EXPERIMENTS:
         fleet, by_id = load_fleet(group)
         fleets[group] = fleet_summary(fleet) or refusal(BUILD / f"{group}-stdout.json", BUILD / f"{group}-transcript.log")
         statuses.update(by_id)
+        launches.update(dict.fromkeys(by_id, group))
     # The one-job launch of the nominal replay decks: a unit it completed
     # stands where the grid's own launch did not complete that unit.
     fleet, by_id = load_fleet(NOMINAL)
@@ -483,9 +492,10 @@ def collect(note: str | None = None) -> int:
     for uid, unit_status in by_id.items():
         if statuses.get(uid, {}).get("status") != "pass":
             statuses[uid] = unit_status
+            launches[uid] = NOMINAL
     for uid, meta in sorted(all_units.items()):
         group = meta["group"]
-        unit = unit_dir(uid, group)
+        unit = unit_dir(uid, group, launches.get(uid))
         entry = {"group": group, "point": meta["point"], "len_m": meta.get("len_m"), "amp": meta.get("amp", 1.0),
                  "mode10": meta.get("mode10"), "full": bool(meta.get("full")), "status": "missing", "where": None, "measurements": {}}
         if unit is None:
@@ -527,7 +537,27 @@ def collect(note: str | None = None) -> int:
     return 0
 
 
-def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note: str | None = None) -> Path:
+def rerender(record_id: str, note: str | None = None) -> int:
+    """Write a superseding record from a committed record's graded units, for a
+    change to what the record says, not to what was simulated: nothing is
+    re-graded, and the older record is left as it is."""
+    old = json.loads((RECORDS / f"{record_id}.json").read_text())
+    if old["dut_sha256_16"] != sha256_file(REPO / "design/netlist/eth_rx_fe.spice")[:16]:
+        sys.exit(f"{record_id} graded a different DUT netlist; it cannot be re-rendered on this one")
+    # The fleet lines (earlier launches included) are facts of the launches,
+    # whose transcripts are host-local: carried over as the older record states them.
+    fleet_lines = [line for line in (RECORDS / f"{record_id}.md").read_text().splitlines()
+                   if line.startswith(("- **Fleet grid", "  - earlier launch"))]
+    supersedes = (f"Supersedes {record_id}: re-rendered from its graded units (graded at git {old['git']['commit'][:12]}), "
+                  "with no new simulation and no re-grading.")
+    md = write_record(old["fleets"], old["units"], " ".join(filter(None, [supersedes, note, "Its note: " + old["note"] if old["note"] else None])),
+                      fleet_lines)
+    print(f"wrote {md}")
+    return 0
+
+
+def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note: str | None = None,
+                 fleet_lines: list[str] | None = None) -> Path:
     git = report.git_provenance(REPO)
     when = dt.datetime.now(dt.timezone.utc)
     record_id = report.format_record_id(git["short"], when)
@@ -539,12 +569,13 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
              "- **Bias**: IDEAL current sources inside the DUT (followers 100 uA each, equalizer tail 200 uA, slicer tails 100 uA each); the bias generator is out of scope",
              f"- **Reference**: every bench gives every instance an IDEAL vrefp / vrefn pair tracking its own equalizer output common mode at +/- {gen.VTH} V ({gen.THRESHOLD_MV} mV across); the threshold generator is out of scope",
              f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}", ""]
-    for group, name in (("line", "line benches"), ("full", "full decks"), ("replay", "replay transient grid"), ("ac", "AC grid"), ("term", "terminal voltages"),
+    for group, name in () if fleet_lines is not None else (("line", "line benches"), ("full", "full decks"), ("replay", "replay transient grid"), ("ac", "AC grid"), ("term", "terminal voltages"),
                         (NOMINAL, "nominal-point replay decks in one job")):
         lines.append(f"- **Fleet grid ({name})**: {fleet_line(fleets.get(group))}")
         for k, earlier in enumerate(earlier_launches(group), 1):
             lines.append(f"  - earlier launch {k}: {fleet_line(earlier)} The launch above kept its finished units and re-ran what it lost.")
-    local = [uid for uid, r in results.items() if r["status"].startswith("local")]
+    lines += fleet_lines or []
+    local = sorted(uid for uid, r in results.items() if r["status"].startswith("local"))
     lines += [f"- **Units graded**: {sum('ungraded' not in r and r['status'] != 'missing' for r in results.values())} of {len(results)}; "
               f"{len(local)} single local debug point(s)" + (f" ({', '.join(local)})" if local else ""), ""]
     lines += summary_section(results)
@@ -621,7 +652,7 @@ def ac_section(results: dict[str, dict]) -> list[str]:
         out.append(f"| {pvt(r['point'])} | {cell('00')} | {cell('01')} | {cell('10')} | {cell('11')} | "
                    f"{' / '.join(fmt(b[c]['31m25mhz'], 2) for c in ('01', '10', '11'))} | {' / '.join(fmt(b[c]['62m5mhz'], 2) for c in ('01', '10', '11'))} | "
                    f"{fmt(s['10']['31m25mhz'], 2)} / {fmt(s['11']['31m25mhz'], 2)} | {fmt(s['11']['62m5mhz'], 2)} | {fmt(t['eq_out_cm_v'], 3)} | "
-                   f"{fmt(1e3 * t['sp_in_v'], 4) if t['sp_in_v'] is not None else 'n/a'} / {fmt(t['sn_in_v'], 4) if t['sn_in_v'] is not None else 'n/a'} | "
+                   f"{fmt(1e3 * t['sp_in_v'], 4) if t['sp_in_v'] is not None else 'n/a'} / {fmt(1e3 * t['sn_in_v'], 4) if t['sn_in_v'] is not None else 'n/a'} | "
                    f"{fmt(1e3 * t['sp_eq_v'], 4) if t['sp_eq_v'] is not None else 'n/a'} / {fmt(1e3 * t['sn_eq_v'], 4) if t['sn_eq_v'] is not None else 'n/a'} |")
     out += ["", "Boost ranges over the grid: " + "; ".join(f"{k}: {fmt(min(v), 2)} to {fmt(max(v), 2)} dB over {len(v)} points" if v else f"{k}: no data" for k, v in stats.items()) + ".", ""]
     return out
@@ -637,8 +668,12 @@ def full_decks(results: dict[str, dict], len_m: float) -> list[tuple[str, dict]]
     return [(uid, r) for uid, r in sorted(results.items()) if r.get("full") and r.get("len_m") == len_m]
 
 
+def point_of(r: dict) -> PvtPoint:
+    return PvtPoint(resolve_corners([r["point"]["corner"]])[0], r["point"]["temp_c"], r["point"]["vdd"])
+
+
 def nominal_only(decks: list[tuple[str, dict]]) -> list[tuple[str, dict]]:
-    return [(uid, r) for uid, r in decks if nominal(PvtPoint(resolve_corners([r["point"]["corner"]])[0], r["point"]["temp_c"], r["point"]["vdd"]))]
+    return [(uid, r) for uid, r in decks if nominal(point_of(r))]
 
 
 def graded_decks(results: dict[str, dict], len_m: float, amp: float = 1.0) -> list[tuple[str, dict]]:
@@ -665,7 +700,7 @@ def length_stats(results: dict[str, dict], len_m: float, with_full: bool = False
             "errors": errors, "zero_errors": sum(row[2]["sequence"]["errors_by_level"]["0"] for row in rows),
             "fewest": (fewest[2]["sequence"]["errors"], fewest[1], fewest[0]) if fewest else None,
             "eye": (biggest["height_mv"], biggest["height_norm"]) if biggest else None,
-            "positive": sum(m > 0 for m in margins), "margins": len(margins), "best_margin_v": max(margins) if margins else None}
+            "positive": sum(m > 0 for m in margins), "margins": len(margins), "tightest_margin_v": min((m for m in margins if m > 0), default=max(margins, default=None))}
 
 
 def zero_share(stats: dict) -> int:
@@ -702,7 +737,8 @@ def summary_section(results: dict[str, dict]) -> list[str]:
         out.append(f"- **100 m, 1.00 V peak ({far['n']} of 45 points)**: codes 00 / 01 / 10 / 11 match the launched sequence at {c['00']} / {c['01']} / {c['10']} / {c['11']} points; "
                    f"the fewest errors are {far['fewest'][0]} of 2047 (code {far['fewest'][1]}, deck {far['fewest'][2]}), and {zero_share(far)} % of the wrong UIs are zero-level UIs. "
                    + (f"The largest eye between adjacent levels behind a boosted code is {fmt(far['eye'][0], 4)} mV ({fmt(far['eye'][1], 3)} of the outer amplitude), "
-                      f"while {far['positive']} of {far['margins']} code-points have a positive slicing margin at the +/- {gen.THRESHOLD_MV} mV thresholds (the closest, {1e3 * far['best_margin_v']:.0f} mV)."
+                      f"while {far['positive']} of {far['margins']} code-points have a positive slicing margin at the +/- {gen.THRESHOLD_MV} mV thresholds "
+                      f"({'the tightest of those' if far['positive'] else 'the closest'}, {1e3 * far['tightest_margin_v']:.0f} mV)."
                       if far["eye"] else "No boosted code opens the eye."))
     inter = [r for _, r in graded_decks(results, INTERMEDIATE_LEN_M)]
     if inter:
@@ -714,6 +750,12 @@ def summary_section(results: dict[str, dict]) -> list[str]:
         norm = lambda r, c: r["transient"]["codes"][c]["eye"]["height_norm"]  # noqa: E731
         out.append(f"- **Negative controls (tt / 27 C / 3.30 V, 1.00 V peak)**: at 100 m the bypassed equalizer (code 00) leaves {fmt(norm(a100, '00'), 3)} of the outer amplitude between adjacent levels "
                    f"against {fmt(norm(a100, '01'), 3)} and {fmt(norm(a100, '10'), 3)} for codes 01 and 10, and {fmt(norm(a0, '00'), 3)} for code 00 at 0 m.")
+    dc = next((r["ac"]["thresholds"] for _, r in by_group(results, "ac") if "ac" in r and nominal(point_of(r))
+               and r["ac"].get("thresholds", {}).get("sp_eq_v") is not None), None)
+    if dc:
+        out.append(f"- **Margin against the DC switching point (tt / 27 C / 3.30 V)**: slicing margins are measured to the ideal +/- {gen.THRESHOLD_MV} mV, "
+                   f"while the slicer pair `sp` switches at {fmt(abs(1e3 * dc['sp_eq_v']), 4)} mV differential at DC; a positive margin smaller than the difference "
+                   f"({fmt(abs(abs(1e3 * dc['sp_eq_v']) - float(gen.THRESHOLD_MV)), 2)} mV) does not by itself clear the switching point.")
     controls = [(uid, r) for uid, r in results.items() if "transient" in r]
     if controls:
         strong = sum(r["transient"]["control"]["errors"] > r["transient"]["codes"]["11"]["sequence"]["errors"] for _, r in controls)
@@ -978,10 +1020,10 @@ def failures(results: dict[str, dict]) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["stage", "submit", "collect", "local", "units"])
-    ap.add_argument("--note", help="for `collect`: a line for the record")
+    ap.add_argument("command", choices=["stage", "submit", "collect", "local", "units", "rerender"])
+    ap.add_argument("--note", help="for `collect` / `rerender`: a line for the record")
     ap.add_argument("--resume", action="store_true", help="for `submit`: klt sim --resume, to re-launch the shards a capacity refusal left unlaunched")
-    ap.add_argument("rest", nargs="*", help="groups for `submit`, or the unit id for `local`")
+    ap.add_argument("rest", nargs="*", help="groups for `submit`, the unit id for `local`, or the record id for `rerender`")
     args = ap.parse_args()
     BUILD.mkdir(parents=True, exist_ok=True)
     if args.command == "stage":
@@ -994,6 +1036,8 @@ def main() -> int:
         return max(submit(group, args.resume) for group in groups)
     if args.command == "local":
         return run_local(args.rest[0])
+    if args.command == "rerender":
+        return rerender(args.rest[0], args.note)
     if args.command == "units":
         for uid, meta in sorted(units().items()):
             print(uid, meta["group"], meta["params"])

@@ -105,7 +105,7 @@ def test_the_summary_and_the_fixed_setting_verdict_are_counted_from_the_units(ca
     assert "codes 00 / 01 / 10 / 11 match the launched sequence at 0 / 0 / 0 / 0 points" in summary
     assert "the fewest errors are 200 of 2047 (code 01, deck r100m_a), and 43 % of the wrong UIs are zero-level UIs." in summary
     assert ("The largest eye between adjacent levels behind a boosted code is 200 mV (0.4 of the outer amplitude), "
-            "while 4 of 8 code-points have a positive slicing margin at the +/- 450 mV thresholds (the closest, 10 mV).") in summary
+            "while 4 of 8 code-points have a positive slicing margin at the +/- 450 mV thresholds (the tightest of those, 10 mV).") in summary
     assert "errors of codes 00 / 01 / 10 / 11 are 296 / 302 / 322 / 460." in summary
     assert "the bypassed equalizer (code 00) leaves 0.1 of the outer amplitude between adjacent levels against 0.2 and 0.3 for codes 01 and 10" in summary
     assert "7 of 7 decks with a transient have more errors from the swapped reference than from code 11 with the right one." in summary
@@ -138,3 +138,48 @@ def test_an_instance_cap_refusal_and_a_launcher_timeout_are_named_for_what_they_
     assert "1 of them a capacity refusal" in line
     line = campaign.fleet_line({"status": "refused", "code": None, "limit": None, "message": "launch timed out after 900.0s"})
     assert line.startswith("LAUNCH FAILED -- launch timed out after 900.0s") and "None" not in line and "pending, not passed" in line
+
+
+def test_the_summary_names_the_tightest_positive_margin_and_the_closest_negative_one(campaign):
+    decks = {"r100m_a": deck(100, [1, 1, 0, 1], margin_v=0.0908), "r100m_b": deck(100, [1, 1, 0, 1], margin_v=0.0508)}
+    assert "(the tightest of those, 51 mV)" in "\n".join(campaign.summary_section(decks))
+    decks = {"r100m_a": deck(100, [1, 1, 1, 1], margin_v=-0.2), "r100m_b": deck(100, [1, 1, 1, 1], margin_v=-0.03)}
+    assert "(the closest, -30 mV)" in "\n".join(campaign.summary_section(decks))
+
+
+def test_the_ac_table_states_both_pin_thresholds_in_millivolts(campaign):
+    point = ac_point(8.0, 10.0, 11.0)
+    codes = ("00", "01", "10", "11")
+    point["ac"] |= {"gains_db": {c: {f: 1.0 for f in ("1mhz", "31m25mhz", "62m5mhz")} for c in codes},
+                    "shortfall_db": {c: {f: 1.0 for f in ("31m25mhz", "62m5mhz")} for c in codes},
+                    "thresholds": {"sp_in_v": 0.3083, "sn_in_v": -0.3083, "sp_eq_v": -0.4563, "sn_eq_v": 0.4563, "eq_out_cm_v": 1.94}}
+    assert "| 308.3 / -308.3 | -456.3 / 456.3 |" in "\n".join(campaign.ac_section({"ac_tt": point}))
+    assert "a positive margin smaller than the difference (6.3 mV)" in "\n".join(campaign.summary_section({"ac_tt": point}))
+
+
+def test_a_unit_is_graded_only_from_the_launch_whose_status_it_carries(campaign):
+    for launch_name in ("replay", "nominal"):
+        (campaign.OUT / launch_name / "u").mkdir(parents=True)
+        (campaign.OUT / launch_name / "u" / "stdout.bin").write_bytes(b"")
+    assert campaign.unit_dir("u", "replay", "nominal") == campaign.OUT / "nominal" / "u"
+    assert campaign.unit_dir("u", "replay", "replay") == campaign.OUT / "replay" / "u"
+    (campaign.OUT / "nominal" / "u" / "stdout.bin").unlink()
+    assert campaign.unit_dir("u", "replay", "nominal") is None
+
+
+def test_a_rerender_supersedes_without_touching_the_older_record(campaign, monkeypatch, tmp_path):
+    monkeypatch.setattr(campaign, "RECORDS", tmp_path / "records")
+    campaign.RECORDS.mkdir()
+    dut = campaign.sha256_file(campaign.REPO / "design/netlist/eth_rx_fe.spice")[:16]
+    old = {"git": {"commit": "a" * 40}, "note": "first.", "dut_sha256_16": dut, "fleets": {}, "units": {}}
+    (campaign.RECORDS / "old.json").write_text(json.dumps(old))
+    fleet = "- **Fleet grid (line benches)**: pass.\n  - earlier launch 1: refused."
+    (campaign.RECORDS / "old.md").write_text(fleet + "\n")
+    assert campaign.rerender("old", "why.") == 0
+    new, = (p for p in campaign.RECORDS.glob("*.md") if p.name != "old.md")
+    text = new.read_text()
+    assert fleet in text and "Supersedes old:" in text and "why. Its note: first." in text
+    assert (campaign.RECORDS / "old.md").read_text() == fleet + "\n"
+    (campaign.RECORDS / "old.json").write_text(json.dumps(old | {"dut_sha256_16": "0"}))
+    with pytest.raises(SystemExit):
+        campaign.rerender("old")

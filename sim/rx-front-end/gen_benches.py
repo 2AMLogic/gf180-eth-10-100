@@ -277,7 +277,7 @@ def instances(sab_bits: tuple[int, int]) -> list[str]:
     its own tracking reference pair."""
     out = ["* Five instances of the front end share the pins and the bias: the four boost codes and one",
            "* negative control. Each instance's vrefp / vrefn is an IDEAL pair centred on that instance's",
-           f"* own equalizer output common mode at +/- {VTH} V (the reference the #49 bench used at tt).",
+           f"* own equalizer output common mode at +/- {VTH} V.",
            "* Instance x is the control: its reference pair is swapped, so sp fires while v(eqp) - v(eqn) is",
            f"* below +{THRESHOLD_MV} mV and sn while it is above -{THRESHOLD_MV} mV: each threshold sits on the wrong side of the",
            "* zero level, and a sequence comparison against it must fail."]
