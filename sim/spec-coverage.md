@@ -43,7 +43,7 @@ the linked record's Git line. Links are relative to `sim/`.
 | 13 | 100BASE-TX TX jitter | no evidence | — | — | No bench. The [VCO record](vco-tuning/records/20261224-105306-b885f29.md) has status error and does not claim this row. |
 | 14 | 10BASE-T TX differential peak voltage | interim (schematic) | [20261224-141917-96a7ae2](tx-line-driver/records/20261224-141917-96a7ae2.md) | `96a7ae2` | Misses the 2.2 V floor at ss / 125 °C / 2.97 V (data and NLP about 1.86 V); tt and ff pass. Local points; 45-point grid, M81 and mismatch MC not run. |
 | 15 | 10BASE-T TX rise/fall time and jitter | no evidence | — | — | No bench. |
-| 16 | MDI return loss | no evidence | — | — | No bench. |
+| 16 | MDI return loss | no evidence | — | — | A bench is in `mdi-return-loss/` (issue #68), but no record is committed: the M45 fleet launch was refused for capacity. |
 | 17 | 100BASE-TX RX cable reach and BER | interim (schematic) | [20261224-221956-c0592d3](rx-front-end/records/20261224-221956-c0592d3.md) | `c0592d3` | The record does not claim this row and holds no BER estimate. Misses: at 100 m no boost code matches the launched sequence at any of 45 points (fewest errors 262 of 2047). M45 only; M81 and mismatch MC not run. |
 | 18 | 100BASE-TX signal detect | no evidence | — | — | No committed record of signal detect. |
 | 19 | 10BASE-T receiver | no evidence | — | — | No committed record of the 10BASE-T receiver. |
