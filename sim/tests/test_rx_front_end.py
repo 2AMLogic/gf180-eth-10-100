@@ -164,8 +164,11 @@ def test_the_bench_is_labelled_as_schematic_evidence_with_its_ideal_elements():
 def test_the_bench_states_its_ideal_elements_in_the_fragment():
     text = (EXPERIMENT / "testbench" / "rx_fe_dc_ac.spice").read_text()
     assert "IDEAL" in text and "bias generator" in text
-    assert "Vvrefp vrefp 0 {vrefp}" in text and "Vvrefn vrefn 0 {vrefn}" in text
-    assert len(re.findall(r"^Xd(00|01|10|11) rxp rxn avdd vss vrefp vrefn b0_\1 b1_\1 eqp\1 eqn\1 sp\1 sn\1 ibias_\1 eth_rx_fe$",
+    for code in ("00", "01", "10", "11"):
+        # Each instance's ideal reference pair tracks its own output common mode and spans the grader's threshold.
+        assert f"Brefp_{code} vrefp_{code} 0 V='0.5*(v(eqp{code})+v(eqn{code}))+0.225'" in text
+        assert f"Brefn_{code} vrefn_{code} 0 V='0.5*(v(eqp{code})+v(eqn{code}))-0.225'" in text
+    assert len(re.findall(r"^Xd(00|01|10|11) rxp rxn avdd vss vrefp_\1 vrefn_\1 b0_\1 b1_\1 eqp\1 eqn\1 sp\1 sn\1 ibias_\1 eth_rx_fe$",
                           text, re.M)) == 4
 
 
@@ -213,7 +216,7 @@ def test_the_nominal_point_shows_the_boost_and_both_thresholds(tmp_path):
     # and no single-pole shelf reaches the 14.1 dB the channel takes at 62.5 MHz.
     assert abs(m["shortfall10_31m25mhz_db"]) < 0.5, m["shortfall10_31m25mhz_db"]
     assert all(m[f"shortfall{code}_62m5mhz_db"] > 0 for code in ("01", "10", "11"))
-    assert 0.10 < abs(m["eq_at_th_sp_v"]) < 0.15 and 0.10 < abs(m["eq_at_th_sn_v"]) < 0.15
+    assert 0.42 < abs(m["eq_at_th_sp_v"]) < 0.49 and 0.42 < abs(m["eq_at_th_sn_v"]) < 0.49
     assert m["th_sp_in_v"] > 0 > m["th_sn_in_v"]
     assert m["eq_gain_dc"] < 0, "the equalizer inverts, so the positive threshold is a negative input"
     for out in ("sp", "sn"):

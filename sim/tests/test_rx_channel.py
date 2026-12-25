@@ -75,7 +75,8 @@ def test_the_benches_are_labelled_as_schematic_evidence_with_their_ideal_element
         assert "IDEAL" in text and "bias generator" in text
         assert tb.subckt_paths[-1].name == "eth_rx_fe.spice", "the DUT is the last shared subcircuit"
     ac = testbench.load(SIM_DIR / "rx-fe-ac-grid")
-    assert "vrefp = 2.0 V" in ac.evidence.extra["ideal_reference"]
+    assert "tracking" in ac.evidence.extra["ideal_reference"] and "450 mV" in ac.evidence.extra["ideal_reference"]
+    assert 2 * 0.225 == eye.VTH, "the benches' reference span is the grader's threshold"
     for experiment in ("rx-fe-direct", "rx-fe-chan", "rx-fe-terminal"):
         tb = testbench.load(SIM_DIR / experiment)
         assert "tracking" in tb.evidence.extra["ideal_reference"]
@@ -88,8 +89,8 @@ def test_the_benches_are_labelled_as_schematic_evidence_with_their_ideal_element
         text = tb.captured_netlist().decode()
         assert text.count(" eth_rx_fe\n") == 5, "four boost codes and the control instance"
         # The control's reference pair is swapped against the codes' pairs.
-        assert "Brefp_x vrefp_x 0 V='0.5*(v(eqpx)+v(eqnx))-0.06'" in text
-        assert "Brefp_11 vrefp_11 0 V='0.5*(v(eqp11)+v(eqn11))+0.06'" in text
+        assert "Brefp_x vrefp_x 0 V='0.5*(v(eqpx)+v(eqnx))-0.225'" in text
+        assert "Brefp_11 vrefp_11 0 V='0.5*(v(eqp11)+v(eqn11))+0.225'" in text
         assert "Xch mdi rxl eth_tp_cat5 len_m={len_m}" in text if experiment == "rx-fe-chan" else "Xsrc rxl 0 in 0" in text
 
 

@@ -15,10 +15,7 @@
   "corners": [
     "tt"
   ],
-  "params": {
-    "vrefp": "2.0",
-    "vrefn": "1.88"
-  },
+  "params": {},
   "analyses": [
     "op",
     "ac lin 4000 50k 200meg",
@@ -174,7 +171,7 @@
     "extra": {
       "dut": "design/netlist/eth_rx_fe.spice",
       "ideal_bias": "IDEAL 50 uA current source into each DUT instance's ibias port; the DUT mirrors it into its tails (followers 2x, equalizer tail 4x, each slicer pair 2x)",
-      "ideal_reference": "vrefp = 2.0 V and vrefn = 1.88 V from the bench (120 mV around the equalizer output common mode)",
+      "ideal_reference": "IDEAL reference tracking: every instance's vrefp / vrefn is an ideal voltage pair centred on that instance's own equalizer output common mode, +/- 0.225 V (450 mV across); the bias generator and the threshold generator are out of scope",
       "boost_codes": "b1 b0 of instances 00, 01, 10, 11: flat, RZA branch, RZB branch, both",
       "channel_loss_db": "section 4.4, 100 m Cat 5: 1.9 dB at 1 MHz, 11.0 dB at 31.25 MHz, 16.0 dB at 62.5 MHz; loss differences against 1 MHz: 9.1 and 14.1 dB"
     },

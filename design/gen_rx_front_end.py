@@ -39,11 +39,12 @@ first cut), so the branches use 4 pF of MIM (45 um x 45 um) each.
 Each slicer is a signal pair and a reference pair sharing two drains with a
 ``pfet_03v3`` mirror load, then an inverter. The reference pair carries the
 same tail current as the signal pair, so the output changes when
-v(inp) - v(inn) crosses v(refp) - v(refn) (about -125 mV at the equalizer
-output for the bench's 120 mV reference, where refp = vrefn and
-refn = vrefp). The reference stays inside the
-pairs' linear range; past it both pairs saturate and the output current
-would collapse, so a larger threshold needs degeneration or a scaled pair.
+v(inp) - v(inn) crosses v(refp) - v(refn) (about -455 mV at the equalizer
+output for the benches' 450 mV reference, where refp = vrefn and
+refn = vrefp). The reference has to stay inside the pairs' linear range; past
+it both pairs saturate and the output current collapses. The pairs are
+therefore scaled to W/L = 4 (4 um / 1 um, about 0.38 V overdrive at 50 uA a
+side): the W 20 um pairs of issue #49 do not switch cleanly at 450 mV.
 The two instances share the reference pins and differ only in which
 equalizer output goes to ``inp``: ``XSLP`` slices the positive threshold
 onto ``sp``, ``XSLN`` the negative one onto ``sn``. Those signs are at the
@@ -85,8 +86,10 @@ RZA_W, RZA_L = "1u", "6.5u"
 RZB_W, RZB_L = "1u", "2.4u"
 C_W, C_L = "45u", "45u"
 SW_W, SW_L = "40u", "0.35u"
-#: Slicer: input and reference pairs, their tails, the mirror load.
-SL_W, SL_L, M_SL = "20u", "0.5u", 2
+#: Slicer: input and reference pairs, their tails, the mirror load. The pairs
+#: are scaled small (W/L = 4) so their linear range holds the 450 mV threshold
+#: of issue #55: at 50 uA a side the reference pair is not yet fully steered.
+SL_W, SL_L, M_SL = "4u", "1u", 2
 MR_W, MR_L = "20u", "1u"
 #: Tail mirror unit (nfet_03v3), one unit per 50 uA. A 3.3 V device because the
 #: equalizer tail node sits near 0.3 V.
