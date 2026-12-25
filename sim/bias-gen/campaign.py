@@ -276,7 +276,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
           f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
           "- **Grid**: M81 (spec section 2.1); BJT and diode models follow the process corner (ff / ss) and are typical elsewhere",
           "- Not covered: mismatch Monte Carlo, extracted parasitics, supply noise / PSRR, load and magnetics tolerance.",
-          "", "## Output currents over M81", "",
+          "", f"## Output currents ({covered[BIAS_BENCHES[0]]} of {total} M81 points)", "",
           "| quantity | mode | min (corner) | tt / 27 C / 3.30 V | max (corner) |", "|---|---|---|---|---|"]
     for mode in ("100", "10"):
         live = "i100" if mode == "100" else "i10"
@@ -326,20 +326,22 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     n_eq = [(len(u["equilibria_v"]), cid(u), u["equilibria_v"]) for u in eq if "equilibria_v" in u]
     bad = [f"{c} ({n})" for n, c, _ in n_eq if n != 1]
     where = [v for n, _, vs in n_eq for v in vs]
-    recovered = [cid(u) for u in dead if "f100" in u["measurements"] and "i100_m100" in opm.get(cid(u), {})
+    ran_dead = [u for u in dead if u["measurements"]]
+    recovered = [cid(u) for u in ran_dead if "f100" in u["measurements"] and "i100_m100" in opm.get(cid(u), {})
                  and abs(u["measurements"]["f100"] / opm[cid(u)]["i100_m100"] - 1) < 0.01]
     L += [f"- Forced-vfb sweep, 0 to 2 V: {len(n_eq)} points run; points with other than one equilibrium: {', '.join(bad) or 'none'}"
           + (f"; the equilibrium lies at {min(where):.4f} to {max(where):.4f} V (the sweep step is 5 mV)." if where else "."),
-          f"- Released with the supply up from pbias = vcas = bandgap fb = VDD and vfb = vref = 0: {len(recovered)} of {len(dead)} points reach the operating-point current within 1 % by 399 us."
-          + ("" if len(recovered) == len(dead) else f" Not: {', '.join(sorted(cid(u) for u in dead if cid(u) not in recovered))}."),
+          f"- Released with the supply up from pbias = vcas = bandgap fb = VDD and vfb = vref = 0: {len(recovered)} of {len(ran_dead)} points run reach the operating-point current within 1 % by 399 us."
+          + ("" if len(recovered) == len(ran_dead) else f" Not: {', '.join(sorted(cid(u) for u in ran_dead if cid(u) not in recovered))}."),
           "", "## TX peak with the code calibrated at 27 C / 3.30 V per process corner (spec section 6.3)", "",
-          "Derived from the 64-code trim sweep of every M81 point (all simulated with both biases; no point is interpolated): the code each corner's 27 C / 3.30 V sweep selects (closest to 1.00 / 2.50 V inside the guard-banded window) is held and the two polarities are read at it. The sweep drives 100 ns halves, not traffic. Windows: 0.95-1.05 V (100), 2.2-2.8 V (10). The bias generator and bandgap are untrimmed (bandgap trim code 32). In the real-bias sweep the mode-10 phase starts 2 us later than in the issue #48 bench: the generator takes about 0.5 us to settle after the mode switch, and that bench reads the first 10BASE-TX code 100 ns after it.", "",
-          "| corner | mode | code real | code ideal | real: points inside | ideal: points inside |", "|---|---|---|---|---|---|"]
+          f"Derived from 64-code trim sweeps, with real and ideal bias, simulated at {covered[TRIM_BENCHES['real']]} and {covered[TRIM_BENCHES['ideal']]} of {total} points (no point is interpolated): the code each corner's 27 C / 3.30 V sweep selects (closest to 1.00 / 2.50 V inside the guard-banded window) is held and the two polarities are read at it. The sweep drives 100 ns halves, not traffic. Windows: 0.95-1.05 V (100), 2.2-2.8 V (10). The bias generator and bandgap are untrimmed (bandgap trim code 32). In the real-bias sweep the mode-10 phase starts 2 us later than in the issue #48 bench: the generator takes about 0.5 us to settle after the mode switch, and that bench reads the first 10BASE-TX code 100 ns after it.", "",
+          "| corner | mode | code real | code ideal | real: inside / run | ideal: inside / run |", "|---|---|---|---|---|---|"]
+    inside = lambda rows, b: f"{sum(r[b]['result'] == 'pass' for r in rows)} / {sum(r[b]['result'] != 'not run' for r in rows)}"  # noqa: E731
     for corner in [c.name for c in resolve_corners(["m81"])]:
         for mode in ("100", "10"):
             rows = [r for r in cal if r["corner"] == corner and r["mode"] == mode]
             code = lambda b: codes.get(b, {}).get(corner, {}).get(mode, "not run")  # noqa: E731
-            L.append(f"| {corner} | {mode} | {code('real')} | {code('ideal')} | {sum(r['real']['result'] == 'pass' for r in rows)} of {len(rows)} | {sum(r['ideal']['result'] == 'pass' for r in rows)} of {len(rows)} |")
+            L.append(f"| {corner} | {mode} | {code('real')} | {code('ideal')} | {inside(rows, 'real')} | {inside(rows, 'ideal')} |")
     L += ["", "| corner | T | VDD | mode | real +/- V | real | ideal +/- V | ideal |", "|---|---|---|---|---|---|---|---|"]
     missing = [r for r in cal if r["real"]["result"] == "not run" and r["ideal"]["result"] == "not run"]
     if missing:
@@ -349,7 +351,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
             continue
         v = lambda b: f"{r[b]['pos']:.4g} / {r[b]['neg']:.4g}" if "pos" in r[b] else r[b].get("why", "--")  # noqa: E731
         L.append(f"| {r['corner']} | {r['temp_c']:g} C | {r['vdd']:g} V | {r['mode']} | {v('real')} | {r['real']['result']} | {v('ideal')} | {r['ideal']['result']} |")
-    L += ["", "## Row 10 range, real against ideal bias (min over each corner's 9 points)", "",
+    L += ["", "## Row 10 range, real against ideal bias (min over the points run of each corner's 9)", "",
           "| corner | mode | real: range below / above nominal, % | ideal | monotonic (real) |", "|---|---|---|---|---|"]
     for corner in [c.name for c in resolve_corners(["m81"])]:
         for mode in ("100", "10"):
