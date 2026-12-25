@@ -4,6 +4,7 @@
   python3 sim/rx-signal-detect/campaign.py stage <group> ...
   python3 sim/rx-signal-detect/campaign.py submit <group> ...
   python3 sim/rx-signal-detect/campaign.py local <group> <unit-id>   # one debug point
+  python3 sim/rx-signal-detect/campaign.py linear   # idle100's pin.txt by frequency response
   python3 sim/rx-signal-detect/campaign.py collect [--note "..."]
 
 Groups, each one ``klt sim`` deck list on the batch fleet:
@@ -69,6 +70,8 @@ MC_DRAWS = 200
 PULSE_SPACING_NS = 62_500.0
 PULSE_TIMES = [1000.0 + PULSE_SPACING_NS * k for k in range(3)]
 PULSE_STOP_NS = 130_000.0
+#: NLP trains in the replay: 3 pulses 8 ms apart (the 16 - 8 ms minimum).
+NLP_TIMES = [1000.0 + 8_000_000.0 * k for k in range(3)]
 #: The line runs' ends, ns: sd has asserted by about 22 us behind 100 m, and a
 #: pulse behind 100 m is over (the transformer's droop tail is millivolts).
 IDLE100_STOP_NS, PULSE_LINE_STOP_NS = 26_000.0, 8_000.0
@@ -142,6 +145,8 @@ def idle_points(vpeak: float, stop_ns: float, step_ns: float | None = None, afte
 
 def load_pin(uid: str) -> list[tuple[float, float]]:
     path = BUILD / "fleet" / "line" / uid / "pin.txt"
+    if not path.exists():
+        path = BUILD / "local" / "line" / uid / "pin.txt"
     return [(float(a) * 1e9, float(b)) for a, b in (ln.split()[:2] for ln in path.read_text().splitlines())]
 
 
@@ -186,14 +191,18 @@ def pulse_train(response, times, sign) -> list[tuple[float, float]]:
 # decks: unit id -> (deck text, input file names, output file names)
 # ---------------------------------------------------------------------------
 
-def line_decks() -> dict[str, tuple[str, list[str], list[str]]]:
+def line_stimuli() -> dict[str, tuple[list[tuple[float, float]], bool, float]]:
+    """unit id -> (launch PWL, through the channel, end in ns)."""
     pulse = [(0.0, 0.0), (995.0, 0.0), (1005.0, PULSE_PEAK), (1095.0, PULSE_PEAK), (1105.0, 0.0), (20_000.0, 0.0)]
     idle = [(t, v * AMP_100M) for t, v in
             pat.trapezoid(pat.scrambled_mlt3(pat.LAUNCHED_BITS), pat.UI_NS, pat.EDGE_NS, pat.T0_NS)]
-    cases = {"idle100": (idle, True, IDLE100_STOP_NS), "pulse_direct": (pulse, False, 20_000.0),
-             "pulse_100m": (pulse, True, PULSE_LINE_STOP_NS)}
+    return {"idle100": (idle, True, IDLE100_STOP_NS), "pulse_direct": (pulse, False, 20_000.0),
+            "pulse_100m": (pulse, True, PULSE_LINE_STOP_NS)}
+
+
+def line_decks() -> dict[str, tuple[str, list[str], list[str]]]:
     out = {}
-    for uid, (pts, channel, stop) in cases.items():
+    for uid, (pts, channel, stop) in line_stimuli().items():
         models = list(MODELS[:4 if channel else 3])
         deck = [f"* {uid}: the section 4.4 launch and RX magnetics, no DUT"]
         deck += [f'.include "{m}"' for m in models]
@@ -341,13 +350,13 @@ def local(group: str, uid: str) -> int:
     one.write_text(json.dumps(request))
     env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", PDK_ROOT=str(Path.home() / ".ciel"))
     return subprocess.run(["klt", "sim", str(one), "--backend", "local", "--format", "json", "-o",
-                           str(BUILD / "fleet" / group), "--report-out", str(directory / f"local-{uid}-report.json")],
+                           str(BUILD / "local" / group), "--report-out", str(directory / f"local-{uid}-report.json")],
                           cwd=REPO, env=env, stdout=subprocess.DEVNULL, check=False).returncode
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("stage", "submit", "local", "collect"))
+    ap.add_argument("command", choices=("stage", "submit", "local", "linear", "collect"))
     ap.add_argument("args", nargs="*")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--note", default="")
@@ -360,6 +369,10 @@ def main() -> int:
         return max(submit(g, ns.resume) for g in ns.args)
     if ns.command == "local":
         return local(*ns.args)
+    if ns.command == "linear":
+        import linear  # noqa: PLC0415 -- beside this file
+        linear.run()
+        return 0
     import collect  # noqa: PLC0415 -- beside this file
     return collect.collect(ns.note)
 

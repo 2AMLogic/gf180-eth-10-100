@@ -162,6 +162,13 @@ Ideal placeholders for the bias generator (issue #65): the follower and
 comparator tail currents and `vron` / `vroff`. Bench and record:
 `sim/rx-signal-detect/`.
 
+What has run so far is **one point, tt / 27 C / 3.30 V**; the other 44 M45
+points are pending on the batch fleet, which refused the grid jobs for
+capacity. At that point: thresholds 173 mV (assert) and 144 mV (release)
+differential peak, 118 to 200 mV over mean +/- 3 sigma of 200 mismatch draws
+(window 100 to 250 mV); assert in 20.5 us and release in 21.8 us; no
+assertion for link pulses or for 0.18 Vpp.
+
 ## Hand-committed netlists
 
 Until a cell is captured in xschem and exported with `klt netlist`, its

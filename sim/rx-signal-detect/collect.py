@@ -37,10 +37,12 @@ TB = c.BUILD / "cosim.vvp"
 # -- units --------------------------------------------------------------------
 
 def unit_dir(group: str, uid: str) -> Path | None:
-    """The unit's tree, only if its deck ran to its final DONE."""
-    for out in (c.BUILD / "fleet" / group).rglob(f"{uid}/stdout.bin"):
-        if b"\nDONE" in out.read_bytes():
-            return out.parent
+    """The unit's tree (the fleet's, else a local single-unit run's), only if
+    its deck ran to its final DONE."""
+    for where in ("fleet", "local"):
+        for out in (c.BUILD / where / group).rglob(f"{uid}/stdout.bin"):
+            if b"\nDONE" in out.read_bytes():
+                return out.parent
     return None
 
 
@@ -96,8 +98,12 @@ def cosim(tag: str, on, off, stop_ns: float, offset: float) -> list[tuple[float,
     lines = [ln.split() for ln in done.stdout.splitlines()]
     if not any(ln and ln[0] == "END" for ln in lines):
         raise RuntimeError(f"{tag}: the replay did not reach its end: {done.stdout[-300:]}")
-    return [(int(t) / 1000 - offset, int(v)) for kind, t, v in (ln for ln in lines if ln and ln[0] == "SD")
-            if int(t) > 0 and v in "01"]
+    changes = [(int(t) / 1000 - offset, int(v)) for _, t, v in (ln for ln in lines if ln and ln[0] == "SD")
+               if v in "01"]
+    # Reset's sd = 0 is where sd starts, not a change of it.
+    while changes and changes[0][1] == 0:
+        changes.pop(0)
+    return changes
 
 
 def wide(spans):
@@ -178,8 +184,9 @@ def grade_pulse(pid: str) -> dict | None:
     spans, _ = hits(unit / "code.txt", len(c.PULSE_CASES))
     out = {}
     for i, (sign, path) in enumerate(c.PULSE_CASES):
-        per_pulse = [[[(a - at, b - at) for a, b in pol if at <= a < at + c.PULSE_SPACING_NS] for pol in spans[i]]
-                     for at in c.PULSE_TIMES]
+        # A hit can open a few ns before its nominal launch time (edge centring).
+        per_pulse = [[[(a - at, b - at) for a, b in pol if at - 100 <= a < at - 100 + c.PULSE_SPACING_NS]
+                      for pol in spans[i]] for at in c.PULSE_TIMES]
         counts = [len(p[0]) + len(p[1]) for p in per_pulse]
         lasts = [max((b for pol in p for _, b in pol), default=0.0) for p in per_pulse]
         # Every hit of any of the three responses: the widest reading of one pulse.
@@ -289,10 +296,25 @@ def span(values, f=us) -> str:
     return f"{f(min(vals))} to {f(max(vals))}" if vals else "pending"
 
 
+def line_check() -> str:
+    path = c.BUILD / "linear" / "check.txt"
+    if not path.exists():
+        return "No cross-check of that route was recorded."
+    direct, peak, ladder, peak100 = path.read_text().split()
+    return (f"Cross-check against the transients: direct pulse, worst difference {direct} mV on {peak} V (the 1 ns gear transient is itself that far out: "
+            "refining its maximum step to 0.25 and 0.05 ns takes the difference from 19.5 to 11.1 and 9.7 mV; the 28 mV guard was set after seeing the first figure). "
+            f"100 m pulse, worst difference {ladder} mV on {peak100} V, on the pulse's fast edge; the tails agree to 0.1 mV. A 0.25 ns transient of that "
+            "deck over the first 2.1 us (run by hand, not part of collect) is 42 mV from the frequency response and 219 mV from the 1 ns transient, so the 1 ns "
+            "run is the less accurate one. The link-pulse cases still use it: the error is on an edge far above threshold.")
+
+
 def collect(note: str) -> int:
     (c.BUILD / "events").mkdir(parents=True, exist_ok=True)
     subprocess.run(["iverilog", "-g2012", "-o", str(TB), str(c.HERE / "cosim_tb.v"), str(c.RTL)], check=True)
-    pin = c.load_pin("idle100") if (c.BUILD / "fleet" / "line" / "idle100" / "pin.txt").exists() else []
+    try:
+        pin = c.load_pin("idle100")
+    except FileNotFoundError:
+        pin = []
     t0 = next((t for t, v in pin if abs(v) > 0.05), None)
     pts = [p[0] for p in c.points()]
     with ThreadPoolExecutor(2) as pool:
@@ -318,7 +340,7 @@ def collect(note: str) -> int:
            f"| Assert, 0.50 Vpp IDLE at the pins | <= 1 ms | {tally(list(step.values()), 'assert_pass')} | {span(get(step, 'assert_ns'))} us |",
            f"| Release, step 0.50 to 0.19 Vpp | <= 350 us | {tally(list(step.values()), 'release_pass')} | {span(get(step, 'release_ns'))} us |",
            f"| NLP and FLP, 2.80 V peak, direct and 100 m, both polarities | never asserts | {tally(list(pulse.values()))} | -- |",
-           f"| 0.18 Vpp IDLE held 2 ms; forced-low threshold asserts | never asserts; control asserts | {tally(list(neg.values()))} | -- |",
+           f"| 0.18 Vpp IDLE (65.6 us analog, hit stream replayed to 2 ms); forced-low threshold asserts | never asserts; control asserts | {tally(list(neg.values()))} | -- |",
            f"| Threshold mean +/- 3 sigma, {c.MC_DRAWS} mismatch draws | 100 to 250 mV peak (0.20 to 0.50 Vpp) | {tally(mcs)} | "
            f"{span([m and m['lo3'] for m in mcs], mv)} mV low side, {span([m and m['hi3'] for m in mcs], mv)} mV high side |",
            f"| Terminal voltages at +/- 2.80 V, 3.63 V supply | DR-0001 D10 | {tally(list(term.values()))} | -- |", ""]
@@ -335,8 +357,10 @@ def collect(note: str) -> int:
            "- Passive corners are not run: the detector and its load hold no on-chip resistor or MIM capacitor, and the threshold is not a resistor ratio "
            "(the levels are ideal), so M45 is the whole matrix and no ratio-mismatch envelope applies. An on-chip reference would reopen both.",
            "- Sense point: the RX pins.",
-           "- The pin waveforms of the 100 m case and of one link pulse come from the section 4 launch, channel and magnetics at nominal values with 100 fF per pin "
-           "standing in for the DUT's gates, run once each (linear, no PVT dependence) on the dispatch host, one unit at a time, because the fleet refused them for capacity.",
+           "- The pin waveforms come from the section 4 launch, channel and magnetics at nominal values with 100 fF per pin standing in for the DUT's gates "
+           "(linear, no PVT dependence), made on the dispatch host after the fleet refused the `line` job for capacity. The two link-pulse ones are single transient units. "
+           "The 100 m IDLE one is the same netlist's `.ac` response convolved with the launch by FFT (`linear.py`), because its transient would not finish in the time available. "
+           + line_check(),
            f"- The direct-pin IDLE cases set the differential pin voltage with an ideal source across the 49.9 ohm pair (spec section 4.4, direct-pin stimulus), {c.pat.EDGE_NS:g} ns edges.",
            f"- Assert time runs from the first valid IDLE at the pins ({'pending' if t0 is None else f'{t0:.0f} ns'} for 100 m, {c.pat.T0_NS:g} ns direct) to sd, "
            f"release from the step at {c.STEP_NS / 1000:g} us. Each is the worst of {len(OFFSETS)} stimulus positions against the RTL's window boundaries. "
@@ -371,7 +395,25 @@ def collect(note: str) -> int:
                "| device.terminal | min, V | max, V |", "|---|---|---|"]
         md += [f"| {k} | {min(t['extrema'][k][0] for t in ran_term):.2f} | {max(t['extrema'][k][1] for t in ran_term):.2f} |"
                for k in ran_term[0]["extrema"]]
+    for p in pts:
+        if pulse[p] is None and mc[p]["mc"] is None:
+            continue
+        md += ["", f"## Detail at {p}", ""]
+        if mc[p]["mc"]:
+            md += [f"Mismatch, {mc[p]['mc']['draws']} draws ({mc[p]['mc']['unmeasured']} unmeasured), mV differential peak:", "",
+                   "| threshold | mean | sd | min | max | mean - 3 sd | mean + 3 sd | skew | excess kurtosis |", "|---|---|---|---|---|---|---|---|---|"]
+            md += [f"| {k} | " + " | ".join(f"{v[f] * 1000:.1f}" for f in ("mean", "sd", "min", "max", "lo3", "hi3"))
+                   + f" | {v['skew']:.2f} | {v['excess_kurtosis']:.2f} |" for k, v in mc[p]["mc"]["stats"].items()]
+        if pulse[p]:
+            md += ["", "Link pulses, each a separate case:", "", "| case | comparator hits per pulse | span of one pulse's hits, ns | sd asserted |", "|---|---|---|---|"]
+            md += [f"| {k} | {v['hits_per_pulse']} | {v['hit_span_ns']:.0f} | {'YES' if v['asserted'] else 'no'} |" for k, v in pulse[p]["cases"].items()]
+        if len([q for q in pts if pulse[q] or mc[q]["mc"]]) > 3:
+            md += ["", "Further points are in the JSON beside this file."]
+            break
     md += ["", "## Runs", ""]
+    for where, how in (("fleet", "batch fleet"), ("local", "dispatch host, one unit at a time")):
+        done = sorted(f"{d.parent.name}" for g in ("line", "mc", "pins", "dut") for d in (c.BUILD / where / g).rglob("unit.json"))
+        md.append(f"- Units with a result from the {how}: {len(done)}{' (' + ', '.join(done) + ')' if 0 < len(done) <= 16 else ''}.")
     for group in ("line", "mc", "pins", "dut"):
         jobs = fleet_jobs(group)
         md.append(f"- `{group}`: batch job ids submitted (including refused launches): {', '.join(jobs) if jobs else 'none'}.")

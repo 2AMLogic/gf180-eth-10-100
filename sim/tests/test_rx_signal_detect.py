@@ -15,6 +15,7 @@ sys.path.insert(0, str(DESIGN))
 sys.path.insert(0, str(SIM_DIR / "rx-signal-detect"))
 import campaign  # noqa: E402
 import collect  # noqa: E402
+import linear  # noqa: E402
 
 NETLIST = (DESIGN / "netlist" / "eth_sig_det.spice").read_text()
 
@@ -56,3 +57,13 @@ def test_the_matrix_is_m45_and_the_control_sits_below_the_negative_level():
     assert len(campaign.points()) == 45
     assert campaign.VTH_SABOTAGE < campaign.VPEAK_NEG < campaign.VTH_OFF < campaign.VTH_ON
     assert 2 * campaign.VPEAK_NEG == 0.18 and 2 * campaign.VPEAK_HALF == 0.50
+
+
+def test_the_frequency_route_returns_the_launch_through_a_flat_delay():
+    """H = a 3-sample delay: the response is the launch, shifted."""
+    import cmath
+
+    h = [cmath.exp(-2j * cmath.pi * k * 3 / linear.N) for k in range(linear.N // 2 + 1)]
+    h[-1] = complex(h[-1].real)
+    out = linear.respond(h, [(0.0, 0.0), (100.0, 0.0), (110.0, 1.0), (200.0, 1.0), (210.0, 0.0)], 300.0)
+    assert abs(out[108] - 0.5) < 1e-6 and abs(out[163] - 1.0) < 1e-6 and abs(out[260]) < 1e-6
