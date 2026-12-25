@@ -119,16 +119,21 @@ the low side the equalizer's tail node falls to 0.18 V at the 2.58 V pin
 (100BASE-TX) and 0.08 V at the 2.23 V pin (10BASE-TX), too little headroom
 for a real tail current source at the 10BASE-TX minimum.
 
-What issue #55 adds (`sim/rx-front-end/records/`, schematic evidence with
-the same ideal bias and an ideal threshold reference tracking each
-instance's output common mode at 120 mV across): at tt / 27 C / 3.30 V with
-a 1.00 V peak launch and 5 ns edges, the flat code decodes the 0 m signal
-(eye 1.28 V at the slicer input, 0.92 of the outer amplitude, zero errors
-over a scrambler period) while every boosted code fails there, and behind
-100 m no code does: codes 01 and 10 open the eye to about 0.2 V but the
-zero level wanders past the 120 mV thresholds (310 to 450 wrong UIs of
-2047, all at the zero level). The 45-point grids were refused by the batch
-fleet when the record was taken and are pending; the record says so.
+What issue #55 adds (`sim/rx-front-end/records/RECORD_ID`, schematic
+evidence with the same ideal bias and an ideal 450 mV threshold reference
+tracking each instance's output common mode). At tt / 27 C / 3.30 V with a
+1.00 V peak launch and 5 ns edges the sequence matches over a scrambler
+period at 0 m with code 00 and at 100 m with code 10 (also at 50 m with
+codes 01 and 10); no one code does both 0 m and 100 m. The margins at 100 m
+are small: 51 mV of slicing margin and 1 ns of timing margin on the eight-
+phase grid. The slicers switch at 450 to 469 mV at the slicer input over the
+45-point DC sweep. The 100BASE-TX terminal voltages are inside D10 at all 15
+points; the 2.80 V Manchester launch drives the equalizer outputs up to 10 mV
+past the VBD screen at 11 of 15 (issue #64). Still pending, because the batch
+fleet had no capacity: the 45-point transient sequence and eye grid and the
+full channel-and-DUT decks on this netlist. The threshold result therefore
+says nothing yet about other corners, supplies or temperatures. The earlier
+record `20261224-221956-c0592d3` has that grid on the previous netlist.
 
 ## Hand-committed netlists
 

@@ -102,7 +102,11 @@ the record it supersedes rather than editing it.
   kept beside it, and the Summary it counts from the graded units. The
   first record (`20261224-162028-62f8fad`) holds seven single local points
   with every grid refused by the fleet; `20261224-221956-c0592d3` is the
-  whole campaign (175 units) on the fleet and supersedes it.
+  whole campaign (175 units) on the fleet on the previous netlist (120 mV
+  threshold) and supersedes it; `RECORD_STEM` supersedes that
+  for the changed netlist, with the AC, terminal and line units from the
+  fleet and the tt / 27 C / 3.30 V replay decks run singly, the rest of the
+  transient grid pending fleet capacity.
 - `smoke-tx-channel/` — the harness acceptance experiment: an ideal source
   and a CMOS push-pull pair each drive the channel fixture. Not a PHY
   sub-block and not a spec claim; it proves the corner plumbing and the
