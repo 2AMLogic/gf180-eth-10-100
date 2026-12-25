@@ -103,7 +103,8 @@ Verilog sources.
   auto-negotiation, the CDR, the elasticity buffer and the analog pin
   contract are not modelled.
 - `eth_10baset.v` -- the 10BASE-T digital line side of IEEE 802.3 Clause 14:
-  Manchester coding with the preamble and SFD and the start-of-idle on the
+  Manchester coding in the IEEE 802.3 order (a 1 low then high; issue #45
+  found it reversed) with the preamble and SFD and the start-of-idle on the
   transmit side, an oversampling Manchester decoder with preamble
   alignment, end-of-frame detection and a code-violation flag on the
   receive side, normal link pulse generation and detection with a link

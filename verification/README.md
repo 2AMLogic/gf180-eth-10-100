@@ -99,7 +99,8 @@ than editing it.
   spec row is claimed as met):
   - `eth_10baset_model.py` -- the golden model: the preamble and SFD as
     wire-order bits, Manchester as half-bit levels, the start-of-idle, a
-    decoder that walks half-bit cells from each transition, a transmitter
+    decoder that starts at each transition and walks half-bit cells from
+    the half bit before it, a transmitter
     written as a cell-level schedule builder (frames, link pulses on
     schedule, the jabber cut-off and release) and the link monitor as a
     per-cycle rule. Plain functions and three small classes over bit
@@ -109,15 +110,27 @@ than editing it.
     100 ns and 16 ms link pulse and 50-150 ms link-failure window, and,
     marked **confirm**, the DP83848C datasheet's seven link pulses to link
     up, 85 ms and 500 ms jabber timers and 250 ns end-of-packet high time,
-    and the choices (IEEE 802.3 Manchester order, a 56-bit minimum
-    preamble, 50-200 ns pulse recognition). Pure standard library.
+    and the choices (a 56-bit minimum preamble, 50-200 ns pulse
+    recognition). The Manchester order is the IEEE 802.3 convention, a 1
+    low then high, sourced in the docstring to Microchip AN2371 section
+    2.2 and not marked confirm: issue #45 found the RTL sending the
+    reverse, and the model with it. Pure standard library.
   - `eth_10baset_tb.v` -- the test-only top, the bench's `hdl_toplevel`:
     the standalone runner takes no parameter overrides, so the block's
     spec-timed parameters (16 ms, 64 ms, 85 ms and 500 ms are millions of
     cycles at its 100 MHz clock) are shortened here for the bench; the
     module's own defaults are checked against the spec's numbers by the
     hermetic suite.
-  - `test_10baset.py` -- the cocotb testbench. The transmitter's level,
+  - `test_10baset.py` -- the cocotb testbench. The IEEE 802.3 Manchester
+    order, a 1 low then high, is checked against nothing of the model's:
+    a line and expectations written in the bench from the order alone show
+    a 16-octet frame's every cell (the preamble's first 1 and the SFD
+    included) and a frame started at the end of a start-of-idle sending
+    the complement of each bit then the bit, and a 64-octet frame and one
+    ending in a 1 coming back whole with an eop each, no error and the
+    link up (the model had the order reversed with the RTL, issue #45;
+    the hermetic suite reads from the bench's text that this test reaches
+    nothing of the model). The transmitter's level,
     enable and jabber flag equal the model's schedule on every cycle for
     all-zero, all-one, alternating and pseudorandom frames offered off the
     cell grid, with the literal preamble, SFD, start-of-idle and link
@@ -239,9 +252,11 @@ than editing it.
   literal bit strings, the turnaround zero and MSB-first read data, every
   malformed frame dropped with the next one decoded, the register reset
   values, masks, latches and events against literals from the datasheet
-  tables), request validation, the verdict read
-  from `results.xml` (a passing run, a planted failure, an all-skipped and
-  an empty regression) and the skip path; `test_10baset_model.py`: the
+  tables), request validation, the verdict read from `results.xml` (a
+  passing run, a planted failure, an all-skipped and an empty regression)
+  and the skip path, every planted fault still in its one place in the
+  10BASE-T RTL, and the 10BASE-T order test reaching nothing of the golden
+  model, read from the bench's text; `test_10baset_model.py`: the
   preamble and SFD and the Manchester cells as literals, the decoded bits
   of round-tripped frames, inverted, short-preamble and violated streams,
   the transmitter's schedule written out cycle by cycle for a small
@@ -263,8 +278,10 @@ than editing it.
   LSB-first read data, an ignored PHY address, an accepted 31-bit preamble)
   fails the management bench on the tests that look at that behaviour and
   no other, a temporary fault in the 10BASE-T block (inverted Manchester
-  polarity on the payload, every other link pulse missing, the jabber
-  timer disabled, the decoder inverting its bits) fails the 10BASE-T
+  polarity on the payload or at the start of a frame, a hunt that takes
+  the first transition for a cell boundary, every other link pulse
+  missing, the jabber timer disabled, the decoder inverting its bits)
+  fails the 10BASE-T
   bench on the tests that look at that behaviour and no other, a temporary
   fault in the auto-negotiation block (an acknowledge after two words,
   10BASE-T full duplex ranked above 100BASE-TX half duplex, data pulses in
