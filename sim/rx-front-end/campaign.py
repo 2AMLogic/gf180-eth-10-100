@@ -394,6 +394,9 @@ def fleet_line(s: dict | None) -> str:
     """One fleet launch, as the record states it."""
     if s is None or not s.get("status"):
         return "not submitted for this record."
+    if s.get("status") == "refused" and not s.get("code"):
+        return (f"LAUNCH FAILED -- {s.get('message')}: no report came back; nothing from this launch is graded and "
+                "its points are pending, not passed.")
     if s.get("status") == "refused":
         tail = (s.get("message") or "").partition("(capacity wait budget")[2]
         message = "capacity wait budget" + (tail[:-1] if tail.endswith(")") else tail)
@@ -401,7 +404,7 @@ def fleet_line(s: dict | None) -> str:
                 "nothing ran on the fleet and the group's points are pending, not passed.")
     shards = s.get("shards") or []
     errors = [sh["error"] for sh in shards if sh.get("error")]
-    refused = sum("vCPU budget" in e or "no capacity" in e for e in errors)
+    refused = sum("vCPU budget" in e or "no capacity" in e or "instance cap" in e for e in errors)
     return (f"{s['status']}: {s['submitted']} submitted / {s['passed']} passed / {s['errored']} errored / {s['timed_out']} timed out; "
             f"{len(errors)} of {len(shards)} shard(s) reported an error, {refused} of them a capacity refusal"
             + (f"; jobs {', '.join(str(sh['job_id']) for sh in shards)}" if shards else "") + ".")

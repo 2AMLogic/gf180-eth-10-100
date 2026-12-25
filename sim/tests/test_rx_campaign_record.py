@@ -130,3 +130,11 @@ def test_an_error_count_says_where_the_wrong_uis_are(campaign):
     assert campaign.errors_cell(code(0)["sequence"]) == "0"
     assert campaign.errors_cell(code(312, zero=300)["sequence"]) == "312 (p 12, z 300, n 0)"
     assert campaign.fmt_ns(None) == "n/a" and campaign.fmt_ns(532.9999999) == "533"
+
+
+def test_an_instance_cap_refusal_and_a_launcher_timeout_are_named_for_what_they_are(campaign):
+    shard = {"job_id": "j1", "state": "failed", "error": "launch failed: 1 requested exceeds the cap (image profile sim: fleet instance cap reached)"}
+    line = campaign.fleet_line({"status": "error", "submitted": 1, "passed": 0, "errored": 1, "timed_out": 0, "shards": [shard]})
+    assert "1 of them a capacity refusal" in line
+    line = campaign.fleet_line({"status": "refused", "code": None, "limit": None, "message": "launch timed out after 900.0s"})
+    assert line.startswith("LAUNCH FAILED -- launch timed out after 900.0s") and "None" not in line and "pending, not passed" in line
