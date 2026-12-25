@@ -17,10 +17,7 @@
   "corners": [
     "m81"
   ],
-  "params": {
-    "vrefp": "2.0",
-    "vrefn": "1.88"
-  },
+  "params": {},
   "analyses": [
     "op",
     "ac lin 4000 50k 200meg",

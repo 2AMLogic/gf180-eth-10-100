@@ -60,7 +60,7 @@ netlisted with the same `klt netlist` commands on `eth_rx_fe.sch`, output
     45 um, `cap_mim_2f0_m3m4_noshield`): at 153 fF (the 8.55 um square of
     the first cut) the corners sit near 100 MHz and nothing moves in band.
 - `rx_slicer.sch` -- one MLT-3 threshold: a signal pair and a reference pair
-  (`nfet_03v3`, W 20 um, L 0.5 um, a mirrored 100 uA tail each) sharing two
+  (`nfet_03v3`, W 4 um, L 1 um, a mirrored 100 uA tail each) sharing two
   drains, a `pfet_03v3` mirror load, and `rx_inv`. The output is high while
   v(inp) - v(inn) is below v(refp) - v(refn). `XSLP` puts `eqp` on `inp`
   (`sp` high above the positive threshold) and `XSLN` puts `eqn` there (`sn`
@@ -70,8 +70,12 @@ netlisted with the same `klt netlist` commands on `eth_rx_fe.sch`, output
   -(v(vrefp) - v(vrefn)) and `sn` while it is above +(v(vrefp) - v(vrefn)).
   The reference has to stay inside the pairs' linear
   range: past it both pairs saturate, their differential currents cancel and
-  the output loses drive. A larger threshold needs degeneration or a scaled
-  pair, which belongs to the threshold-generation record.
+  the output loses drive. The threshold is 450 mV (vrefp - vrefn), about half
+  the outer level at the slicer input, so the pairs are scaled to W/L = 4
+  (about 0.38 V overdrive at 50 uA a side; fully steered near 0.54 V). The
+  W 20 um pairs of issue #49, with the 120 mV reference of that issue, sat
+  far below the outer levels and did not decode behind the channel; at
+  450 mV they do not switch cleanly.
 - `rx_inv.sch` -- the CMOS inverter (2 um / 6 um, L 0.28 um) that ends each
   slicer.
 - `netlist/eth_rx_fe.spice` -- the exported block netlist the bench includes.
@@ -83,8 +87,9 @@ voltages from the bench. Records up to issue #55 were taken with ideal current
 sources inside the cell (100 / 200 / 100 uA); the benches as generated now
 drive `ibias` from an ideal 50 uA source.
 
-What the single-corner record shows (tt / 27 C / 3.30 V, ideal tail sources
-and reference; `sim/rx-fe-dc-ac/records/20261224-133631-14f6f1a.md`). Gain is the
+What the #49 single-corner record shows, on that issue's netlist (W 20 um
+slicer pairs, 120 mV reference; tt / 27 C / 3.30 V, ideal tail sources and
+reference; `sim/rx-fe-dc-ac/records/20261224-133631-14f6f1a.md`). Gain is the
 differential output at `eqp` / `eqn` per volt of differential input at the
 pins; the channel is 100 m of Cat 5 (spec section 4.4), which loses 1.9,
 11.0 and 16.0 dB at 1, 31.25 and 62.5 MHz:
@@ -117,16 +122,22 @@ the low side the equalizer's tail node falls to 0.18 V at the 2.58 V pin
 which was too little headroom for a real tail current source at the 10BASE-TX
 minimum; the record under "Bias generator" reports the mirrored tail there.
 
-What issue #55 adds (`sim/rx-front-end/records/`, schematic evidence with
-the same ideal bias and an ideal threshold reference tracking each
-instance's output common mode at 120 mV across): at tt / 27 C / 3.30 V with
-a 1.00 V peak launch and 5 ns edges, the flat code decodes the 0 m signal
-(eye 1.28 V at the slicer input, 0.92 of the outer amplitude, zero errors
-over a scrambler period) while every boosted code fails there, and behind
-100 m no code does: codes 01 and 10 open the eye to about 0.2 V but the
-zero level wanders past the 120 mV thresholds (310 to 450 wrong UIs of
-2047, all at the zero level). The 45-point grids were refused by the batch
-fleet when the record was taken and are pending; the record says so.
+What issue #55 adds (`sim/rx-front-end/records/20261225-170957-86bd157`, schematic
+evidence with ideal current sources inside the cell, before the mirrored tails
+of issue #65, and an ideal 450 mV threshold reference tracking each instance's
+output common mode; the netlist with both changes has no record yet). At tt / 27 C / 3.30 V with a
+1.00 V peak launch and 5 ns edges the sequence matches over a scrambler
+period at 0 m with code 00 and at 100 m with code 10 (also at 50 m with
+codes 01 and 10); no one code does both 0 m and 100 m. The margins at 100 m
+are small: 51 mV of slicing margin and 1 ns of timing margin on the eight-
+phase grid. The slicers switch at 450 to 469 mV at the slicer input over the
+45-point DC sweep. The 100BASE-TX terminal voltages are inside D10 at all 15
+points; the 2.80 V Manchester launch drives the equalizer outputs up to 10 mV
+past the VBD screen at 11 of 15 (issue #64). Still pending, because the batch
+fleet had no capacity: the 45-point transient sequence and eye grid and the
+full channel-and-DUT decks on this netlist. The threshold result therefore
+says nothing yet about other corners, supplies or temperatures. The earlier
+record `20261224-221956-c0592d3` has that grid on the previous netlist.
 
 ## Bias generator (issue #65)
 

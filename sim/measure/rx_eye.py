@@ -35,7 +35,7 @@ Definitions, fixed before any comparison (the record restates them):
   contiguous interval around the best phase on which the height stays
   positive. The slicing margin is the maximum over ``phi`` of the worst
   signed distance of a scored sample to the slicer thresholds ``+/- VTH``
-  (120 mV at the slicer input); the slicing width is the interval around
+  (VTH at the slicer input); the slicing width is the interval around
   that phase on which every UI clears them.
 """
 
@@ -48,10 +48,10 @@ from pathlib import Path
 
 UI_S = 8e-9
 #: The slicer thresholds at the slicer input, +/- this: the reference pair
-#: spans 120 mV (vrefp - vrefn, the #49 bench's reference) and the slicer
-#: compares the two differences, so `sp` fires below -120 mV and `sn` above
-#: +120 mV of v(eqp) - v(eqn).
-VTH = 0.12
+#: spans 450 mV (vrefp - vrefn) and the slicer compares the two differences,
+#: so `sp` fires below -450 mV and `sn` above +450 mV of v(eqp) - v(eqn).
+#: gen_benches.py builds the benches' reference from this value.
+VTH = 0.45
 #: Sampling phases per UI for the sequence check (1 ns grid on an 8 ns UI).
 PHASES = 8
 #: Eye phase grid, in ns, by linear interpolation of the 1 ns columns.
