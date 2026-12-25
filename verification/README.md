@@ -230,6 +230,13 @@ than editing it.
     reason. The standalone runner accepts `requires_tools` entries with an
     `iverilog` name and an optional version. It defaults to the smoke
     request; pass `--request` for the line bench.
+- `test_10baset_squelch.py` -- the cocotb bench for
+  `rtl/eth_10baset_squelch.v` (issue #66): a pulse under three clock periods
+  never passes and one over four always does; link pulses give one output
+  each and no carrier; alternating excursions raise carrier before the data
+  comes out, with the whole level sequence, including a first half bit too
+  narrow for the width filter; slow alternation never raises carrier.
+  - `request-squelch.json` -- the request for that bench.
 - `tests/` -- the pytest suite. Hermetic: the golden models (`test_pcs_code_groups.py`,
   `test_pcs_line_model.py`: every data and control code group, MLT-3 output
   that never steps straight between +1 and -1, the 2047-bit minimum period of
@@ -302,6 +309,7 @@ python3 verification/run_cocotb.py --request verification/request-mdio.json --bu
 python3 verification/run_cocotb.py --request verification/request-10baset.json --build-dir verification/_build/10baset
 python3 verification/run_cocotb.py --request verification/request-autoneg.json --build-dir verification/_build/autoneg
 python3 verification/run_cocotb.py --request verification/request-signal-detect.json --build-dir verification/_build/signal-detect
+python3 verification/run_cocotb.py --request verification/request-squelch.json --build-dir verification/_build/squelch
 klt functional-verification verification/request-pcs-loopback.json --format json
 klt functional-verification verification/request-pcs-line.json --format json
 klt functional-verification verification/request-mdio.json --format json

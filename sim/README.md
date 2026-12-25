@@ -59,6 +59,12 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   14: half-bit and link-pulse sampling) and `limits/tx_trim.json` (row 10:
   monotonicity, range, step) hold those thresholds. Every record says that
   the reference currents are ideal and the evidence is schematic.
+- `rx-squelch/` — the 10BASE-T receive comparator with squelch (issue #66):
+  `stimuli.py` defines the direct-pin cases, `gen_benches.py` authors
+  `rx-squelch-tran/` and `rx-squelch-mc/`, `campaign.py` stages and submits
+  them over M45 plus the resistor corners, `grade.py` replays the comparator
+  outputs through the qualification RTL and `eth_10baset` in Icarus
+  (`squelch_tb.v`) at ten clock phases, and `record.py` writes the record.
 - `bias-gen/` — the bias generator (issue #65): `gen_benches.py` authors the
   generator benches `bias-gen-{op,startup,dead,eq}/` (currents and loop gain,
   supply ramp and mode switch, release from the zero-current state, forced-vfb
