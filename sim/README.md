@@ -4,6 +4,10 @@ Testbenches and PVT corner results (ngspice). Recorded results are
 **append-only evidence**: a re-run mints a new record, and a correction cites
 the record it supersedes rather than editing it.
 
+[`spec-coverage.md`](spec-coverage.md) indexes every spec row against its
+latest record. A change that commits a new record updates the rows it bears on
+there; `tests/test_spec_coverage.py` holds the index to the spec table.
+
 - `harness/` — the PVT corner runner ([harness/README.md](harness/README.md)).
   This block's extensions of the generic core: the gf180mcuD corner bundles
   and the one-call 5-corner × supply × temperature grid (`harness/corners.py`),
