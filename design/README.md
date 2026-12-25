@@ -204,8 +204,9 @@ for `vz`. It therefore follows the supply (about +/- 10 %) and, to first
 order, not process or temperature. No thin-oxide gate sees more than AVDD.
 Added pin load: three 6 V gates of 8 um^2 each per pin.
 
-Ideal placeholders: the nine tail current sources inside the block. The
-threshold needs no reference from outside.
+Ideal placeholders: the nine tail current sources inside the block. They are
+not yet mirrored from the bias generator (issue #65), as the receive front
+end's now are. The threshold needs no reference from outside.
 
 ### Analog / digital split
 

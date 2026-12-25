@@ -47,27 +47,41 @@ UNIT_L_UM = 2.0
 UNITS_Z, UNITS_TH, UNITS_ALL = 1, 8, 64
 
 
+#: sq_cmp.sym's pins and their offsets, in the netlist's @pinlist order.
+CMP_PINS = {"inp": (-120, -90), "inn": (-120, -30), "refp": (-120, 30), "refn": (-120, 90),
+            "avdd": (0, -150), "out": (120, 0), "vss": (0, 150)}
+
+
+def isrc(name: str, x: int, y: int, p: str, m: str, value: str) -> list[str]:
+    """One ideal current source (devices/isource.sym) drawing ``value`` from p into m."""
+    out = [f"C {{devices/isource.sym}} {x} {y} 0 0 {{name={name}\nvalue={value}\n}}"]
+    for px, py, lx, ly, net in ((x, y - 30, x, y - 60, p), (x, y + 30, x, y + 60, m)):
+        out.append(f"N {px} {py} {lx} {ly} {{\nlab={net}}}")
+        out.append(f"C {{devices/lab_pin.sym}} {lx} {ly} 0 0 {{name=p_{net} sig_type=std_logic lab={net}}}")
+    return out
+
+
 def cmp_sheet() -> str:
     """sq_cmp: out is high while v(inp) - v(inn) is below v(refp) - v(refn)."""
     out = [tx.header().rstrip("\n"),
            tx.text("sq_cmp -- one pin comparator: 6 V signal pair (MSP/MSN) against a matched 6 V reference pair (MRP/MRN)", 0, -200),
            tx.text("Shared drains oa / ob on resistors to avdd, then a 3.3 V differential stage (MA/MB) and rx_inv.", 0, -170),
            tx.text("Ideal tail current sources (bias-generator placeholder). out is high while v(inp)-v(inn) < v(refp)-v(refn).", 0, -140)]
-    for n, (dx, dy) in fe.SLICER_PINS.items():
+    for n, (dx, dy) in CMP_PINS.items():
         out += tx.pin(n, dx, dy, "opin" if n == "out" else "iopin" if n in ("avdd", "vss") else "ipin")
     n6 = dict(L=PAIR_L, W=PAIR_W, nf=1, m=1, model="nfet_06v0", spiceprefix="X")
     out += tx.mos(tx.NMOS6, "MSP", 240, 40, {"G": "inp", "D": "oa", "S": "ns", "B": "vss"}, **n6)
     out += tx.mos(tx.NMOS6, "MSN", 440, 40, {"G": "inn", "D": "ob", "S": "ns", "B": "vss"}, **n6)
-    out += fe.isrc("ISP", 340, 240, "ns", "vss", I_TAIL)
+    out += isrc("ISP", 340, 240, "ns", "vss", I_TAIL)
     out += tx.mos(tx.NMOS6, "MRP", 700, 40, {"G": "refp", "D": "ob", "S": "nr", "B": "vss"}, **n6)
     out += tx.mos(tx.NMOS6, "MRN", 900, 40, {"G": "refn", "D": "oa", "S": "nr", "B": "vss"}, **n6)
-    out += fe.isrc("IRP", 800, 240, "nr", "vss", I_TAIL)
+    out += isrc("IRP", 800, 240, "nr", "vss", I_TAIL)
     out += fe.res("RDA", 1100, 40, {"P": "avdd", "M": "oa", "B": "avdd"}, W=RD_W, L=RD_L, m=1)
     out += fe.res("RDB", 1260, 40, {"P": "avdd", "M": "ob", "B": "avdd"}, W=RD_W, L=RD_L, m=1)
     s2 = dict(L=S2_L, W=S2_W, nf=1, m=1, model="nfet_03v3", spiceprefix="X")
     out += tx.mos(NMOS3, "MA", 1460, 40, {"G": "ob", "D": "x", "S": "nt", "B": "vss"}, **s2)
     out += tx.mos(NMOS3, "MB", 1660, 40, {"G": "oa", "D": "w", "S": "nt", "B": "vss"}, **s2)
-    out += fe.isrc("IS2", 1560, 240, "nt", "vss", I_S2)
+    out += isrc("IS2", 1560, 240, "nt", "vss", I_S2)
     m3 = dict(L=MR_L, W=MR_W, nf=1, m=1, model="pfet_03v3", spiceprefix="X")
     out += fe.pmos("MPA", 1860, 40, {"G": "x", "D": "x", "S": "avdd", "B": "avdd"}, **m3)
     out += fe.pmos("MPB", 2060, 40, {"G": "w", "D": "w", "S": "avdd", "B": "avdd"}, **m3)
@@ -98,7 +112,7 @@ def top_sheet() -> str:
     for name, x, nets in (("XPOS", 1200, {"inp": "rxn", "inn": "rxp", "refp": "vth", "out": "pos"}),
                           ("XNEG", 1600, {"inp": "rxp", "inn": "rxn", "refp": "vth", "out": "neg"}),
                           ("XDAT", 2000, {"inp": "rxn", "inn": "rxp", "refp": "vz", "out": "dat"})):
-        out += tx.block("sq_cmp.sym", name, x, 100, {**common, **nets}, fe.SLICER_PINS)
+        out += tx.block("sq_cmp.sym", name, x, 100, {**common, **nets}, CMP_PINS)
     return "\n".join(out) + "\n"
 
 
