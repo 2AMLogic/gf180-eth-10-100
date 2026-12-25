@@ -125,6 +125,43 @@ zero level wanders past the 120 mV thresholds (310 to 450 wrong UIs of
 2047, all at the zero level). The 45-point grids were refused by the batch
 fleet when the record was taken and are pending; the record says so.
 
+## 100BASE-TX signal detect (issue #67)
+
+`eth_sig_det.sch`, written by `gen_signal_detect.py` (it reuses `rx_slicer`
+and `rx_inv`) and netlisted with the same `klt netlist` commands, output
+`netlist/eth_sig_det.spice`.
+
+Ports: `rxp rxn avdd vss vron vroff sel dp dn`.
+
+| Port | Direction | Meaning |
+|---|---|---|
+| `rxp`, `rxn` | in | RX pins, rail common mode |
+| `vron`, `vroff` | in | threshold levels below `avdd`: assert (AVDD - 180 mV) and release (AVDD - 150 mV), ideal placeholders |
+| `sel` | in | low compares against `vron`, high against `vroff`; driven by the digital block's `sd` |
+| `dp`, `dn` | out | low while v(rxp) - v(rxn) is above +threshold / below -threshold |
+
+**Sense point: the RX pins, not the equalizer output.** The detector has to
+work before the equalizer's boost code is adapted, and the equalizer's gain
+depends on that code (3.1 to 14.7 dB at 31.25 MHz), which would move the
+threshold by the same factor. At the pins the 100 m case is 11 dB down at the
+fundamental but still far above a 0.25 V peak threshold ceiling. The cost is
+two more `nfet_06v0` gates on the pins (DR-0001 D9).
+
+**Circuit.** `MFP` / `MFN` follow the pins and `MRH` / `MRL` are identical
+followers of AVDD and the selected level, so follower gain and shift act on
+signal and threshold alike. Two comparators (`XCP`, `XCN`) form the
+rectifier. Amplitude hysteresis is the `MSON` / `MSOF` level select.
+
+**Analog / digital split.** Analog: amplitude only (threshold and
+hysteresis); it holds no time constant. Digital
+(`rtl/eth_signal_detect.v`): all of the time filtering -- hit capture, 1.28 us
+activity windows at 50 MHz, 16 consecutive active windows to assert and 16
+quiet ones to release.
+
+Ideal placeholders for the bias generator (issue #65): the follower and
+comparator tail currents and `vron` / `vroff`. Bench and record:
+`sim/rx-signal-detect/`.
+
 ## Hand-committed netlists
 
 Until a cell is captured in xschem and exported with `klt netlist`, its
