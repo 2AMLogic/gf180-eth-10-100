@@ -122,6 +122,19 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   transient grid pending fleet capacity;
   `20261225-170957-86bd157` supersedes it with corrected report text from the
   same graded units (`campaign.py rerender`, no new simulation).
+- `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
+  row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
+  fleet (`submit`; `local` for one unit) and `collect.py` replays each
+  transient's comparator hit intervals into `rtl/eth_signal_detect.v`
+  (`cosim_tb.v`) and writes the append-only record under `records/`. Groups:
+  `line` (pin waveforms through the section 4 channel and magnetics), `mc`
+  (static thresholds, 200 mismatch draws per M45 point), `pins` (step,
+  0.18 Vpp with its forced-low control, terminal voltages) and `dut` (100 m
+  IDLE, link pulses). Schematic evidence with ideal bias and threshold levels;
+  scores no row. `linear.py` (`campaign.py linear`) makes the 100 m IDLE pin
+  waveform by `.ac` response and FFT, checked against the pulse transients.
+  The first record holds tt / 27 C / 3.30 V only: the fleet refused the grid
+  jobs for capacity.
 - `smoke-tx-channel/` — the harness acceptance experiment: an ideal source
   and a CMOS push-pull pair each drive the channel fixture. Not a PHY
   sub-block and not a spec claim; it proves the corner plumbing and the

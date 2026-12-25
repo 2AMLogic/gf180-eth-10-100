@@ -1,0 +1,32 @@
+v {xschem version=3.1.0 file_version=1.2}
+
+}
+G {}
+K {}
+V {}
+S {}
+E {}
+K {type=subcircuit
+format="@name @pinlist @symname "
+template="name=x1 "
+}
+T {sd_slicer} -110 -170 0 0 0.3 0.3 {}
+T {@name} -110 170 0 0 0.2 0.2 {}
+L 4 -120 -150 120 -150 {}
+L 4 120 -150 120 150 {}
+L 4 120 150 -120 150 {}
+L 4 -120 150 -120 -150 {}
+B 5 -122.5 -92.5 -117.5 -87.5 {name=inp dir=in}
+T {inp} -105 -85 0 0 0.2 0.2 {layer=10}
+B 5 -122.5 -32.5 -117.5 -27.5 {name=inn dir=in}
+T {inn} -105 -25 0 0 0.2 0.2 {layer=10}
+B 5 -122.5 27.5 -117.5 32.5 {name=refp dir=in}
+T {refp} -105 35 0 0 0.2 0.2 {layer=10}
+B 5 -122.5 87.5 -117.5 92.5 {name=refn dir=in}
+T {refn} -105 95 0 0 0.2 0.2 {layer=10}
+B 5 -2.5 -152.5 2.5 -147.5 {name=avdd dir=inout}
+T {avdd} -15 -130 0 0 0.2 0.2 {layer=10}
+B 5 117.5 -2.5 122.5 2.5 {name=out dir=out}
+T {out} 80 5 0 0 0.2 0.2 {layer=10}
+B 5 -2.5 147.5 2.5 152.5 {name=vss dir=inout}
+T {vss} -15 170 0 0 0.2 0.2 {layer=10}
