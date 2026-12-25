@@ -693,7 +693,9 @@ def summary_section(results: dict[str, dict]) -> list[str]:
         ends = {amp: next((r["transient"]["codes"]["00"]["sequence"]["errors"] for _, r in graded_decks(results, 0, amp)), None) for amp in EXTRA_AMPS}
         c = flat["counts"]
         out.append(f"- **0 m, 1.00 V peak ({flat['n']} of 45 points)**: code 00 (flat) matches the launched sequence at {c['00']} points, codes 01 / 10 / 11 at "
-                   f"{c['01']} / {c['10']} / {c['11']}. At the launch endpoints (tt / 27 C / 3.30 V) code 00 makes {ends[0.95]} errors at 0.95 V and {ends[1.05]} at 1.05 V.")
+                   f"{c['01']} / {c['10']} / {c['11']}. "
+                   + (f"At the launch endpoints (tt / 27 C / 3.30 V) code 00 makes {ends[0.95]} errors at 0.95 V and {ends[1.05]} at 1.05 V."
+                      if None not in ends.values() else "The 0 m launch endpoints (0.95 and 1.05 V) were not run."))
     far = length_stats(results, 100)
     if far["n"]:
         c = far["counts"]
