@@ -46,7 +46,7 @@ the linked record's Git line. Links are relative to `sim/`.
 | 16 | MDI return loss | no evidence | — | — | No bench. |
 | 17 | 100BASE-TX RX cable reach and BER | interim (schematic) | [20261224-221956-c0592d3](rx-front-end/records/20261224-221956-c0592d3.md) | `c0592d3` | The record does not claim this row and holds no BER estimate. Misses: at 100 m no boost code matches the launched sequence at any of 45 points (fewest errors 262 of 2047). M45 only; M81 and mismatch MC not run. |
 | 18 | 100BASE-TX signal detect | no evidence | — | — | No committed record of signal detect. |
-| 19 | 10BASE-T receiver | no evidence | — | — | No committed record of the 10BASE-T receiver. |
+| 19 | 10BASE-T receiver | interim (schematic) | [20261225-194628-ce4cf7c](rx-squelch/records/20261225-194628-ce4cf7c.md) | `ce4cf7c` | PARTIAL: one point only (tt / 27 C / 3.30 V), not M45. There the direct-pin cases pass (no activity at 300 mV; decode at 585 mV and 2.80 V; 25 ns noise rejected) and 200 mismatch draws put the squelch threshold at 393 to 451 mV (3 sigma). The M45 and resistor-corner grid was refused by the batch fleet and is pending. Errors through 100 m are not tested. |
 | 20 | CDR lock and tracking | no evidence | — | — | No bench. |
 | 21 | RX elasticity | no evidence | — | — | No committed record. |
 | 22 | Digital protocol conformance | no evidence | — | — | cocotb benches are in `verification/` (no RMII timing), but no result is recorded. |
