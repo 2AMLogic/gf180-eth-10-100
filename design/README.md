@@ -146,6 +146,22 @@ fleet when the record was taken and are pending; the record says so.
 - Evidence: `sim/bias-gen/records/` (benches `sim/bias-*/`, run with
   `sim/bias-gen/campaign.py`).
 
+Measured so far at tt / 27 C / 3.30 V only; **the M81 campaign is pending**
+(the batch fleet admitted none of its jobs):
+
+- 2.400 mA, 6.001 mA and 50.0 uA into the three consumers. The generator and
+  bandgap overhead beside the delivered currents is under 0.3 mA of supply
+  current, but the delivered driver references alone put the total at 8.7 mW
+  (100) and 20.6 mW (10), against the about 1 mW of DR-0001 D11.
+- Phase margin 80.6 deg (100) and 77.8 deg (10); one equilibrium in the forced
+  `vfb` sweep, and the release from the zero-current state recovers.
+- Start-up from a 10 us ramp is within 1 % at 34 us. The bandgap output follows
+  the supply while it ramps, so `iref100` peaks at 8.9 mA (3.7x) on the way.
+  TX has to stay disabled until the reference has settled.
+- A 10/100 mode switch takes about 0.4 us to reach 1 %.
+- RX equalizer tail minimum with the mirrored tail: 0.184 V (100BASE-TX) and
+  0.100 V (10BASE-T launch) on the terminal bench.
+
 ## Hand-committed netlists
 
 Until a cell is captured in xschem and exported with `klt netlist`, its

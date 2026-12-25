@@ -52,8 +52,13 @@ BUILD = HERE / "_build"
 STAGE = BUILD / "stage"
 RECORDS = HERE / "records"
 CAPACITY_WAIT_S = 600
-#: per-unit timeout and decks per job: the product plus 120 s stays under the fleet's 3600 s job ceiling
-GROUPS = {"bias": (380, 9), "trim": (380, 9), "typ": (1100, 3)}
+#: (per-unit timeout s, decks per fleet job). A job runs its decks in waves of
+#: POOL; the whole-job bound is stated, so klt does not take the serial sum. Few
+#: large jobs: a launch per 9 decks ran into the fleet's instance cap.
+GROUPS = {"bias": (380, 54), "trim": (380, 27), "typ": (1500, 10)}
+POOL = 8
+JOB_TIMEOUT_S = 3600
+MAX_CONCURRENT_JOBS = 6
 BIAS_BENCHES = ("bias-gen-op", "bias-gen-startup", "bias-gen-dead", "bias-gen-eq")
 TRIM_BENCHES = {"real": "bias-tx-trim", "ideal": "tx-driver-trim"}
 TRAFFIC = {"mlt3": {"real": "bias-tx-mlt3", "ideal": "tx-driver-mlt3"},
@@ -120,7 +125,8 @@ def stage(codes: dict | None) -> None:
                              "timeout_s": GROUPS[group][0]})
     for group, items in decks.items():
         request = {"backend": "batch", "models": {"pdk": "gf180mcuD"}, "decks": items,
-                   "options": {"timeout_s": GROUPS[group][0], "threads_per_worker": 1}}
+                   "options": {"timeout_s": GROUPS[group][0], "threads_per_worker": 1, "max_workers": POOL},
+                   "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
         (BUILD / f"{group}.request.json").write_text(json.dumps(request, indent=1) + "\n")
     (BUILD / "units.json").write_text(json.dumps(units, indent=1) + "\n")
     print({g: len(v) for g, v in decks.items()})
@@ -129,6 +135,7 @@ def stage(codes: dict | None) -> None:
 def submit(group: str, resume: bool) -> int:
     cmd = ["klt", "sim", str(BUILD / f"{group}.request.json"), "--backend", "batch",
            "--wait-for-capacity", str(CAPACITY_WAIT_S), "--max-units-per-job", str(GROUPS[group][1]),
+           "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS),
            "--format", "json", "-o", str(BUILD / f"out-{group}"), "--report-out", str(BUILD / f"report-{group}.json"),
            *(["--resume"] if resume else [])]
     with open(BUILD / f"transcript-{group}.log", "a") as fh:
@@ -255,6 +262,12 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     L = [f"# Bias generator -- schematic evidence ({record_id})", ""]
     if note:
         L.append(f"- **Note**: {note}")
+    covered = {exp: sum(bool(u["measurements"]) for u in by(exp)) for exp in (*BIAS_BENCHES, *TRIM_BENCHES.values())}
+    total = len(points())
+    if any(n != total for n in covered.values()):
+        L.append(f"- **INCOMPLETE: this is not an M81 result.** Points with measurements, of {total}: "
+                 + ", ".join(f"{e} {n}" for e, n in covered.items())
+                 + ". Every minimum / maximum, count and worst case below covers only those points; the rest of the grid is pending, not passed.")
     L += [f"- **Units**: " + "; ".join(
         f"{g}: {sum(bool(u['measurements']) for u in have(g))} of {len(have(g))} returned measurements"
         f" ({sum(u['status'] == 'local' for u in have(g))} local)" for g in GROUPS),
@@ -328,7 +341,12 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
             code = lambda b: codes.get(b, {}).get(corner, {}).get(mode, "not run")  # noqa: E731
             L.append(f"| {corner} | {mode} | {code('real')} | {code('ideal')} | {sum(r['real']['result'] == 'pass' for r in rows)} of {len(rows)} | {sum(r['ideal']['result'] == 'pass' for r in rows)} of {len(rows)} |")
     L += ["", "| corner | T | VDD | mode | real +/- V | real | ideal +/- V | ideal |", "|---|---|---|---|---|---|---|---|"]
+    missing = [r for r in cal if r["real"]["result"] == "not run" and r["ideal"]["result"] == "not run"]
+    if missing:
+        L.append(f"| _{len(missing)} point-mode rows not run_ | | | | | | | |")
     for r in cal:
+        if r in missing:
+            continue
         v = lambda b: f"{r[b]['pos']:.4g} / {r[b]['neg']:.4g}" if "pos" in r[b] else r[b].get("why", "--")  # noqa: E731
         L.append(f"| {r['corner']} | {r['temp_c']:g} C | {r['vdd']:g} V | {r['mode']} | {v('real')} | {r['real']['result']} | {v('ideal')} | {r['ideal']['result']} |")
     L += ["", "## Row 10 range, real against ideal bias (min over each corner's 9 points)", "",
@@ -345,6 +363,8 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     L += typical_lines(units)
     L += ["", "## Units with no measurements", ""]
     empty = [f"- {uid}: {u['status']}" for uid, u in units.items() if not u["measurements"]]
+    if len(empty) > 20:
+        empty = [f"- {len(empty)} units; each is listed with its status in the JSON beside this record."]
     L += (empty or ["None."]) + [""]
     return "\n".join(L)
 
