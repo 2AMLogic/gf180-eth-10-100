@@ -23,7 +23,7 @@ module cosim_tb;
 
     initial begin
         if (!$value$plusargs("events=%s", events) || !$value$plusargs("stop=%d", stop)) $fatal;
-        #30000 rst_n = 1'b1;
+        #20000 rst_n = 1'b1;      // on a falling edge, clear of posedge clk
         fd = $fopen(events, "r");
         if (fd == 0) $fatal;
         n = $fscanf(fd, "%d %d\n", t, c);

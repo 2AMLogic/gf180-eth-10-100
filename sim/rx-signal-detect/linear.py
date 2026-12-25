@@ -22,7 +22,8 @@ import campaign as c
 N, DT_NS = 1 << 16, 1.0
 #: 1 % of the 2.8 V pulse. Set after seeing 19.5 mV on the direct pulse: the
 #: 1 ns gear transient itself is that far out (11.1 and 9.7 mV at 0.25 and
-#: 0.05 ns maximum steps).
+#: 0.05 ns maximum steps). Empirical and provisional: fitted to that one
+#: observation, so it will not catch a new drift of the same size.
 CHECK_TOL_V = 0.028
 
 
