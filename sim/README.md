@@ -4,6 +4,10 @@ Testbenches and PVT corner results (ngspice). Recorded results are
 **append-only evidence**: a re-run mints a new record, and a correction cites
 the record it supersedes rather than editing it.
 
+[`spec-coverage.md`](spec-coverage.md) indexes every spec row against its
+latest record. A change that commits a new record updates the rows it bears on
+there; `tests/test_spec_coverage.py` holds the index to the spec table.
+
 - `harness/` — the PVT corner runner ([harness/README.md](harness/README.md)).
   This block's extensions of the generic core: the gf180mcuD corner bundles
   and the one-call 5-corner × supply × temperature grid (`harness/corners.py`),
@@ -55,6 +59,15 @@ the record it supersedes rather than editing it.
   14: half-bit and link-pulse sampling) and `limits/tx_trim.json` (row 10:
   monotonicity, range, step) hold those thresholds. Every record says that
   the reference currents are ideal and the evidence is schematic.
+- `bias-gen/` — the bias generator (issue #65): `gen_benches.py` authors the
+  generator benches `bias-gen-{op,startup,dead,eq}/` (currents and loop gain,
+  supply ramp and mode switch, release from the zero-current state, forced-vfb
+  equilibrium sweep), the TX benches with the real generator
+  (`bias-tx-{trim,mlt3,10baset}/`) and the RX dc/ac and terminal benches with it
+  and against the frozen ideal-source netlist (`bias-rx-*/`). `campaign.py`
+  (`stage`, `submit bias|trim|typ`, `collect`, `local`) runs them over M81 (the
+  `m81` corner set) on the batch fleet and writes the record under
+  `bias-gen/records/`.
 - `rx-front-end/` — the 100BASE-TX receive front end bench (issue #49):
   `gen_benches.py` authors `rx-fe-dc-ac/`, one `tb.json` + fragment that
   instantiates `design/netlist/eth_rx_fe.spice` four times (the boost codes
@@ -68,8 +81,12 @@ the record it supersedes rather than editing it.
   62.5 MHz, and the shortfall against the 9.1 dB and 14.1 dB loss
   differences. It is a `characterization` record with no checks: the bias
   currents are current sources inside the DUT and the threshold reference
-  (`vrefp` / `vrefn`) is two ideal voltages from the bench, and every record
-  says so. The committed record is the single point tt / 27 C / 3.30 V
+  is an ideal `vrefp` / `vrefn` pair per instance, centred on that instance's
+  equalizer output common mode and spanning the grader's threshold
+  (`measure/rx_eye.py` `VTH`, 450 mV), and every record says so. The committed
+  #49 record predates issue #55's threshold change (it was taken with a
+  120 mV reference on that issue's netlist; its frozen inputs are beside
+  it). It is the single point tt / 27 C / 3.30 V
   (`--subset-reason` carries why); `tests/test_rx_front_end.py` also holds
   the generator, netlist-connectivity and labelling checks of
   `design/eth_rx_fe.sch`.
@@ -98,7 +115,26 @@ the record it supersedes rather than editing it.
   kept beside it, and the Summary it counts from the graded units. The
   first record (`20261224-162028-62f8fad`) holds seven single local points
   with every grid refused by the fleet; `20261224-221956-c0592d3` is the
-  whole campaign (175 units) on the fleet and supersedes it.
+  whole campaign (175 units) on the fleet on the previous netlist (120 mV
+  threshold) and supersedes it; `20261225-145408-1af846e` supersedes that
+  for the changed netlist, with the AC, terminal and line units from the
+  fleet and the tt / 27 C / 3.30 V replay decks run singly, the rest of the
+  transient grid pending fleet capacity;
+  `20261225-170957-86bd157` supersedes it with corrected report text from the
+  same graded units (`campaign.py rerender`, no new simulation).
+- `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
+  row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
+  fleet (`submit`; `local` for one unit) and `collect.py` replays each
+  transient's comparator hit intervals into `rtl/eth_signal_detect.v`
+  (`cosim_tb.v`) and writes the append-only record under `records/`. Groups:
+  `line` (pin waveforms through the section 4 channel and magnetics), `mc`
+  (static thresholds, 200 mismatch draws per M45 point), `pins` (step,
+  0.18 Vpp with its forced-low control, terminal voltages) and `dut` (100 m
+  IDLE, link pulses). Schematic evidence with ideal bias and threshold levels;
+  scores no row. `linear.py` (`campaign.py linear`) makes the 100 m IDLE pin
+  waveform by `.ac` response and FFT, checked against the pulse transients.
+  The first record holds tt / 27 C / 3.30 V only: the fleet refused the grid
+  jobs for capacity.
 - `smoke-tx-channel/` — the harness acceptance experiment: an ideal source
   and a CMOS push-pull pair each drive the channel fixture. Not a PHY
   sub-block and not a spec claim; it proves the corner plumbing and the
@@ -151,13 +187,15 @@ The issue #55 benches go through their campaign, never the local grid runner
 the fleet the 100 m line deck took 1054 s, the 100 m full deck 1680 s and a
 replay deck 90 to 135 s). A job's decks run concurrently in waves of the
 fleet worker's pool, which is two without `options.max_workers`; the line
-group is therefore split 3 + 2 and the replay grid stages a pool of eight
-with 16 decks per job:
+benches (no DUT in them) and the two full decks (with it) are separate
+groups of two decks per job, and the replay grid stages a pool of eight with
+16 decks per job:
 
 ```
 python3 sim/rx-front-end/campaign.py stage
-python3 sim/rx-front-end/campaign.py submit line ac term     # one `klt sim` per group
+python3 sim/rx-front-end/campaign.py submit line full ac term     # one `klt sim` per group
 python3 sim/rx-front-end/campaign.py stage                    # now the replay decks exist
+python3 sim/rx-front-end/campaign.py submit nominal            # the tt / 27 C / 3.30 V replay decks, one job
 python3 sim/rx-front-end/campaign.py submit replay
 python3 sim/rx-front-end/campaign.py submit replay --resume   # only when a shard was refused for capacity
 python3 sim/rx-front-end/campaign.py collect

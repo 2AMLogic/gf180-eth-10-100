@@ -1,0 +1,39 @@
+* rx_fe_dc_ac -- the 100BASE-TX receive front end: op, equalizer AC per boost code, slicer thresholds
+* Netlist FRAGMENT: the harness supplies models, corners, .temp, the .control
+* block and .end. Harness parameters: vdd_val, vdd_nom, temp_c.
+* Schematic evidence (spec section 2.3): no extraction, no mismatch; scores no row.
+* IDEAL elements: 50 uA into each instance's ibias port (standing for the bias generator,
+* which these benches leave out; the DUT's tails mirror it) and the threshold reference
+* vrefp / vrefn of this fragment.
+Vavdd avdd 0 {vdd_val}
+Vvss vss 0 0
+* The pins sit at the rail common mode. Vd carries the differential: the vcvs pair
+* puts +v(vd)/2 on rxp and -v(vd)/2 on rxn about cm, so the common mode stays at
+* cm. Vd has ac magnitude 1, so each gain below is per volt of differential input;
+* the dc analysis sweeps it for the thresholds.
+Vcm cm 0 {vdd_val}
+Vd vd 0 0 ac 1
+Ep rxp cm vd 0 0.5
+En rxn cm vd 0 -0.5
+* IDEAL threshold reference: each instance's vrefp / vrefn is a voltage pair centred on that
+* instance's own equalizer output common mode, +/- 0.225 V (450 mV across).
+Vb1_00 b1_00 0 0
+Vb0_00 b0_00 0 0
+Brefp_00 vrefp_00 0 V='0.5*(v(eqp00)+v(eqn00))+0.225'
+Brefn_00 vrefn_00 0 V='0.5*(v(eqp00)+v(eqn00))-0.225'
+Xd00 rxp rxn avdd vss vrefp_00 vrefn_00 b0_00 b1_00 eqp00 eqn00 sp00 sn00 eth_rx_fe
+Vb1_01 b1_01 0 0
+Vb0_01 b0_01 0 {vdd_val}
+Brefp_01 vrefp_01 0 V='0.5*(v(eqp01)+v(eqn01))+0.225'
+Brefn_01 vrefn_01 0 V='0.5*(v(eqp01)+v(eqn01))-0.225'
+Xd01 rxp rxn avdd vss vrefp_01 vrefn_01 b0_01 b1_01 eqp01 eqn01 sp01 sn01 eth_rx_fe
+Vb1_10 b1_10 0 {vdd_val}
+Vb0_10 b0_10 0 0
+Brefp_10 vrefp_10 0 V='0.5*(v(eqp10)+v(eqn10))+0.225'
+Brefn_10 vrefn_10 0 V='0.5*(v(eqp10)+v(eqn10))-0.225'
+Xd10 rxp rxn avdd vss vrefp_10 vrefn_10 b0_10 b1_10 eqp10 eqn10 sp10 sn10 eth_rx_fe
+Vb1_11 b1_11 0 {vdd_val}
+Vb0_11 b0_11 0 {vdd_val}
+Brefp_11 vrefp_11 0 V='0.5*(v(eqp11)+v(eqn11))+0.225'
+Brefn_11 vrefn_11 0 V='0.5*(v(eqp11)+v(eqn11))-0.225'
+Xd11 rxp rxn avdd vss vrefp_11 vrefn_11 b0_11 b1_11 eqp11 eqn11 sp11 sn11 eth_rx_fe
