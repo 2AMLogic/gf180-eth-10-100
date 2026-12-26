@@ -16,6 +16,7 @@ cuts that request to the one deck and runs it.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import re
@@ -210,6 +211,65 @@ def test_rx_local_refuses_a_replay_unit_before_line_waveforms_exist(monkeypatch,
     assert not list(module.BUILD.glob("local-*"))
 
 
+def test_rx_replay_decks_are_staged_from_line_trees_that_ran_the_staged_benches(monkeypatch, tmp_path):
+    """``stage`` reads the line waveforms only once the line decks are staged,
+    and only from a tree that ran the deck staged for it: after the line
+    benches ran, a second ``stage`` writes the replay decks; a line tree of
+    another staging lends none, and a length without one is left out."""
+    module = _campaign("rx-front-end", monkeypatch, tmp_path)
+    module.stage()
+    assert not (module.BUILD / "replay.request.json").exists()
+
+    def line_tree(len_m: int, *, ran: str | None = None, local: bool = False,
+                  voltage: float = 0.001, stop_ns: int | None = None) -> Path:
+        """A line bench's tree with a pin waveform; ``ran`` is the deck text it
+        ran, the staged one unless given."""
+        uid = f"line{len_m}"
+        tree = (module.BUILD / f"local-{uid}" if local else module.OUT / "line") / uid
+        tree.mkdir(parents=True, exist_ok=True)
+        (tree / "stdout.bin").write_bytes(b"")
+        if stop_ns is None:
+            stop_ns = 33319 if len_m else 32784
+        (tree / "pin.txt").write_text("".join(f"{i}e-9 {voltage}\n" for i in range(stop_ns + 1)))
+        deck = (module.STAGE / f"{uid}.spice").read_text() if ran is None else ran
+        includes = {target: hashlib.sha256((module.STAGE / target).read_bytes()).hexdigest()
+                    for target in INCLUDE.findall(deck) if not target.startswith("$PDK_ROOT")}
+        key = {"deck": f"{uid}.spice", "deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "inputs": {}, "includes": includes}
+        result = {"id": uid, "status": "pass", "exit_code": 0}
+        recorded = {"pin.txt": hashlib.sha256((tree / "pin.txt").read_bytes()).hexdigest()}
+        (tree / "unit.json").write_text(json.dumps({"record_version": 1, "key": key, "result": result, "output_sha256": recorded}))
+
+        return tree
+
+    local = line_tree(0, local=True)
+    line_tree(50, stop_ns=2)
+    line_tree(100, ran="* a deck of another staging\n")
+    # A higher-priority, equally valid line result arrives during composition.
+    write_replay = module.gen.write_replay
+
+    def fleet_arrives(directory, samples, length, amplitude):
+        if not (module.OUT / "line/line0").exists():
+            line_tree(0, voltage=-0.001)
+        return write_replay(directory, samples, length, amplitude)
+
+    monkeypatch.setattr(module.gen, "write_replay", fleet_arrives)
+    requests = module.stage()
+    inputs = json.loads((module.STAGE / module.INPUTS).read_text())
+    expected = module.sha256_file(local / "pin.txt")
+    assert {entry["line"]["pin_sha256"] for entry in inputs.values() if "line" in entry} == {expected}
+    fragment = module.tb_mod.load(module.replay_dir(0, 1.0)).netlist
+    assert "Vpin rxp rxn PWL(0n 0.001 1n 0.001" in fragment.read_text()
+    assert [d["id"] for d in json.loads(requests["replay"].read_text())["decks"] if not d["id"].startswith("r0m_")] == []
+    assert len(json.loads(requests["nominal"].read_text())["decks"]) == 3
+    line_tree(100)
+    requests = module.stage()
+    decks = [d["id"] for d in json.loads(requests["replay"].read_text())["decks"]]
+    assert len(decks) == 94 and not [uid for uid in decks if uid.startswith("r50m_")]
+    assert len(json.loads(requests["nominal"].read_text())["decks"]) == 6
+    line_tree(50)
+    assert len(json.loads(module.stage()["replay"].read_text())["decks"]) == 95
+
+
 def test_the_tx_record_reads_the_shared_fleet_summary(monkeypatch, tmp_path):
     module = _campaign("tx-line-driver", monkeypatch, tmp_path)
     report = {"status": "error", "mode": "decks", "unit_count": 45, "passed": 40, "errored": 5, "timed_out": 0,
@@ -220,3 +280,25 @@ def test_the_tx_record_reads_the_shared_fleet_summary(monkeypatch, tmp_path):
         "- **Fleet grid**: error: 45 submitted / 40 passed / 5 errored / 0 timed out; "
         "1 of 2 shards reported an error, 1 of them the shared vCPU budget",
         "- **Units tabulated below**: 0, of which 0 are single local debug points"]
+
+
+def test_rx_stage_hashes_the_bytes_it_composed_from(monkeypatch, tmp_path):
+    """A manifest changed right after it was loaded is recorded as the one the
+    deck was composed from, so the change ungrades what runs that deck."""
+    module = _campaign("rx-front-end", monkeypatch, tmp_path)
+    manifest = module.SIM / module.EXPERIMENTS["ac"] / "testbench" / "tb.json"
+    original = manifest.read_bytes()
+    load, read_bytes = module.tb_mod.load, Path.read_bytes
+    changed = []
+
+    def load_then_change(directory):
+        loaded = load(directory)
+        if loaded.directory == manifest.parent:
+            changed.append(True)
+        return loaded
+
+    monkeypatch.setattr(module.tb_mod, "load", load_then_change)
+    monkeypatch.setattr(Path, "read_bytes", lambda self: b"changed" if changed and self == manifest else read_bytes(self))
+    module.stage()
+    inputs = json.loads((module.STAGE / module.INPUTS).read_text())["ac_tt_27c_3.30v"]["files"]
+    assert inputs[module.repo_path(manifest)] == hashlib.sha256(original).hexdigest()

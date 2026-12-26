@@ -193,9 +193,20 @@ over 3 ns of timing margin. The current is still the weak point: at
 205 uA the zero level comes within 4 mV of a threshold, so over PVT the
 100 m result will move with the mirror's current. The campaign record on
 this netlist is
-[20261226-052205-29bb988](../sim/rx-front-end/records/20261226-052205-29bb988.md)
-(incomplete: the fleet refused the full decks, the terminal grid and 46 of
-the 94 staged replay decks).
+[20261226-140241-5816e7c](../sim/rx-front-end/records/20261226-140241-5816e7c.md)
+(incomplete, 112 of 175 units: the line benches, the full decks, the AC and
+terminal grids and 31 replay decks from the fleet; the fleet refused the
+other 63 replay decks). At tt / 27 C / 3.30 V with a 1.00 V peak launch the
+sequence matches over a scrambler period at every length: at 0 m with code
+00 (1363 mV eye, 417 mV of slicing margin, 3 ns of timing margin), at 50 m
+with codes 01 and 10 (one local deck) and at 100 m with code 10 (223 mV eye,
+42 mV of slicing margin over 0.5 ns, 1 ns of timing margin). The 0 m and
+100 m results are from the fleet. There the full decks agree with the replays
+to 7 mV of eye height on the two codes quoted (up to 12.2 mV over all codes,
+at 0 m code 10). No one code covers the three lengths. In the transient decks at tt / 3.63 V
+the boost code makes no difference to pass or fail: the four codes give the
+same outcome at each length, and every code fails at 100 m (their eyes
+differ).
 
 ## Bias generator (issue #65)
 
