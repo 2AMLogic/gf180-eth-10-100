@@ -56,6 +56,20 @@ the bias generator (design/bias_gen.sch, port ``irx``; issue #65) into the
 diode ``MBN``, and every tail is a multiple of that unit (followers 2,
 equalizer 4, each slicer pair 2). The threshold reference ``vrefp`` /
 ``vrefn`` still arrives from the bench as ideal voltages.
+
+The equalizer's tail unit is 41 um wide against the diode's 40 um. ``MTEQ``
+drains into the 0.29 V tail node, 0.49 V below the diode, and there
+channel-length modulation leaves it 2.4 % short of a 4:1 copy (195.3 uA for
+the 200 uA the pair was sized with, at tt / 27 C / 3.30 V). The 100 m eye
+follows that current steeply, because the edges of an isolated symbol steer
+the boosted pair to one side and the tail current sets how far it goes: at
+195.3 uA no boost code decodes the nominal 100 m replay (code 10: 6 wrong UIs
+of 2047 behind a 157 mV eye); at 200 uA code 10 decodes all of them behind a
+221 mV eye, and at 205 uA it still does with the zero level within 4 mV of
+the threshold. The record of issue #55 also holds the two controls: a 20 pF
+bypass on the tail node changes nothing, and an ideal source with a 60 kohm
+output resistance behaves as the ideal one does, so it is the current, not
+the mirror's output resistance or capacitance, that the equalizer follows.
 """
 
 from __future__ import annotations
@@ -94,6 +108,10 @@ MR_W, MR_L = "20u", "1u"
 #: Tail mirror unit (nfet_03v3), one unit per 50 uA. A 3.3 V device because the
 #: equalizer tail node sits near 0.3 V.
 BN_W, BN_L = "40u", "1u"
+#: The equalizer tail's unit: the diode's width plus the 2.4 % that
+#: channel-length modulation takes at the 0.29 V tail node, so the pair sees
+#: 200 uA at tt / 27 C / 3.30 V (see the module docstring).
+BN_EQ_W = "41u"
 #: Slicer output inverter.
 INV_NW, INV_PW, INV_L = "2u", "6u", "0.28u"
 
@@ -136,10 +154,10 @@ def cap(name: str, x: int, y: int, top: str, bottom: str, **attrs) -> list[str]:
     return out
 
 
-def tail(name: str, x: int, y: int, node: str, mult: int, gate: str) -> list[str]:
-    """One tail sink: ``mult`` mirror units from ``node`` to vss, gate at ``gate``."""
+def tail(name: str, x: int, y: int, node: str, mult: int, gate: str, w: str = BN_W) -> list[str]:
+    """One tail sink: ``mult`` mirror units of width ``w`` from ``node`` to vss, gate at ``gate``."""
     return tx.mos(NMOS3, name, x, y, {"G": gate, "D": node, "S": "vss", "B": "vss"},
-                  L=BN_L, W=BN_W, nf=1, m=mult, model="nfet_03v3", spiceprefix="X")
+                  L=BN_L, W=w, nf=1, m=mult, model="nfet_03v3", spiceprefix="X")
 
 
 def inv_sheet() -> str:
@@ -195,7 +213,8 @@ def top_sheet() -> str:
            tx.text("below the negative one); both take vrefn on refp and vrefp on refn. At the equalizer output (inverted from the pins) sp is high", 0, -135),
            tx.text("while v(eqp) - v(eqn) < -(v(vrefp) - v(vrefn)), sn while v(eqp) - v(eqn) > +(v(vrefp) - v(vrefn)).", 0, -120),
            tx.text("ibias takes 50 uA from the bias generator into MBN; MTFP, MTFN, MTEQ and the slicer tails mirror it;", 0, -105),
-           tx.text("vrefp / vrefn arrive as ideal voltages from the bench.", 0, -90)]
+           tx.text("MTEQ by 41/40 um: its 0.29 V node costs a 4:1 copy 2.4 % to channel-length modulation, and the 100 m eye", 0, -90),
+           tx.text("follows the tail current (195 uA: no code decodes it; 200 uA: code 10 does). vrefp / vrefn arrive as ideal voltages.", 0, -75)]
     for i, n in enumerate(ports):
         out += tx.pin(n, 0, 40 * i, "iopin" if n in ("rxp", "rxn", "eqp", "eqn", "avdd", "vss", "ibias") else "ipin" if n in ("vrefp", "vrefn", "b0", "b1") else "opin")
     fol = dict(L=FOL_L, W=FOL_W, nf=1, m=1, model="nfet_06v0", spiceprefix="X")
@@ -218,7 +237,7 @@ def top_sheet() -> str:
         out += cap(f"C{side}", x, 260, src, f"m{side.lower()}", W=C_W, L=C_L)
         out += res(f"RZ{side}", x, 460, {"P": f"m{side.lower()}", "M": f"n{side.lower()}", "B": "avdd"}, W=rz_w, L=rz_l, m=1)
         out += tx.mos(NMOS3, f"MSW{side}", x, 700, {"G": gate, "D": f"n{side.lower()}", "S": "st", "B": "vss"}, **sw)
-    out += tail("MTEQ", 1760, 700, "st", M_EQ, "ibias")
+    out += tail("MTEQ", 1760, 700, "st", M_EQ, "ibias", BN_EQ_W)
     out += tail("MBN", 1760, 900, "ibias", 1, "ibias")
     common = {"refp": "vrefn", "refn": "vrefp", "avdd": "avdd", "vss": "vss", "ibn": "ibias"}
     out += tx.block("rx_slicer.sym", "XSLP", 3000, 300, {"inp": "eqp", "inn": "eqn", "out": "sp", **common}, SLICER_PINS)

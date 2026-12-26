@@ -139,7 +139,24 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   [20261226-012052-a5f662f](rx-front-end/records/20261226-012052-a5f662f.md)
   supersedes that report using the same graded units. It gives zero-error
   counts by supply with the corresponding analog margin check and identifies
-  the top boost codes at each endpoint length.
+  the top boost codes at each endpoint length. Its cause is the equalizer's
+  tail current (design/README.md): `MTEQ`'s drain sits at 0.29 V against the
+  diode's 0.78 V, where channel-length modulation left it 2.4 % short of the
+  200 uA the pair was sized for, and the 100 m eye follows that current; its
+  unit is now 41 um wide.
+  [20261226-052205-29bb988](rx-front-end/records/20261226-052205-29bb988.md) supersedes that on this
+  netlist. At tt / 27 C / 3.30 V and 1.00 V peak the sequence check
+  passes: code 00 decodes all 2047 UIs at 0 m on the fleet and code 10 all
+  2047 at 100 m in the one local debug unit (223 mV eye, 42 mV of slicing
+  margin, 1 ns of timing margin), where the superseded record failed in
+  every code. It is incomplete: 96 of 175 units (the AC grid, the 0 m and
+  100 m line benches, 48 of the 94 staged replay decks); the full decks, the
+  terminal grid, the 50 m bench and deck and 46 replay decks are pending
+  fleet capacity.
+  `campaign.py` now grades a group from the newest launch that has a report
+  when a `--resume` launch is refused outright (it writes none), and names
+  that refusal as the latest launch; before, such a refusal graded every
+  unit of the group as missing although their trees were there.
 - `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
   row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
   fleet (`submit`; `local` for one unit) and `collect.py` replays each
