@@ -1,7 +1,7 @@
 """Hermetic tests for the RMII golden model (``verification/rmii_model.py``):
 the di-bit order of a byte, the preamble and SFD, what the PHY consumes from
-a MAC at each speed, and the receive cycles it expects, with the odd-frame
-toggle and the error cycle as literals. Standard library only.
+a MAC at each speed, and the receive cycles it expects, with literal
+checks for carrier loss, nibble padding and the error cycle.
 """
 
 import pytest
@@ -61,25 +61,31 @@ def test_rx_10_regenerates_the_whole_preamble_and_sfd_then_the_pairs():
     assert model.pairs([1, 1, 0]) == ([3], 0)
 
 
-def test_an_odd_frame_toggles_crs_dv_before_its_last_dibit():
-    # Three di-bits of data: the last moves to the second half of its byte
-    # time, after a cycle of rxd 00 with crs_dv low.
+def test_a_partial_nibble_is_padded_after_its_last_dibit():
     odd = model.rx_dibits_10([0, 0, 0, 0, 1, 1])
-    assert odd == cycles([1] * 31 + [3, 0, 0]) + [model.GAP] + cycles([3])
+    assert odd == cycles([1] * 31 + [3, 0, 0, 3, 0])
     assert model.rx_dibits_10([0, 0, 1, 1]) == cycles([1] * 31 + [3, 0, 3])
-    # Whole nibbles are always even in di-bits: an odd nibble count at
-    # 100 Mb/s ends without a toggle.
-    three = model.rx_dibits_100([0, 0, 0])
-    assert model.GAP not in three and three == cycles([1] * 4 + [0] * 6)
+
+
+def test_crs_dv_encodes_carrier_loss_without_changing_the_data_slots():
+    frame = model.rx_dibits_100([0xD, 0xA, 0xF])
+    assert model.with_carrier(frame, 5) == cycles([1, 1, 1, 1, 1, 3]) + [
+        (2, 0, 0), (2, 1, 0), (3, 0, 0), (3, 1, 0),
+    ]
+    short = model.rx_dibits_10([0, 1, 1, 0])
+    assert model.with_carrier(short, 0)[:4] == [(1, 1, 0), (1, 1, 0), (1, 0, 0), (1, 1, 0)]
+    assert model.with_carrier(short, 0)[-2:] == [(2, 0, 0), (1, 1, 0)]
 
 
 def test_an_abandoned_frame_ends_with_the_error_cycle():
-    # No toggle for an abandoned frame, even with an odd count: the error
-    # cycle follows the data directly. A dangling bit abandons a 10 Mb/s frame.
+    # The error cycle follows the data directly and remains valid after
+    # carrier loss. A dangling bit abandons a 10 Mb/s frame.
     assert model.rx_dibits_100([0, 0], error=True) == cycles([1] * 4 + [0] * 4) + [model.ERROR]
     assert model.rx_dibits_100([], error=True) == []
     assert model.rx_dibits_10([1, 0, 1], error=False) == cycles([1] * 31 + [3, 1]) + [model.ERROR]
     assert model.rx_dibits_10([1, 0, 1, 1], error=True) == cycles([1] * 31 + [3, 1, 3]) + [model.ERROR]
+    abandoned = model.rx_dibits_100([0, 0], error=True)
+    assert model.with_carrier(abandoned, 4)[-3:] == [(0, 0, 0), (0, 1, 0), model.ERROR]
 
 
 def test_streams_and_idle():

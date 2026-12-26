@@ -346,8 +346,12 @@ RMII and Ethernet rules with no structure shared with the RTL.
   RMII cycle as the model lists it and no `fault` bit set; a buffer cut
   below what the path needs fails these tests (the negative control in
   `tests/test_run_cocotb.py`).
-- `crs_dv` toggles before the last di-bit of an odd frame (a six-bit frame
-  at 10 Mb/s); whole nibbles at 100 Mb/s never make an odd frame.
+- The bench observes line-side carrier loss independently and checks
+  that `crs_dv` toggles as ordinary frames drain at both speeds. A six-bit
+  10 Mb/s frame tests padding after the final di-bit.
+- A fill–drain–refill sequence checks that a full FIFO rejects a write
+  after pointer wrap and preserves the unread data. Both receive FIFOs
+  report a single dropped write that falls between REF_CLK edges.
 - A frame the line side abandons (an invalid code group, a Manchester
   violation) ends with the `rx_er` cycle at both speeds, and the frame
   that follows is received whole; reset clears the outputs.

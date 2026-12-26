@@ -17,7 +17,7 @@
         "role": "hygiene",
         "path": ".github/workflows/ci.yml",
         "passed": true,
-        "content_hash": "sha256:76810055af3328e7342eb5e134a6496c29e359eae65840c900b7faa1e9353741"
+        "content_hash": "sha256:b25c719af37b4fb5c86d9bf62ac3f118343662cc88d81dd27abc7da04cc77095"
       },
       {
         "check": "present",
@@ -57,9 +57,9 @@
     "description": "Repo-owned hygiene evidence: the README, the LICENSE, the CI workflow and the hygiene checker that workflow runs. Vendored tool files (.loom, .claude, .codex, .agents) are deliberately not inventoried."
   },
   "provenance": {
-    "klt_version": "0.10.11.dev1174+gb92839e8efc0",
-    "klt_git_commit": "b92839e8efc034bc651bb7cbf621c0939ebd7879",
-    "klt_reinstall_spec": "klayout-tools @ git+https://github.com/2AMLogic/klayout-tools@b92839e8efc034bc651bb7cbf621c0939ebd7879",
+    "klt_version": "0.10.13.dev7+g066dc82cad1d",
+    "klt_git_commit": "066dc82cad1d6924ab3a54b3b21f76907e2b0652",
+    "klt_reinstall_spec": "klayout-tools @ git+https://github.com/2AMLogic/klayout-tools@066dc82cad1d6924ab3a54b3b21f76907e2b0652",
     "klayout_version": "0.30.14",
     "pdk": null,
     "deck": null,

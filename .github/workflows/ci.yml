@@ -57,7 +57,7 @@ jobs:
       - name: Install Icarus Verilog 13.0
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends autoconf g++ make bison flex libfl-dev git ca-certificates
+          sudo apt-get install -y --no-install-recommends autoconf g++ make bison flex gperf libfl-dev git ca-certificates
           git clone --depth 1 --branch v13_0 https://github.com/steveicarus/iverilog.git
           cd iverilog
           sh autoconf.sh

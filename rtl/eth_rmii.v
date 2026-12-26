@@ -63,15 +63,12 @@
 //            one di-bit is held for ten ref_clk cycles, bit 0 in rxd[0]. A
 //            frame with a dangling bit or a receive error ends with the
 //            error cycle above, the dangling bit dropped.
-//   CRS_DV.  Asserted with the first preamble di-bit, high through the last
-//            data di-bit and low after it. A frame with an odd number of
-//            di-bits keeps its last di-bit in the second half of a byte
-//            time: rxd 00 with crs_dv low is presented before it, so crs_dv
-//            toggles 1-0-1 before it falls for good (RMII Rev 1.2, CRS_DV).
-//            At 100 Mb/s the line side delivers whole nibbles, so a frame
-//            is always even in di-bits and the rule shows only at 10 Mb/s,
-//            on a frame cut to 2 mod 4 bits; there every di-bit is presented
-//            only once the entry after it is known.
+//   CRS_DV.  Asserted with the first preamble di-bit. When synchronized
+//            carrier is lost, CRS_DV is low for the first di-bit of a
+//            nibble and high for the second while valid data drains, then
+//            stays low. At 10 Mb/s each level lasts ten REF_CLK cycles.
+//            If a 10 Mb/s frame ends halfway through a nibble, its last
+//            di-bit stays in order and the second slot is zero padded.
 //   Elasticity.  The receive buffers are emptied between frames, so a rate
 //            difference between the far-end source and REF_CLK is absorbed in
 //            the interframe gap and never as a slip inside a frame (row 21).
@@ -86,9 +83,9 @@
 //   2. line_clk -> ref_clk: RX100_DEPTH nibble, end and error entries.
 //   3. ref_clk -> ten_clk:  TX10_DEPTH start and bit entries (transmit).
 //   4. ten_clk -> ref_clk:  RX10_DEPTH bit-pair, end and error entries.
-//   5. speed_100 into ref_clk and the fault bits of the line domains into
-//      ref_clk: two synchronizer stages each; the former is quasi-static,
-//      the latter are sticky levels.
+//   5. speed_100, receive carrier and line-domain faults into ref_clk:
+//      two synchronizer stages each. Carrier stays low between frames,
+//      and receive FIFO overflow is sticky in the FIFO's write domain.
 
 `default_nettype none
 
@@ -167,6 +164,20 @@ module eth_rmii #(
     else        speed_sync <= {speed_sync[0], speed_100};
   end
   wire mode100 = speed_sync[1];
+
+  // The interframe gap exceeds the receive buffering delay. These levels
+  // announce carrier loss while the still-valid data is in the FIFOs.
+  reg [1:0] rx100_carrier_s, rx10_carrier_s;
+  reg rx10_open;
+  always @(posedge ref_clk) begin
+    if (!rst_n) begin
+      rx100_carrier_s <= 2'b00;
+      rx10_carrier_s  <= 2'b00;
+    end else begin
+      rx100_carrier_s <= {rx100_carrier_s[0], rx_in_frame};
+      rx10_carrier_s  <= {rx10_carrier_s[0], rx10_open};
+    end
+  end
 
   // ---------------------------------------------------------------- TX front end (ref_clk)
   reg       tx_en_q;
@@ -268,7 +279,7 @@ module eth_rmii #(
 
   eth_rmii_fifo #(.WIDTH(6), .DEPTH(TX100_DEPTH)) u_tx100 (
       .wclk(ref_clk), .wrst_n(rst_n), .push(tx100_push), .din(tx100_din),
-      .full(tx100_full), .drop(),
+      .full(tx100_full), .overflow(),
       .rclk(line_clk), .rrst_n(rst_n), .pop(tx100_pop),
       .dout(tx100_head), .empty(tx100_empty), .tail(tx100_tail), .count(tx100_count)
   );
@@ -348,11 +359,11 @@ module eth_rmii #(
   // ---------------------------------------------------------------- RX 100 Mb/s reader (ref_clk)
   wire [5:0] rx100_head, rx100_tail;
   wire [$clog2(RX100_DEPTH):0] rx100_count;
-  wire       rx100_empty, rx100_drop, rx100_pop;
+  wire       rx100_empty, rx100_overflow, rx100_pop;
 
   eth_rmii_fifo #(.WIDTH(6), .DEPTH(RX100_DEPTH)) u_rx100 (
       .wclk(line_clk), .wrst_n(rst_n), .push(rx100_push), .din(rx100_din),
-      .full(), .drop(rx100_drop),
+      .full(), .overflow(rx100_overflow),
       .rclk(ref_clk), .rrst_n(rst_n), .pop(rx100_pop),
       .dout(rx100_head), .empty(rx100_empty), .tail(rx100_tail), .count(rx100_count)
   );
@@ -408,14 +419,14 @@ module eth_rmii #(
         end
         R_PRE: begin
           rxd100   <= 2'b01;
-          crs100   <= 1'b1;
+          crs100   <= rx100_carrier_s[1] || (r100_pre == 3'd4) || r100_pre[0];
           er100    <= 1'b0;
           r100_pre <= r100_pre - 3'd1;
           if (r100_pre == 3'd1) r100_state <= R_DATA;
         end
         R_DATA: begin
           rxd100 <= r100_pair ? r100_cur[3:2] : r100_cur[1:0];
-          crs100 <= 1'b1;
+          crs100 <= rx100_carrier_s[1] || r100_pair;
           er100  <= 1'b0;
           if (!r100_pair) begin
             r100_pair <= 1'b1;
@@ -450,7 +461,7 @@ module eth_rmii #(
 
   eth_rmii_fifo #(.WIDTH(3), .DEPTH(TX10_DEPTH)) u_tx10 (
       .wclk(ref_clk), .wrst_n(rst_n), .push(tx10_push), .din(tx10_din),
-      .full(), .drop(),
+      .full(), .overflow(),
       .rclk(ten_clk), .rrst_n(rst_n), .pop(tx10_pop),
       .dout(tx10_head), .empty(tx10_empty), .tail(), .count()
   );
@@ -542,7 +553,6 @@ module eth_rmii #(
   // ---------------------------------------------------------------- RX 10 Mb/s writer (ten_clk)
   reg rx10_odd;     // the first bit of a pair is held in rx10_bit
   reg rx10_bit;
-  reg rx10_open;
   reg rx10_push;
   reg [3:0] rx10_din;
 
@@ -576,15 +586,14 @@ module eth_rmii #(
   end
 
   // ---------------------------------------------------------------- RX 10 Mb/s reader (ref_clk)
-  wire [3:0] rx10_head, rx10_tail;
-  wire [$clog2(RX10_DEPTH):0] rx10_count;
-  wire       rx10_empty, rx10_drop, rx10_pop;
+  wire [3:0] rx10_head;
+  wire       rx10_empty, rx10_overflow, rx10_pop;
 
   eth_rmii_fifo #(.WIDTH(4), .DEPTH(RX10_DEPTH)) u_rx10 (
       .wclk(ten_clk), .wrst_n(rst_n), .push(rx10_push), .din(rx10_din),
-      .full(), .drop(rx10_drop),
+      .full(), .overflow(rx10_overflow),
       .rclk(ref_clk), .rrst_n(rst_n), .pop(rx10_pop),
-      .dout(rx10_head), .empty(rx10_empty), .tail(rx10_tail), .count(rx10_count)
+      .dout(rx10_head), .empty(rx10_empty), .tail(), .count()
   );
 
   reg [3:0] slot_cnt;      // 0..9 within an RMII di-bit's ten cycles
@@ -593,7 +602,7 @@ module eth_rmii #(
   localparam [2:0] T_IDLE = 3'd0;
   localparam [2:0] T_PRE  = 3'd1;
   localparam [2:0] T_DATA = 3'd2;
-  localparam [2:0] T_LAST = 3'd3;
+  localparam [2:0] T_PAD  = 3'd3;
   localparam [2:0] T_ERR  = 3'd4;
 
   reg [2:0] r10_state;
@@ -656,7 +665,7 @@ module eth_rmii #(
           T_PRE: begin
             // 7 x 0x55 then 0xD5, low di-bit first: 01 thirty-one times, then 11.
             rxd10   <= (r10_pre == 6'd1) ? 2'b11 : 2'b01;
-            crs10   <= 1'b1;
+            crs10   <= rx10_carrier_s[1] || (r10_pre == 6'd32) || r10_pre[0];
             er10    <= 1'b0;
             r10_pre <= r10_pre - 6'd1;
             if (r10_pre == 6'd1) r10_state <= T_DATA;
@@ -669,38 +678,21 @@ module eth_rmii #(
               r10_state <= T_IDLE;
               rx10_uf   <= 1'b1;
             end else begin
+              rxd10 <= r10_cur;
+              crs10 <= rx10_carrier_s[1] || r10_second;
+              er10  <= 1'b0;
               case (r10_nxt[3:2])
                 K_DATA: begin
-                  rxd10      <= r10_cur;
-                  crs10      <= 1'b1;
-                  er10       <= 1'b0;
                   r10_cur    <= r10_nxt[1:0];
                   r10_second <= ~r10_second;
                 end
-                K_END: begin
-                  if (!r10_second) begin
-                    rxd10     <= 2'b00;
-                    crs10     <= 1'b0;
-                    er10      <= 1'b0;
-                    r10_state <= T_LAST;
-                  end else begin
-                    rxd10     <= r10_cur;
-                    crs10     <= 1'b1;
-                    er10      <= 1'b0;
-                    r10_state <= T_IDLE;
-                  end
-                end
-                default: begin
-                  rxd10     <= r10_cur;
-                  crs10     <= 1'b1;
-                  er10      <= 1'b0;
-                  r10_state <= T_ERR;
-                end
+                K_END:   r10_state <= r10_second ? T_IDLE : T_PAD;
+                default: r10_state <= T_ERR;
               endcase
             end
           end
-          T_LAST: begin
-            rxd10     <= r10_cur;
+          T_PAD: begin
+            rxd10     <= 2'b00;
             crs10     <= 1'b1;
             er10      <= 1'b0;
             r10_state <= T_IDLE;
@@ -717,15 +709,15 @@ module eth_rmii #(
   end
 
   // ---------------------------------------------------------------- outputs and faults (ref_clk)
-  reg [1:0] rx100_drop_s, rx10_drop_s, tx100_uf_s;
+  reg [1:0] rx100_overflow_s, rx10_overflow_s, tx100_uf_s;
 
   always @(posedge ref_clk) begin
     if (!rst_n) begin
       rxd          <= 2'b00;
       crs_dv       <= 1'b0;
       rx_er        <= 1'b0;
-      rx100_drop_s <= 2'b00;
-      rx10_drop_s  <= 2'b00;
+      rx100_overflow_s <= 2'b00;
+      rx10_overflow_s  <= 2'b00;
       tx100_uf_s   <= 2'b00;
       fault        <= 5'd0;
     end else begin
@@ -733,14 +725,14 @@ module eth_rmii #(
       crs_dv <= mode100 ? crs100 : crs10;
       rx_er  <= mode100 ? er100  : er10;
 
-      rx100_drop_s <= {rx100_drop_s[0], rx100_drop};
-      rx10_drop_s  <= {rx10_drop_s[0], rx10_drop};
+      rx100_overflow_s <= {rx100_overflow_s[0], rx100_overflow};
+      rx10_overflow_s  <= {rx10_overflow_s[0], rx10_overflow};
       tx100_uf_s   <= {tx100_uf_s[0], tx100_uf};
 
       if (rx100_uf)                        fault[0] <= 1'b1;
-      if (rx100_drop_s[1])                 fault[1] <= 1'b1;
+      if (rx100_overflow_s[1])             fault[1] <= 1'b1;
       if (rx10_uf)                         fault[2] <= 1'b1;
-      if (rx10_drop_s[1])                  fault[3] <= 1'b1;
+      if (rx10_overflow_s[1])              fault[3] <= 1'b1;
       if (tx100_uf_s[1])                   fault[4] <= 1'b1;
     end
   end
@@ -750,9 +742,10 @@ endmodule
 // ---------------------------------------------------------------- asynchronous FIFO
 // One entry of WIDTH bits per push, DEPTH entries (a power of two), with
 // gray-coded pointers crossed through two synchronizer stages per
-// direction. The write side may drop a push while full (drop); the read
-// side sees the oldest entry (dout), the newest it knows of (tail, valid
-// when count is not zero) and how many entries it has (count).
+// direction. A push while full is rejected and sets sticky overflow in
+// the write domain. The read side sees the oldest entry (dout), the
+// newest it knows of (tail, valid when count is not zero) and how many
+// entries it has (count).
 module eth_rmii_fifo #(
     parameter integer WIDTH = 6,
     parameter integer DEPTH = 8
@@ -762,7 +755,7 @@ module eth_rmii_fifo #(
     input  wire                   push,
     input  wire [WIDTH-1:0]       din,
     output wire                   full,
-    output wire                   drop,
+    output reg                    overflow,
     input  wire                   rclk,
     input  wire                   rrst_n,
     input  wire                   pop,
@@ -772,6 +765,7 @@ module eth_rmii_fifo #(
     output wire [$clog2(DEPTH):0] count
 );
   localparam integer AW = $clog2(DEPTH);
+  localparam [AW:0] CAPACITY = DEPTH;
 
   reg [WIDTH-1:0] mem [0:DEPTH-1];
   reg [AW:0] wbin, wgray, rbin, rgray;
@@ -797,12 +791,13 @@ module eth_rmii_fifo #(
 
   wire [AW:0] rbin_sync = bin_of(rgray_s2);   // the read pointer, as the write side sees it
   wire [AW:0] wbin_sync = bin_of(wgray_s2);   // the write pointer, as the read side sees it
+  // Pointer distances are modulo twice the capacity, including after wrap.
+  wire [AW:0] wr_count  = wbin - rbin_sync;
   wire [AW:0] wr_en     = push && !full;
   wire [AW:0] wbin_next = wbin + wr_en;
   wire [AW:0] rbin_next = rbin + pop;
 
-  assign full  = ((wbin - rbin_sync) == DEPTH);
-  assign drop  = push && full;
+  assign full  = (wr_count == CAPACITY);
   assign empty = (wbin_sync == rbin);
   assign count = wbin_sync - rbin;
   assign dout  = mem[rbin[AW-1:0]];
@@ -814,12 +809,14 @@ module eth_rmii_fifo #(
       wgray     <= 0;
       rgray_s1  <= 0;
       rgray_s2  <= 0;
+      overflow  <= 1'b0;
     end else begin
       wbin  <= wbin_next;
       wgray <= gray_of(wbin_next);
       rgray_s1 <= rgray;
       rgray_s2 <= rgray_s1;
       if (wr_en) mem[wbin[AW-1:0]] <= din;
+      if (push && full) overflow <= 1'b1;
     end
   end
 

@@ -31,13 +31,12 @@ Conventions, fixed here so a di-bit-exact comparison is reproducible:
   at 100 Mb/s, one held for ten cycles at 10 Mb/s (the model lists each
   di-bit once; holding it is timing). The bits of a 10 Mb/s pair are
   ``rxd[0]`` then ``rxd[1]``.
-* **CRS_DV.** Asserted with the first preamble di-bit and through the last
-  data di-bit, low otherwise. A frame whose data di-bits are odd in number
-  keeps its last di-bit in the second half of a byte time: a cycle of
-  ``rxd`` 00 with ``crs_dv`` low comes before it, so ``crs_dv`` toggles
-  1-0-1 before it falls for good. Whole nibbles at 100 Mb/s and whole
-  bytes at 10 Mb/s are always even in di-bits; the rule shows on a 10 Mb/s
-  frame cut to 2 mod 4 bits.
+* **CRS_DV.** Asserted with the first preamble di-bit and while carrier is
+  present. Once carrier is lost, buffered data uses low CRS_DV for the
+  first di-bit of each nibble and high for the second. A 10 Mb/s frame
+  that ends on the first di-bit of a nibble is zero padded in the second
+  slot. The frame functions list valid slots, and ``with_carrier`` models
+  CRS_DV given the number of slots before carrier loss.
 * **RX_ER.** A frame the line side abandons (a code violation) ends with
   its data so far, then one cycle of ``rxd`` 00, ``crs_dv`` 1 and ``rx_er``
   1, and ``crs_dv`` low after it. At 10 Mb/s a frame that does not end on
@@ -64,8 +63,6 @@ ROW_21_FRAME_BYTES = 1526
 
 #: an RMII cycle with nothing on it
 IDLE = (0, 0, 0)
-#: the cycle that marks an odd frame's empty half byte time
-GAP = (0, 0, 0)
 #: the cycle that ends an abandoned frame
 ERROR = (0, 1, 1)
 
@@ -141,8 +138,7 @@ def tx_bits_10(frame: list[int]) -> list[int]:
 
 
 def _data_cycles(dibits_, error: bool) -> list[tuple[int, int, int]]:
-    """The data part of an RMII frame: its di-bits under CRS_DV, with the
-    odd-frame rule or the error cycle at the end."""
+    """The data slots, including a final error cycle or nibble padding."""
     cycles = [(dibit, 1, 0) for dibit in dibits_]
     if not cycles:
         # Nothing was delivered: no frame is presented at all.
@@ -150,9 +146,16 @@ def _data_cycles(dibits_, error: bool) -> list[tuple[int, int, int]]:
     if error:
         return cycles + [ERROR]
     if len(cycles) % 2:
-        # The last di-bit moves to the second half of its byte time.
-        return cycles[:-1] + [GAP, cycles[-1]]
+        cycles.append((0, 1, 0))
     return cycles
+
+
+def with_carrier(cycles, carrier_slots: int) -> list[tuple[int, int, int]]:
+    """Encode carrier loss during a frame, including its remaining data."""
+    return [
+        (dibit, int(index == 0 or index < carrier_slots or index % 2 or rx_er), rx_er)
+        for index, (dibit, _, rx_er) in enumerate(cycles)
+    ]
 
 
 def rx_dibits_100(nibbles, error: bool = False) -> list[tuple[int, int, int]]:

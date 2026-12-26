@@ -162,10 +162,10 @@ Verilog sources.
   hands `eth_10baset` the bits on `ten_clk` (100 MHz) at its cell starts,
   the cell grid counted from the same reset. Receive regenerates the
   preamble (one octet at 100 Mb/s, the whole preamble and SFD at 10 Mb/s)
-  and streams the data on `ref_clk`; an odd number of di-bits toggles
-  `crs_dv` before the last one, a frame the line side abandons ends with
-  the `rx_er` cycle. Four asynchronous FIFOs with gray-coded pointers
-  cross `ref_clk` with `line_clk` and `ten_clk` (the list is in the header,
+  and streams the data on `ref_clk`. When line carrier ends, `crs_dv`
+  toggles across the buffered di-bits until they drain. A frame the line
+  side abandons ends with the `rx_er` cycle. Four asynchronous FIFOs with
+  gray-coded pointers cross `ref_clk` with `line_clk` and `ten_clk` (the list is in the header,
   with every synchronizer); the receive buffers empty between frames, so
   the rate difference of row 21 is absorbed in the interframe gap, and the
   sticky `fault` bits report a buffer that ran dry or dropped an entry.

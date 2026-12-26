@@ -94,6 +94,9 @@ def summarize(verdicts: dict[str, int], expecting_failure: str | None) -> int:
     """Print one line per request and the job's verdict. ``expecting_failure``
     names the one request that must fail; None when every one must pass."""
     bad = 0
+    if expecting_failure is not None and expecting_failure not in verdicts:
+        print(f"{expecting_failure}: MISSING (negative control did not run)")
+        bad += 1
     for name, code in verdicts.items():
         if expecting_failure == name:
             verdict = "fails as it must" if code == 1 else "DID NOT FAIL"

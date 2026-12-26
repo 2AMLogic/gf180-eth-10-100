@@ -12,9 +12,9 @@
 #   - an input setup of 4 ns is a latest arrival of 20 - 4 = 16 ns after
 #     the previous edge (set_input_delay -max), and a hold of 2 ns is an
 #     earliest departure of 2 ns after the edge (set_input_delay -min);
-#   - an output that reaches the MAC 2 to 14 ns after the edge is a -min
-#     output delay of 2 ns (the MAC's hold) and a -max output delay of
-#     20 - 14 = 6 ns (the MAC's setup).
+#   - to require an output 2 to 14 ns after the launch edge, use a -min
+#     output delay of -2 ns (STA subtracts this delay from the hold edge)
+#     and a -max output delay of 20 - 14 = 6 ns.
 
 create_clock -name ref_clk -period 20.000 [get_ports ref_clk]
 set_clock_uncertainty -setup 0.000 [get_clocks ref_clk]
@@ -33,25 +33,26 @@ set_input_delay -clock ref_clk -min 2.000  [get_ports tx_en]
 # rxd[1:0], crs_dv and rx_er: the PHY launches them on a REF_CLK rising edge
 # and the MAC samples them on one. Output delay 2 to 14 ns.
 set_output_delay -clock ref_clk -max 6.000 [get_ports {rxd[*]}]
-set_output_delay -clock ref_clk -min 2.000 [get_ports {rxd[*]}]
+set_output_delay -clock ref_clk -min -2.000 [get_ports {rxd[*]}]
 set_output_delay -clock ref_clk -max 6.000 [get_ports crs_dv]
-set_output_delay -clock ref_clk -min 2.000 [get_ports crs_dv]
+set_output_delay -clock ref_clk -min -2.000 [get_ports crs_dv]
 set_output_delay -clock ref_clk -max 6.000 [get_ports rx_er]
-set_output_delay -clock ref_clk -min 2.000 [get_ports rx_er]
+set_output_delay -clock ref_clk -min -2.000 [get_ports rx_er]
 
 # The line clocks of rtl/eth_rmii.v derive from REF_CLK (DR-0001 D6): the
 # 125 MHz line_clk of eth_100basetx_line and eth_100basetx_rx, and the
 # 100 MHz ten_clk of eth_10baset. Their source is provisional until the
 # clock multiplier record (DR-0002) fixes the cell; these are the relations
 # the crossings of eth_rmii.v assume, rate-locked to ref_clk.
-create_generated_clock -name line_clk -source [get_ports ref_clk] -divide_by 2 -multiply_by 5 [get_ports line_clk]
-create_generated_clock -name ten_clk  -source [get_ports ref_clk] -divide_by 1 -multiply_by 2 [get_ports ten_clk]
+# OpenSTA accepts one generation method per clock. The 125 MHz clock's
+# rising/falling/rising edges are 0/4/8 ns, shifted from REF_CLK's 0/10/20 ns.
+create_generated_clock -name line_clk -source [get_ports ref_clk] -edges {1 2 3} -edge_shift {0 -6 -12} [get_ports line_clk]
+create_generated_clock -name ten_clk  -source [get_ports ref_clk] -multiply_by 2 [get_ports ten_clk]
 
-# The crossings between the three clocks are asynchronous FIFOs with
-# gray-coded pointers (eth_rmii_fifo): only the pointer bits cross, each
-# through two synchronizer stages, so the paths between the domains are
-# declared false here and the synchronizers' MTBF is for the STA report to
-# list, not for a timing path to close.
+# Inter-domain paths are through the dual-clock FIFOs or two-stage
+# synchronizers for carrier and fault levels. The clock groups false-path
+# the inter-domain timing checks. CDC and synchronizer MTBF are separate
+# from RMII pin timing.
 set_clock_groups -asynchronous -group [get_clocks ref_clk] -group [get_clocks line_clk] -group [get_clocks ten_clk]
 
 # speed_100 is quasi-static: it may change only between frames, and the

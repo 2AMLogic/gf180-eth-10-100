@@ -998,7 +998,9 @@ RMII_ELASTICITY_100_PLUS = "test_rx_elasticity_100_at_plus_100_ppm"
 RMII_ELASTICITY_100_MINUS = "test_rx_elasticity_100_at_minus_100_ppm"
 RMII_ELASTICITY_10_PLUS = "test_rx_elasticity_10_at_plus_100_ppm"
 RMII_ELASTICITY_10_MINUS = "test_rx_elasticity_10_at_minus_100_ppm"
-RMII_TOGGLE = "test_crs_dv_toggles_before_the_last_dibit_of_an_odd_frame"
+RMII_TOGGLE = "test_crs_dv_toggles_after_carrier_loss_at_both_speeds"
+RMII_FIFO_WRAP = "test_fifo_full_after_wrap_preserves_unread_entries"
+RMII_OVERFLOW = "test_single_receive_overflow_crosses_to_ref_clk_at_both_speeds"
 RMII_RX_ER = "test_rx_er_ends_a_frame_the_line_side_abandons_at_both_speeds"
 RMII_RESET = "test_reset_clears_the_rmii_outputs"
 RMII_TESTCASES = [
@@ -1009,6 +1011,8 @@ RMII_TESTCASES = [
     RMII_ELASTICITY_10_PLUS,
     RMII_ELASTICITY_10_MINUS,
     RMII_TOGGLE,
+    RMII_FIFO_WRAP,
+    RMII_OVERFLOW,
     RMII_RX_ER,
     RMII_RESET,
 ]
