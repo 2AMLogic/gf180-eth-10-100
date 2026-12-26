@@ -4,10 +4,14 @@ grader reads hit streams correctly. No simulator or PDK needed."""
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
+
+import pytest
 
 SIM_DIR = Path(__file__).resolve().parents[1]
 DESIGN = SIM_DIR.parent / "design"
@@ -84,38 +88,72 @@ def test_the_frequency_route_returns_the_launch_through_a_flat_delay():
     assert abs(out[108] - 0.5) < 1e-6 and abs(out[163] - 1.0) < 1e-6 and abs(out[260]) < 1e-6
 
 
-def test_staging_uses_complete_line_inputs_and_freezes_their_sources(tmp_path, monkeypatch):
-    """A partial fleet IDLE file must not shadow the checked FFT waveform.
-    A later line result must not rewrite the provenance of already staged DUT decks."""
-    import hashlib
-    import json
+def _unit(directory, uid, deck_sha, inputs, outputs):
+    """A passing unit as ``klt sim`` leaves it: outputs, stdout and unit.json."""
+    directory.mkdir(parents=True, exist_ok=True)
+    for name, text in outputs.items():
+        (directory / name).write_text(text)
+    (directory / "stdout.bin").write_bytes(b"\nDONE\n")
+    (directory / "unit.json").write_text(json.dumps({
+        "key": {"deck_sha256": deck_sha, "inputs": inputs},
+        "result": {"id": uid, "status": "pass", "exit_code": 0,
+                   "stdout_sha256": hashlib.sha256(b"\nDONE\n").hexdigest()},
+        "output_sha256": {name: campaign.sha(directory / name) for name in outputs},
+    }))
 
+
+def _line_unit(build, uid, where, stop_ns, peak=2.0):
+    deck, models, _ = campaign.line_decks()[uid]
+    # A ramp to the peak and back, sampled every 1 ns as the line run is.
+    ramp = "".join(f"{(1000 + k) * 1e-9:.9e} {peak * (20 - abs(20 - k)) / 20:.6e}\n" for k in range(41))
+    pin = f"0 0\n{ramp}{stop_ns * 1e-9} 0\n"
+    directory = build / where / "line" / uid
+    _unit(directory, uid, hashlib.sha256(deck.encode()).hexdigest(),
+          {name: campaign.sha(campaign.SIM / "models" / name) for name in models}, {"pin.txt": pin})
+    return directory
+
+
+def _fft_result(build):
+    """What ``linear.run`` leaves behind."""
+    directory = build / "linear"
+    directory.mkdir()
+    (directory / "pin.txt").write_text("0 0\n5e-7 0.1\n2.6e-5 0\n")
+    (directory / "manifest.json").write_text(json.dumps({
+        "inputs": campaign.linear_inputs(), "pin_sha256": campaign.sha(directory / "pin.txt"),
+        "pulse_check": ["12.00", "2.8000", "34", "2.0000"], "pulse_reference_sha256": {}}))
+
+
+def _detector_unit(build, where, uid, stop_ns):
+    stage = build / "stage" / "dut"
+    inputs = {name: campaign.sha(stage / name) for name in (campaign.DUT.name, campaign.MODELS[1])}
+    directory = build / where / "dut" / uid
+    _unit(directory, uid, campaign.sha(stage / f"{uid}.spice"), inputs,
+          {"code.txt": f"0 0\n{stop_ns * 1e-9:.9e} 0\n"})
+    return directory
+
+
+def _idle_stop(build):
+    return float(re.search(r"^tran \S+ (\S+)n\b", (build / "stage" / "dut" / "idle_tt.spice").read_text(), re.M)[1])
+
+
+@pytest.fixture
+def build(tmp_path, monkeypatch):
     monkeypatch.setattr(campaign, "BUILD", tmp_path)
     monkeypatch.setattr(campaign, "points", lambda: [("tt", "tt", 27.0, 3.30)])
+    return tmp_path
 
-    def transient(uid, where, stop):
-        unit = tmp_path / where / "line" / uid
-        unit.mkdir(parents=True, exist_ok=True)
-        pin = unit / "pin.txt"
-        pin.write_text(f"0 0\n1e-6 0\n1.01e-6 1\n1.02e-6 2\n1.03e-6 1\n1.04e-6 0\n{stop * 1e-9} 0\n")
-        (unit / "stdout.bin").write_bytes(b"\nDONE\n")
-        (unit / "unit.json").write_text(json.dumps({
-            "result": {"id": uid, "status": "pass", "exit_code": 0},
-            "output_sha256": {"pin.txt": hashlib.sha256(pin.read_bytes()).hexdigest()},
-        }))
-        return pin
 
-    transient("pulse_direct", "fleet", 20_000)
-    transient("pulse_100m", "local", 8_000)
+def test_staging_uses_complete_line_inputs_and_freezes_their_sources(build):
+    """A partial fleet IDLE file must not shadow the checked FFT waveform.
+    A later line result must not rewrite the provenance of already staged DUT decks."""
+    _line_unit(build, "pulse_direct", "fleet", 20_000)
+    _line_unit(build, "pulse_100m", "local", 8_000)
     # The engine can print DONE after a truncated transient.
-    transient("idle100", "fleet", 1_100)
-    fft_dir = tmp_path / "linear"
-    fft_dir.mkdir()
-    (fft_dir / "pin.txt").write_text("0 0\n5e-7 0.1\n2.6e-5 0\n")
-    (fft_dir / "check.txt").write_text("12.00 2.8000 34 2.0000\n")
+    _line_unit(build, "idle100", "fleet", 1_100)
+    _fft_result(build)
 
     campaign.stage("dut")
-    manifest = json.loads((tmp_path / "stage" / "dut" / "line-inputs.json").read_text())
+    manifest = json.loads((build / "stage" / "dut" / "line-inputs.json").read_text())
     assert manifest["idle100"]["source"] == "linear"
     assert manifest["idle100"]["arrival_ns"] == 500
     assert manifest["pulse_direct"]["source"] == "fleet"
@@ -123,24 +161,101 @@ def test_staging_uses_complete_line_inputs_and_freezes_their_sources(tmp_path, m
 
     # A previous result may survive restaging. It counts only while the deck
     # and its detector netlist match the ones being attributed in the record.
-    stage = tmp_path / "stage" / "dut"
-    done = tmp_path / "local" / "dut" / "idle_tt"
-    done.mkdir(parents=True)
-    (done / "stdout.bin").write_bytes(b"\nDONE\n")
-    (done / "unit.json").write_text(json.dumps({
-        "key": {"deck_sha256": collect.sha(stage / "idle_tt.spice"),
-                "inputs": {campaign.DUT.name: collect.sha(campaign.DUT)}},
-        "result": {"id": "idle_tt", "status": "pass", "exit_code": 0},
-    }))
+    done = _detector_unit(build, "local", "idle_tt", _idle_stop(build))
     assert collect.unit_dir("dut", "idle_tt") == done
 
-    transient("idle100", "fleet", 26_000)
+    _line_unit(build, "idle100", "fleet", 26_000)
     assert campaign.load_pin("idle100")[-1][0] == 26_000
     text = collect.line_description(manifest)
     assert "FFT" in text and "12.00 mV" in text and "34 mV" in text
     assert "0.25 ns" not in text and "capacity" not in text
     campaign.stage("dut")
-    updated = json.loads((tmp_path / "stage" / "dut" / "line-inputs.json").read_text())
+    updated = json.loads((build / "stage" / "dut" / "line-inputs.json").read_text())
     assert updated["idle100"]["source"] == "fleet"
     assert "FFT" not in collect.line_description(updated)
     assert collect.unit_dir("dut", "idle_tt") is None
+
+
+@pytest.mark.parametrize("stale", ["deck", "model"])
+def test_a_line_result_of_another_request_is_not_selected(build, stale):
+    """An intact, complete fleet waveform from an earlier launch or model loses
+    to the local one that matches the current line request."""
+    fleet = _line_unit(build, "pulse_direct", "fleet", 20_000, peak=2.0)
+    _line_unit(build, "pulse_direct", "local", 20_000, peak=1.0)
+    assert campaign.line_input("pulse_direct")[1]["source"] == "fleet"
+    record = json.loads((fleet / "unit.json").read_text())
+    if stale == "deck":
+        record["key"]["deck_sha256"] = "0" * 64
+    else:
+        record["key"]["inputs"][campaign.MODELS[0]] = "0" * 64
+    (fleet / "unit.json").write_text(json.dumps(record))
+    points, info = campaign.line_input("pulse_direct")
+    assert info["source"] == "local" and max(v for _, v in points) == 1
+
+
+@pytest.mark.parametrize("stale", ["inputs", "waveform"])
+def test_the_fft_waveform_is_bound_to_what_made_it(build, stale):
+    _fft_result(build)
+    assert campaign.line_input("idle100")[1]["source"] == "linear"
+    if stale == "waveform":
+        (build / "linear" / "pin.txt").write_text("0 0\n5e-7 0.2\n2.6e-5 0\n")
+    else:
+        path = build / "linear" / "manifest.json"
+        made = json.loads(path.read_text())
+        made["inputs"]["pulse_100m.spice"] = "0" * 64
+        path.write_text(json.dumps(made))
+    with pytest.raises(FileNotFoundError):
+        campaign.line_input("idle100")
+
+
+@pytest.mark.parametrize("fault", ["truncated", "missing", "ended early", "no hash"])
+def test_a_bad_detector_trace_falls_through_to_a_valid_copy(build, fault):
+    _line_unit(build, "pulse_direct", "local", 20_000)
+    _line_unit(build, "pulse_100m", "local", 8_000)
+    _line_unit(build, "idle100", "local", 26_000)
+    campaign.stage("dut")
+    stop = _idle_stop(build)
+    fleet = _detector_unit(build, "fleet", "idle_tt", stop / 2 if fault == "ended early" else stop)
+    if fault == "truncated":
+        (fleet / "code.txt").write_text("0 0\n")
+    elif fault == "missing":
+        (fleet / "code.txt").unlink()
+    elif fault == "no hash":
+        record = json.loads((fleet / "unit.json").read_text())
+        del record["output_sha256"]
+        (fleet / "unit.json").write_text(json.dumps(record))
+    assert collect.unit_dir("dut", "idle_tt") is None
+    local = _detector_unit(build, "local", "idle_tt", stop)
+    assert collect.unit_dir("dut", "idle_tt") == local
+
+
+def test_a_deck_without_a_manifest_is_timed_from_its_own_pwl(build):
+    _line_unit(build, "pulse_direct", "local", 20_000)
+    _line_unit(build, "pulse_100m", "local", 8_000)
+    _line_unit(build, "idle100", "local", 26_000)
+    campaign.stage("dut")
+    deck = build / "stage" / "dut" / "idle_tt.spice"
+    arrival = campaign.line_input("idle100")[1]["arrival_ns"]
+    assert collect.staged_arrival(deck) == arrival
+    # A later line result does not move the origin of the staged run.
+    _line_unit(build, "idle100", "fleet", 26_000, peak=-2.0)
+    assert collect.staged_arrival(deck) == arrival
+
+
+def test_the_fft_run_writes_what_staging_accepts(build, monkeypatch):
+    """``linear.run`` without ngspice: its manifest has to satisfy the reader."""
+    _line_unit(build, "pulse_direct", "local", 20_000)
+    _line_unit(build, "pulse_100m", "local", 8_000)
+
+    def transfer(deck, work):
+        (work / "h.txt").write_text("")
+        return []
+
+    monkeypatch.setattr(linear, "transfer", transfer)
+    monkeypatch.setattr(linear, "difference", lambda h, uid, stop: (0.012, 2.8))
+    monkeypatch.setattr(linear, "respond", lambda h, pwl, stop: [0.0] * 500 + [0.1] * int(stop - 499))
+    linear.run()
+    info = campaign.line_input("idle100")[1]
+    assert info["source"] == "linear" and info["arrival_ns"] == pytest.approx(500)
+    assert info["pulse_check"] == ["12.00", "2.8000", "12", "2.8000"]
+    assert set(info["pulse_reference_sha256"]) == {"pulse_direct", "pulse_100m"}

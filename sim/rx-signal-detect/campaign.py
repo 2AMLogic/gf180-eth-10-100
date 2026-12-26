@@ -151,32 +151,80 @@ def pin_samples(data: bytes) -> list[tuple[float, float]]:
     return [(float(t) * 1e9, float(v)) for t, v in (row.split() for row in data.splitlines())]
 
 
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verified_unit(record: Path, deck_sha: str, inputs: dict[str, str], trace: str | None = None,
+                  stop_ns: float | None = None) -> dict | None:
+    """``unit.json`` at ``record``, if it ran the deck and input files named
+    here and the files beside it are still the ones that run wrote. ``trace``
+    is a declared output that has to reach ``stop_ns``: ngspice can end a
+    transient early and still exit 0 after ``echo DONE``."""
+    try:
+        unit = json.loads(record.read_text())
+        if unit_verdict(unit["result"])[0] != "ok":
+            return None
+        key = unit["key"]
+        ran = {**(key.get("includes") or {}), **key["inputs"]}
+        if key["deck_sha256"] != deck_sha or any(ran.get(name) != digest for name, digest in inputs.items()):
+            return None
+        outputs = unit.get("output_sha256") or {}
+        if any(sha(record.parent / name) != digest for name, digest in outputs.items()):
+            return None
+        stdout = (record.parent / "stdout.bin").read_bytes()
+        if b"DONE" not in stdout.splitlines() or b"simulation(s) aborted" in stdout:
+            return None
+        if unit["result"].get("stdout_sha256") not in (None, hashlib.sha256(stdout).hexdigest()):
+            return None
+        stderr = record.parent / "stderr.bin"
+        if stderr.is_file() and b"simulation(s) aborted" in stderr.read_bytes():
+            return None
+        if trace is not None:
+            if trace not in outputs:
+                return None
+            last = (record.parent / trace).read_bytes().splitlines()[-1]
+            if not math.isclose(float(last.split()[0]) * 1e9, stop_ns, abs_tol=1e-3):
+                return None
+        return unit
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return None
+
+
+def linear_inputs() -> dict[str, str]:
+    """Everything the FFT route's waveform and pulse comparison come from: the
+    three line decks (launch and netlist), the models and linear.py itself."""
+    out = {f"{uid}.spice": hashlib.sha256(deck.encode()).hexdigest() for uid, (deck, _, _) in line_decks().items()}
+    out.update({name: sha(SIM / "models" / name) for name in MODELS})
+    out["linear.py"] = sha(HERE / "linear.py")
+    return out
+
+
 def line_input(uid: str) -> tuple[list[tuple[float, float]], dict]:
     """Select one complete waveform and describe the same bytes used by the deck."""
     stop_ns = line_stimuli()[uid][2]
-    for source in ("fleet", "local", "linear"):
+    deck, models, _ = line_decks()[uid]
+    deck_sha = hashlib.sha256(deck.encode()).hexdigest()
+    inputs = {name: sha(SIM / "models" / name) for name in models}
+    candidates = [(where, record.parent) for where in ("fleet", "local")
+                  for record in sorted((BUILD / where / "line").rglob(f"{uid}/unit.json"))
+                  if verified_unit(record, deck_sha, inputs, "pin.txt", stop_ns)]
+    if uid == "idle100":
+        candidates.append(("linear", BUILD / "linear"))
+    for source, directory in candidates:
         info = {"source": source}
-        if source == "linear":
-            directory = BUILD / "linear"
-            check = directory / "check.txt"
-            if uid != "idle100" or not check.is_file():
-                continue
-            info["pulse_check"] = check.read_text().split()
-        else:
-            directory = BUILD / source / "line" / uid
-            record = directory / "unit.json"
-            if not record.is_file():
-                continue
-            unit = json.loads(record.read_text())
-            if unit_verdict(unit["result"])[0] != "ok":
-                continue
         path = directory / "pin.txt"
-        if not path.is_file():
-            continue
+        if source == "linear":
+            try:
+                made = json.loads((directory / "manifest.json").read_text())
+                if made["inputs"] != linear_inputs() or made["pin_sha256"] != sha(path):
+                    continue
+                info["pulse_check"] = made["pulse_check"]
+                info["pulse_reference_sha256"] = made["pulse_reference_sha256"]
+            except (OSError, ValueError, KeyError):
+                continue
         data = path.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
-        if source != "linear" and digest != unit["output_sha256"].get("pin.txt"):
-            continue
         points = pin_samples(data)
         if not points or points[0][0] != 0 or not math.isclose(points[-1][0], stop_ns):
             continue

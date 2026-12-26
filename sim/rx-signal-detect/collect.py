@@ -13,6 +13,8 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import math
+import re
 import statistics
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -34,26 +36,48 @@ PULSE_OFFSETS = [0.0, 325.0, 650.0, 1215.0]
 TB = c.BUILD / "cosim.vvp"
 
 
+sha = c.sha
+
+
 # -- units --------------------------------------------------------------------
 
 def unit_dir(group: str, uid: str) -> Path | None:
-    """A completed unit for the staged deck and the detector being recorded."""
+    """A completed, undamaged unit for the staged deck and the detector being
+    recorded; a copy that fails either falls through to the next."""
     deck = c.BUILD / "stage" / group / f"{uid}.spice"
     if not deck.is_file():
         return None
+    text = deck.read_text()
+    # A deck that writes a trace owes all of it, up to its own tran stop time.
+    trace = "code.txt" if "wrdata code.txt" in text else None
+    stop_ns = float(re.search(r"^tran \S+ (\S+)n\b", text, re.M)[1]) if trace else None
     for where in ("fleet", "local"):
-        for record in (c.BUILD / where / group).rglob(f"{uid}/unit.json"):
-            unit = json.loads(record.read_text())
-            if c.unit_verdict(unit["result"])[0] != "ok":
+        for record in sorted((c.BUILD / where / group).rglob(f"{uid}/unit.json")):
+            try:
+                names = json.loads(record.read_text())["key"]["inputs"]
+                inputs = {name: sha(deck.parent / name) for name in names}
+            except (OSError, ValueError, KeyError, TypeError):
                 continue
-            key = unit["key"]
-            if key["deck_sha256"] != sha(deck) or key["inputs"].get(c.DUT.name) != sha(c.DUT):
-                continue
-            if any(sha(deck.parent / name) != digest for name, digest in key["inputs"].items()):
-                continue
-            stdout = record.parent / "stdout.bin"
-            if stdout.is_file() and b"DONE" in stdout.read_bytes().splitlines():
+            inputs[c.DUT.name] = sha(c.DUT)
+            if c.verified_unit(record, sha(deck), inputs, trace, stop_ns):
                 return record.parent
+    return None
+
+
+def staged_arrival(deck: Path) -> float | None:
+    """When the IDLE deck's own pin PWL first exceeds 50 mV, in ns, rounded up
+    to the line run's 1 ns sample. For decks staged without a manifest: a line
+    waveform found later need not be the one they were built from."""
+    body = re.search(r"^Va pa na PWL\((.*?)\)", deck.read_text(), re.M | re.S)[1]
+    tokens = re.sub(r"^\+", "", body, flags=re.M).split()
+    last = None
+    for t, v in zip((float(x.rstrip("n")) for x in tokens[::2]), map(float, tokens[1::2])):
+        if abs(v) > 0.05:
+            if last is not None:
+                ta, va = last
+                t = ta + (t - ta) * ((0.05 if v > 0 else -0.05) - va) / (v - va)
+            return float(math.ceil(t - 1e-6))
+        last = (t, v)
     return None
 
 
@@ -279,10 +303,6 @@ def grade_term(pid: str) -> dict | None:
 
 # -- record -------------------------------------------------------------------
 
-def sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def tally(results: list, key: str = "pass") -> str:
     ran = [r for r in results if r is not None]
     passed = sum(bool(r[key]) for r in ran)
@@ -330,14 +350,10 @@ def collect(note: str) -> int:
     if line_inputs:
         t0 = line_inputs["idle100"]["arrival_ns"]
     else:
-        # Older staged DUT decks have no manifest. Recover the timing origin
-        # from their line waveform without attributing a generating method.
-        try:
-            pin = c.load_pin("idle100")
-        except FileNotFoundError:
-            legacy = c.BUILD / "local" / "line" / "idle100" / "pin.txt"
-            pin = c.pin_samples(legacy.read_bytes()) if legacy.is_file() else []
-        t0 = next((t for t, v in pin if abs(v) > 0.05), None)
+        # Older staged DUT decks have no manifest. Every IDLE deck of one
+        # staging holds the same pin PWL.
+        decks = sorted((c.BUILD / "stage" / "dut").glob("idle_*.spice"))
+        t0 = staged_arrival(decks[0]) if decks else None
     pts = [p[0] for p in c.points()]
     with ThreadPoolExecutor(2) as pool:
         idle = dict(zip(pts, pool.map(lambda p: grade_idle(p, t0), pts)))
