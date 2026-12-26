@@ -368,20 +368,32 @@ def refusal(*paths: Path) -> dict | None:
             "launch_attempts": attempts, "capacity_wait_s": CAPACITY_WAIT_S}
 
 
-def load_fleet(group: str) -> tuple[dict, dict]:
-    """``(report envelope or {}, unit id -> status)`` of one group's fleet run."""
+def load_fleet(group: str) -> tuple[dict, dict, int | None]:
+    """``(report envelope or {}, unit id -> status, attempt)`` of the launch a
+    group's units are graded under: the current report; when the latest
+    launch was refused outright (``klt sim`` exits 1 and writes no report),
+    the newest earlier launch that has one, and its attempt number."""
     path = BUILD / f"{group}-report.json"
-    if not path.exists():
-        return {}, {}
-    fleet = json.loads(path.read_text())
-    return fleet, {u["id"]: u for u in fleet.get("units", [])}
+    if path.exists():
+        fleet = json.loads(path.read_text())
+        return fleet, {u["id"]: u for u in fleet.get("units", [])}, None
+    newest = 0
+    while (BUILD / f"{group}-report.attempt{newest + 1}.json").exists():
+        newest += 1
+    if not newest:
+        return {}, {}, None
+    fleet = json.loads((BUILD / f"{group}-report.attempt{newest}.json").read_text())
+    return fleet, {u["id"]: u for u in fleet.get("units", [])}, newest
 
 
-def earlier_launches(group: str) -> list[dict | None]:
-    """The summaries of a group's earlier launches, oldest first (``rotate``)."""
+def earlier_launches(group: str, upto: int | None = None) -> list[dict | None]:
+    """The summaries of a group's earlier launches, oldest first (``rotate``),
+    up to but not including attempt ``upto`` when given (the launch the
+    units are graded under)."""
     out = []
     k = 1
-    while (BUILD / f"{group}-transcript.attempt{k}.log").exists() or (BUILD / f"{group}-report.attempt{k}.json").exists():
+    while ((BUILD / f"{group}-transcript.attempt{k}.log").exists() or (BUILD / f"{group}-report.attempt{k}.json").exists()) \
+            and (upto is None or k < upto):
         report, stdout, transcript = (BUILD / f"{group}-report.attempt{k}.json", BUILD / f"{group}-stdout.attempt{k}.json",
                                       BUILD / f"{group}-transcript.attempt{k}.log")
         if report.exists():
@@ -480,15 +492,22 @@ def collect(note: str | None = None) -> int:
     results: dict[str, dict] = {}
     statuses: dict[str, dict] = {}
     launches: dict[str, str] = {}
+    graded: dict[str, int | None] = {}
+    refused_latest: dict[str, dict | None] = {}
     for group in EXPERIMENTS:
-        fleet, by_id = load_fleet(group)
+        fleet, by_id, attempt = load_fleet(group)
+        graded[group] = attempt
         fleets[group] = fleet_summary(fleet) or refusal(BUILD / f"{group}-stdout.json", BUILD / f"{group}-transcript.log")
+        # A resume the fleet refused outright leaves the units under the launch it meant to complete.
+        refused_latest[group] = refusal(BUILD / f"{group}-stdout.json", BUILD / f"{group}-transcript.log") if attempt else None
         statuses.update(by_id)
         launches.update(dict.fromkeys(by_id, group))
     # The one-job launch of the nominal replay decks: a unit it completed
     # stands where the grid's own launch did not complete that unit.
-    fleet, by_id = load_fleet(NOMINAL)
+    fleet, by_id, attempt = load_fleet(NOMINAL)
+    graded[NOMINAL] = attempt
     fleets[NOMINAL] = fleet_summary(fleet) or refusal(BUILD / f"{NOMINAL}-stdout.json", BUILD / f"{NOMINAL}-transcript.log")
+    refused_latest[NOMINAL] = refusal(BUILD / f"{NOMINAL}-stdout.json", BUILD / f"{NOMINAL}-transcript.log") if attempt else None
     for uid, unit_status in by_id.items():
         if statuses.get(uid, {}).get("status") != "pass":
             statuses[uid] = unit_status
@@ -532,7 +551,7 @@ def collect(note: str | None = None) -> int:
         except eye.WaveformError as exc:
             entry["ungraded"] = f"waveform: {exc}"
         results[uid] = entry
-    md = write_record(fleets, results, note)
+    md = write_record(fleets, results, note, graded=graded, refused_latest=refused_latest)
     print(f"wrote {md}")
     return 0
 
@@ -557,7 +576,8 @@ def rerender(record_id: str, note: str | None = None) -> int:
 
 
 def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note: str | None = None,
-                 fleet_lines: list[str] | None = None) -> Path:
+                 fleet_lines: list[str] | None = None, graded: dict[str, int | None] | None = None,
+                 refused_latest: dict[str, dict | None] | None = None) -> Path:
     git = report.git_provenance(REPO)
     when = dt.datetime.now(dt.timezone.utc)
     record_id = report.format_record_id(git["short"], when)
@@ -572,7 +592,10 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
     for group, name in () if fleet_lines is not None else (("line", "line benches"), ("full", "full decks"), ("replay", "replay transient grid"), ("ac", "AC grid"), ("term", "terminal voltages"),
                         (NOMINAL, "nominal-point replay decks in one job")):
         lines.append(f"- **Fleet grid ({name})**: {fleet_line(fleets.get(group))}")
-        for k, earlier in enumerate(earlier_launches(group), 1):
+        latest = (refused_latest or {}).get(group)
+        if latest:
+            lines.append(f"  - latest launch, a resume: {fleet_line(latest)} Its units are graded under the launch above, the one it meant to complete.")
+        for k, earlier in enumerate(earlier_launches(group, (graded or {}).get(group)), 1):
             lines.append(f"  - earlier launch {k}: {fleet_line(earlier)} The launch above kept its finished units and re-ran what it lost.")
     lines += fleet_lines or []
     local = sorted(uid for uid, r in results.items() if r["status"].startswith("local"))

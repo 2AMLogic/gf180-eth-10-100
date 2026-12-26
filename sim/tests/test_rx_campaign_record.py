@@ -71,6 +71,29 @@ def test_an_earlier_launch_is_kept_under_one_attempt_number(campaign):
     assert campaign.earlier_launches("line") == []
 
 
+def test_a_refused_resume_leaves_the_units_under_the_launch_it_meant_to_complete(campaign):
+    """A `--resume` launch the fleet refuses outright writes no report; the
+    record then grades the units from the newest launch that has one, names
+    the refusal as the latest launch and keeps only older launches as earlier."""
+    report = json.loads(launch("error", 2, 1, [{"job_id": "klt-sim-a", "state": "done"}])) | {
+        "units": [{"id": "line0", "status": "pass", "exit_code": 0}]}
+    (campaign.BUILD / "line-report.attempt1.json").write_text(json.dumps(report))
+    (campaign.BUILD / "line-report.attempt2.json").write_text(json.dumps(report))
+    (campaign.BUILD / "line-stdout.json").write_text("")
+    (campaign.BUILD / "line-transcript.log").write_text(
+        "klt sim: waiting for capacity\n" + json.dumps({"error": {"code": "batch_no_capacity", "limit": "shared_vcpu_budget",
+                                                                    "message": "refused (capacity wait budget of 600s exhausted after 6 launch attempt(s))"}}))
+    fleet, by_id, attempt = campaign.load_fleet("line")
+    assert attempt == 2 and fleet["passed"] == 2 and by_id["line0"]["status"] == "pass"
+    assert campaign.earlier_launches("line", 2) == [campaign.fleet_summary(report)]
+    assert len(campaign.earlier_launches("line")) == 2
+    refusal = campaign.refusal(campaign.BUILD / "line-stdout.json", campaign.BUILD / "line-transcript.log")
+    assert refusal["code"] == "batch_no_capacity" and refusal["launch_attempts"] == 1
+    (campaign.BUILD / "line-report.json").write_text(json.dumps(report))
+    assert campaign.load_fleet("line")[2] is None
+    assert campaign.load_fleet("full") == ({}, {}, None)
+
+
 def test_the_record_names_a_capacity_refused_shard_and_a_refused_launch(campaign):
     refused = {"job_id": "klt-sim-e", "state": "failed", "error": "launch failed: shared vCPU budget exceeded (image profile sim)"}
     (campaign.BUILD / "replay-report.attempt1.json").write_text(
