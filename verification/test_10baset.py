@@ -4,8 +4,16 @@ top ``verification/eth_10baset_tb.v``, which shortens the timers.
 
 The claims under test, each against ``eth_10baset_model.py`` -- a model
 written from the coding and timing rules that shares no structure with the
-RTL:
+RTL -- except the first, which shares nothing with the model:
 
+- the line uses the IEEE 802.3 Manchester order, a 1 low then high and a 0
+  high then low, on transmit (every cell of the preamble, the SFD and the
+  payload, of a frame started from idle and of one started at the end of
+  the start-of-idle) and on receive (a 64-octet frame ending in a 0 and a
+  shorter one ending in a 1, as a conforming partner sends them, recovered
+  whole with an eop each, no error and the link up): against a line and
+  expectations written here from the order alone. The model had the order
+  reversed with the RTL (issue #45), so it cannot witness this one;
 - the transmitter's level, enable and jabber flag equal the model's
   schedule on every cycle, for all-zero, all-one, alternating and seeded
   pseudorandom frames with the preamble, the SFD and the start-of-idle,
@@ -51,6 +59,8 @@ import eth_10baset_model as model
 
 #: the block's clock: 100 MHz, five cycles per half bit.
 CLK_PERIOD_NS = 10
+#: a 10 Mb/s half bit, the unit of the line's levels.
+HALF_BIT_NS = 50
 #: the test-only top's timers (verification/eth_10baset_tb.v).
 PARAMS = model.Params(
     nlp_period_ns=2_000, link_fail_ns=10_000, jabber_cutoff_ns=20_000,
@@ -82,7 +92,9 @@ class Sample:
         self.link = int(dut.link_up.value)
 
     def tx(self):
-        return model.TxStep(self.level, self.en, self.jabber)
+        """The transmitter's outputs as a plain tuple, in the order the
+        model's steps keep theirs (they compare equal to it)."""
+        return (self.level, self.en, self.jabber)
 
 
 def idle_drive(cycles):
@@ -114,6 +126,32 @@ def payloads(rng, lengths):
         [index % 2 for index in range(lengths[2])],
         [rng.randrange(2) for _ in range(lengths[3])],
     ]
+
+
+# The IEEE 802.3 Manchester order written from the rule alone, for the test
+# that must not lean on the model (which had the order reversed with the
+# RTL): a 1 is low then high, a 0 high then low. verification/tests/
+# test_run_cocotb.py checks that that test reaches nothing named model.
+PREAMBLE_SFD_WIRE = [1, 0] * 31 + [1, 1]   # 7 x 0x55 then 0xD5, least significant bit first
+START_OF_IDLE_HIGH = [1] * 5               # 250 ns: the end-of-packet high time the block sends
+
+
+def ieee_cells(bits):
+    """Half-bit levels of ``bits`` in IEEE 802.3 order: the complement of the bit, then the bit."""
+    levels = []
+    for bit in bits:
+        levels += [0, 1] if bit else [1, 0]
+    return levels
+
+
+def wire_bits(octets):
+    """The bits of ``octets`` as Ethernet sends them, least significant bit first."""
+    return [(byte >> shift) & 1 for byte in octets for shift in range(8)]
+
+
+def octets_of(bits):
+    """The octets of a frame's bits on the wire."""
+    return [sum(bit << shift for shift, bit in enumerate(bits[index:index + 8])) for index in range(0, len(bits), 8)]
 
 
 class Bench:
@@ -207,7 +245,7 @@ def line_changes(half_bits, start_ns, rate_ppm=0, jitter_ns=0, rng=None):
     starts at ``start_ns``, every half bit 50 ns at the rate offset and
     every transition placed with up to ``jitter_ns`` of jitter, sorted by
     time and on a 1 ps grid."""
-    half_ns = model.HALF_BIT_NS * (1 + rate_ppm * 1e-6)
+    half_ns = HALF_BIT_NS * (1 + rate_ppm * 1e-6)
     changes = []
     previous = 0
     for index, level in enumerate(half_bits):
@@ -284,6 +322,100 @@ def near(samples, expected, what):
 
 
 @cocotb.test()
+async def test_the_line_uses_the_ieee_802_3_manchester_order(dut):
+    """From the IEEE 802.3 order alone, with nothing of the model's coding
+    (the model had the order reversed with the RTL, issue #45). Transmit: a
+    16-octet frame (the bench's shortened jabber timer cuts longer ones)
+    sends the complement of every bit and then the bit -- the preamble's
+    first 1 is low then high, so the line first moves 50 ns in; the SFD's
+    1, 1 included -- and so does a short frame waiting at the end of the
+    start-of-idle. Receive: a 64-octet frame and a shorter one ending in a
+    1, as a conforming partner sends them, come back with every octet
+    correct, one rx_eop each, no rx_error and link_up high, at three
+    sampling phases with jitter and at 0 and at +-100 ppm."""
+    rng = random.Random(SEED + 9)
+    # Transmit. The frame is offered at a cell boundary and tx_valid drops
+    # for the first cell of its start-of-idle; a second, short frame is
+    # waiting from the next cell on, so it starts where the high ends.
+    tx_octets = [rng.randrange(256) for _ in range(16)]
+    cells = PREAMBLE_SFD_WIRE + wire_bits(tx_octets)
+    start = 2 * BIT_CYCLES
+    eol = start + len(cells) * BIT_CYCLES
+    again = eol + 3 * BIT_CYCLES               # the start-of-idle is five half bits: three cells
+    short_cells = PREAMBLE_SFD_WIRE + wire_bits([rng.randrange(256) for _ in range(2)])
+    drive = idle_drive(again + (len(short_cells) + 1) * BIT_CYCLES)
+    for cycle in range(start, eol):
+        drive[cycle] = (1, 0)
+    for index, bit in enumerate(cells[len(PREAMBLE_SFD_WIRE):]):
+        drive[start + (len(PREAMBLE_SFD_WIRE) + index) * BIT_CYCLES] = (1, bit)
+    for cycle in range(eol + BIT_CYCLES, len(drive) - BIT_CYCLES):
+        drive[cycle] = (1, 0)
+    for index, bit in enumerate(short_cells[len(PREAMBLE_SFD_WIRE):]):
+        drive[again + (len(PREAMBLE_SFD_WIRE) + index) * BIT_CYCLES] = (1, bit)
+    bench = Bench(dut)
+    await bench.start()
+    samples = await run(bench, drive)
+    for frame_start, frame_cells in ((start, cells), (again, short_cells)):
+        for index, bit in enumerate(frame_cells):
+            cell = frame_start + index * BIT_CYCLES
+            halves = (samples[cell].level, samples[cell + HALF_CYCLES].level)
+            assert halves == (1 - bit, bit), (
+                f"IEEE 802.3 order: transmit cell {index} of the frame at cycle {frame_start} is {halves[0]} then {halves[1]}"
+                f"; the bit {bit} goes {1 - bit} then {bit}"
+            )
+            assert samples[cell].en == 1 and samples[cell + HALF_CYCLES].en == 1, f"IEEE 802.3 order: driver off in transmit cell {index}"
+    assert not any(sample.jabber for sample in samples), "IEEE 802.3 order: jabber flagged on legal frames"
+    # The first preamble bit is a 1: the line is still at the idle level when the frame starts.
+    assert samples[start].level == 0 and samples[start].en == 1, "IEEE 802.3 order: the line moved at the start of the frame"
+    # Each frame ends with 250 ns of high, then the idle level.
+    high = len(START_OF_IDLE_HIGH) * HALF_CYCLES
+    for frame_end in (eol, again + len(short_cells) * BIT_CYCLES):
+        assert all((s.level, s.en, s.jabber) == (1, 1, 0) for s in samples[frame_end:frame_end + high]), (
+            f"IEEE 802.3 order: the start-of-idle at cycle {frame_end} is not 250 ns of high"
+        )
+    assert all((s.level, s.en, s.jabber) == (0, 0, 0) for s in samples[eol + high:again]), (
+        "IEEE 802.3 order: the line was driven between the start-of-idle and the next frame"
+    )
+    # Receive. A 64-octet frame ending in a 0, then a shorter one ending in a 1.
+    octets = [rng.randrange(256) for _ in range(64)]
+    octets[-1] &= 0xFE
+    last_one = [rng.randrange(256) for _ in range(4)]
+    last_one[-1] |= 1
+    frames = (wire_bits(octets), wire_bits(last_one))
+    line = [0] * 8
+    for frame_bits in frames:
+        line += ieee_cells(PREAMBLE_SFD_WIRE + frame_bits) + START_OF_IDLE_HIGH + [0] * 24
+    cycles = len(line) * HALF_CYCLES + 2 * BIT_CYCLES
+    for phase, rate in ((3, 0), (8, 100), (0, -100)):
+        bench = Bench(dut)
+        await bench.start()
+        changes = line_changes(line, bench.time_of(3 * BIT_CYCLES) + phase, rate, JITTER_NS, random.Random(SEED + phase))
+        samples = await run_line(bench, changes, cycles)
+        where = f"phase {phase} ns, rate {rate:+d} ppm"
+        recovered, current = [], []
+        for sample in samples:
+            if sample.valid:
+                current.append(sample.bit)
+            if sample.eop:
+                recovered.append(current)
+                current = []
+        assert len(recovered) == 2 and not current, f"IEEE 802.3 order: {where}: {len(recovered)} rx_eop pulses for two frames"
+        assert recovered == [list(frame_bits) for frame_bits in frames], (
+            f"IEEE 802.3 order: {where}: recovered {[octets_of(frame_bits) for frame_bits in recovered]},"
+            f" expected {octets} then {last_one}"
+        )
+        assert not any(sample.error for sample in samples), f"IEEE 802.3 order: {where}: rx_error"
+        assert all(sample.carrier for sample in samples if sample.valid), f"{where}: carrier low while bits came out"
+        assert not any(sample.carrier for sample in samples[-BIT_CYCLES:]), f"{where}: carrier stayed up after the last frame"
+        first_cycle = bench.cycle_of(bench.time_of(3 * BIT_CYCLES) + phase) + 8 * HALF_CYCLES   # the line opens with four idle bit times
+        up = next(index for index, sample in enumerate(samples) if sample.link)
+        assert abs(up - (first_cycle + len(PREAMBLE_SFD_WIRE) * BIT_CYCLES)) <= LINK_TOLERANCE, (
+            f"{where}: link_up first high at cycle {up}, not at the first frame's SFD"
+        )
+        assert samples[-1].link, f"{where}: link_up low after the frames"
+
+
+@cocotb.test()
 async def test_frames_match_the_golden_model_on_every_cycle(dut):
     """All-zero, all-one, alternating and pseudorandom frames, offered at
     cycles that are not cell boundaries and separated by idle gaps (the
@@ -307,7 +439,7 @@ async def test_frames_match_the_golden_model_on_every_cycle(dut):
     await bench.start()
     samples = await run(bench, drive)
     check_tx(samples, expected, "frames")
-    # Literal: the frame begins at the first cell boundary after the offer.
+    # Literal: the frame begins at the first cell boundary after the offer, and each cell carries its bit in its second half.
     assert all(sample.tx() == model.IDLE for sample in samples[:start]), "not idle before the frame"
     wire = []
     for index in range(model.PREAMBLE_SFD_BITS + 4):
@@ -315,7 +447,7 @@ async def test_frames_match_the_golden_model_on_every_cycle(dut):
         first, second = samples[cell].level, samples[cell + HALF_CYCLES].level
         assert samples[cell].en == 1 and samples[cell + HALF_CYCLES].en == 1, f"driver disabled in cell {index}"
         assert second == 1 - first, f"cell {index}: halves {first}{second} are not Manchester"
-        wire.append(first)
+        wire.append(second)
     assert wire[:62] == [1, 0] * 31 and wire[62:] == [1, 1] + bits[0][:4], "not 62 alternating bits, then the SFD's 1, 1, then the payload"
     # The start-of-idle: five half bits of high, then the idle level for the rest of that cell.
     eol = start + (model.PREAMBLE_SFD_BITS + len(bits[0])) * BIT_CYCLES
