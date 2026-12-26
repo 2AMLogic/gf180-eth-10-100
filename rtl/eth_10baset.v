@@ -29,13 +29,17 @@
 // integration that joins them).
 //
 // Transmit. A frame is a run of bits offered with tx_valid; each is sent
-// as Manchester: a 1 is high then low, a 0 is low then high (IEEE 802.3
-// order, first half = the bit). The block adds the preamble and the start
-// frame delimiter itself: 62 bits alternating from 1 (seven bytes of 0x55
-// and the first six bits of 0xD5, least significant bit first as Ethernet
-// sends them) then 1, 1. When tx_valid is low at a cell start the frame
-// ends with the start-of-idle: EOP_HIGH_NS of high (250 ns: five half bits,
-// the DP83848C end-of-packet high time) and then the idle level, 0.
+// as Manchester in IEEE 802.3 order, the complement of the bit in the
+// first half of its cell and the bit in the second: a 1 is low then high,
+// a 0 high then low (Microchip AN2371 section 2.2, "IEEE 802.3
+// Convention"; the standard's own text was not read). The block adds the
+// preamble and the start frame delimiter itself: 62 bits alternating
+// from 1 (seven bytes of 0x55 and the first six bits of 0xD5, least
+// significant bit first as Ethernet sends them) then 1, 1. The first
+// preamble bit is a 1, so from the idle level the line first moves at
+// the middle of that cell. When tx_valid is low at a cell start the frame
+// ends with the start-of-idle: EOP_HIGH_NS of high (250 ns: five half
+// bits, the DP83848C end-of-packet high time) and then the idle level, 0.
 // tx_en is 1 while a frame or a link pulse is on the line. While idle a
 // normal link pulse -- tx_level 1 for NLP_WIDTH_NS -- is sent every
 // NLP_PERIOD_NS, counted from the cell in which the transmitter went idle;
@@ -52,11 +56,15 @@
 // wants (it samples on MDC, which may be slow or stopped).
 //
 // Receive. rx_in is the squelched two-level line, synchronized through two
-// stages. Any transition while hunting starts a preamble; thereafter a
-// transition within two cycles of the expected mid-bit position or the
-// expected cell boundary re-aligns the grid, and any other is a code
-// violation. Each cell is sampled in its two halves: (1,0) is a 1, (0,1) a
-// 0, (1,1) is the start-of-idle that ends a frame and (0,0) a violation.
+// stages. Any transition while hunting starts a preamble and is taken as
+// the mid-bit transition of the first cell, the level before it being that
+// cell's first half: the first preamble bit is a 1, low then high, so from
+// an idle line that is where a frame first moves and the first cell reads
+// as the 1 the preamble starts with. Thereafter a transition within two
+// cycles of the expected mid-bit position or the expected cell boundary
+// re-aligns the grid, and any other is a code violation. Each cell is
+// sampled in its two halves: (0,1) is a 1, (1,0) a 0, (1,1) is the
+// start-of-idle that ends a frame and (0,0) a violation.
 // The preamble must alternate from 1 for at least MIN_PREAMBLE_BITS bits
 // and the first 1 that follows a 1 is the SFD; the cells after it are the
 // frame's bits, rx_bit with a one-cycle rx_valid each. A frame ends with
@@ -67,8 +75,8 @@
 //
 // Link integrity. An isolated high of NLP_DETECT_MIN_NS to
 // NLP_DETECT_MAX_NS, followed by NLP_QUIET_NS without a transition, is a
-// link pulse (a preamble's 50 ns high is followed by a transition within
-// 100 ns; the 250 ns start-of-idle is too long). link_up is set by
+// link pulse (a preamble's 100 ns high is followed by another transition
+// within 100 ns; the 250 ns start-of-idle is too long). link_up is set by
 // LINK_PULSES_TO_UP consecutive link pulses or by the SFD of a frame, and
 // is cleared LINK_FAIL_NS after the last link pulse or the end of the last
 // frame's carrier, when the pulse count restarts. The level is meant for
@@ -156,7 +164,7 @@ module eth_10baset #(
   reg [2:0]                   tx_state;
   reg [$clog2(BIT_CYCLES)-1:0] tx_ph;        // 0..BIT_CYCLES-1 within the cell; 0 is its first cycle
   reg [5:0]                   tx_idx;       // the preamble/SFD bit of the cell under way, 0..63
-  reg                         tx_cell_bit;  // the bit of the cell under way: its first half
+  reg                         tx_cell_bit;  // the bit of the cell under way: its second half (the first is the complement)
   reg [$clog2(NLP_PERIOD_CELLS)-1:0] idle_cells;   // idle cells since the link pulse schedule restarted
   reg [$clog2(JABBER_CUTOFF_CYCLES)-1:0] jab_cnt;  // cycles of preamble and data in the frame under way
   reg [$clog2(JABBER_RELEASE_CYCLES)-1:0] rel_cnt; // cycles of tx_valid low since the cut-off or the last request
@@ -200,9 +208,9 @@ module eth_10baset #(
         tx_ph <= tx_ph + 1'b1;
       end
 
-      // Second halves: the complement of the cell's bit.
+      // Second halves: the cell's bit; the first half was its complement.
       if (tx_in_frame && tx_half_end) begin
-        tx_level <= ~tx_cell_bit;
+        tx_level <= tx_cell_bit;
       end
 
       case (tx_state)
@@ -222,7 +230,7 @@ module eth_10baset #(
               tx_state    <= TX_PREAMBLE;
               tx_idx      <= 6'd0;
               tx_cell_bit <= 1'b1;
-              tx_level    <= 1'b1;
+              tx_level    <= 1'b0;   // a 1 is low then high: the line stays at the idle level for its first half
               tx_en       <= 1'b1;
               jab_cnt     <= 0;
             end else if (tx_running && (tx_state == TX_IDLE) && (idle_cells == NLP_PERIOD_CELLS - 1)) begin
@@ -249,11 +257,11 @@ module eth_10baset #(
               if ((tx_state == TX_PREAMBLE) && (tx_idx != 6'd63)) begin
                 tx_idx      <= tx_idx_next;
                 tx_cell_bit <= tx_cell_bit_next;
-                tx_level    <= tx_cell_bit_next;
+                tx_level    <= ~tx_cell_bit_next;
               end else if (tx_valid) begin
                 tx_state    <= TX_DATA;
                 tx_cell_bit <= tx_bit;
-                tx_level    <= tx_bit;
+                tx_level    <= ~tx_bit;
               end else begin
                 tx_state <= TX_EOL;
                 tx_level <= 1'b1;
@@ -280,7 +288,7 @@ module eth_10baset #(
                 tx_state    <= TX_PREAMBLE;
                 tx_idx      <= 6'd0;
                 tx_cell_bit <= 1'b1;
-                tx_level    <= 1'b1;
+                tx_level    <= 1'b0;
                 tx_en       <= 1'b1;
                 jab_cnt     <= 0;
               end
@@ -334,6 +342,7 @@ module eth_10baset #(
 
   wire rx_at_first_sample  = (rx_ph == HALF_BIT_CYCLES + 2);
   wire rx_at_second_sample = (rx_ph == 2);
+  wire rx_cell_bit = ~rx_first;   // the bit of a cell with a mid-bit transition: the level after it
 
   always @(posedge clk) begin
     if (!rst_n) begin
@@ -374,9 +383,14 @@ module eth_10baset #(
       // returns to the hunt.
       if (rx_edge) begin
         if (rx_state == RX_HUNT) begin
+          // The transition is taken for the mid-bit transition of the first
+          // cell, the level before it for that cell's first half: a frame's
+          // first preamble bit is a 1, low then high, so from an idle line
+          // the cell reads as that 1.
           rx_state <= RX_PREAMBLE;
-          rx_ph    <= HALF_BIT_CYCLES + 1;
-          rx_mid   <= 1'b0;
+          rx_ph    <= 1;
+          rx_mid   <= 1'b1;
+          rx_first <= rx_s2;
           pre_cnt  <= 7'd0;
         end else if ((rx_ph <= 2) || (rx_ph == BIT_CYCLES - 1)) begin
           rx_ph  <= 1;
@@ -405,20 +419,20 @@ module eth_10baset #(
           case (rx_state)
             RX_PREAMBLE: begin
               if (pre_cnt == 7'd0) begin
-                if (rx_first) begin
+                if (rx_cell_bit) begin
                   pre_cnt  <= 7'd1;
                   pre_last <= 1'b1;
                 end else begin
                   rx_state <= RX_HUNT;
                 end
-              end else if (rx_first != pre_last) begin
+              end else if (rx_cell_bit != pre_last) begin
                 pre_cnt  <= pre_cnt + 7'd1;
-                pre_last <= rx_first;
+                pre_last <= rx_cell_bit;
                 if (pre_cnt + 7'd1 == MIN_PREAMBLE_BITS) begin
                   rx_carrier <= 1'b1;
                 end
               end else begin
-                if (rx_first && (pre_cnt >= MIN_PREAMBLE_BITS)) begin
+                if (rx_cell_bit && (pre_cnt >= MIN_PREAMBLE_BITS)) begin
                   rx_state  <= RX_DATA;   // the SFD
                   sfd_found <= 1'b1;
                 end else begin
@@ -427,7 +441,7 @@ module eth_10baset #(
               end
             end
             RX_DATA: begin
-              rx_bit  <= rx_first;
+              rx_bit  <= rx_cell_bit;
               rx_valid <= 1'b1;
             end
             default: begin

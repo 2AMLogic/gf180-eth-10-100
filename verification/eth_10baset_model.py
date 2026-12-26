@@ -17,9 +17,20 @@ cited as the standard's.
 
 * **Timing base.** ``Params`` carries the timers in nanoseconds and the
   clock period; a 10 Mb/s half bit is 50 ns and a bit 100 ns.
-* **Manchester order** (IEEE 802.3 Clause 14, **confirm**). A 1 is high
-  for the first half of its bit and low for the second; a 0 is low then
-  high. The level between frames is 0.
+* **Manchester order** (the IEEE 802.3 convention; issue #45 found it
+  reversed here, in the RTL and so in the bench that shares it). A 1 is
+  low for the first half of its bit and high for the second; a 0 is high
+  then low: the complement of the bit, then the bit. Sources: Microchip
+  application note AN2371, "Manchester Encoder Using USART and CCL on
+  ATtiny817", section 2.2 "IEEE 802.3 Convention" ("a bit value of "1" is
+  a transition from "0" to "1" and a bit value of "0" is a transition from
+  "1" to "0""); R. Forster, "Manchester encoding: Opposing definitions
+  resolved", Engineering Science & Education Journal 9(6), 2000, DOI
+  10.1049/esej:20000609, on the two incompatible definitions, a rising
+  edge at the middle of the bit meaning 1 or meaning 0, which it resolves;
+  only its abstract was read. The standard's own clause was not read: the
+  clause number issue #45 cites for the encoder, 7.3.1.1, is unconfirmed.
+  The level between frames is 0.
 * **Preamble and SFD** (IEEE 802.3 Clause 14, **confirm**; the bit pattern is
   the Ethernet frame's). Seven bytes of 0x55 then the SFD 0xD5, sent least
   significant bit first as Ethernet sends every byte: 62 bits alternating
@@ -29,7 +40,7 @@ cited as the standard's.
   T2.16.2: end of packet high time 250 to 300 ns, with a 0 and a 1 ending
   bit; **confirm** against the standard's TP_IDL). The last bit's cell is
   sent whole, then ``eop_high_ns`` (250 ns) of high: 300 ns of high after a
-  0, whose second half is already high, and 250 ns after a 1.
+  1, whose second half is already high, and 250 ns after a 0.
 * **Normal link pulses** (target spec section 6.4; DP83848C SNLS266E
   section 6.5.1.3.5 and T2.21.1, T2.21.2; DP83822 SNLS505H section 6.17).
   100 ns wide, every 16 ms, with the spec's 16 ms +- 8 ms period; sent
@@ -55,11 +66,16 @@ cited as the standard's.
   The pulse count restarts with the loss.
 * **Link pulse recognition** (**confirm**). An isolated high of
   ``nlp_detect_min_ns`` to ``nlp_detect_max_ns`` followed by
-  ``nlp_quiet_ns`` without a transition. A preamble's 50 ns high is
-  followed by a transition within 100 ns and the 250 ns start-of-idle is
-  too long, so neither counts.
-* **Decoder** (**confirm**). A transition starts a preamble hunt; cells
-  (1, 0) and (0, 1) are 1 and 0, (1, 1) is the start-of-idle that ends a
+  ``nlp_quiet_ns`` without a transition. A preamble's 100 ns high is
+  followed by another transition within 100 ns and the 250 ns start-of-idle
+  is too long, so neither counts.
+* **Decoder** (**confirm**). A transition starts a preamble hunt and is
+  taken for the mid-bit transition of the first cell, whose first half is
+  the level before it: the first preamble bit is a 1, low then high, so a
+  frame first moves at the middle of that bit. A hunt at a rising edge
+  opens with that 1; one at a falling edge opens with a 0, which no
+  preamble starts with, and fails silently. Cells (0, 1) and (1, 0) are
+  1 and 0, (1, 1) is the start-of-idle that ends a
   frame and (0, 0) a violation that abandons it with an error. The first
   preamble bit is 1, the bits alternate, and the first 1 that follows a 1
   is the SFD. A preamble that fails raises no error. After a frame or a
@@ -162,12 +178,12 @@ def preamble_sfd_bits() -> list[int]:
 
 
 def manchester(bits) -> list[int]:
-    """Half-bit levels of ``bits``: a 1 is 1 then 0, a 0 is 0 then 1."""
+    """Half-bit levels of ``bits``, IEEE 802.3 order: a 1 is 0 then 1, a 0 is 1 then 0."""
     levels = []
     for bit in bits:
         if bit not in (0, 1):
             raise ValueError(f"a bit is 0 or 1, got {bit!r}")
-        levels += [bit, 1 - bit]
+        levels += [1 - bit, bit]
     return levels
 
 
@@ -176,8 +192,10 @@ def eop_high_half_bits(params: Params = Params()) -> int:
 
 
 def encode_frame(payload, params: Params = Params()) -> list[int]:
-    """Half-bit levels of a frame from its first transition to the end of
-    the start-of-idle: preamble, SFD, the payload bits, then the high."""
+    """Half-bit levels of a frame from its first cell to the end of the
+    start-of-idle: preamble, SFD, the payload bits, then the high. The
+    first half bit is low, the idle level, so the frame first moves 50 ns
+    in, at the middle of its first preamble bit."""
     return manchester(preamble_sfd_bits() + list(payload)) + [1] * eop_high_half_bits(params)
 
 
@@ -186,7 +204,8 @@ class Frame:
     """A frame the decoder took off the line.
 
     ``start`` is the half-bit index of the transition that started its
-    preamble hunt and ``stop`` the index after its last cell; ``end`` is
+    preamble hunt (the half bit after it) and ``stop`` the index after
+    its last cell; ``end`` is
     ``eop`` at a start-of-idle, ``error`` at a violation (the frame is
     abandoned) and ``open`` where the stream ends inside it.
     """
@@ -204,18 +223,23 @@ def _cell(half_bits, index):
 
 
 def _parse_at(half_bits, start, min_preamble_bits):
-    """Try the frame whose hunt starts at half-bit ``start``: the frame and
-    the index the hunt resumes from."""
-    index = start
+    """Try the frame whose hunt starts at the transition into half-bit
+    ``start``: the frame and the index the hunt resumes from.
+
+    The transition is taken for the first cell's mid-bit transition, so
+    the first cell is the half bit before it, then it, and the cells follow
+    from there every two half bits.
+    """
+    index = start - 1
     previous = None
     count = 0
     while True:
         cell = _cell(half_bits, index)
         if cell is None:
             return None, len(half_bits)
-        if cell == (1, 0):
+        if cell == (0, 1):
             bit = 1
-        elif cell == (0, 1):
+        elif cell == (1, 0):
             bit = 0
         else:
             return None, index + 2
@@ -236,7 +260,7 @@ def _parse_at(half_bits, start, min_preamble_bits):
         if cell is None:
             return Frame(tuple(bits), "open", start, len(half_bits)), len(half_bits)
         if cell == (1, 0) or cell == (0, 1):
-            bits.append(cell[0])
+            bits.append(cell[1])
         else:
             return Frame(tuple(bits), "eop" if cell == (1, 1) else "error", start, index + 2), index + 2
         index += 2
@@ -254,9 +278,9 @@ def decode_stream(half_bits, min_preamble_bits=DEFAULTS["min_preamble_bits"]) ->
     if not 1 <= min_preamble_bits <= PREAMBLE_SFD_BITS - 2:
         raise ValueError(f"the preamble length is 1 to 62 bits, got {min_preamble_bits!r}")
     frames = []
-    index = 0
+    index = 1    # a hunt starts at a transition, and the earliest is into half-bit 1
     while index + 1 < len(half_bits):
-        if index > 0 and half_bits[index - 1] == half_bits[index]:
+        if half_bits[index - 1] == half_bits[index]:
             index += 1
             continue
         frame, index = _parse_at(half_bits, index, min_preamble_bits)
@@ -308,8 +332,8 @@ def transmit(drive, params: Params = Params()) -> list[TxStep]:
     def cells(first, bits, limit):
         for offset, bit in enumerate(bits):
             cell = first + offset * bit_cycles
-            fill(cell, min(cell + half_cycles, limit), TxStep(bit, 1, 0))
-            fill(cell + half_cycles, min(cell + bit_cycles, limit), TxStep(1 - bit, 1, 0))
+            fill(cell, min(cell + half_cycles, limit), TxStep(1 - bit, 1, 0))
+            fill(cell + half_cycles, min(cell + bit_cycles, limit), TxStep(bit, 1, 0))
 
     cell, idle_from = 0, 0
     while cell * bit_cycles < count:
