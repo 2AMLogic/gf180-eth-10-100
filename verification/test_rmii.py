@@ -426,27 +426,20 @@ def check_no_fault(dut, what):
 def far_levels_100(nibble_lists, tail_groups=200, gap_groups=IDLE_GROUPS):
     """The model's MLT-3 levels of ``nibble_lists`` sent as frames between
     gaps of idle, after idle for the receiver to lock."""
-    transmitter = line_model.Transmitter()
-    transmitter.send_idle(IDLE_GROUPS)
-    for nibbles in nibble_lists:
-        transmitter.send_frame(nibbles)
-        transmitter.send_idle(gap_groups)
-    transmitter.send_idle(tail_groups)
-    return [step.level_code for step in transmitter.drain()]
+    return far_levels_100_symbols(
+        (line_model.frame_symbols(nibbles) for nibbles in nibble_lists), tail_groups=tail_groups, gap_groups=gap_groups,
+    )
 
 
-def far_levels_100_symbols(symbols_lists, tail_groups=200):
+def far_levels_100_symbols(symbols_lists, tail_groups=200, gap_groups=IDLE_GROUPS):
+    """The same for lists of raw symbols, each sent as supplied."""
     transmitter = line_model.Transmitter()
     transmitter.send_idle(IDLE_GROUPS)
     for symbols in symbols_lists:
         transmitter.send_symbols(symbols)
-        transmitter.send_idle(IDLE_GROUPS)
+        transmitter.send_idle(gap_groups)
     transmitter.send_idle(tail_groups)
     return [step.level_code for step in transmitter.drain()]
-
-
-async def wait_us(ns):
-    await Timer(ns, unit="ns")
 
 
 @cocotb.test()
