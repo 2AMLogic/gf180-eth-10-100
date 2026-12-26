@@ -72,11 +72,6 @@ This core deliberately does not know:
   `2AMLogic/gf180-sar-adc`'s `sim/harness/evidence.py` for a worked example:
   five named extension groups, each with its own required-field and
   allowed-value validation.
-- **Block-specific netlist injection ahead of the testbench.** A block
-  needing PDK-variant-bound subckt aliases (the SAR-ADC reference's MIM
-  capacitor wrapper is the worked example) passes an `extra_subckts`
-  callable to `runner.compose_deck()` / `run_point()` / `run_grid()` rather
-  than editing `compose_deck()` itself.
 - **A rendered Markdown record layout beyond the plain one in
   `report.render_markdown()`.** `report.build_record()` already returns
   everything a richer renderer needs (grid, summary, sensitivity,
