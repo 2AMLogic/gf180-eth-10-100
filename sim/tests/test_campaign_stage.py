@@ -102,6 +102,40 @@ def test_a_deck_naming_an_unstaged_file_stops_stage(campaign_name, monkeypatch, 
     assert not list(module.BUILD.glob("*.request.json"))
 
 
+def test_bias_gen_stage_loads_each_testbench_once_per_stage(monkeypatch, tmp_path):
+    module = _campaign("bias-gen", monkeypatch, tmp_path)
+    loaded = []
+    load = module.tb_mod.load
+
+    def counting_load(directory, *args, **kwargs):
+        loaded.append(Path(directory).parent.name)
+        return load(directory, *args, **kwargs)
+
+    monkeypatch.setattr(module.tb_mod, "load", counting_load)
+    for codes in (None, {"real": {"tt": {"100": 63, "10": 7}}, "ideal": {"tt": {"100": 1, "10": 40}}}):
+        plan = module.plan(codes)
+        loaded.clear()
+        module.stage(codes)
+        assert sorted(loaded) == sorted({exp for _, _, exp, _, _ in plan})
+        units = json.loads((module.BUILD / "units.json").read_text())
+        for _, uid, exp, _, over in plan:
+            assert units[uid]["params"] == {**load(SIM_DIR / exp / "testbench").params, **over}, uid
+
+
+def test_bias_gen_stage_refuses_a_malformed_manifest_on_first_use(monkeypatch, tmp_path):
+    module = _campaign("bias-gen", monkeypatch, tmp_path)
+    sim = tmp_path / "sim"
+    (sim / "bias-gen-op" / "testbench").mkdir(parents=True)
+    (sim / "pdk.json").write_text((SIM_DIR / "pdk.json").read_text())
+    manifest = sim / "bias-gen-op" / "testbench" / "tb.json"
+    manifest.write_text('{"netlist": }')
+    monkeypatch.setattr(module, "SIM", sim)
+    with pytest.raises(ValueError) as refused:
+        module.stage(None)
+    assert str(manifest.resolve()) in str(refused.value)
+    assert not list(module.BUILD.glob("*.request.json"))
+
+
 #: campaign -> (a unit id, the request it was staged in, another of its requests).
 #: bias-gen and rx-front-end stage one request per group and name the unit's
 #: group in ``units.json``; tx-line-driver stages one request for every unit.

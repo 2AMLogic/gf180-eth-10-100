@@ -108,7 +108,9 @@ def stage(codes: dict | None) -> None:
     decks: dict[str, list] = {g: [] for g in GROUPS}
     units, benches = {}, {}
     for group, uid, exp, point, over in plan(codes):
-        tb = benches.setdefault(exp, tb_mod.load(SIM / exp / "testbench"))
+        if exp not in benches:
+            benches[exp] = tb_mod.load(SIM / exp / "testbench")
+        tb = benches[exp]
         for path in (tb.netlist, *tb.subckts):
             if path.name not in files:
                 shutil.copyfile(path, STAGE / path.name)
