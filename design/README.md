@@ -123,22 +123,53 @@ the low side the equalizer's tail node falls to 0.18 V at the 2.58 V pin
 which was too little headroom for a real tail current source at the 10BASE-TX
 minimum; the record under "Bias generator" reports the mirrored tail there.
 
-What issue #55 adds (`sim/rx-front-end/records/20261225-170957-86bd157`, schematic
-evidence with ideal current sources inside the cell, before the mirrored tails
-of issue #65, and an ideal 450 mV threshold reference tracking each instance's
-output common mode; the netlist with both changes has no record yet). At tt / 27 C / 3.30 V with a
-1.00 V peak launch and 5 ns edges the sequence matches over a scrambler
-period at 0 m with code 00 and at 100 m with code 10 (also at 50 m with
-codes 01 and 10); no one code does both 0 m and 100 m. The margins at 100 m
-are small: 51 mV of slicing margin and 1 ns of timing margin on the eight-
-phase grid. The slicers switch at 450 to 469 mV at the slicer input over the
-45-point DC sweep. The 100BASE-TX terminal voltages are inside D10 at all 15
-points; the 2.80 V Manchester launch drives the equalizer outputs up to 10 mV
-past the VBD screen at 11 of 15 (issue #64). Still pending, because the batch
-fleet had no capacity: the 45-point transient sequence and eye grid and the
-full channel-and-DUT decks on this netlist. The threshold result therefore
-says nothing yet about other corners, supplies or temperatures. The earlier
-record `20261224-221956-c0592d3` has that grid on the previous netlist.
+The issue #55 schematic records for the W 4 um / L 1 um slicer pairs use an
+ideal 450 mV threshold reference tracking each instance's output common
+mode. `20261225-170957-86bd157` used ideal current sources inside the cell,
+before the mirrored tails of issue #65. At tt / 27 C / 3.30 V with a 1.00 V
+peak launch and 5 ns edges, the sequence matched over a scrambler period at
+0 m with code 00 and at 100 m with code 10
+(also at 50 m with codes 01 and 10), with 51 mV of slicing margin and 1 ns of
+timing margin at 100 m. Its 100BASE-TX terminal voltages were inside D10 at
+all 15 points, and the 2.80 V Manchester launch drove the equalizer outputs up
+to 10 mV past the VBD screen at 11 of 15 (issue #64). The earlier record
+`20261224-221956-c0592d3` has the 45-point transient grid on the first
+netlist with W 20 um slicer pairs. That campaign used a fixed 120 mV
+differential reference for the AC bench and a 120 mV tracking reference for
+the transient and terminal benches.
+
+[20261226-012052-a5f662f](../sim/rx-front-end/records/20261226-012052-a5f662f.md)
+reports the campaign on the mirrored tails fed by an ideal 50 uA on `ibias`.
+At tt / 27 C / 3.30 V, the equalizer's output common mode sits at 1.97 V
+(1.94 V with ideal tails) and
+the slicers switch at 450 to 468 mV at their input over the 45-point DC
+sweep; the boost over the grid is 8 to 11 dB for code 10 and 9.7 to 12 dB
+for code 11 at 31.25 MHz. **The nominal replay sequence check fails at 100
+m.** No code matches the launched sequence in the replay deck at
+tt / 27 C / 3.30 V: code 10 makes 6 errors of 2047 at 1.00 V peak, 11 at
+0.95 V and 5 at 1.05 V, and code 11 makes 2, 2 and 3. The full deck agrees
+on code 10 (6 errors); there code 11 makes 0 with the analog eye closed
+(3.6 mV high, -142 mV of slicing margin), so it is not a pass. The eye
+behind code 10 at 100 m is 157 mV high against 213 mV with ideal tails. At
+0 m code 00 makes 0 errors at 0.95, 1.00 and 1.05 V, and at 50 m codes 01
+and 10 make 0. The record does not establish the cause.
+
+The terminal voltages are re-recorded on the fleet: the 1.05 V MLT-3
+launch is inside D10 at 15 of 15 points, and the 2.80 V Manchester launch
+drives the equalizer body-drain 3 to 17 mV past the VBD screen at 13 of 15
+(11 of 15, and at most 10 mV, with ideal tails; issue #64). Of the 45-point
+transient grid 33 points at 0 m and 28 at 100 m are graded. The fleet
+refused the rest. At 0 m, code 00 makes zero errors at all 33 points.
+The 100 m replay counts below are for a 1.00 V peak launch.
+
+| Supply | Graded points | Any code with zero sequence errors | Same code with zero errors and positive slicing margin |
+| --- | ---: | ---: | ---: |
+| 2.97 V | 9 | 9 | 3 |
+| 3.30 V | 10 | 1 | 0 |
+| 3.63 V | 9 | 0 | 0 |
+
+At ss / 27 C / 3.30 V, code 01 decodes all 2047 UIs correctly with 1 ns of
+timing margin. Its analog slicing margin is −44.9 mV.
 
 ## Bias generator (issue #65)
 

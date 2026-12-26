@@ -127,7 +127,19 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   fleet and the tt / 27 C / 3.30 V replay decks run singly, the rest of the
   transient grid pending fleet capacity;
   `20261225-170957-86bd157` supersedes it with corrected report text from the
-  same graded units (`campaign.py rerender`, no new simulation).
+  same graded units (`campaign.py rerender`, no new simulation);
+  `20261225-224532-ddd1df7` supersedes that on the
+  netlist with the mirrored tails (`ibias` driven by an ideal 50 uA source in
+  every bench): from the fleet the AC and terminal grids, the two full decks,
+  the 50 m line bench and the seven tt / 27 C / 3.30 V replay decks; the 0 m
+  and 100 m line benches as single local units (the fleet refused their shard
+  on every launch; their pin ranges equal the fleet's line units of
+  `20261225-170957-86bd157`); 29 of the 95 replay decks pending fleet
+  capacity. The nominal 100 m replay fails the sequence check.
+  [20261226-012052-a5f662f](rx-front-end/records/20261226-012052-a5f662f.md)
+  supersedes that report using the same graded units. It gives zero-error
+  counts by supply with the corresponding analog margin check and identifies
+  the top boost codes at each endpoint length.
 - `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
   row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
   fleet (`submit`; `local` for one unit) and `collect.py` replays each
