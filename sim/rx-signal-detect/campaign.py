@@ -27,6 +27,11 @@ left at its default takes a thread per vCPU for each of them. The request's
 ``threads_per_worker`` is not enough on its own: a fleet runner that does not
 apply it reports the option as null and runs the decks oversubscribed.
 
+Each DUT group is one job. Its units take seconds each on a worker (0.6 to
+21 s, eight workers on one 16-vCPU instance), so a whole group is one to
+four minutes there, and a launch, not compute, is what the fleet's shared
+vCPU budget rations.
+
 ``collect`` (collect.py) turns each transient's comparator outputs into hit
 intervals, replays them into rtl/eth_signal_detect.v with Icarus (cosim_tb.v;
 the RTL's sd picks the select state's comparator pair) and writes the record.
@@ -88,9 +93,9 @@ IDLE100_STOP_NS, PULSE_LINE_STOP_NS = 26_000.0, 8_000.0
 PULSE_CASES = [(sign, path) for path in ("direct", "100m") for sign in (1, -1)]
 
 GROUPS = {"line": dict(timeout=3000, per_job=3, jobs=1, pool=3),
-          "mc": dict(timeout=2400, per_job=30, jobs=3, pool=8),
-          "pins": dict(timeout=2400, per_job=24, jobs=4, pool=8),
-          "dut": dict(timeout=2400, per_job=24, jobs=4, pool=8)}
+          "mc": dict(timeout=2400, per_job=90, jobs=1, pool=8),
+          "pins": dict(timeout=2400, per_job=105, jobs=1, pool=8),
+          "dut": dict(timeout=2400, per_job=90, jobs=1, pool=8)}
 
 #: (tag, gate, drain, source) of the pin-facing followers and of the comparator
 #: inputs they drive (both comparators take fp and fn).
