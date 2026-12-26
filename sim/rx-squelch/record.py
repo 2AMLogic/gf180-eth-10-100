@@ -86,8 +86,16 @@ def fleet_line(fleet: dict) -> str:
     env = fleet.get("environment", {}).get("remote", {})
     shards = env.get("shards") or [env]
     jobs = ", ".join(str(s.get("job_id")) for s in shards if s.get("job_id"))
-    return (f"{fleet.get('status')}: {fleet.get('unit_count')} submitted / {fleet.get('passed')} passed / "
+    line = (f"{fleet.get('status')}: {fleet.get('unit_count')} submitted / {fleet.get('passed')} passed / "
             f"{fleet.get('errored')} errored / {fleet.get('timed_out')} timed out; jobs {jobs}")
+    refused = []
+    for r in c.refused_launches():
+        wait = re.search(r"\((capacity wait budget of [^)]*)\)", r.get("message") or "")
+        refused.append(f"{r['job_id']} at {r['refused_at']} ({r.get('code')}, {r.get('limit')}"
+                       f"{'; ' + wait[1] if wait else ''})")
+    if refused:
+        line += ". Earlier launches of this request that the fleet did not admit, so they ran nothing: " + "; ".join(refused)
+    return line
 
 
 def collect(local: bool = False) -> int:
@@ -266,7 +274,7 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
               "- Grading: each comparator output is thresholded at AVDD/2 on the 1 ns grid and replayed through rtl/eth_10baset_squelch.v and rtl/eth_10baset.v in Icarus at a 10 ns clock, once for each of the ten 1 ns clock phases. A case passes only if it passes at all ten. The raw comparator outputs are kept beside this record (run-length form).",
               "- Data check: rx_data sampled at the middle of every half bit, at one constant latency per run, against the launched level.",
               "- MC: DC sweep of the pin differential (2 mV step, interpolated), sw_stat_mismatch=1, sw_stat_global=0, setseed 1, 200 draws.",
-              "- Reproduce: `python3 sim/rx-squelch/gen_benches.py`, then `campaign.py stage`, `submit`, `collect` (or `local <unit>` and `collect --local`).", ""]
+              "- Reproduce: `python3 sim/rx-squelch/gen_benches.py`, then `campaign.py stage`, `submit`, `attach`, `collect` (or `local <unit>` and `collect --local`).", ""]
 
     c.RECORDS.mkdir(exist_ok=True)
     md = c.RECORDS / f"{rid}.md"

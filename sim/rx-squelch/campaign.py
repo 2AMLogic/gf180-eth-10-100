@@ -2,7 +2,9 @@
 """Stage, run and grade the 10BASE-T squelch bench (issue #66).
 
   python3 sim/rx-squelch/campaign.py stage
-  python3 sim/rx-squelch/campaign.py submit          # one request to the batch fleet, never a local grid
+  python3 sim/rx-squelch/campaign.py submit [wait-s] # launch one request on the batch fleet, never a local grid
+  python3 sim/rx-squelch/campaign.py status          # read the launched job's state
+  python3 sim/rx-squelch/campaign.py attach          # wait for the job and collect its report
   python3 sim/rx-squelch/campaign.py local <unit-id> # one debug unit
   python3 sim/rx-squelch/campaign.py collect         # grade and write the record
   python3 sim/rx-squelch/campaign.py collect --local # record single local units (partial)
@@ -14,8 +16,10 @@ resistors, spec section 2.1).
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -78,15 +82,76 @@ def stage() -> None:
     (BUILD / "all.request.json").write_text(json.dumps(request, indent=1) + "\n")
 
 
-def submit() -> int:
-    cmd = ["klt", "sim", str(BUILD / "all.request.json"), "--backend", "batch",
-           "--wait-for-capacity", CAPACITY_WAIT_S, "--format", "json", "-o", str(OUT),
-           "--report-out", str(BUILD / "report.json")]
-    with open(BUILD / "transcript.log", "w") as fh:
+def klt(cmd: list[str], stem: str) -> int:
+    """Run one ``klt sim`` client call; its stdout and stderr stay under BUILD."""
+    BUILD.mkdir(exist_ok=True)
+    with open(BUILD / f"{stem}.log", "w") as fh:
         done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
-    (BUILD / "stdout.json").write_text(done.stdout)
+    (BUILD / f"{stem}.json").write_text(done.stdout)
     print(f"klt sim exit {done.returncode}", flush=True)
     return done.returncode
+
+
+def error_envelope(stdout: str, stderr: str) -> dict:
+    """klt's JSON error envelope, from stdout or from the end of stderr."""
+    for text in (stdout, stderr):
+        for start in (0, text.rfind("\n{") + 1):
+            try:
+                envelope = json.loads(text[start:])
+            except ValueError:
+                continue
+            error = envelope.get("error") if isinstance(envelope, dict) else None
+            if isinstance(error, dict):
+                return error
+    return {}
+
+
+def submit(wait_s: str = CAPACITY_WAIT_S) -> int:
+    """Upload and launch the request and return (``--submit-only``): with the
+    capacity wait and the job window the job outlives one client call, so
+    ``attach`` reads it back. A launch the fleet did not admit is written
+    to ``refused/`` so the record can say so."""
+    cmd = ["klt", "sim", str(BUILD / "all.request.json"), "--backend", "batch", "--submit-only",
+           "--wait-for-capacity", wait_s, "--format", "json", "-o", str(OUT)]
+    code = klt(cmd, "submit")
+    if code:
+        log = (BUILD / "submit.log").read_text()
+        job = re.search(r"batch job (klt-sim-[0-9a-f]+)", log)
+        if job:
+            error = error_envelope((BUILD / "submit.json").read_text(), log)
+            (BUILD / "refused").mkdir(exist_ok=True)
+            (BUILD / "refused" / f"{job[1]}.json").write_text(json.dumps({
+                "job_id": job[1], "refused_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+                "code": error.get("code"), "limit": error.get("limit"), "message": error.get("message")},
+                indent=1) + "\n")
+    return code
+
+
+def refused_launches() -> list[dict]:
+    """Every launch of this campaign the fleet did not admit, oldest first."""
+    found = [json.loads(p.read_text()) for p in (BUILD / "refused").glob("klt-sim-*.json")]
+    return sorted(found, key=lambda r: r["refused_at"])
+
+
+def job_id() -> str:
+    """The job ``submit`` launched, from its receipt."""
+    try:
+        return json.loads((BUILD / "submit.json").read_text())["job_id"]
+    except (OSError, ValueError, KeyError):
+        log = BUILD / "submit.log"
+        tail = log.read_text()[-1200:] if log.is_file() else ""
+        raise SystemExit(f"submit.json names no job: the fleet admitted no launch.\n{tail}") from None
+
+
+def status() -> int:
+    return klt(["klt", "sim", "--job-status", job_id(), "--format", "json"], "status")
+
+
+def attach() -> int:
+    """Wait for the launched job, then collect its units and report."""
+    cmd = ["klt", "sim", str(BUILD / "all.request.json"), "--backend", "batch", "--attach", job_id(),
+           "--format", "json", "-o", str(OUT), "--report-out", str(BUILD / "report.json")]
+    return klt(cmd, "stdout")
 
 
 def local(uid: str) -> int:
@@ -126,7 +191,11 @@ def main(argv: list[str]) -> int:
         stage()
         return 0
     if command == "submit":
-        return submit()
+        return submit(*args)
+    if command == "status":
+        return status()
+    if command == "attach":
+        return attach()
     if command == "local":
         return local(args[0])
     if command == "collect":
