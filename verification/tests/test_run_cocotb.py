@@ -234,58 +234,22 @@ def write_request(tmp_path: Path, **overrides) -> Path:
     return path
 
 
-def write_line_request(tmp_path: Path, rtl: Path) -> Path:
-    """The line-coding request pointed at ``rtl``, beside copies of its
-    testbench and models."""
-    directory = tmp_path / f"line-{len(list(tmp_path.iterdir()))}"
+def write_substituted_request(tmp_path: Path, request: Path, dut: Path, rtl: Path, *modules: str) -> Path:
+    """The committed ``request`` in its own directory with its DUT ``dut``
+    replaced by ``rtl``, beside copies of the testbench module and its
+    models ``modules`` (a request resolves them against its own directory).
+    Every other source keeps, in order, the absolute path the runner
+    resolves it to, so a wrapper or a dependency the committed request
+    names is carried along."""
+    original = rc.load_request(request)
+    dut = dut.resolve()
+    assert original.sources.count(dut) == 1, f"{dut} is not exactly one source of {request}"
+    directory = tmp_path / f"{request.stem.removeprefix('request-')}-{len(list(tmp_path.iterdir()))}"
     directory.mkdir()
-    for name in ("test_pcs_line.py", "pcs_line_model.py", "pcs_code_groups.py"):
+    for name in modules:
         shutil.copy(VERIFICATION / name, directory / name)
-    doc = json.loads(LINE_REQUEST.read_text())
-    doc["sources"] = [str(rtl)]
-    path = directory / "request.json"
-    path.write_text(json.dumps(doc))
-    return path
-
-
-def write_mdio_request(tmp_path: Path, rtl: Path) -> Path:
-    """The management request pointed at ``rtl``, beside copies of its
-    testbench and model (the wrapper is named by absolute path)."""
-    directory = tmp_path / f"mdio-{len(list(tmp_path.iterdir()))}"
-    directory.mkdir()
-    for name in ("test_mdio.py", "mdio_model.py"):
-        shutil.copy(VERIFICATION / name, directory / name)
-    doc = json.loads(MDIO_REQUEST.read_text())
-    doc["sources"] = [str(rtl), str(MDIO_WRAPPER)]
-    path = directory / "request.json"
-    path.write_text(json.dumps(doc))
-    return path
-
-
-def write_10baset_request(tmp_path: Path, rtl: Path) -> Path:
-    """The 10BASE-T request pointed at ``rtl``, beside copies of its
-    testbench and model (the wrapper is named by absolute path)."""
-    directory = tmp_path / f"10baset-{len(list(tmp_path.iterdir()))}"
-    directory.mkdir()
-    for name in ("test_10baset.py", "eth_10baset_model.py"):
-        shutil.copy(VERIFICATION / name, directory / name)
-    doc = json.loads(TENBASET_REQUEST.read_text())
-    doc["sources"] = [str(rtl), str(TENBASET_WRAPPER)]
-    path = directory / "request.json"
-    path.write_text(json.dumps(doc))
-    return path
-
-
-def write_autoneg_request(tmp_path: Path, rtl: Path) -> Path:
-    """The auto-negotiation request pointed at ``rtl``, beside copies of its
-    testbench and models (the management slave and the wrapper are named by
-    absolute path)."""
-    directory = tmp_path / f"autoneg-{len(list(tmp_path.iterdir()))}"
-    directory.mkdir()
-    for name in ("test_autoneg.py", "autoneg_model.py", "mdio_model.py"):
-        shutil.copy(VERIFICATION / name, directory / name)
-    doc = json.loads(AUTONEG_REQUEST.read_text())
-    doc["sources"] = [str(rtl), str(MDIO_RTL), str(AUTONEG_WRAPPER)]
+    doc = json.loads(request.read_text())
+    doc["sources"] = [str(rtl) if source == dut else str(source) for source in original.sources]
     path = directory / "request.json"
     path.write_text(json.dumps(doc))
     return path
@@ -697,7 +661,8 @@ class TestPcsLineRegressions:
         assert rtl.count(needle) == 1, f"the {stage} mutation no longer applies"
         mutated = tmp_path / "eth_100basetx_line.v"
         mutated.write_text(rtl.replace(needle, fault))
-        code, report, out = line_report(tmp_path, write_line_request(tmp_path, mutated), capfd)
+        code, report, out = line_report(tmp_path, write_substituted_request(
+            tmp_path, LINE_REQUEST, LINE_RTL, mutated, "test_pcs_line.py", "pcs_line_model.py", "pcs_code_groups.py"), capfd)
         assert code == 1
         expected_failures = set(LINE_ALL_TX_STAGES)
         if wire_bit_changes:
@@ -716,7 +681,8 @@ class TestPcsLineRegressions:
         comparison passes -- the mutations, not the harness, cause the
         failures above."""
         self.require()
-        code, report, _ = line_report(tmp_path, write_line_request(tmp_path, LINE_RTL), capfd)
+        code, report, _ = line_report(tmp_path, write_substituted_request(
+            tmp_path, LINE_REQUEST, LINE_RTL, LINE_RTL, "test_pcs_line.py", "pcs_line_model.py", "pcs_code_groups.py"), capfd)
         assert code == 0 and report.passed == len(LINE_TESTCASES) and report.failed == 0
 
     def test_the_line_request_also_passes_through_klt(self, tmp_path):
@@ -774,7 +740,8 @@ class TestMdioRegressions:
         assert rtl.count(needle) == 1, f"the {stage} mutation no longer applies"
         mutated = tmp_path / "eth_mdio.v"
         mutated.write_text(rtl.replace(needle, fault))
-        code, report, out = line_report(tmp_path, write_mdio_request(tmp_path, mutated), capfd)
+        code, report, out = line_report(tmp_path, write_substituted_request(
+            tmp_path, MDIO_REQUEST, MDIO_RTL, mutated, "test_mdio.py", "mdio_model.py"), capfd)
         assert code == 1
         assert sorted(name.split("::")[1] for name, status in report.tests if status == "failed") == sorted(failing)
         assert sorted(name.split("::")[1] for name, status in report.tests if status == "passed") == sorted(
@@ -788,7 +755,8 @@ class TestMdioRegressions:
         comparison passes -- the mutations, not the harness, cause the
         failures above."""
         self.require()
-        code, report, _ = line_report(tmp_path, write_mdio_request(tmp_path, MDIO_RTL), capfd)
+        code, report, _ = line_report(tmp_path, write_substituted_request(
+            tmp_path, MDIO_REQUEST, MDIO_RTL, MDIO_RTL, "test_mdio.py", "mdio_model.py"), capfd)
         assert code == 0 and report.passed == len(MDIO_TESTCASES) and report.failed == 0
 
     def test_the_mdio_request_also_passes_through_klt(self, tmp_path):
@@ -879,7 +847,8 @@ class Test10basetRegressions:
         assert rtl.count(needle) == 1, f"the {stage} mutation no longer applies"
         mutated = tmp_path / "eth_10baset.v"
         mutated.write_text(rtl.replace(needle, fault))
-        code, report, out = line_report(tmp_path, write_10baset_request(tmp_path, mutated), capfd)
+        code, report, out = line_report(tmp_path, write_substituted_request(
+            tmp_path, TENBASET_REQUEST, TENBASET_RTL, mutated, "test_10baset.py", "eth_10baset_model.py"), capfd)
         assert code == 1
         assert sorted(name.split("::")[1] for name, status in report.tests if status == "failed") == sorted(failing)
         assert sorted(name.split("::")[1] for name, status in report.tests if status == "passed") == sorted(
@@ -893,7 +862,8 @@ class Test10basetRegressions:
         comparison passes -- the mutations, not the harness, cause the
         failures above."""
         self.require()
-        code, report, _ = line_report(tmp_path, write_10baset_request(tmp_path, TENBASET_RTL), capfd)
+        code, report, _ = line_report(tmp_path, write_substituted_request(
+            tmp_path, TENBASET_REQUEST, TENBASET_RTL, TENBASET_RTL, "test_10baset.py", "eth_10baset_model.py"), capfd)
         assert code == 0 and report.passed == len(TENBASET_TESTCASES) and report.failed == 0
 
     def test_the_10baset_request_also_passes_through_klt(self, tmp_path):
@@ -951,7 +921,8 @@ class TestAutonegRegressions:
         assert rtl.count(needle) == 1, f"the {stage} mutation no longer applies"
         mutated = tmp_path / "eth_autoneg.v"
         mutated.write_text(rtl.replace(needle, fault))
-        code, report, out = line_report(tmp_path, write_autoneg_request(tmp_path, mutated), capfd)
+        code, report, out = line_report(tmp_path, write_substituted_request(
+            tmp_path, AUTONEG_REQUEST, AUTONEG_RTL, mutated, "test_autoneg.py", "autoneg_model.py", "mdio_model.py"), capfd)
         assert code == 1
         assert sorted(name.split("::")[1] for name, status in report.tests if status == "failed") == sorted(failing)
         assert sorted(name.split("::")[1] for name, status in report.tests if status == "passed") == sorted(
@@ -965,7 +936,8 @@ class TestAutonegRegressions:
         comparison passes -- the mutations, not the harness, cause the
         failures above."""
         self.require()
-        code, report, _ = line_report(tmp_path, write_autoneg_request(tmp_path, AUTONEG_RTL), capfd)
+        code, report, _ = line_report(tmp_path, write_substituted_request(
+            tmp_path, AUTONEG_REQUEST, AUTONEG_RTL, AUTONEG_RTL, "test_autoneg.py", "autoneg_model.py", "mdio_model.py"), capfd)
         assert code == 0 and report.passed == len(AUTONEG_TESTCASES) and report.failed == 0
 
     def test_the_autoneg_request_also_passes_through_klt(self, tmp_path):
