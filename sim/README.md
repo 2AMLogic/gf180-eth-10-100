@@ -192,6 +192,18 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   [20261226-140241-5816e7c](rx-front-end/records/20261226-140241-5816e7c.md)
   re-renders it from the same graded units, with no new simulation, to
   qualify its full-versus-replay wording.
+  [20261226-190606-b2af775](rx-front-end/records/20261226-190606-b2af775.md)
+  supersedes that on the same netlist after a host change: `_build/` is
+  git-ignored and the fleet refused most launches made for it (shared vCPU
+  budget; 2am#10366), so the line benches, the full decks, the AC grid and
+  the 31 replay decks the earlier record graded are that record's own fleet
+  trees, attached with `campaign.py attach` and graded again on their
+  receipts; the terminal grid ran again on the fleet (its decks gained a
+  stop-time measurement after those trees ran), 48 replay decks came from
+  three admitted resume shards and the 50 m deck is one local unit. It is
+  incomplete, 159 of 175 units: the 100 m grid is whole (45 of 45 points at
+  1.00 V peak; code 10 decodes every UI at 22 of them, and no code at 3.63 V
+  with a positive slicing margin), 16 decks at 0 m (ff and fs) are pending.
 - `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
   row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
   fleet (`submit`; `local` for one unit) and `collect.py` replays each
@@ -283,6 +295,7 @@ python3 sim/rx-front-end/campaign.py stage                    # now the replay d
 python3 sim/rx-front-end/campaign.py submit nominal            # the tt / 27 C / 3.30 V replay decks, one job
 python3 sim/rx-front-end/campaign.py submit replay
 python3 sim/rx-front-end/campaign.py submit replay --resume   # only when a shard was refused for capacity
+python3 sim/rx-front-end/campaign.py attach replay klt-sim-... # what an earlier launch's finished jobs ran
 python3 sim/rx-front-end/campaign.py collect
 python3 sim/rx-front-end/campaign.py local r0m_tt_27c_3.30v   # one debug point
 python3 sim/rx-front-end/campaign.py local ac_tt_27c_3.30v    # one AC point, likewise
@@ -302,6 +315,17 @@ budget) is left unlaunched and its units come back `error`; `submit <group>
 An earlier launch's report, stdout and transcript are set aside as
 `<stem>.attempt<k>.<ext>` under `_build/` and the record lists every
 launch, so a refusal is evidence, not a lost run.
+
+`_build/` is git-ignored, so a record's raw outputs stay on the host that
+ran them. `attach <group> <job id>...` brings back what the fleet kept: it
+collects each finished job with `klt sim --attach` (nothing is staged,
+uploaded or launched), with the decks the job was submitted with (a shard of
+the request gets a request of its own, named by klt's refusal of the whole
+one), skips a job that has not finished, and writes the jobs' merged report
+as the group's latest launch, which the record states as an attach rather
+than a launch. A tree is then graded as any other, on its receipt, outputs
+and report; `submit <group> --resume` re-runs only what the attach did not
+bring back. The job ids are in the earlier records' fleet lines.
 
 The 45-point grids are not run on a dispatch worker. There, the same
 command with `--backend batch` ships the harness-composed decks to the

@@ -21,6 +21,13 @@ this script only adds what the fleet needs and what the benches grade:
            A resume refused for capacity leaves the units graded under the
            earlier report of the same request; any other launch without a
            report grades nothing from an earlier one.
+  attach   collect what finished fleet jobs of a group's request ran into
+           _build/ (`klt sim <request> --attach <job id>`: nothing is staged,
+           uploaded or launched) and write their reports, merged, as the
+           group's, so that a host with an empty _build/ grades the fleet's
+           own trees of an earlier launch, or resumes past them. A job is
+           attached with the decks it was submitted with; one that did not
+           finish is skipped, since attaching waits for it.
   collect  grade every unit under _build/ and write the append-only record
            under sim/rx-front-end/records/. A unit tree is graded only when
            klt's ``unit.json`` in it names that unit, its deck and the includes
@@ -36,6 +43,7 @@ this script only adds what the fleet needs and what the benches grade:
 
   python3 sim/rx-front-end/campaign.py stage
   python3 sim/rx-front-end/campaign.py submit <group> ... [--resume]
+  python3 sim/rx-front-end/campaign.py attach <group> <job id> ...
   python3 sim/rx-front-end/campaign.py collect [--note "..."]
   python3 sim/rx-front-end/campaign.py local <unit-id>
 
@@ -59,6 +67,7 @@ at 3.63 V with the 1.05 V MLT-3 and the 2.80 V Manchester launch.
 from __future__ import annotations
 
 import argparse
+import ast
 import dataclasses
 import datetime as dt
 import hashlib
@@ -101,7 +110,13 @@ LENGTHS = (0, 100)
 BUILD = HERE / "_build"
 STAGE = BUILD / "stage"
 OUT = BUILD / "fleet"
+#: Per-job reports, streams and logs of ``attach``, kept beside the merged one.
+ATTACH = BUILD / "attach"
 RECORDS = HERE / "records"
+#: klt's refusal to attach a job to a request that does not name exactly the
+#: decks the job was submitted with; its message lists them.
+ATTACH_MISMATCH = "attach_request_mismatch"
+RAN_DECKS = re.compile(r"ran decks (\[[^\]]*\]) but this request declares")
 #: Refusals the fleet makes before it admits anything, after the capacity wait.
 CAPACITY_REFUSALS = ("batch_no_capacity", "batch_concurrency_cap")
 CAPACITY_WAIT_S = 600
@@ -439,6 +454,156 @@ def run_local(uid: str) -> int:
 
 
 # ---------------------------------------------------------------------------
+# attaching to what the fleet already ran
+# ---------------------------------------------------------------------------
+
+def klt_json(*args: str) -> tuple[int, dict | None, str]:
+    """``(exit, stdout read as a JSON object, stderr)`` of one ``klt`` command."""
+    done = subprocess.run([batch.KLT, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=REPO, check=False)
+    try:
+        out = json.loads(done.stdout)
+    except ValueError:
+        return done.returncode, None, done.stderr
+    return done.returncode, out if isinstance(out, dict) else None, done.stderr
+
+
+def job_status(job_id: str) -> dict:
+    """What the fleet says of a job (``klt sim --job-status``); its error
+    envelope when klt refused to say."""
+    return klt_json("sim", "--job-status", job_id, "--format", "json")[1] or {}
+
+
+def ran_decks(message: str) -> list[str] | None:
+    """The deck ids klt names when it refuses to attach a job to a request
+    declaring other decks, in the job's order; None when it names none."""
+    match = RAN_DECKS.search(message)
+    if match is None:
+        return None
+    try:
+        decks = ast.literal_eval(match[1])
+    except (ValueError, SyntaxError):
+        return None
+    return decks if isinstance(decks, list) and all(isinstance(d, str) for d in decks) else None
+
+
+def attach_job(group: str, job_id: str, request: Path) -> tuple[dict | None, int, dict]:
+    """Collect one job's unit trees into the group's with ``klt sim --attach``
+    (nothing staged, uploaded or launched): its deck report or None, klt's
+    exit, and the error envelope klt printed, or {}."""
+    report = ATTACH / f"{group}-{job_id}-report.json"
+    report.unlink(missing_ok=True)
+    done = subprocess.run([batch.KLT, "sim", str(request), "--backend", "batch", "--attach", job_id, "--format", "json",
+                           "-o", str(OUT / group), "--report-out", str(report)],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=REPO, check=False)
+    (ATTACH / f"{group}-{job_id}-stdout.json").write_text(done.stdout or "")
+    (ATTACH / f"{group}-{job_id}.log").write_text(done.stderr or "")
+    error = {}
+    for text in (done.stdout, done.stderr):
+        try:
+            envelope = json.loads(text[text.find("{"):text.rfind("}") + 1])
+        except ValueError:
+            continue
+        if isinstance(envelope, dict) and isinstance(envelope.get("error"), dict):
+            error = envelope["error"]
+            break
+    return read_report(report), done.returncode, error
+
+
+def jobs_of(report: dict) -> list[tuple[dict, list[dict]]]:
+    """``(remote block, units)`` of every job a deck report collected by
+    attaching holds, oldest first: one entry per shard of a merged report,
+    or the report's own remote block with all its units for one job's."""
+    remote = (report.get("environment") or {}).get("remote") or {}
+    by_id = {u["id"]: u for u in report.get("units", [])}
+    shards = remote.get("shards") or []
+    if not shards:
+        return [(remote, list(by_id.values()))]
+    return [(sh, [by_id[uid] for uid in sh.get("unit_ids", []) if uid in by_id]) for sh in shards]
+
+
+def merge_jobs(results: list[tuple[dict, list[dict]]], order: list[str]) -> dict:
+    """One deck report from the jobs an attach collected. The units stand in
+    request order, and a unit two jobs list is the later job's, whose tree
+    is the one on disk; the counts are taken over those units, and every job
+    keeps its own shard entry with the units it ran."""
+    units: dict[str, dict] = {}
+    shards: dict[str, dict] = {}
+    for remote, job_units in results:
+        units.update({u["id"]: u for u in job_units})
+        shards.setdefault(remote.get("job_id"), {}).update({**remote, "unit_ids": [u["id"] for u in job_units]})
+    listed = sorted(units, key=lambda uid: order.index(uid) if uid in order else len(order))
+    counts = {s: sum(units[uid]["status"] == s for uid in listed) for s in ("pass", "error", "timeout")}
+    return {"schema_version": 1, "mode": "decks", "status": "error" if counts["error"] or counts["timeout"] else "pass",
+            "unit_count": len(listed), "passed": counts["pass"], "errored": counts["error"], "timed_out": counts["timeout"],
+            "units": [units[uid] for uid in listed],
+            "environment": {"remote": {"split": len(shards) > 1, "shard_count": len(shards), "attached": [j for j in shards if j],
+                                       "shards": list(shards.values())}}}
+
+
+def attach(group: str, job_ids: list[str]) -> int:
+    """Collect what finished fleet jobs ran for ``group`` and make their merged
+    report the group's latest launch. Each job is attached with the decks it
+    was submitted with: the group's request when it names exactly those, else
+    a copy of it with the job's decks, which klt's own refusal of the whole
+    request names. A job the fleet has not finished is skipped without
+    waiting for it. A job's trees are graded as any other: on their own
+    receipt, outputs and report. An earlier attach of the same request is
+    carried into the merged report, so a later `attach` adds its jobs to it;
+    nothing is written as a launch unless a job came back. Returns the worst
+    `klt` exit."""
+    request_path = BUILD / f"{group}.request.json"
+    check_request(request_path)
+    request = json.loads(request_path.read_text())
+    decks = {d["id"]: d for d in request["decks"]}
+    identity = request_identity(request_path)
+    results: list[tuple[dict, list[dict]]] = []
+    current = read_report(BUILD / f"{group}-report.json")
+    if current and launch_identity(group).get("attach") and launch_identity(group).get("request_sha256") == identity:
+        results = jobs_of(current)
+    carried = len(results)
+    ATTACH.mkdir(parents=True, exist_ok=True)
+    (OUT / group).mkdir(parents=True, exist_ok=True)
+    transcript, worst, came_back = [], 0, 0
+    for job_id in job_ids:
+        status = job_status(job_id)
+        if status.get("state") != "done":
+            why = (status.get("error") or {}).get("code") or status.get("state") or "no status"
+            transcript.append(f"attach {job_id}: skipped, {why}")
+            continue
+        used, whole = request_path, True
+        while True:
+            report, code, error = attach_job(group, job_id, used)
+            ran = ran_decks(error.get("message", "")) if error.get("code") == ATTACH_MISMATCH else None
+            if not whole or ran is None or not set(ran) <= set(decks):
+                break
+            # The job was one shard of the request: attach it with its decks.
+            whole = False
+            used = BUILD / f"{group}.{job_id}.request.json"
+            used.write_text(json.dumps({**request, "decks": [decks[uid] for uid in ran]}, indent=1) + "\n")
+        worst = max(worst, code)
+        if report is None:
+            transcript.append(f"attach {job_id}: klt sim exit {code}, no report" + (f" ({error.get('code')})" if error.get("code") else ""))
+            continue
+        results += jobs_of(report)
+        came_back += 1
+        transcript.append(f"attach {job_id}: {[u['id'] for u in report['units']]}; klt sim exit {code}")
+    for line in transcript:
+        print(line, flush=True)
+    if came_back < len(job_ids):
+        worst = worst or 1
+    if len(results) == carried:
+        return worst
+    rotate(group)
+    attached = merge_jobs(results, [d["id"] for d in request["decks"]])
+    (BUILD / f"{group}-report.json").write_text(json.dumps(attached, indent=1) + "\n")
+    (BUILD / f"{group}-transcript.log").write_text("\n".join(transcript) + "\n")
+    (BUILD / f"{group}-launch.json").write_text(json.dumps({"resume": False, "request_sha256": identity,
+                                                            "attach": attached["environment"]["remote"]["attached"]}) + "\n")
+    print(f"{group}: {len(results)} job(s) in the report {BUILD / (group + '-report.json')}", flush=True)
+    return worst
+
+
+# ---------------------------------------------------------------------------
 # grading
 # ---------------------------------------------------------------------------
 
@@ -534,6 +699,12 @@ def launch_identity(group: str, attempt: int | None = None) -> dict:
     except (OSError, ValueError):
         return {}
     return identity if isinstance(identity, dict) else {}
+
+
+def attached_jobs(group: str, attempt: int | None = None) -> list[str]:
+    """The fleet jobs a launch collected by attaching (``attach``) instead of launching."""
+    jobs = launch_identity(group, attempt).get("attach")
+    return [job for job in jobs if isinstance(job, str)] if isinstance(jobs, list) else []
 
 
 def launch_refusal(group: str, attempt: int | None = None) -> dict | None:
@@ -929,7 +1100,7 @@ def rerender(record_id: str, note: str | None = None) -> int:
     # The fleet lines (earlier launches included) are facts of the launches,
     # whose transcripts are host-local: carried over as the older record states them.
     fleet_lines = [line for line in (RECORDS / f"{record_id}.md").read_text().splitlines()
-                   if line.startswith(("- **Fleet grid", "  - latest launch", "  - later launch", "  - earlier launch"))]
+                   if line.startswith(("- **Fleet grid", "  - latest launch", "  - later launch", "  - earlier launch", "  - earlier attach", "  - no launch"))]
     supersedes = (f"Supersedes {record_id}: re-rendered from its graded units (graded at git {old['git']['commit'][:12]}), "
                   "with no new simulation and no re-grading.")
     md = write_record(old["fleets"], old["units"], " ".join(filter(None, [supersedes, note, "Its note: " + old["note"] if old["note"] else None])),
@@ -955,6 +1126,12 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
     for group, name in () if fleet_lines is not None else (("line", "line benches"), ("full", "full decks"), ("replay", "replay transient grid"), ("ac", "AC grid"), ("term", "terminal voltages"),
                         (NOMINAL, "nominal-point replay decks in one job")):
         lines.append(f"- **Fleet grid ({name})**: {fleet_line(fleets.get(group))}")
+        # The launch the units are graded under: the current one, or the
+        # earlier report a refused resume reaches back to.
+        under = (graded or {}).get(group)
+        if attached_jobs(group, under):
+            lines.append(f"  - no launch: the trees are those of the fleet's finished jobs {', '.join(attached_jobs(group, under))}, collected with `klt sim --attach`; "
+                         "each is graded on its own receipt, outputs and its job's report.")
         since = (refused_since or {}).get(group) or []
         for k, refused in enumerate(since, 1):
             which = "latest" if k == len(since) else "later"
@@ -964,7 +1141,8 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
         kept = (" The launch above kept its finished units and re-ran what it lost."
                 if since or (stands and launch_identity(group).get("resume") and (BUILD / f"{group}-report.json").exists()) else " No unit is graded from it.")
         for k, earlier in enumerate(earlier_launches(group, (graded or {}).get(group)), 1):
-            lines.append(f"  - earlier launch {k}: {fleet_line(earlier)}{kept}")
+            what = "attach" if attached_jobs(group, k) else "launch"
+            lines.append(f"  - earlier {what} {k}: {fleet_line(earlier)}{kept}")
     lines += fleet_lines or []
     local = sorted(uid for uid, r in results.items() if r["status"].startswith("local"))
     lines += [f"- **Units graded**: {sum('ungraded' not in r and r['status'] != 'missing' for r in results.values())} of {len(results)}; "
@@ -1452,10 +1630,11 @@ def failures(results: dict[str, dict]) -> list[str]:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["stage", "submit", "collect", "local", "units", "rerender"])
+    ap.add_argument("command", choices=["stage", "submit", "attach", "collect", "local", "units", "rerender"])
     ap.add_argument("--note", help="for `collect` / `rerender`: a line for the record")
     ap.add_argument("--resume", action="store_true", help="for `submit`: klt sim --resume, to re-launch the shards a capacity refusal left unlaunched")
-    ap.add_argument("rest", nargs="*", help="groups for `submit`, the unit id for `local`, or the record id for `rerender`")
+    ap.add_argument("rest", nargs="*", help="groups for `submit`, the unit id for `local`, the record id for `rerender`, "
+                                          "or for `attach` a group and the fleet job ids (`klt-sim-...`) to collect")
     args = ap.parse_args()
     BUILD.mkdir(parents=True, exist_ok=True)
     if args.command == "stage":
@@ -1466,6 +1645,10 @@ def main() -> int:
     if args.command == "submit":
         groups = args.rest or [g for g in EXPERIMENTS if (BUILD / f"{g}.request.json").exists()]
         return max(submit(group, args.resume) for group in groups)
+    if args.command == "attach":
+        if len(args.rest) < 2:
+            ap.error("attach takes a group and at least one fleet job id")
+        return attach(args.rest[0], args.rest[1:])
     if args.command == "local":
         return run_local(args.rest[0])
     if args.command == "rerender":
