@@ -59,6 +59,12 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   14: half-bit and link-pulse sampling) and `limits/tx_trim.json` (row 10:
   monotonicity, range, step) hold those thresholds. Every record says that
   the reference currents are ideal and the evidence is schematic.
+- `rx-squelch/` — the 10BASE-T receive comparator with squelch (issue #66):
+  `stimuli.py` defines the direct-pin cases, `gen_benches.py` authors
+  `rx-squelch-tran/` and `rx-squelch-mc/`, `campaign.py` stages and submits
+  them over M45 plus the resistor corners, `grade.py` replays the comparator
+  outputs through the qualification RTL and `eth_10baset` in Icarus
+  (`squelch_tb.v`) at ten clock phases, and `record.py` writes the record.
 - `bias-gen/` — the bias generator (issue #65): `gen_benches.py` authors the
   generator benches `bias-gen-{op,startup,dead,eq}/` (currents and loop gain,
   supply ramp and mode switch, release from the zero-current state, forced-vfb
@@ -135,6 +141,21 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   waveform by `.ac` response and FFT, checked against the pulse transients.
   The first record holds tt / 27 C / 3.30 V only: the fleet refused the grid
   jobs for capacity.
+- `mdi-return-loss/` — differential return loss at the MDI (spec row 16,
+  issue #68). `gen_tb.py` writes `testbench/tb.json` and the netlist fragment
+  (never edit them by hand). One AC deck per PVT point holds two copies of the
+  powered port (`ref_network.spice` with both DUT netlists attached): one
+  driven at the TX pair by a balanced 100 ohm source with the driver
+  quiescent, one driven at the RX pair with the front end active, each with
+  the other pair's MDI terminated in 100 ohm. It reports the minimum over
+  1-31.25 MHz and its frequency, then sweeps a lumped capacitance from each
+  die pin to `vss` for the largest value that still meets 12 dB. The same deck
+  reads an ideal 100 ohm load (at least 40 dB) and an ideal 50 ohm load
+  (9.5 dB, failing the limit) as calibration and negative control. **The
+  result is schematic-level interim evidence and scores no row**: row 16 is
+  graded on the extracted front end. Transformer and back-termination values
+  are nominal; the spec section 4.2 tolerance endpoints are not swept, and
+  there is no package model. The bias and reference currents are ideal.
 - `smoke-tx-channel/` — the harness acceptance experiment: an ideal source
   and a CMOS push-pull pair each drive the channel fixture. Not a PHY
   sub-block and not a spec claim; it proves the corner plumbing and the

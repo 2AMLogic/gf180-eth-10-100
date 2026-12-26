@@ -32,6 +32,12 @@ Verilog sources.
   1.28 us windows at 50 MHz, releases it after 16 quiet ones. Bench
   `verification/test_signal_detect.py`. It does not drive `link_ready_100`
   yet (combining it with CDR lock is top-level work).
+- `eth_10baset_squelch.v` -- the digital qualification of the 10BASE-T squelch
+  comparator (`design/eth_rx_squelch.sch`, issue #66): pulse width, alternation
+  and a fixed delay, ahead of `eth_10baset.rx_in` and `eth_autoneg.rx_pulse`.
+  The rules and the analog/digital split are in `design/README.md`; its bench
+  is `verification/test_10baset_squelch.py`
+  (`request-squelch.json`). No spec row is claimed as met by it.
 - `eth_autoneg.v` -- IEEE 802.3 Clause 28 auto-negotiation: the fast link
   pulse (FLP) burst generator (33 pulse positions: 17 clock pulses, a data
   pulse between them for every 1 of the link code word, D0 first), an FLP
@@ -88,6 +94,14 @@ Verilog sources.
   monitor that tells fast link pulses from normal ones, the link pulse
   detector and the connection to the 10BASE-T and 100BASE-TX blocks in a
   top level are not modelled.
+- [`eth_100basetx_cdr.v`](eth_100basetx_cdr.v) recovers 100BASE-TX data
+  from eight retimed slicer samples per 125 MHz clock. It tracks the
+  transition phase, selects the eye center and passes zero, one or two
+  symbols per word to `eth_100basetx_rx` in `eth_100basetx_line.v`.
+  `rx_valid` qualifies a recovered nibble. `rx_locked` reports descrambler
+  lock. Tie `freeze` low for normal operation. The sampler interface is
+  provisional. [DR-0003](../spec/decision-records/DR-0003-100basetx-cdr.md)
+  describes the filter, wrap handling and timing reserve.
 - `eth_100basetx_line.v` -- the 100BASE-TX line-coding chain of the IEEE 802.3
   Clause 24 PCS: 4B/5B framing with the /J/ /K/, /T/ /R/ and /I/ code groups,
   the 11-bit side-stream scrambler, NRZI and MLT-3 on the transmit side, and
@@ -100,10 +114,12 @@ Verilog sources.
   met by it. Yosys synthesizes it without a finding. Its port names, the
   nibble-wide MAC interface and its one-unit-interval clock are provisional
   until the spec is ratified (issue #1); the RMII/MII timing, 10BASE-T,
-  auto-negotiation, the CDR, the elasticity buffer and the analog pin
-  contract are not modelled.
+  auto-negotiation, the elasticity buffer and the analog pin contract
+  are not modelled. This top uses the shared receiver at a fixed one
+  symbol per clock, bypassing the CDR.
 - `eth_10baset.v` -- the 10BASE-T digital line side of IEEE 802.3 Clause 14:
-  Manchester coding with the preamble and SFD and the start-of-idle on the
+  Manchester coding in the IEEE 802.3 order (a 1 low then high; issue #45
+  found it reversed) with the preamble and SFD and the start-of-idle on the
   transmit side, an oversampling Manchester decoder with preamble
   alignment, end-of-frame detection and a code-violation flag on the
   receive side, normal link pulse generation and detection with a link

@@ -1,0 +1,67 @@
+{
+  "name": "rx_squelch_mc",
+  "description": "10BASE-T squelch and data thresholds under local mismatch, 200 draws per PVT point with one seed stream (issue #66).",
+  "claim": "None. Schematic-level interim evidence on design/netlist/eth_rx_squelch.spice; scores no spec row (spec section 2.3).",
+  "netlist": "rx_squelch_mc.spice",
+  "subckts": [
+    "../../../design/netlist/eth_rx_squelch.spice"
+  ],
+  "netlist_provenance": "schematic",
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "mos"
+  ],
+  "params": {},
+  "analyses": [
+    "setseed 1",
+    "let const.tp = vector(200)",
+    "let const.tn = vector(200)",
+    "let const.td = vector(200)",
+    "let const.i = 0",
+    "while const.i < 200",
+    "reset",
+    "dc vd -0.8 0.8 2m",
+    "meas dc tpos when v(pos0)=1.485 rise=1",
+    "meas dc tneg when v(neg0)=1.485 fall=1",
+    "meas dc tdat when v(dat0)=1.485 rise=1",
+    "let const.tp[const.i] = tpos",
+    "let const.tn[const.i] = -tneg",
+    "let const.td[const.i] = tdat",
+    "let const.i = const.i + 1",
+    "end",
+    "setplot const",
+    "print tp",
+    "print tn",
+    "print td"
+  ],
+  "options": [
+    "klu",
+    "method=gear",
+    "abstol=1e-10"
+  ],
+  "measure": {
+    "tp_mean": "mean(tp)",
+    "tp_sigma": "sqrt(mean((tp-mean(tp))^2)*200/199)",
+    "tp_min": "vecmin(tp)",
+    "tp_max": "vecmax(tp)",
+    "tn_mean": "mean(tn)",
+    "tn_sigma": "sqrt(mean((tn-mean(tn))^2)*200/199)",
+    "tn_min": "vecmin(tn)",
+    "tn_max": "vecmax(tn)",
+    "td_mean": "mean(td)",
+    "td_sigma": "sqrt(mean((td-mean(td))^2)*200/199)",
+    "td_min": "vecmin(td)",
+    "td_max": "vecmax(td)"
+  },
+  "checks": {},
+  "evidence": {
+    "record_kind": "characterization",
+    "data_provenance": "simulated: ngspice, schematic netlist, ideal tail current sources, ideal pin voltage sources"
+  }
+}

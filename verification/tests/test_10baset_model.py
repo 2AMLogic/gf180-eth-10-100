@@ -23,10 +23,10 @@ HIGH = m.DEFAULTS["eop_high_ns"] // m.HALF_BIT_NS   # 5 half bits of start-of-id
 
 
 def frame_half_bits(bits):
-    """A frame's half bits written out: each bit is itself then its complement."""
+    """A frame's half bits written out: each bit is its complement, then itself (IEEE 802.3 order)."""
     levels = []
     for bit in bits:
-        levels += [bit, 1 - bit]
+        levels += [1 - bit, bit]
     return levels
 
 
@@ -90,20 +90,25 @@ class TestEncoding:
         assert bits == PREAMBLE_SFD
         assert bits[:56] == [1, 0] * 28 and bits[56:] == [1, 0, 1, 0, 1, 0, 1, 1]
 
-    def test_manchester_is_the_bit_then_its_complement(self):
-        assert m.manchester([1]) == [1, 0]
-        assert m.manchester([0]) == [0, 1]
-        assert m.manchester([1, 0, 1]) == [1, 0, 0, 1, 1, 0]
-        assert m.manchester([0, 0, 1, 1]) == [0, 1, 0, 1, 1, 0, 1, 0]
+    def test_manchester_is_the_complement_then_the_bit(self):
+        # IEEE 802.3 order: a 1 is a 0-to-1 transition at the middle of its bit, a 0 a 1-to-0.
+        assert m.manchester([1]) == [0, 1]
+        assert m.manchester([0]) == [1, 0]
+        assert m.manchester([1, 0, 1]) == [0, 1, 1, 0, 0, 1]
+        assert m.manchester([0, 0, 1, 1]) == [1, 0, 1, 0, 0, 1, 0, 1]
         with pytest.raises(ValueError):
             m.manchester([2])
 
     def test_a_frame_is_preamble_sfd_payload_then_250_ns_of_high(self):
-        assert m.encode_frame([1, 0, 1]) == frame_half_bits(PREAMBLE_SFD) + [1, 0, 0, 1, 1, 0] + [1] * HIGH
+        assert m.encode_frame([1, 0, 1]) == frame_half_bits(PREAMBLE_SFD) + [0, 1, 1, 0, 0, 1] + [1] * HIGH
         assert m.eop_high_half_bits() == 5
-        assert m.encode_frame([])[-7:] == [1, 0] + [1] * 5        # the SFD's last 1, then the high: 250 ns of high
-        assert m.encode_frame([0])[-7:] == [0, 1] + [1] * 5        # a 0 then the high: 300 ns of high
-        assert m.encode_frame([1])[-7:] == [1, 0] + [1] * 5        # a 1 then the high: 250 ns of high
+        # Preamble 1, 0: the line first moves 50 ns in, at the middle of the first bit.
+        assert m.encode_frame([1, 0, 1])[:4] == [0, 1, 1, 0]
+        # The last bit's cell is sent whole, then the high: 300 ns of high after a 1, whose second half
+        # is already high, and 250 ns after a 0.
+        assert m.encode_frame([])[-7:] == [0, 1] + [1] * 5        # the SFD's last 1, then the high: 300 ns of high
+        assert m.encode_frame([1])[-7:] == [0, 1] + [1] * 5        # a 1 then the high: 300 ns of high
+        assert m.encode_frame([0])[-7:] == [1, 0] + [1] * 5        # a 0 then the high: 250 ns of high
 
 
 class TestDecoding:
@@ -112,15 +117,19 @@ class TestDecoding:
             stream = [0] * 8 + m.encode_frame(bits) + [0] * 20
             frames = m.decode_stream(stream)
             assert [(list(f.bits), f.end) for f in frames] == [(bits, "eop")]
-            assert frames[0].start == 8 and frames[0].stop == 8 + 2 * (m.PREAMBLE_SFD_BITS + len(bits) + 1)
+            # The hunt starts at the frame's first transition: the middle of its first preamble bit, one half bit in.
+            assert frames[0].start == 9 and frames[0].stop == 8 + 2 * (m.PREAMBLE_SFD_BITS + len(bits) + 1)
 
     def test_two_frames_in_a_stream(self):
         stream = m.encode_frame([1, 1, 0]) + [0] * 12 + m.encode_frame([0]) + [0] * 8
         assert [(list(f.bits), f.end) for f in m.decode_stream(stream)] == [([1, 1, 0], "eop"), ([0], "eop")]
 
     def test_an_inverted_frame_decodes_to_nothing(self):
-        stream = [1 - level for level in m.encode_frame([1, 0, 1, 1])]
-        assert m.decode_stream(stream) == []
+        # From the idle line, as the bench plays it: the complement of an IEEE-coded frame moves at the
+        # start of its first bit, where no IEEE-coded frame does, and nothing in it parses as one.
+        inverted = [1 - level for level in m.encode_frame([1, 0, 1, 1])]
+        assert m.decode_stream(inverted) == []
+        assert m.decode_stream([0] * 8 + inverted) == []
 
     def test_a_zero_zero_cell_in_a_frame_is_an_error_and_the_rest_is_hunted(self):
         frame = m.encode_frame([1, 0, 1, 1, 0], m.Params())
@@ -142,7 +151,7 @@ class TestDecoding:
         fifty_six = frame_half_bits([1, 0] * 28) + frame_half_bits([1, 1] + good) + [1] * HIGH
         fifty_four = frame_half_bits([1, 0] * 27) + frame_half_bits([1, 1] + good) + [1] * HIGH
         assert [(list(f.bits), f.end) for f in m.decode_stream(fifty_six)] == [(good, "eop")]
-        assert not any(f.start == 0 for f in m.decode_stream(fifty_four))
+        assert not any(f.start == 1 for f in m.decode_stream(fifty_four))       # no frame from the first transition, one half bit in
         assert [(list(f.bits), f.end) for f in m.decode_stream(fifty_four, min_preamble_bits=54)] == [(good, "eop")]
         starting_zero = frame_half_bits([0, 1] * 40) + frame_half_bits([0, 0] + good) + [1] * HIGH
         assert m.decode_stream(starting_zero) == []
@@ -191,9 +200,9 @@ class TestTransmitter:
             drive[cycle] = (1, 0)
         steps = m.transmit(drive, self.SMALL)
         assert [steps[i].level for i in range(23, 30)] == [0] * 7              # not before the boundary at 30
-        assert [steps[i].level for i in range(30, 40)] == [1] * 5 + [0] * 5     # preamble bit 1: high then low
-        assert [steps[i].level for i in range(40, 50)] == [0] * 5 + [1] * 5     # preamble bit 0
-        assert [steps[i].level for i in range(90, 100)] == [1] * 5 + [0] * 5    # bit 8 of the preamble
+        assert [steps[i].level for i in range(30, 40)] == [0] * 5 + [1] * 5     # preamble bit 0, a 1: low then high
+        assert [steps[i].level for i in range(40, 50)] == [1] * 5 + [0] * 5     # preamble bit 1, a 0: high then low
+        assert [steps[i].level for i in range(90, 100)] == [0] * 5 + [1] * 5    # preamble bit 6, a 1
         assert all(step.en == 1 for step in steps[30:])
 
     def test_the_frame_ends_with_250_ns_of_high_and_the_pulses_restart_a_period_later(self):
@@ -202,10 +211,10 @@ class TestTransmitter:
         drive[660] = (1, 0)
         drive += [(0, 0)] * 80
         steps = m.transmit(drive, self.SMALL)
-        assert [steps[i].level for i in range(630, 640)] == [1] * 5 + [0] * 5   # the SFD's second 1
-        assert [steps[i].level for i in range(620, 630)] == [0] * 5 + [1] * 5   # the SFD's first 1 continues the alternation
-        assert [steps[i].level for i in range(650, 660)] == [1] * 5 + [0] * 5   # payload 1
-        assert [steps[i].level for i in range(660, 670)] == [0] * 5 + [1] * 5   # payload 0
+        assert [steps[i].level for i in range(620, 630)] == [1] * 5 + [0] * 5   # bit 61, the last alternating 0
+        assert [steps[i].level for i in range(630, 640)] == [0] * 5 + [1] * 5   # bit 62, the SFD's first 1
+        assert [steps[i].level for i in range(650, 660)] == [0] * 5 + [1] * 5   # payload 1
+        assert [steps[i].level for i in range(660, 670)] == [1] * 5 + [0] * 5   # payload 0
         assert all(steps[i] == m.TxStep(1, 1, 0) for i in range(670, 695))      # 250 ns of high
         assert steps[695] == m.IDLE
         assert tx_runs(steps, lambda s: s.en) == [[10, 694], [730, 739]]        # pulses restart at cell 69 + 4
@@ -216,7 +225,8 @@ class TestTransmitter:
         steps = m.transmit(drive, self.SMALL)
         assert tx_runs(steps, lambda s: s.jabber) == [[810, 1038]]   # 800 cycles after the start; 30 after the last request
         assert all(step == m.TxStep(0, 0, 1) for step in steps[810:1039])
-        assert steps[10].level == 1 and steps[809].en == 1
+        # On the line from its first cycle, at the low first half of the first preamble 1.
+        assert steps[10] == m.TxStep(0, 1, 0) and steps[809].en == 1
         assert tx_runs(steps, lambda s: s.en)[1] == [1070, 1079]     # pulses resume one period after the release's cell 103
 
     def test_a_request_during_the_release_restarts_it(self):
