@@ -135,7 +135,11 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   and 100 m line benches as single local units (the fleet refused their shard
   on every launch; their pin ranges equal the fleet's line units of
   `20261225-170957-86bd157`); 29 of the 95 replay decks pending fleet
-  capacity. It records that the sequence check fails at 100 m on this netlist.
+  capacity. The nominal 100 m replay fails the sequence check.
+  [20261226-012052-a5f662f](rx-front-end/records/20261226-012052-a5f662f.md)
+  supersedes that report using the same graded units. It gives zero-error
+  counts by supply with the corresponding analog margin check and identifies
+  the top boost codes at each endpoint length.
 - `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
   row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
   fleet (`submit`; `local` for one unit) and `collect.py` replays each
