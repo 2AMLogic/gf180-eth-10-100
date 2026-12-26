@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -28,19 +29,24 @@ SIM = Path(__file__).resolve().parents[1]
 REPO = SIM.parent
 DT = 0.01e-9
 UI = 8e-9
-SCRATCH_IGNORED = ("records", "corners", "_build", "_selftest", "__pycache__")
+#: Not copied to the scratch checkout: outputs, and the machine-local PDK
+#: override, which would name files the synthetic kit does not hold.
+SCRATCH_IGNORED = ("records", "corners", "_build", "_selftest", "__pycache__", "pdk.local.json")
 
 
 def campaign(sim: Path, name: str):
     """A campaign module loaded from ``sim/<name>/campaign.py`` by path, the
-    way a collector is run; the ``sim`` it put on ``sys.path`` comes off after."""
+    way a collector is run. Importing one sets ``GF180_PDK_PATH`` and extends
+    ``sys.path``; both are put back as they were, so later tests see neither."""
     spec = importlib.util.spec_from_file_location(f"{name.replace('-', '_')}_campaign", sim / name / "campaign.py")
     module = importlib.util.module_from_spec(spec)
+    path, environ = list(sys.path), dict(os.environ)
     try:
         spec.loader.exec_module(module)
     finally:
-        while str(sim.resolve()) in sys.path:
-            sys.path.remove(str(sim.resolve()))
+        sys.path[:] = path
+        os.environ.clear()
+        os.environ.update(environ)
     return module
 
 
@@ -190,6 +196,16 @@ def test_both_campaigns_import_the_one_grader():
         assert module.grade_unit is tx_grade.grade_unit
         assert module.grade_trim is tx_grade.grade_trim
     assert campaign(SIM, "tx-line-driver").GUARD_FRAC == tx_grade.GUARD_FRAC == 0.4
+
+
+def test_loading_a_campaign_leaves_the_environment_and_import_path_alone(monkeypatch):
+    """A campaign left behind would point later PDK checks at its own default kit."""
+    monkeypatch.delenv("GF180_PDK_PATH", raising=False)
+    path = list(sys.path)
+    for name in ("tx-line-driver", "bias-gen"):
+        campaign(SIM, name)
+    assert "GF180_PDK_PATH" not in os.environ
+    assert sys.path == path
 
 
 def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absent(tmp_path, monkeypatch):
