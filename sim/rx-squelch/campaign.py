@@ -35,7 +35,7 @@ sys.path.insert(0, str(SIM))
 sys.path.insert(0, str(HERE))
 
 from harness import batch, pdk as pdk_mod, runner, testbench as tb_mod  # noqa: E402
-from harness.corners import PvtPoint, resolve_corners, supply_points  # noqa: E402
+from harness.corners import PvtPoint, default_pvt_grid  # noqa: E402
 
 import grade as grading  # noqa: E402
 
@@ -56,9 +56,7 @@ GROUPS = {"tran": ("rx-squelch-tran", ["code.txt"], 900), "mc": ("rx-squelch-mc"
 
 
 def points() -> list[PvtPoint]:
-    return [PvtPoint(corner, temp, vdd)
-            for corner in resolve_corners(["mos", "res_ff", "res_ss"])
-            for temp in (-40.0, 27.0, 125.0) for vdd in supply_points(3.3, 0.1)]
+    return default_pvt_grid(["mos", "res_ff", "res_ss"])
 
 
 def stage() -> None:

@@ -75,7 +75,7 @@ sys.path.insert(0, str(SIM))
 from harness import batch  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import report, runner, testbench as tb_mod  # noqa: E402
-from harness.corners import PvtPoint, resolve_corners, supply_points  # noqa: E402
+from harness.corners import PvtPoint, default_pvt_grid, resolve_corners  # noqa: E402
 from measure import rx_eye as eye  # noqa: E402
 from measure import rx_pattern as pat  # noqa: E402
 
@@ -127,12 +127,7 @@ def sha256_file(path: Path) -> str:
 
 
 def points() -> list[PvtPoint]:
-    out = []
-    for corner in resolve_corners(["mos"]):
-        for temp in (-40.0, 27.0, 125.0):
-            for vdd in supply_points(3.3, 0.1):
-                out.append(PvtPoint(corner, temp, vdd))
-    return out
+    return default_pvt_grid("mos")
 
 
 def nominal(point: PvtPoint) -> bool:
