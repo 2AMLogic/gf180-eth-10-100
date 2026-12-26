@@ -89,23 +89,40 @@ def series(events: list, index: int) -> list[tuple[int, int]]:
     return out
 
 
-def level_at(highs: list[tuple[int, int]], t: float) -> int:
-    return int(any(a <= t < b for a, b in highs))
-
-
 def data_mismatches(highs: list[tuple[int, int]], sign: int) -> tuple[int, int]:
     """Fewest half bits whose mid-point level differs from the launched one,
-    over one constant latency; returns ``(mismatches, latency ns)``."""
+    over one constant latency; returns ``(mismatches, latency ns)``.
+
+    The mid-point of half bit ``i`` sampled at latency ``l`` falls in an
+    interval ``(a, b)`` of ``highs`` exactly when ``l`` is in
+    ``[a - t_i, b - t_i)``, so the highs at every latency are a sweep of
+    those ranges (a difference count per wanted level) instead of one
+    lookup per sample."""
     want = [int(level * sign > 0) for level in st.frame_levels()]
-    best = None
-    for latency in LATENCY_NS:
-        wrong = sum(level_at(highs, st.START_NS + i * st.HALF_BIT_NS + st.HALF_BIT_NS / 2 + latency) != w
-                    for i, w in enumerate(want))
-        if best is None or wrong < best[0]:
-            best = (wrong, [latency])
-        elif wrong == best[0]:
-            best[1].append(latency)
-    return best[0], best[1][len(best[1]) // 2]
+    spans: list[list[int]] = []
+    for a, b in sorted(highs):
+        if spans and a <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], b)
+        else:
+            spans.append([a, b])
+    lo, hi = LATENCY_NS[0], LATENCY_NS[-1] + 1
+    diff = [[0] * (hi - lo + 1) for _ in range(2)]
+    for i, w in enumerate(want):
+        t = st.START_NS + i * st.HALF_BIT_NS + st.HALF_BIT_NS / 2
+        for a, b in spans:
+            start, end = max(a - t, lo), min(b - t, hi)
+            if start < end:
+                diff[w][int(start) - lo] += 1
+                diff[w][int(end) - lo] -= 1
+    ones, seen = sum(want), [0, 0]
+    wrong = []
+    for k in range(hi - lo):
+        for level in range(2):
+            seen[level] += diff[level][k]
+        wrong.append(ones - seen[1] + seen[0])
+    fewest = min(wrong)
+    latencies = [lo + k for k, n in enumerate(wrong) if n == fewest]
+    return fewest, latencies[len(latencies) // 2]
 
 
 def grade_case(inst: int, codes: list[int], runs: dict) -> dict:
