@@ -214,7 +214,7 @@ def submit(request_path: Path) -> int:
 
 def run_local(uid: str) -> int:
     """One debug point locally (allowed: a single unit, never a grid)."""
-    return batch.run_local(BUILD, BUILD / "tx-line-driver.request.json", uid, pdk_mod.find_pdk(SIM).path.parent, cwd=REPO)
+    return batch.run_local(BUILD / "tx-line-driver.request.json", uid, cwd=REPO)
 
 
 # ---------------------------------------------------------------------------

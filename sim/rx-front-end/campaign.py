@@ -290,7 +290,7 @@ def run_local(uid: str) -> int:
     meta = json.loads((BUILD / "units.json").read_text())
     if uid not in meta:
         raise SystemExit(f"no unit {uid!r}")
-    return batch.run_local(BUILD, BUILD / f"{meta[uid]['group']}.request.json", uid, pdk_mod.find_pdk(SIM).path.parent, cwd=REPO)
+    return batch.run_local(BUILD / f"{meta[uid]['group']}.request.json", uid, cwd=REPO)
 
 
 # ---------------------------------------------------------------------------

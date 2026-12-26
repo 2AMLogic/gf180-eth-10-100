@@ -149,6 +149,7 @@ def test_local_runs_one_staged_unit_from_its_own_request(campaign_name, uid, own
 @pytest.mark.parametrize("campaign_name, own", [(campaign, own) for campaign, _, own, _ in LOCAL_CAMPAIGNS])
 def test_local_refuses_a_unit_that_was_not_staged(campaign_name, own, monkeypatch, tmp_path):
     module = _campaign(campaign_name, monkeypatch, tmp_path)
+    monkeypatch.setenv("GF180_PDK_PATH", str(tmp_path / "missing-pdk"))
     module.BUILD.mkdir(parents=True)
     (module.BUILD / f"{own}.request.json").write_text(json.dumps({"decks": []}))
     (module.BUILD / "units.json").write_text("{}")
@@ -160,6 +161,19 @@ def test_local_refuses_a_unit_that_was_not_staged(campaign_name, own, monkeypatc
     with pytest.raises(SystemExit) as refused:
         module.run_local("zzz")
     assert str(refused.value) == "no unit 'zzz'"
+
+
+def test_rx_local_refuses_a_replay_unit_before_line_waveforms_exist(monkeypatch, tmp_path):
+    module = _campaign("rx-front-end", monkeypatch, tmp_path)
+    uid = "r0m_tt_27c_3.30v"
+    module.stage()
+    assert json.loads((module.BUILD / "units.json").read_text())[uid]["group"] == "replay"
+    assert not (module.BUILD / "replay.request.json").exists()
+
+    with pytest.raises(SystemExit) as refused:
+        module.run_local(uid)
+    assert str(refused.value) == f"no unit {uid!r}: replay.request.json has not been staged"
+    assert not list(module.BUILD.glob("local-*"))
 
 
 def test_the_tx_record_reads_the_shared_fleet_summary(monkeypatch, tmp_path):

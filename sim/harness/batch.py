@@ -48,7 +48,7 @@ from pathlib import Path
 
 from . import toolchain as toolchain_mod
 from .corners import check_unique_artifact_ids
-from .pdk import Pdk
+from .pdk import Pdk, find_pdk
 from .runner import PointResult, _ERROR_RE, absolute_path, compose_deck, parse_measurements
 
 KLT = "klt"
@@ -204,29 +204,30 @@ def submit(
 
 
 def run_local(
-    build: Path, request_path: Path, uid: str, pdk_root: Path, cwd: Path | None = None
+    request_path: Path, uid: str, *, pdk_root: Path | None = None, cwd: Path | None = None
 ) -> int:
-    """Run one unit of a staged campaign request on this host; ``klt sim``'s exit code.
+    """Run one staged debug unit locally and return the exit code from ``klt sim``.
 
-    A campaign's ``local <unit-id>``: the one run a shared host allows, a debug
-    point and never a grid. The request is cut down to the deck ``uid`` (an id
-    it does not name is refused), its ``batch`` section is dropped and its
-    backend forced to ``local``. The one-unit request is saved as
-    ``<build>/local-<uid>.request.json`` and the unit's tree lands in
-    ``<build>/local-<uid>/``. ``KLT_SIM_MAX_WORKERS=1`` holds ``klt`` to one
-    worker; ``pdk_root`` goes to it as ``$PDK_ROOT`` and ``cwd`` is where it
-    runs. Each unit's line of ``klt``'s report is printed, or its stderr when
-    it printed no report.
+    KLT resolves relative deck paths from the request's directory. Write
+    ``local-<uid>.request.json`` beside the staged request and collect output
+    there in ``local-<uid>/``, regardless of the subprocess working directory.
+    An explicit ``pdk_root`` overrides harness PDK discovery for this run.
     """
-    request = json.loads(request_path.read_text())
+    request_path = absolute_path(request_path)
+    try:
+        request = json.loads(request_path.read_text())
+    except FileNotFoundError:
+        raise SystemExit(f"no unit {uid!r}: {request_path.name} has not been staged") from None
     request["decks"] = [d for d in request["decks"] if d["id"] == uid]
     if not request["decks"]:
         raise SystemExit(f"no unit {uid!r}")
+    if pdk_root is None:
+        pdk_root = find_pdk().path.parent
     request["backend"] = "local"
     request.pop("batch", None)
-    one = absolute_path(build / f"local-{uid}.request.json")
+    one = request_path.with_name(f"local-{uid}.request.json")
     one.write_text(json.dumps(request))
-    out = absolute_path(build / f"local-{uid}")
+    out = request_path.parent / f"local-{uid}"
     command = [KLT, "sim", str(one), "--backend", "local", "--format", "json", "-o", str(out),
                "--report-out", str(out / "report.json")]
     env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", PDK_ROOT=str(pdk_root))

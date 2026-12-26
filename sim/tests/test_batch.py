@@ -143,7 +143,7 @@ def test_run_local_runs_one_staged_unit_on_this_host_alone(tmp_path, monkeypatch
             {"id": "b", "status": "pass", "exit_code": 0, "duration_s": 12.5, "diagnostics": [], "missing_outputs": []}]}))
 
     monkeypatch.setattr(batch.subprocess, "run", fake_run)
-    assert batch.run_local(tmp_path, path, "b", Path("/pinned/pdk"), cwd=Path("/repo")) == 0
+    assert batch.run_local(path, "b", pdk_root=Path("/pinned/pdk"), cwd=Path("/repo")) == 0
     assert seen["command"] == ["klt", "sim", str(tmp_path / "local-b.request.json"), "--backend", "local", "--format", "json",
                                "-o", str(tmp_path / "local-b"), "--report-out", str(tmp_path / "local-b" / "report.json")]
     assert seen["cwd"] == Path("/repo")
@@ -163,16 +163,34 @@ def test_run_local_refuses_a_unit_the_request_does_not_name(tmp_path, monkeypatc
 
     monkeypatch.setattr(batch.subprocess, "run", no_run)
     with pytest.raises(SystemExit) as refused:
-        batch.run_local(tmp_path, path, "zzz", Path("/pinned/pdk"))
+        batch.run_local(path, "zzz")
     assert str(refused.value) == "no unit 'zzz'"
     assert not list(tmp_path.glob("local-*"))
+
+
+def test_run_local_uses_the_deck_relative_to_the_staged_request(tmp_path, monkeypatch):
+    staged, other = tmp_path / "campaign-a", tmp_path / "campaign-b"
+    for directory, voltage in ((staged, 1), (other, 2)):
+        (directory / "stage").mkdir(parents=True)
+        (directory / "stage/b.spice").write_text(f"Vcheck node 0 {voltage}\n")
+    path, _ = _staged_request(staged)
+
+    def fake_run(command, *, cwd, **kwargs):
+        local_request = cwd / command[2]
+        (deck,) = json.loads(local_request.read_text())["decks"]
+        assert (local_request.parent / deck["deck"]).read_text() == "Vcheck node 0 1\n"
+        return SimpleNamespace(returncode=0, stdout='{"units": []}', stderr="")
+
+    monkeypatch.setattr(batch.subprocess, "run", fake_run)
+    monkeypatch.chdir(tmp_path)
+    assert batch.run_local(path.relative_to(tmp_path), "b", pdk_root=Path("/pinned/pdk"), cwd=other) == 0
 
 
 def test_run_local_prints_klts_stderr_when_it_printed_no_report(tmp_path, monkeypatch, capsys):
     path, _ = _staged_request(tmp_path)
     monkeypatch.setattr(batch.subprocess, "run",
                         lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout="", stderr="e" * 3000))
-    assert batch.run_local(tmp_path, path, "a", Path("/pinned/pdk")) == 1
+    assert batch.run_local(path, "a", pdk_root=Path("/pinned/pdk")) == 1
     assert capsys.readouterr().out == "klt sim exit 1\n" + "e" * 2000 + "\n"
 
 
