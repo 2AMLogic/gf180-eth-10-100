@@ -965,6 +965,8 @@ class TestAutonegRegressions:
 RMII_REQUEST = VERIFICATION / "request-rmii.json"
 RMII_RTL = REPO_ROOT / "rtl" / "eth_rmii.v"
 RMII_WRAPPER = VERIFICATION / "rmii_tb.v"
+RMII_MODULES = ("test_rmii.py", "rmii_model.py", "pcs_line_model.py", "pcs_code_groups.py",
+                "eth_10baset_model.py")
 RMII_TX_100 = "test_tx_100_matches_the_golden_model_through_the_line_loopback"
 RMII_TX_10 = "test_tx_10_matches_the_golden_model_at_the_far_phy"
 RMII_SPEED_CHANGE = "test_first_frame_after_each_speed_change"
@@ -1034,21 +1036,6 @@ RMII_PLANTED_FAULTS = [
 ]
 
 
-def write_rmii_request(tmp_path: Path, rtl: Path, wrapper: Path, testcase=None) -> Path:
-    """The RMII request pointed at ``rtl`` through ``wrapper``, beside copies
-    of its testbench and models (the line blocks are named by absolute path)."""
-    directory = tmp_path / f"rmii-{len(list(tmp_path.iterdir()))}"
-    directory.mkdir()
-    for name in ("test_rmii.py", "rmii_model.py", "pcs_line_model.py", "pcs_code_groups.py", "eth_10baset_model.py"):
-        shutil.copy(VERIFICATION / name, directory / name)
-    doc = json.loads(RMII_REQUEST.read_text())
-    doc["sources"] = [str(rtl), *(str((VERIFICATION / src).resolve()) for src in doc["sources"][1:-1]), str(wrapper)]
-    doc["testbench"]["testcase"] = testcase
-    path = directory / "request.json"
-    path.write_text(json.dumps(doc))
-    return path
-
-
 class TestRmiiRegressions:
     """The RMII request through cocotb + Icarus and klt, and the planted
     faults its bench must refuse."""
@@ -1084,14 +1071,10 @@ class TestRmiiRegressions:
         self.require()
         text = source.read_text()
         assert text.count(needle) == 1, f"the {fault} mutation no longer applies"
-        rtl, wrapper = RMII_RTL, RMII_WRAPPER
         mutated = tmp_path / source.name
         mutated.write_text(text.replace(needle, planted))
-        if source == RMII_RTL:
-            rtl = mutated
-        else:
-            wrapper = mutated
-        code, report, out = line_report(tmp_path, write_rmii_request(tmp_path, rtl, wrapper), capfd)
+        code, report, out = line_report(tmp_path, write_substituted_request(
+            tmp_path, RMII_REQUEST, source, mutated, *RMII_MODULES), capfd)
         assert code == 1
         assert sorted(name.split("::")[1] for name, status in report.tests if status == "failed") == sorted(failing)
         assert sorted(name.split("::")[1] for name, status in report.tests if status == "passed") == sorted(
@@ -1104,7 +1087,8 @@ class TestRmiiRegressions:
         every test passes -- the mutations, not the harness, cause the
         failures above."""
         self.require()
-        code, report, _ = line_report(tmp_path, write_rmii_request(tmp_path, RMII_RTL, RMII_WRAPPER), capfd)
+        code, report, _ = line_report(tmp_path, write_substituted_request(
+            tmp_path, RMII_REQUEST, RMII_RTL, RMII_RTL, *RMII_MODULES), capfd)
         assert code == 0 and report.passed == len(RMII_TESTCASES) and report.failed == 0
 
     def test_the_rmii_request_also_passes_through_klt(self, tmp_path):
