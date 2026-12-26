@@ -224,3 +224,13 @@ async def jitter_sweep(dut):
     for hz in reversed(GRID):
         for ppm in RATES:
             await exercise(dut, ppm, 0.5, hz)
+
+
+@cocotb.test()
+async def picked_phase_response(dut):
+    # The 1 ns quantizer gives a different response from the linear loop.
+    # Sample the rate beat, the peak-slew crossover and its neighborhood,
+    # then resolve the measured fall through -3 dB (DR-0003).
+    for hz in (12_500, 22_736, 25_000, 53_000, 55_000, 60_000):
+        for ppm in RATES:
+            await exercise(dut, ppm, 0.5, hz)
