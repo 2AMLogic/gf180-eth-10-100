@@ -240,7 +240,8 @@ def submit(
 
 
 def run_local(
-    request_path: Path, uid: str, *, pdk_root: Path | None = None, cwd: Path | None = None
+    request_path: Path, uid: str, *, pdk_root: Path | None = None, cwd: Path | None = None,
+    drop_pdk_match: bool = False, omp_threads: int | None = None,
 ) -> int:
     """Run one staged debug unit locally and return the exit code from ``klt sim``.
 
@@ -248,6 +249,8 @@ def run_local(
     ``local-<uid>.request.json`` beside the staged request and collect output
     there in ``local-<uid>/``, regardless of the subprocess working directory.
     An explicit ``pdk_root`` overrides harness PDK discovery for this run.
+    ``drop_pdk_match`` removes the fleet-only ``require_pdk_match`` option from
+    the local request; ``omp_threads`` pins ``OMP_NUM_THREADS`` for the child.
     """
     request_path = absolute_path(request_path)
     try:
@@ -261,12 +264,16 @@ def run_local(
         pdk_root = find_pdk().path.parent
     request["backend"] = "local"
     request.pop("batch", None)
+    if drop_pdk_match:
+        request["options"].pop("require_pdk_match", None)
     one = request_path.with_name(f"local-{uid}.request.json")
     one.write_text(json.dumps(request))
     out = request_path.parent / f"local-{uid}"
     command = [KLT, "sim", str(one), "--backend", "local", "--format", "json", "-o", str(out),
                "--report-out", str(out / "report.json")]
     env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", PDK_ROOT=str(pdk_root))
+    if omp_threads is not None:
+        env["OMP_NUM_THREADS"] = str(omp_threads)
     proc = subprocess.run(command, capture_output=True, text=True, cwd=cwd, env=env, check=False)
     print(f"klt sim exit {proc.returncode}")
     try:
