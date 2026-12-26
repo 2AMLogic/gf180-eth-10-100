@@ -214,26 +214,7 @@ def submit(request_path: Path) -> int:
 
 def run_local(uid: str) -> int:
     """One debug point locally (allowed: a single unit, never a grid)."""
-    request = json.loads((BUILD / "tx-line-driver.request.json").read_text())
-    request["decks"] = [d for d in request["decks"] if d["id"] == uid]
-    if not request["decks"]:
-        raise SystemExit(f"no unit {uid!r}")
-    request["decks"][0]["deck"] = f"stage/{uid}.spice"
-    request["backend"] = "local"
-    one = BUILD / f"local-{uid}.request.json"
-    one.write_text(json.dumps(request))
-    out = BUILD / f"local-{uid}"
-    env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", PDK_ROOT=str(pdk_mod.find_pdk(SIM).path.parent))
-    done = subprocess.run(["klt", "sim", str(one), "--backend", "local", "--format", "json", "-o", str(out),
-                           "--report-out", str(out / "report.json")], capture_output=True, text=True, cwd=REPO, env=env, check=False)
-    print(f"klt sim exit {done.returncode}")
-    try:
-        rep = json.loads(done.stdout)
-        for u in rep.get("units", []):
-            print(u["id"], u["status"], u.get("exit_code"), u.get("duration_s"), u.get("diagnostics"))
-    except ValueError:
-        print(done.stderr[-2000:])
-    return done.returncode
+    return batch.run_local(BUILD / "tx-line-driver.request.json", uid, cwd=REPO)
 
 
 # ---------------------------------------------------------------------------
@@ -304,16 +285,7 @@ def fmt(x, digits: int = 4) -> str:
     return "n/a" if x is None else f"{x:.{digits}g}"
 
 
-def fleet_summary(fleet: dict) -> dict | None:
-    """The portable part of a fleet report: unit counts and the distinct shard
-    errors. ``None`` when no grid was submitted from this tree."""
-    if not fleet:
-        return None
-    shards = fleet.get("environment", {}).get("remote", {}).get("shards", [])
-    return {"status": fleet.get("status"), "submitted": fleet.get("unit_count"), "passed": fleet.get("passed"),
-            "errored": fleet.get("errored"), "timed_out": fleet.get("timed_out"),
-            "shards": [{"job_id": sh.get("job_id"), "state": sh.get("state"),
-                        "error": sh.get("remote", {}).get("error")} for sh in shards]}
+fleet_summary = batch.fleet_summary
 
 
 def grid_lines(summary: dict | None, units: dict[str, dict]) -> list[str]:
