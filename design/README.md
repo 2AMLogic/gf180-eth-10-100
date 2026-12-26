@@ -191,7 +191,11 @@ diode's), which restores 200 uA at tt: locally, code 10 decodes the nominal
 of timing margin, and at 0 m code 00 makes 0 errors with a 1363 mV eye
 over 3 ns of timing margin. The current is still the weak point: at
 205 uA the zero level comes within 4 mV of a threshold, so over PVT the
-100 m result will move with the mirror's current.
+100 m result will move with the mirror's current. The campaign record on
+this netlist is
+[20261226-052205-29bb988](../sim/rx-front-end/records/20261226-052205-29bb988.md)
+(incomplete: the fleet refused the full decks, the terminal grid and 46 of
+the 94 staged replay decks).
 
 ## Bias generator (issue #65)
 
