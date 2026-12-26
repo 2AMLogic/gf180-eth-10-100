@@ -60,7 +60,7 @@ sys.path.insert(0, str(SIM))
 from harness import batch  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import report, runner, testbench as tb_mod  # noqa: E402
-from harness.corners import Corner, PvtPoint, resolve_corners, supply_points  # noqa: E402
+from harness.corners import PvtPoint, default_pvt_grid  # noqa: E402
 from measure import tx_waveform as tw  # noqa: E402
 
 BENCHES = {"mlt3": "tx-driver-mlt3", "10baset": "tx-driver-10baset", "trim": "tx-driver-trim"}
@@ -115,17 +115,8 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def corners() -> list[Corner]:
-    return resolve_corners(["mos"])
-
-
 def points() -> list[PvtPoint]:
-    out = []
-    for corner in corners():
-        for temp in (-40.0, 27.0, 125.0):
-            for vdd in supply_points(3.3, 0.1):
-                out.append(PvtPoint(corner, temp, vdd))
-    return out
+    return default_pvt_grid("mos")
 
 
 def unit_id(bench: str, point: PvtPoint) -> str:
