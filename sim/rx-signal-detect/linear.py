@@ -13,6 +13,7 @@ the pulse_100m transient.
 from __future__ import annotations
 
 import cmath
+import json
 import re
 import subprocess
 
@@ -42,6 +43,7 @@ def transfer(deck: str, work) -> list[complex]:
     f1 = 1e9 / (N * DT_NS)
     control = (f".control\nset wr_singlescale\nset numdgt=8\nac lin {N // 2} {f1:.10g} {f1 * (N // 2):.10g}\n"
                "let vd = v(rxp)-v(rxn)\nwrdata h.txt vd\necho DONE\n.endc\n.end\n")
+    (work / "h.txt").unlink(missing_ok=True)
     (work / "ac.spice").write_text(deck.split(".options", 1)[0] + control)
     subprocess.run(["ngspice", "-b", "ac.spice"], cwd=work, check=True, capture_output=True)
     rows = [ln.split() for ln in (work / "h.txt").read_text().splitlines()]
@@ -79,6 +81,10 @@ def run() -> None:
     decks = c.line_decks()
     work = c.BUILD / "linear"
     work.mkdir(parents=True, exist_ok=True)
+    # Written last: a run that stops part way leaves nothing line_input accepts.
+    manifest = work / "manifest.json"
+    manifest.unlink(missing_ok=True)
+    inputs = c.linear_inputs()
     for name in c.MODELS:
         (work / name).write_text((c.SIM / "models" / name).read_text())
     # The pipeline check: with no channel the transient has no dispersion to
@@ -87,17 +93,13 @@ def run() -> None:
     print(f"pulse_direct: transient peak {peak:.4f} V, worst difference {direct * 1000:.2f} mV")
     if direct > CHECK_TOL_V:
         raise SystemExit("the frequency-response route does not reproduce the direct transient")
-    cached = work / "h100.txt"
-    if cached.exists():
-        rows = [ln.split() for ln in cached.read_text().splitlines()]
-        h = [0j] + [complex(float(r[1]), float(r[2])) for r in rows]
-    else:
-        h = transfer(decks["pulse_100m"][0], work)
-        (work / "h.txt").rename(cached)
+    h = transfer(decks["pulse_100m"][0], work)
     ladder, peak100 = difference(h, "pulse_100m", c.PULSE_LINE_STOP_NS)
     print(f"pulse_100m: transient peak {peak100:.4f} V, worst difference {ladder * 1000:.2f} mV")
-    out = c.BUILD / "local" / "line" / "idle100"
-    out.mkdir(parents=True, exist_ok=True)
     wave = respond(h, stimuli["idle100"][0], c.IDLE100_STOP_NS)
-    (out / "pin.txt").write_text("".join(f"{i * DT_NS * 1e-9:.9e} {v:.6e}\n" for i, v in enumerate(wave)))
-    (work / "check.txt").write_text(f"{direct * 1000:.2f} {peak:.4f} {ladder * 1000:.0f} {peak100:.4f}\n")
+    (work / "pin.txt").write_text("".join(f"{i * DT_NS * 1e-9:.9e} {v:.6e}\n" for i, v in enumerate(wave)))
+    manifest.write_text(json.dumps({
+        "inputs": inputs, "pin_sha256": c.sha(work / "pin.txt"),
+        "pulse_check": [f"{direct * 1000:.2f}", f"{peak:.4f}", f"{ladder * 1000:.0f}", f"{peak100:.4f}"],
+        "pulse_reference_sha256": {u: c.line_input(u)[1]["sha256"] for u in ("pulse_direct", "pulse_100m")},
+    }, indent=2) + "\n")
