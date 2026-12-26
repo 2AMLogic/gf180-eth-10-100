@@ -55,6 +55,5 @@ create_generated_clock -name ten_clk  -source [get_ports ref_clk] -multiply_by 2
 # from RMII pin timing.
 set_clock_groups -asynchronous -group [get_clocks ref_clk] -group [get_clocks line_clk] -group [get_clocks ten_clk]
 
-# speed_100 is quasi-static: it may change only between frames, and the
-# block samples it through two stages. No timing is required of it.
-set_false_path -from [get_ports speed_100]
+# speed_100 is internal REF_CLK-domain control. Time its source against
+# REF_CLK at integration, separate from the external RMII pin delays.

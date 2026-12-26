@@ -162,13 +162,19 @@ Verilog sources.
   hands `eth_10baset` the bits on `ten_clk` (100 MHz) at its cell starts,
   the cell grid counted from the same reset. Receive regenerates the
   preamble (one octet at 100 Mb/s, the whole preamble and SFD at 10 Mb/s)
-  and streams the data on `ref_clk`. When line carrier ends, `crs_dv`
-  toggles across the buffered di-bits until they drain. A frame the line
-  side abandons ends with the `rx_er` cycle. Four asynchronous FIFOs with
+  and streams the data on `ref_clk`. Line activity drives `crs_dv` before
+  the preamble is ready, with `rxd` zero while decoding starts or `10` for
+  a bad 100 Mb/s SSD. When carrier ends, `crs_dv` toggles as buffered
+  di-bits drain. A 100 Mb/s coding error substitutes `01` di-bits through
+  the end of the frame. A malformed end delimiter invalidates the FCS.
+  A 10 Mb/s violation ends with an `rx_er` slot. Four asynchronous FIFOs with
   gray-coded pointers cross `ref_clk` with `line_clk` and `ten_clk` (the list is in the header,
   with every synchronizer); the receive buffers empty between frames, so
   the rate difference of row 21 is absorbed in the interframe gap, and the
   sticky `fault` bits report a buffer that ran dry or dropped an entry.
+  Supply `speed_100` synchronously to `ref_clk` and change it while both
+  directions are idle, including the receive drain interval. The start
+  of a transmit frame latches the selected speed through `tx_en` falling.
   Its buffer depths are parameters, so a cut copy is the negative control
   of the rate-offset tests. Bench `verification/test_rmii.py` through
   `verification/rmii_tb.v` (`request-rmii.json`) against

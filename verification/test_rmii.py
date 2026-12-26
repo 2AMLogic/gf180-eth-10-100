@@ -21,12 +21,12 @@ format alone:
 - receive elasticity (proposed row 21): the far-end source at +100 ppm
   and at -100 ppm from REF_CLK over two 1526-byte frames and a short one
   at each speed, every RMII cycle equal to the model's, no fault bit set;
-- CRS_DV follows independently observed carrier loss and toggles on any
-  data that remains buffered at either speed;
+- CRS_DV follows independently observed carrier onset and loss at either
+  speed, including a preamble without data and a false carrier;
 - a full FIFO rejects a write after its pointers wrap, and a dropped
   write is reported even if it never overlaps a REF_CLK edge;
-- a frame the line side abandons ends on RMII with the error cycle at
-  both speeds, and the frame that follows is received whole;
+- RXD and RX_ER carry coding and end delimiter errors and the receiver
+  accepts the next clean frame;
 - reset clears the RMII outputs and the fault bits.
 
 Driving and sampling follow ``gf180-usb2-phy``'s testbenches: inputs
@@ -44,9 +44,9 @@ or ``klt functional-verification verification/request-rmii.json``), not
 a pytest module.
 """
 
-import math
 import random
 from bisect import bisect_left
+from zlib import crc32
 
 import cocotb
 import eth_10baset_model as ten_model
@@ -54,7 +54,7 @@ import pcs_line_model as line_model
 import rmii_model as model
 from cocotb.clock import Clock
 from cocotb.handle import Force, Release
-from cocotb.triggers import FallingEdge, First, RisingEdge, Timer
+from cocotb.triggers import FallingEdge, RisingEdge, Timer
 from cocotb.utils import get_sim_time
 
 #: REF_CLK 50 MHz, the line block's 125 MHz and the 10BASE-T block's 100 MHz.
@@ -99,7 +99,8 @@ class Rmii:
         self.dut = dut
         self.rx_log = []      # (rxd, crs_dv, rx_er) per REF_CLK cycle
         self.rx_times = []
-        self.carrier_ends = [] # carrier loss times at the physical line receiver
+        self.carrier_starts = []
+        self.carrier_ends = []
         self.tx100_log = []   # (tx_valid, tx_nibble) per tx_ready interval of the line block
         self.tx10_log = []    # (tx_bit_valid, tx_bit) per local cell start
         self.far_log = []     # ("bit" | "eop" | "error", value) from the far-end receiver
@@ -123,7 +124,8 @@ class Rmii:
         for task in self.monitors:
             task.cancel()
         self.monitors = []
-        for log in (self.rx_log, self.rx_times, self.carrier_ends, self.tx100_log, self.tx10_log, self.far_log):
+        for log in (self.rx_log, self.rx_times, self.carrier_starts, self.carrier_ends,
+                    self.tx100_log, self.tx10_log, self.far_log):
             log.clear()
         # The local clocks are started at the first start() of a test; the
         # far clock again whenever its rate offset changes, in picoseconds
@@ -157,7 +159,7 @@ class Rmii:
             self.monitors.append(cocotb.start_soon(self._far_rx_monitor()))
         if "rx" in watch:
             self.monitors.append(cocotb.start_soon(self._rx_monitor()))
-            self.monitors.append(cocotb.start_soon(self._carrier_end_monitor(speed_100)))
+            self.monitors.append(cocotb.start_soon(self._carrier_monitor(speed_100)))
         if "tx100" in watch:
             self.monitors.append(cocotb.start_soon(self._line_tx_monitor()))
         await FallingEdge(dut.ref_clk)
@@ -169,13 +171,12 @@ class Rmii:
             self.rx_log.append((int(dut.rxd.value), int(dut.crs_dv.value), int(dut.rx_er.value)))
             self.rx_times.append(get_sim_time(unit="ns"))
 
-    async def _carrier_end_monitor(self, speed_100):
-        dut = self.dut
+    async def _carrier_monitor(self, speed_100):
+        carrier = self.dut.rx_carrier if speed_100 else self.dut.bit_carrier_from_line
         while True:
-            if speed_100:
-                await FallingEdge(dut.rx_in_frame)
-            else:
-                await First(RisingEdge(dut.bit_eop_from_line), RisingEdge(dut.bit_error_from_line))
+            await RisingEdge(carrier)
+            self.carrier_starts.append(get_sim_time(unit="ns"))
+            await FallingEdge(carrier)
             self.carrier_ends.append(get_sim_time(unit="ns"))
 
     async def _line_tx_monitor(self):
@@ -285,26 +286,33 @@ class Rmii:
         ideal CDR hands ``eth_100basetx_rx`` the symbols whose unit-interval
         centres fell in each 125 MHz clock. Returns when the stream is over."""
         dut = self.dut
-        period = LINE_NS / (1 + ppm * 1e-6)
+        # Use relative phase in integer half-period units. A source period
+        # is 2 * scale and each local period advances by 2 * rate. The first
+        # source interval starts half a local cycle after the first window.
+        scale = 1_000_000
+        rate = scale + ppm
+        window_end = -rate
+        next_center = scale
+        source = 0
         await FallingEdge(dut.line_clk)
-        t_start = get_sim_time(unit="ns") + LINE_NS    # unit interval 0 starts at the next local edge
-        last = len(levels) - 1
         count_seen, word_seen = -1, -1
         while True:
-            now = get_sim_time(unit="ns")              # halfway through clock k
-            k = (now - LINE_NS / 2) / LINE_NS
-            low = max(math.floor((k * LINE_NS - t_start) / period - 0.5) + 1, 0)
-            high = min(math.floor(((k + 1) * LINE_NS - t_start) / period - 0.5), last)
-            count = max(high - low + 1, 0)
-            word = levels[low] | (levels[high] << 2) if count == 2 else (levels[low] if count == 1 else 0)
+            count = word = 0
+            while source < len(levels) and next_center <= window_end:
+                word |= levels[source] << (2 * count)
+                count += 1
+                source += 1
+                next_center += 2 * scale
+            assert count <= 2, f"CDR word overfilled at source symbol {source}"
             if count != count_seen:
                 dut.far_count.value = count
                 count_seen = count
             if word != word_seen:
                 dut.far_levels.value = word
                 word_seen = word
-            if low > last:
+            if source == len(levels) and not count:
                 return
+            window_end += 2 * rate
             await FallingEdge(dut.line_clk)
 
     async def wait(self, ns):
@@ -321,12 +329,21 @@ def first_difference(seen, expected):
 def check_rx(bench, expected_frames, what, hold=1):
     """Check every data and error slot, plus CRS_DV against line-side carrier."""
     log = bench.rx_log
-    assert len(bench.carrier_ends) == len(expected_frames), (
-        f"{what}: line receiver ended {len(bench.carrier_ends)} frames, expected {len(expected_frames)}")
+    assert len(bench.carrier_starts) == len(bench.carrier_ends) == len(expected_frames), (
+        f"{what}: line receiver saw {len(bench.carrier_starts)} onsets and {len(bench.carrier_ends)} losses, "
+        f"expected {len(expected_frames)} frames")
     position = 0
-    for index, (expected, carrier_end) in enumerate(zip(expected_frames, bench.carrier_ends)):
-        start = model.frame_start(log, position)
-        assert start is not None, f"{what}: frame {index} never appeared on RMII"
+    for index, (expected, carrier_start, carrier_end) in enumerate(
+        zip(expected_frames, bench.carrier_starts, bench.carrier_ends)
+    ):
+        onset = model.frame_start(log, position)
+        assert onset is not None, f"{what}: frame {index} never appeared on RMII"
+        delay = bench.rx_times[onset] - carrier_start
+        assert 0 <= delay <= 5 * REF_NS, f"{what}: carrier onset delayed {delay:g} ns"
+        start = next((i for i in range(onset, len(log)) if log[i][0]), None)
+        assert start is not None and start > onset, f"{what}: missing the carrier-only interval before data"
+        assert all(cycle == (0, 1, 0) for cycle in log[onset:start]), (
+            f"{what}: RMII did not hold carrier with RXD=00 before the preamble")
         span = len(expected) * hold
         seen = log[start:start + span]
         assert len(seen) == span, (
@@ -344,17 +361,18 @@ def check_rx(bench, expected_frames, what, hold=1):
             f"{what}: frame {index}: slot {where} (rxd, rx_er) = {data[where]}, expected {expected_data[where]}")
 
         # Allow for the phase of the two clocks, the two-stage synchronizer
-        # and registered outputs. At 10 Mb/s the source holds carrier until
-        # it samples EOP, and CRS_DV can change only at a di-bit boundary.
+        # and registered outputs. At 10 Mb/s, buffered data is updated only
+        # at a di-bit boundary.
         times = bench.rx_times[start:start + span:hold]
         earliest = bisect_left(times, carrier_end + 3 * REF_NS)
-        latest = bisect_left(times, carrier_end + 5 * REF_NS + (TEN_NS if hold > 1 else 0))
-        assert any(samples == model.with_carrier(expected, active) for active in range(earliest, latest + 1)), (
+        latest = bisect_left(times, carrier_end + 5 * REF_NS)
+        assert any(samples == model.with_carrier(expected, active, ten_mbps=hold > 1)
+                   for active in range(earliest, latest + 1)), (
             f"{what}: frame {index}: CRS_DV did not encode carrier loss at {carrier_end:g} ns "
             f"(expected drain starting at slots {earliest}..{latest}); "
             f"first low slot was {next((i for i, (_, crs, _) in enumerate(samples) if not crs), None)}")
         end = start + span
-        quiet = log[start - hold:start] + log[end:end + hold]
+        quiet = log[onset - hold:onset] + log[end:end + hold]
         assert all(cycle == model.IDLE for cycle in quiet), (
             f"{what}: frame {index}: carrier sense did not stay low for a whole di-bit time "
             f"before and after the frame: {quiet}")
@@ -438,6 +456,37 @@ async def wait_us(ns):
 
 
 @cocotb.test()
+async def test_ideal_cdr_delivers_all_symbols_at_shifted_epochs(dut):
+    nibbles = [model.tx_nibbles_100(frame) for frame in frames_of(random.Random(SEED), (64, 64))]
+    levels = far_levels_100(nibbles)
+    b = Rmii(dut)
+    # Start the clocks here before the other tests advance simulation.
+    # The first stream straddles 2**17 ns on a sub-nanosecond phase.
+    for delay_ps in (120_315_002, 32_001):
+        await Timer(delay_ps, unit="ps")
+        await b.start(watch=("rx",), speed_100=1)
+        counts, delivered = [], []
+
+        async def capture_words():
+            while True:
+                await RisingEdge(dut.line_clk)
+                count = int(dut.far_count.value)
+                word = int(dut.far_levels.value)
+                if count or delivered:
+                    counts.append(count)
+                    delivered.extend((word >> (2 * lane)) & 3 for lane in range(count))
+
+        capture = cocotb.start_soon(capture_words())
+        await b.far_stream_100(levels, 0)
+        capture.cancel()
+        assert counts == [1] * len(levels), f"0 ppm lost timing at epoch offset {delay_ps} ps"
+        assert delivered == levels
+        await b.wait(3_000)
+        check_rx(b, [model.rx_dibits_100(n) for n in nibbles], f"0 ppm at epoch offset {delay_ps} ps")
+        check_no_fault(dut, "shifted CDR")
+
+
+@cocotb.test()
 async def test_tx_100_matches_the_golden_model_through_the_line_loopback(dut):
     """Transmit at 100 Mb/s: the first preamble octet is consumed, the
     nibbles the line block accepts are the model's, and through the line
@@ -470,6 +519,21 @@ async def test_tx_10_matches_the_golden_model_at_the_far_phy(dut):
     check_stream(b.tx10_log, bits, "10 Mb/s transmit", "frame")
     check_far_frames(b.far_log, bits, "the far-end 10BASE-T block")
     check_no_fault(dut, "10 Mb/s transmit")
+
+
+@cocotb.test()
+async def test_first_frame_after_each_speed_change(dut):
+    """One idle REF_CLK period between a new selection and the first di-bit."""
+    b = Rmii(dut)
+    await b.start(watch=("tx10", "tx100", "far"), speed_100=1)
+    frame_10, frame_100 = frames_of(random.Random(SEED), (64, 65))
+    dut.speed_100.value = 0
+    await b.mac_send_10(frame_10)
+    dut.speed_100.value = 1
+    await b.mac_send_100(frame_100)
+    check_far_frames(b.far_log, [model.tx_bits_10(frame_10)], "first frame after switching to 10 Mb/s")
+    check_stream(b.tx100_log, [model.tx_nibbles_100(frame_100)], "first frame after switching to 100 Mb/s", "frame")
+    check_no_fault(dut, "speed changes")
 
 
 async def elasticity_100(dut, ppm):
@@ -675,24 +739,76 @@ async def drive_line_10(dut, changes):
 
 
 @cocotb.test()
-async def test_rx_er_ends_a_frame_the_line_side_abandons_at_both_speeds(dut):
-    """A code violation inside a frame ends it on RMII with one cycle of
-    rxd 00, CRS_DV high and RX_ER high, after the data the line side did
-    deliver, at both speeds; the frame that follows is received whole."""
-    # 100 Mb/s: an invalid code group after 100 nibbles of a frame.
+async def test_carrier_without_decoded_data_at_both_speeds(dut):
+    b = Rmii(dut)
+    await b.start(watch=("rx",), speed_100=1)
+    malformed = ["J", line_model.Group(0), *([0xF] * 40)]
+    await b.far_stream_100(far_levels_100_symbols([malformed]), 0)
+    await b.wait(500)
+    active = [sample for sample in b.rx_log if sample != model.IDLE]
+    assert active and active[0] == (0, 1, 0)
+    assert active[-1] == (2, 1, 0)
+    assert active.count((2, 1, 0)) >= 60, "bad SSD did not report false carrier through the remaining groups"
+    check_carrier_only(b, [(0, 1, 0), (2, 1, 0)])
+
+    await b.start(watch=("rx",), rx10_select=1)
+    preamble = ten_model.preamble_sfd_bits()[:62]
+    await drive_line_10(dut, manchester_changes(preamble, start_ns=get_sim_time(unit="ns") + 1_000))
+    await b.wait(500)
+    check_carrier_only(b, [(0, 1, 0)])
+    check_no_fault(dut, "carrier without decoded data")
+
+
+def check_carrier_only(bench, allowed):
+    assert len(bench.carrier_starts) == len(bench.carrier_ends) == 1
+    onset = model.frame_start(bench.rx_log)
+    assert onset is not None, "line activity never asserted CRS_DV"
+    end = next(i for i in range(onset, len(bench.rx_log)) if bench.rx_log[i] == model.IDLE)
+    assert 0 <= bench.rx_times[onset] - bench.carrier_starts[0] <= 5 * REF_NS
+    assert 0 <= bench.rx_times[end] - bench.carrier_ends[0] <= 5 * REF_NS
+    assert all(sample in allowed for sample in bench.rx_log[onset:end])
+    assert model.frame_start(bench.rx_log, end) is None
+
+
+@cocotb.test()
+async def test_malformed_esd_corrupts_a_frame_with_valid_fcs(dut):
+    b = Rmii(dut)
+    await b.start(watch=("rx",), speed_100=1)
+    payload = bytes(frames_of(random.Random(SEED), (60,))[0])
+    fcs = crc32(payload)
+    nibbles = model.tx_nibbles_100(list(payload + fcs.to_bytes(4, "little")))
+    sound = line_model.frame_symbols(nibbles)
+    broken = [*sound[:-1], line_model.Group(0)]
+    await b.far_stream_100(far_levels_100_symbols([sound, broken, sound]), 0)
+    await b.wait(3_000)
+    clean = model.rx_dibits_100(nibbles)
+    check_rx(b, [clean, model.rx_dibits_100(nibbles, bad_end=True), clean], "clean and malformed delimiters")
+    # Recover the actual bytes on RXD without using RX_ER to reject them.
+    # The error indication locates the last nibble of the malformed frame.
+    first_error = next(i for i, (_, _, er) in enumerate(b.rx_log) if er)
+    dibits = [data for data, _, _ in b.rx_log[first_error + 2 - 4 * 64:first_error + 2]]
+    frame = bytes(sum(dibits[i + bit] << (2 * bit) for bit in range(4)) for i in range(0, len(dibits), 4))
+    assert frame[:-4] == payload and int.from_bytes(frame[-4:], "little") != crc32(frame[:-4])
+    check_no_fault(dut, "malformed ESD")
+
+
+@cocotb.test()
+async def test_rx_er_reports_coding_errors_at_both_speeds(dut):
+    """100 Mb/s replaces the rest of the data. 10 Mb/s terminates on the
+    error slot. Both paths receive the next frame whole."""
+    # Put at least 64 valid groups on the wire after the corrupted group.
     b = Rmii(dut)
     await b.start(watch=("rx",), speed_100=1)
     rng = random.Random(SEED)
-    cut = model.tx_nibbles_100(frames_of(rng, (64,))[0])[:100]
-    whole = model.tx_nibbles_100(frames_of(rng, (64,))[0])
-    broken = [*line_model.SSD, *cut, line_model.Group(0), *line_model.ESD]
+    damaged, whole = [model.tx_nibbles_100(frame) for frame in frames_of(rng, (64, 64))]
+    error_at = 64
+    broken = [*line_model.SSD, *damaged[:error_at], line_model.Group(0), *damaged[error_at + 1:], *line_model.ESD]
     sound = [*line_model.SSD, *whole, *line_model.ESD]
     await b.far_stream_100(far_levels_100_symbols([broken, sound]), 0)
     await b.wait(3_000)
-    expected = [model.rx_dibits_100(cut, error=True), model.rx_dibits_100(whole)]
-    assert model.ERROR in expected[0] and model.ERROR not in expected[1]
-    check_rx(b, expected, "an abandoned frame at 100 Mb/s")
-    check_no_fault(dut, "an abandoned frame at 100 Mb/s")
+    expected = [model.rx_dibits_100(damaged, error_at=error_at), model.rx_dibits_100(whole)]
+    check_rx(b, expected, "a coding error at 100 Mb/s")
+    check_no_fault(dut, "a coding error at 100 Mb/s")
 
     # 10 Mb/s: a cell without its mid-bit transition 200 bits into a frame.
     await b.start(watch=("rx",), rx10_select=1)

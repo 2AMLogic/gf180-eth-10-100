@@ -74,6 +74,9 @@ module rmii_tb #(
   wire       loop_valid, loop_eop, loop_error, loop_locked, loop_in_frame;
   wire       far_valid, far_eop, far_error, far_locked, far_in_frame;
   wire       rx_valid, rx_eop, rx_error, rx_in_frame;
+  wire       loop_carrier, loop_false_carrier, far_carrier, far_false_carrier;
+  wire       rx_carrier = rx100_select ? loop_carrier : far_carrier;
+  wire       rx_false_carrier = rx100_select ? loop_false_carrier : far_false_carrier;
 
   assign rx_nibble   = rx100_select ? loop_nibble : far_nibble;
   assign rx_valid    = rx100_select ? loop_valid  : far_valid;
@@ -83,6 +86,7 @@ module rmii_tb #(
 
   wire bit_to_line, bit_valid_to_line;
   wire bit_from_line, bit_valid_from_line, bit_eop_from_line, bit_error_from_line;
+  wire bit_carrier_from_line;
   wire tx_level_far;
 
   eth_rmii #(
@@ -108,6 +112,8 @@ module rmii_tb #(
       .rx_eop(rx_eop),
       .rx_error(rx_error),
       .rx_in_frame(rx_in_frame),
+      .rx_carrier(rx_carrier),
+      .rx_false_carrier(rx_false_carrier),
       .ten_clk(ten_clk),
       .tx_bit(bit_to_line),
       .tx_bit_valid(bit_valid_to_line),
@@ -115,6 +121,7 @@ module rmii_tb #(
       .rx_bit_valid(bit_valid_from_line),
       .rx_bit_eop(bit_eop_from_line),
       .rx_bit_error(bit_error_from_line),
+      .rx_bit_carrier(bit_carrier_from_line),
       .fault(fault)
   );
 
@@ -134,7 +141,9 @@ module rmii_tb #(
       .rx_eop(loop_eop),
       .rx_error(loop_error),
       .rx_locked(loop_locked),
-      .rx_in_frame(loop_in_frame)
+      .rx_in_frame(loop_in_frame),
+      .rx_carrier(loop_carrier),
+      .rx_false_carrier(loop_false_carrier)
   );
 
   eth_100basetx_rx u_rx_far (
@@ -147,7 +156,9 @@ module rmii_tb #(
       .rx_eop(far_eop),
       .rx_error(far_error),
       .rx_locked(far_locked),
-      .rx_in_frame(far_in_frame)
+      .rx_in_frame(far_in_frame),
+      .rx_carrier(far_carrier),
+      .rx_false_carrier(far_false_carrier)
   );
 
   eth_10baset u_ten (
@@ -162,7 +173,7 @@ module rmii_tb #(
       .rx_valid(bit_valid_from_line),
       .rx_eop(bit_eop_from_line),
       .rx_error(bit_error_from_line),
-      .rx_carrier(),
+      .rx_carrier(bit_carrier_from_line),
       .link_up(),
       .jabber()
   );

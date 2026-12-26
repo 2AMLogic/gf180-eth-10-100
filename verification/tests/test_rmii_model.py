@@ -77,15 +77,21 @@ def test_crs_dv_encodes_carrier_loss_without_changing_the_data_slots():
     assert model.with_carrier(short, 0)[-2:] == [(2, 0, 0), (1, 1, 0)]
 
 
-def test_an_abandoned_frame_ends_with_the_error_cycle():
-    # The error cycle follows the data directly and remains valid after
-    # carrier loss. A dangling bit abandons a 10 Mb/s frame.
-    assert model.rx_dibits_100([0, 0], error=True) == cycles([1] * 4 + [0] * 4) + [model.ERROR]
-    assert model.rx_dibits_100([], error=True) == []
+def test_coding_error_replaces_the_remaining_dibits_at_100_mbps():
+    broken = model.rx_dibits_100([0, 0, 15], error_at=1)
+    assert broken == cycles([1] * 4 + [0] * 2) + cycles([1] * 4, er=1)
+    assert model.with_carrier(broken, 6)[-4:] == [(1, 0, 1), (1, 1, 1)] * 2
+
+
+def test_bad_esd_corrupts_the_last_nibble_at_100_mbps():
+    assert model.rx_dibits_100([0, 15], bad_end=True) == cycles([1] * 4 + [0] * 2) + cycles([2, 3], er=1)
+
+
+def test_an_abandoned_10_mbps_frame_ends_with_the_error_cycle():
     assert model.rx_dibits_10([1, 0, 1], error=False) == cycles([1] * 31 + [3, 1]) + [model.ERROR]
     assert model.rx_dibits_10([1, 0, 1, 1], error=True) == cycles([1] * 31 + [3, 1, 3]) + [model.ERROR]
-    abandoned = model.rx_dibits_100([0, 0], error=True)
-    assert model.with_carrier(abandoned, 4)[-3:] == [(0, 0, 0), (0, 1, 0), model.ERROR]
+    abandoned = model.rx_dibits_10([1, 0, 1], error=True)
+    assert model.with_carrier(abandoned, 4, ten_mbps=True)[-1] == model.ERROR
 
 
 def test_streams_and_idle():

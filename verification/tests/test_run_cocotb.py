@@ -994,18 +994,24 @@ RMII_RTL = REPO_ROOT / "rtl" / "eth_rmii.v"
 RMII_WRAPPER = VERIFICATION / "rmii_tb.v"
 RMII_TX_100 = "test_tx_100_matches_the_golden_model_through_the_line_loopback"
 RMII_TX_10 = "test_tx_10_matches_the_golden_model_at_the_far_phy"
+RMII_SPEED_CHANGE = "test_first_frame_after_each_speed_change"
 RMII_ELASTICITY_100_PLUS = "test_rx_elasticity_100_at_plus_100_ppm"
 RMII_ELASTICITY_100_MINUS = "test_rx_elasticity_100_at_minus_100_ppm"
 RMII_ELASTICITY_10_PLUS = "test_rx_elasticity_10_at_plus_100_ppm"
 RMII_ELASTICITY_10_MINUS = "test_rx_elasticity_10_at_minus_100_ppm"
+RMII_SHIFTED_EPOCHS = "test_ideal_cdr_delivers_all_symbols_at_shifted_epochs"
 RMII_TOGGLE = "test_crs_dv_toggles_after_carrier_loss_at_both_speeds"
 RMII_FIFO_WRAP = "test_fifo_full_after_wrap_preserves_unread_entries"
 RMII_OVERFLOW = "test_single_receive_overflow_crosses_to_ref_clk_at_both_speeds"
-RMII_RX_ER = "test_rx_er_ends_a_frame_the_line_side_abandons_at_both_speeds"
+RMII_CARRIER_ONLY = "test_carrier_without_decoded_data_at_both_speeds"
+RMII_BAD_ESD = "test_malformed_esd_corrupts_a_frame_with_valid_fcs"
+RMII_RX_ER = "test_rx_er_reports_coding_errors_at_both_speeds"
 RMII_RESET = "test_reset_clears_the_rmii_outputs"
 RMII_TESTCASES = [
+    RMII_SHIFTED_EPOCHS,
     RMII_TX_100,
     RMII_TX_10,
+    RMII_SPEED_CHANGE,
     RMII_ELASTICITY_100_PLUS,
     RMII_ELASTICITY_100_MINUS,
     RMII_ELASTICITY_10_PLUS,
@@ -1013,12 +1019,17 @@ RMII_TESTCASES = [
     RMII_TOGGLE,
     RMII_FIFO_WRAP,
     RMII_OVERFLOW,
+    RMII_CARRIER_ONLY,
+    RMII_BAD_ESD,
     RMII_RX_ER,
     RMII_RESET,
 ]
 #: every test that compares 100 Mb/s receive data with the model: a 4-entry
 #: 100 Mb/s buffer fails them all, the rate-offset tests with the rest
-RMII_RECEIVE_100 = [RMII_TX_100, RMII_ELASTICITY_100_PLUS, RMII_ELASTICITY_100_MINUS, RMII_TOGGLE, RMII_RX_ER]
+RMII_RECEIVE_100 = [
+    RMII_TX_100, RMII_ELASTICITY_100_PLUS, RMII_ELASTICITY_100_MINUS,
+    RMII_SHIFTED_EPOCHS, RMII_TOGGLE, RMII_BAD_ESD, RMII_RX_ER,
+]
 #: every test that compares 10 Mb/s receive data with the model: a 16-entry
 #: 10 Mb/s buffer cannot hold the 32 pairs the regenerated preamble lets arrive
 RMII_RECEIVE_10 = [RMII_ELASTICITY_10_PLUS, RMII_ELASTICITY_10_MINUS, RMII_TOGGLE, RMII_RX_ER]
@@ -1027,7 +1038,7 @@ RMII_PLANTED_FAULTS = [
     ("rxd bits swapped on the 100 Mb/s receive path", RMII_RTL,
      "      rxd    <= mode100 ? rxd100 : rxd10;",
      "      rxd    <= mode100 ? {rxd100[0], rxd100[1]} : rxd10;",
-     RMII_RECEIVE_100),
+     [*RMII_RECEIVE_100, RMII_CARRIER_ONLY]),
     ("the 100 Mb/s receive buffer cut below what it needs", RMII_WRAPPER,
      "    parameter integer RX100_DEPTH     = 8,",
      "    parameter integer RX100_DEPTH     = 4,",
@@ -1039,7 +1050,7 @@ RMII_PLANTED_FAULTS = [
     ("the 10 Mb/s transmit path offers bit 0 twice", RMII_RTL,
      "            tx10_din  <= {K_DATA, txd[1]};",
      "            tx10_din  <= {K_DATA, txd[0]};",
-     [RMII_TX_10]),
+     [RMII_TX_10, RMII_SPEED_CHANGE]),
 ]
 
 

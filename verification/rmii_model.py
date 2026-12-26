@@ -31,17 +31,17 @@ Conventions, fixed here so a di-bit-exact comparison is reproducible:
   at 100 Mb/s, one held for ten cycles at 10 Mb/s (the model lists each
   di-bit once; holding it is timing). The bits of a 10 Mb/s pair are
   ``rxd[0]`` then ``rxd[1]``.
-* **CRS_DV.** Asserted with the first preamble di-bit and while carrier is
-  present. Once carrier is lost, buffered data uses low CRS_DV for the
+* **CRS_DV.** Asserted while carrier is present, including before data is
+  decoded. RXD is 00 until the preamble, or 10 during a bad 100 Mb/s SSD.
+  Once carrier is lost, buffered data uses low CRS_DV for the
   first di-bit of each nibble and high for the second. A 10 Mb/s frame
   that ends on the first di-bit of a nibble is zero padded in the second
   slot. The frame functions list valid slots, and ``with_carrier`` models
   CRS_DV given the number of slots before carrier loss.
-* **RX_ER.** A frame the line side abandons (a code violation) ends with
-  its data so far, then one cycle of ``rxd`` 00, ``crs_dv`` 1 and ``rx_er``
-  1, and ``crs_dv`` low after it. At 10 Mb/s a frame that does not end on
-  a di-bit is abandoned too: its dangling bit is dropped. A frame of which
-  the line side delivered nothing is not presented at all.
+* **RX_ER.** At 100 Mb/s, a coding error replaces the remaining di-bits
+  with 01. A malformed ESD corrupts the last nibble to invalidate the FCS.
+  At 10 Mb/s a coding error or dangling bit ends the frame with one slot
+  of ``rxd`` 00, ``crs_dv`` 1 and ``rx_er`` 1.
 
 Elasticity is timing, not content: whatever the rate difference between
 the far-end source and REF_CLK, every frame appears on RMII as this model
@@ -150,25 +150,31 @@ def _data_cycles(dibits_, error: bool) -> list[tuple[int, int, int]]:
     return cycles
 
 
-def with_carrier(cycles, carrier_slots: int) -> list[tuple[int, int, int]]:
+def with_carrier(cycles, carrier_slots: int, *, ten_mbps=False) -> list[tuple[int, int, int]]:
     """Encode carrier loss during a frame, including its remaining data."""
     return [
-        (dibit, int(index == 0 or index < carrier_slots or index % 2 or rx_er), rx_er)
+        (dibit, int(index == 0 or index < carrier_slots or index % 2 or (ten_mbps and rx_er)), rx_er)
         for index, (dibit, _, rx_er) in enumerate(cycles)
     ]
 
 
-def rx_dibits_100(nibbles, error: bool = False) -> list[tuple[int, int, int]]:
+def rx_dibits_100(nibbles, *, error_at: int | None = None, bad_end=False) -> list[tuple[int, int, int]]:
     """The RMII receive cycles of a 100BASE-TX frame whose line-side nibbles
     (from the second preamble octet on) are ``nibbles``: one octet of
-    preamble regenerated, then the nibbles as di-bits. ``error`` ends the
-    frame the way the line side abandons it."""
-    dibits_ = [dibit for nibble in check_nibbles(nibbles) for dibit in nibble_dibits(nibble)]
-    data = _data_cycles(dibits_, error)
-    if not data:
+    preamble regenerated, then the nibbles as di-bits. ``error_at`` is
+    the index of the first invalid group; ``bad_end`` marks a broken ESD."""
+    nibbles = check_nibbles(nibbles)
+    if not nibbles:
         return []
-    preamble = [(dibit, 1, 0) for dibit in byte_dibits(PREAMBLE_BYTE)]
-    return preamble + data
+    data = [(dibit, 1, 0) for dibit in byte_dibits(PREAMBLE_BYTE)]
+    for index, nibble in enumerate(nibbles):
+        if error_at is not None and index >= error_at:
+            data.extend([(1, 1, 1)] * 2)
+        elif bad_end and index == len(nibbles) - 1:
+            data.extend((dibit, 1, 1) for dibit in nibble_dibits(nibble ^ 1))
+        else:
+            data.extend((dibit, 1, 0) for dibit in nibble_dibits(nibble))
+    return data
 
 
 def pairs(bits) -> list[int]:
@@ -198,8 +204,8 @@ def idle(cycles: int) -> list[tuple[int, int, int]]:
 
 def rx_stream_100(frames) -> list[tuple[int, int, int]]:
     """Consecutive 100BASE-TX receive frames as one cycle list, each as
-    ``(nibbles, error)``, with nothing between them."""
-    return [cycle for nibbles, error in frames for cycle in rx_dibits_100(nibbles, error)]
+    ``(nibbles, bad_end)``, with nothing between them."""
+    return [cycle for nibbles, bad_end in frames for cycle in rx_dibits_100(nibbles, bad_end=bad_end)]
 
 
 def rx_stream_10(frames) -> list[tuple[int, int, int]]:
@@ -210,7 +216,7 @@ def rx_stream_10(frames) -> list[tuple[int, int, int]]:
 
 def frame_start(log, start: int = 0) -> int | None:
     """The first index at or after ``start`` whose cycle is not idle: where
-    a frame's first preamble di-bit is presented. None when none follows."""
+    carrier is reported or a frame's first preamble di-bit is presented."""
     for index in range(start, len(log)):
         if tuple(log[index]) != IDLE:
             return index

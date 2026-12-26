@@ -84,10 +84,10 @@ def test_frames_round_trip_through_every_phase(kind, scrambler_state, mlt3_state
     for frame in frames:
         first = next(index for index in range(cursor, len(events)) if events[index].valid)
         end = next(index for index in range(first, len(events)) if events[index].eop)
-        assert end - first == 5 * len(frame)
+        assert end - first == 5 * (len(frame) + 1)
         assert not events[first - 6].in_frame
-        assert all(event.in_frame for event in events[first - 5:end + 5])
-        assert not events[end + 5].in_frame
+        assert all(event.in_frame for event in events[first - 5:end])
+        assert not events[end].in_frame
         cursor = end + 1
 
 
@@ -113,7 +113,7 @@ def test_control_groups_inside_a_frame_are_rejected():
         assert [(error.reason, error.group) for error in parsed.errors] == [(f"/{name}/ inside a frame", code.CONTROL_CODES[name])]
         index = error_index(parsed)
         assert parsed.events[index].error and not parsed.events[index].valid
-        assert not parsed.events[index].in_frame
+        assert parsed.events[index].in_frame == (name != "I")
     for group in code.invalid_codes():
         transmitter = model.Transmitter()
         transmitter.send_idle(model.MIN_IPG_GROUPS)
@@ -128,17 +128,17 @@ def error_index(parsed):
     return next(index for index, event in enumerate(parsed.events) if event.error)
 
 
-def test_a_broken_end_delimiter_is_an_error_after_the_frame_completes():
+def test_a_broken_end_delimiter_reports_error_without_eop():
     transmitter = model.Transmitter()
     transmitter.send_idle(model.MIN_IPG_GROUPS)
     transmitter.send_symbols(["J", "K", 0x7, 0x8, "T", 0x2])
     transmitter.send_idle(model.MIN_IPG_GROUPS)
     transmitter.send_frame([0x9])
     parsed = model.parse_stream([step.scrambled for step in transmitter.drain()])
-    assert parsed.frames == ((0x7, 0x8), (0x9,))
+    assert parsed.frames == ((0x9,),)
     assert [error.reason for error in parsed.errors] == ["end delimiter is not /T/ /R/"]
     index = error_index(parsed)
-    assert parsed.events[index - 5].eop and parsed.events[index].error
+    assert not any(event.eop for event in parsed.events[:index + 1])
     assert not parsed.events[index].in_frame and not parsed.events[index].valid
 
 

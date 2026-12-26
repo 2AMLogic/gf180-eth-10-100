@@ -49,10 +49,10 @@ than editing it.
     scrambler phases and line levels of its own (descrambler lock is
     measured against the 88-bit window). Literal wire vectors check transmit
     and external receive bit order and lock recovery after starting in
-    payload. A corrupt code group pulses `rx_error` and the receiver
-    recovers on the next frame. A data group in the /R/ slot raises
-    `rx_error` without asserting `rx_valid`. Reset clears every register
-    and the chain restarts from its reset state.
+    payload. A corrupt in-frame group pulses `rx_error` while the receiver
+    keeps its alignment. A bad /R/ ends the frame with `rx_error` and
+    `rx_eop` is reserved for a complete /T/ /R/. Reset clears the receive
+    state and the chain starts over.
   - `request-pcs-line.json` -- the request for that bench, separate from the
     smoke request so the two simulations stay reproducible apart.
 - [`request-cdr.json`](request-cdr.json) exercises `eth_100basetx_cdr` and
@@ -341,20 +341,27 @@ RMII and Ethernet rules with no structure shared with the RTL.
 - Transmit at 10 Mb/s: the preamble and SFD are consumed, the bits the
   10BASE-T block samples at its cell starts are the model's, and the
   far-end block at +100 ppm recovers the frame bit for bit.
+- A transmit frame starting one REF_CLK period after an idle speed change
+  reaches the newly selected line path in both directions.
 - Receive elasticity (proposed row 21): the source at +100 ppm and at
   -100 ppm over two 1526-byte frames and a short one at each speed, every
   RMII cycle as the model lists it and no `fault` bit set; a buffer cut
   below what the path needs fails these tests (the negative control in
   `tests/test_run_cocotb.py`).
-- The bench observes line-side carrier loss independently and checks
-  that `crs_dv` toggles as ordinary frames drain at both speeds. A six-bit
-  10 Mb/s frame tests padding after the final di-bit.
+- The bench observes line-side carrier onset and loss independently and
+  checks early `crs_dv`, toggling as ordinary frames drain, and the final
+  di-bit padding of a six-bit 10 Mb/s frame. A short 10 Mb/s preamble
+  without SFD reports carrier with zero data. A bad 100 Mb/s SSD reports
+  false carrier on RXD.
 - A fill–drain–refill sequence checks that a full FIFO rejects a write
   after pointer wrap and preserves the unread data. Both receive FIFOs
   report a single dropped write that falls between REF_CLK edges.
-- A frame the line side abandons (an invalid code group, a Manchester
-  violation) ends with the `rx_er` cycle at both speeds, and the frame
-  that follows is received whole; reset clears the outputs.
+- An invalid 100 Mb/s code group replaces the rest of the frame with
+  `01` di-bits. A bad /R/ corrupts a valid FCS and asserts `rx_er`.
+  A Manchester violation terminates with an error slot. In each case
+  a clean subsequent frame is accepted.
+- The ideal CDR hands off each source symbol once at shifted simulation
+  start times. Reset clears the RMII outputs.
 
 ## Running it
 

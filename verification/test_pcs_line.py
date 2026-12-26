@@ -347,7 +347,7 @@ async def test_external_rx_decodes_clause_24_wire_order(dut):
     await line.start()
     samples = [await line.ui() for _ in wire_bits]
     assert [(index, sample.nibble) for index, sample in enumerate(samples) if sample.valid] == [(134, 1), (139, 2)]
-    assert [index for index, sample in enumerate(samples) if sample.eop] == [144]
+    assert [index for index, sample in enumerate(samples) if sample.eop] == [149]
     assert not any(sample.error for sample in samples)
     assert not samples[-1].in_frame
 
@@ -379,7 +379,7 @@ async def test_external_rx_reacquires_after_locking_on_payload(dut):
         assert relocked is not None and len(tail) <= relocked < len(tail) + model.SYNC_WINDOW_BITS
         start = len(tail) + 120
         assert [(index, sample.nibble) for index, sample in enumerate(samples) if sample.valid] == [(start + 14, 1)]
-        assert [index for index, sample in enumerate(samples) if sample.eop] == [start + 19]
+        assert [index for index, sample in enumerate(samples) if sample.eop] == [start + 24]
         assert not any(sample.error for sample in samples)
 
 
@@ -387,8 +387,8 @@ async def test_external_rx_reacquires_after_locking_on_payload(dut):
 async def test_external_rx_flags_a_corrupt_code_group(dut):
     """A frame with an invalid code group, one with /H/ inside it and one
     whose end delimiter is broken: each pulses rx_error on the interval the
-    model says, no data past the fault is accepted, and the receiver
-    recovers on the frame that follows."""
+    model says. Coding errors preserve group alignment, the malformed
+    delimiter cannot yield EOP, and a later clean frame is accepted."""
     transmitter = model.Transmitter()
     plan = [
         ["J", "K", 0x1, 0x2, model.Group(0b00000), 0x3, "T", "R"],
@@ -403,24 +403,20 @@ async def test_external_rx_flags_a_corrupt_code_group(dut):
     transmitter.send_idle(model.MIN_IPG_GROUPS)
     steps = transmitter.drain()
     parsed = model.parse_stream([step.scrambled for step in steps])
-    assert parsed.frames == ((0x9, 0xA), (0x7, 0x8), (0xB, 0xC))
+    assert parsed.frames == ((0x9, 0xA), (0xB, 0xC))
     assert len(parsed.errors) == 3
     line = Line(dut, levels=[step.level_code for step in steps], loopback=False)
     await line.start()
-    recovered, current, faults = [], [], []
+    recovered, faults = [], []
     for index, _ in enumerate(steps):
         seen = await line.ui()
         check_rx(index, seen, parsed.events[index])
-        if seen.valid:
-            current.append(seen.nibble)
         if seen.eop:
-            recovered.append(current)
-            current = []
+            recovered.append(index)
         if seen.error:
             faults.append(index)
-            current = []
     assert faults == [error.index for error in parsed.errors]
-    assert recovered == [[0x9, 0xA], [0x7, 0x8], [0xB, 0xC]]
+    assert len(recovered) == 4  # Every proper /T/ /R/, even after a data error.
 
 
 @cocotb.test()
