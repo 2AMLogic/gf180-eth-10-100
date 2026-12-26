@@ -1,11 +1,12 @@
 """Hermetic check that ``sim/spec-coverage.md`` indexes every row of the spec's
 target table (spec section 2.3). No tools.
 
-It checks the index's shape and links, not the results in its notes.
+It checks the index's shape and links, and the RX replay provenance in row 17.
 """
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -86,6 +87,34 @@ def test_index_matches_the_spec_table():
     spec, index = _committed()
     assert len(_rows(spec, "3. Target table")) == ROW_COUNT
     assert problems(spec, index) == []
+
+
+def test_row_17_replay_provenance_matches_the_linked_record():
+    row = next(row for row in _rows(INDEX.read_text(), "Rows") if row[0] == "17")
+    (record_link,) = LINK.findall(row[3])
+    record_path = INDEX.parent / record_link
+    if record_path.stem != "20261226-192858-12eb6c4":
+        pytest.skip("this regression covers the completed RX front end replay campaign")
+    record = json.loads(record_path.with_suffix(".json").read_text())
+    nominal_50m = record["units"]["r50m_tt_27c_3.30v"]
+    assert "fleet" in Path(nominal_50m["where"]).parts
+
+    replay_attach = re.search(
+        r"^- \*\*Fleet grid \(replay transient grid\)\*\*:[^\n]*\n"
+        r"  - earlier attach 1: pass: \d+ submitted / (\d+) passed",
+        record_path.read_text(),
+        re.M,
+    )
+    assert replay_attach, "the linked record must report its earlier replay attach"
+    attached = int(replay_attach[1])
+    resumed = record["fleets"]["replay"]["passed"] - attached
+    claims = (
+        "at 50 m codes 01 and 10 make 0 errors on the fleet",
+        f"{attached} replay decks were attached",
+        f"{resumed} replay decks came from admitted resume shards",
+    )
+    missing_claims = [claim for claim in claims if claim not in row[5]]
+    assert not missing_claims, f"row 17 diverges from the fleet record: {missing_claims}"
 
 
 def test_a_removed_row_fails():

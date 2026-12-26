@@ -44,7 +44,13 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   conventions, and is marked `proposed` because that spec is proposed, not
   ratified. The status travels with every verdict as `limits_status`, and
   every failure line names the row it violates. The limits grade; no row is
-  claimed met, since no line driver exists yet.
+  claimed met, since no line driver exists yet. `tx_grade.py` grades one
+  unit's outputs with it -- the MDI trace of an MLT-3 or 10BASE-TX traffic
+  unit (rows 9, 11, 12 and 14) and the 64-code trim sweep of a trim unit (row
+  10, with the 0.4 provisioning guard band) -- and is the one grader both TX
+  campaigns import, `tx-line-driver/campaign.py` and `bias-gen/campaign.py`,
+  so a unit on the real bias generator and its ideal-bias twin are graded
+  alike.
 - `tx-line-driver/` — the TX line driver benches (issue #48):
   `gen_benches.py` authors the three experiment directories
   `tx-driver-mlt3/` (100BASE-TX MLT-3 traffic: rows 9, 11, 12 and the row 26
@@ -55,7 +61,8 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   the harness, ships them to the batch fleet as a `klt sim` deck list
   (`stage`, `submit`) and grades what comes back into an append-only record
   under `records/` (`collect`). The waveforms come home as `mdi.txt` outputs
-  and are graded by `measure/tx_waveform.py`; `limits/tx_10baset.json` (row
+  and are graded by `measure/tx_grade.py` (which measures with
+  `measure/tx_waveform.py`); `limits/tx_10baset.json` (row
   14: half-bit and link-pulse sampling) and `limits/tx_trim.json` (row 10:
   monotonicity, range, step) hold those thresholds. Every record says that
   the reference currents are ideal and the evidence is schematic.
@@ -76,7 +83,9 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   and against the frozen ideal-source netlist (`bias-rx-*/`). `campaign.py`
   (`stage`, `submit bias|trim|typ`, `collect`, `local`) runs them over M81 (the
   `m81` corner set) on the batch fleet and writes the record under
-  `bias-gen/records/`.
+  `bias-gen/records/`. Its TX trim and traffic units are graded by
+  `measure/tx_grade.py`, the TX line driver campaign's grader, imported as a
+  module; the bias campaign does not load that campaign's script.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the
@@ -192,18 +201,20 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   [20261226-140241-5816e7c](rx-front-end/records/20261226-140241-5816e7c.md)
   re-renders it from the same graded units, with no new simulation, to
   qualify its full-versus-replay wording.
-  [20261226-190606-b2af775](rx-front-end/records/20261226-190606-b2af775.md)
+  [20261226-192858-12eb6c4](rx-front-end/records/20261226-192858-12eb6c4.md)
   supersedes that on the same netlist after a host change: `_build/` is
   git-ignored and the fleet refused most launches made for it (shared vCPU
   budget; 2am#10366), so the line benches, the full decks, the AC grid and
   the 31 replay decks the earlier record graded are that record's own fleet
   trees, attached with `campaign.py attach` and graded again on their
   receipts; the terminal grid ran again on the fleet (its decks gained a
-  stop-time measurement after those trees ran), 48 replay decks came from
-  three admitted resume shards and the 50 m deck is one local unit. It is
-  incomplete, 159 of 175 units: the 100 m grid is whole (45 of 45 points at
-  1.00 V peak; code 10 decodes every UI at 22 of them, and no code at 3.63 V
-  with a positive slicing margin), 16 decks at 0 m (ff and fs) are pending.
+  stop-time measurement after those trees ran) and 64 replay decks came from
+  four admitted resume shards. The campaign is whole, 175 of 175 units: at
+  0 m code 00 decodes every UI at all 45 points, and at 100 m code 10 does
+  so at 22 of 45 and code 01 at 17, with no code at 3.63 V keeping a
+  positive slicing margin. [20261226-190606-b2af775](rx-front-end/records/20261226-190606-b2af775.md)
+  is the same campaign one shard short (159 of 175), collected while the
+  fleet still held the last 16 decks.
 - `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
   row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
   fleet (`submit`; `local` for one unit) and `collect.py` replays each

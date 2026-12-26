@@ -23,7 +23,6 @@ import argparse
 import datetime as dt
 import dataclasses
 import hashlib
-import importlib.util
 import json
 import os
 import shutil
@@ -43,10 +42,7 @@ from harness import pdk as pdk_mod  # noqa: E402
 from harness import testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid, resolve_corners  # noqa: E402
 from measure import tx_waveform as tw  # noqa: E402
-
-_spec = importlib.util.spec_from_file_location("tx_campaign", SIM / "tx-line-driver" / "campaign.py")
-txc = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(txc)
+from measure.tx_grade import grade_trim, grade_unit  # noqa: E402
 
 BUILD = HERE / "_build"
 STAGE = BUILD / "stage"
@@ -188,10 +184,10 @@ def load_units() -> dict[str, dict]:
         if m and exp == "bias-gen-eq" and (where / "eq.txt").exists():
             res["equilibria_v"] = equilibria(where / "eq.txt")
         if m and exp in TRIM_BENCHES.values() and "c100_63_pos" in m and "c10_63_neg" in m:
-            res["trim"] = {k: v.as_dict() for k, v in txc.grade_trim(m).items()}
+            res["trim"] = {k: v.as_dict() for k, v in grade_trim(m).items()}
         for bench, pair in TRAFFIC.items():
             if exp in pair.values() and m and (where / "mdi.txt").exists():
-                res.update(txc.grade_unit(bench, where, m))
+                res.update(grade_unit(bench, where, m))
                 res["measurements"] = m
         units[uid] = res
     return units
