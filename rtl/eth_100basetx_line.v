@@ -41,10 +41,13 @@
 //           register from the last 11 bits received, inverted, and locks
 //           after 22 consecutive bits that descramble to 1; 11 + 22 bits,
 //           well inside the 88-bit window the target spec's row 22 cites.
-//           While hunting for /J/ /K/, a fresh run of scrambled IDLE in a
-//           different scrambler phase drops rx_locked and restarts acquisition.
-//           /T/ ends a frame (rx_eop pulse) and /R/ must follow it. Other
-//           unexpected groups pulse rx_error and return RX to the hunt.
+//           While hunting for /J/ /K/ or after an in-frame coding error, a
+//           fresh run of scrambled IDLE in a different scrambler phase
+//           drops rx_locked and restarts acquisition.
+//           Two non-adjacent zeros in ten locked bits assert carrier. A bad SSD
+//           is false carrier until IDLE returns. Inside a frame, an
+//           unexpected group pulses rx_error. /T/ /R/ together produce
+//           rx_eop. Two aligned /I/ groups without /T/R/ end it with rx_error.
 //           rx_valid pulses for a data group's fifth bit inside a frame.
 //
 // The port list is provisional until the spec is ratified (issue #1). The
@@ -75,14 +78,21 @@ module eth_100basetx_line (
     input  wire       loopback_en,
     input  wire [1:0] rx_level_in,
 
-    // RX nibble stream out. rx_valid marks a data nibble, rx_eop a /T/, and
-    // rx_error a code group that is neither data nor the delimiter due.
+    // RX nibble stream out. rx_valid marks a data nibble, rx_eop a complete
+    // /T/ /R/, and rx_error a coding error. With rx_in_frame low, rx_error
+    // indicates an errored end. Carrier includes the SSD check.
     output wire [3:0] rx_nibble,
     output wire       rx_valid,
     output wire       rx_eop,
     output wire       rx_error,
     output wire       rx_locked,
-    output wire       rx_in_frame
+    output wire       rx_in_frame,
+    output wire       rx_carrier,
+    output wire       rx_false_carrier,
+    // Every aligned group following /J/K/, including delimiter groups.
+    // At a close, rx_end_skip counts preceding groups belonging to the end.
+    output wire       rx_group_valid,
+    output wire [1:0] rx_end_skip
 );
 
   localparam [4:0] CODE_I = 5'b11111;
@@ -242,7 +252,9 @@ module eth_100basetx_line (
   eth_100basetx_rx receiver (
       .clk(clk), .rst_n(rst_n), .count(2'd1), .levels({2'b00, rx_level}),
       .rx_nibble(rx_nibble), .rx_valid(rx_valid), .rx_eop(rx_eop),
-      .rx_error(rx_error), .rx_locked(rx_locked), .rx_in_frame(rx_in_frame)
+      .rx_error(rx_error), .rx_locked(rx_locked), .rx_in_frame(rx_in_frame),
+      .rx_carrier(rx_carrier), .rx_false_carrier(rx_false_carrier),
+      .rx_group_valid(rx_group_valid), .rx_end_skip(rx_end_skip)
   );
 endmodule
 
@@ -259,19 +271,22 @@ module eth_100basetx_rx (
     output reg        rx_eop,
     output reg        rx_error,
     output reg        rx_locked,
-    output reg        rx_in_frame
+    output reg        rx_in_frame,
+    output reg        rx_carrier,
+    output reg        rx_false_carrier,
+    output reg        rx_group_valid,
+    output reg  [1:0] rx_end_skip
 );
+  localparam [4:0] CODE_I = 5'b11111;
   localparam [4:0] CODE_J = 5'b11000;
   localparam [4:0] CODE_K = 5'b10001;
   localparam [4:0] CODE_T = 5'b01101;
   localparam [4:0] CODE_R = 5'b00111;
 
-  localparam [1:0] RX_HUNT = 2'd0;   // waiting for /J/ /K/ on a locked descrambler
-  localparam [1:0] RX_DATA = 2'd1;   // inside a frame's data code groups
-  localparam [1:0] RX_ESD  = 2'd2;   // /T/ seen, /R/ due
-
-  // /J/ then /K/ in wire order, with the newest bit in bit 0.
-  localparam [9:0] SSD_PATTERN = {CODE_J, CODE_K};
+  localparam [1:0] RX_HUNT  = 2'd0;
+  localparam [1:0] RX_SSD_K = 2'd1;
+  localparam [1:0] RX_DATA  = 2'd2;
+  localparam [1:0] RX_FALSE = 2'd3;
   // Consecutive bits descrambling to 1 that declare lock.
   localparam [4:0] LOCK_RUN = 5'd22;
 
@@ -281,10 +296,16 @@ module eth_100basetx_rx (
   reg [3:0] history_q, history;
   reg [4:0] run_q, run, group_q, group_bits;
   reg [9:0] window_q, window;
+  reg [2:0] observed_q, observed; // saturates after five real bits of /J/ history
   reg [1:0] state_q, state;
+  reg [2:0] recent_t_q, recent_t;
+  reg previous_i_q, previous_i;
+  reg damaged_q, damaged;
+  reg group_valid;
+  reg [1:0] end_skip;
   reg [2:0] index_q, bit_index;
   reg [3:0] nibble;
-  reg valid, eop, error, locked, in_frame;
+  reg valid, eop, error, locked;
 
   function [4:0] decode_4b5b;
     input [4:0] code;
@@ -323,7 +344,12 @@ module eth_100basetx_rx (
       // Inverting both taps of the received history preserves their XOR.
       idle_bit = (history == 11) && (changed ^ hist[10] ^ hist[8]);
       idle_run = idle_bit && (run >= LOCK_RUN - 1'b1);
-      lose_lock = locked && (state == RX_HUNT) && idle_run && (lfsr != ~hist);
+      // A missing symbol can make both /T/R/ and aligned /I/ undecodable.
+      // Require a coding error before using independent IDLE inside DATA:
+      // valid payload alone can satisfy the recurrence for a short run.
+      lose_lock = locked && ((state == RX_HUNT) || (state == RX_FALSE)
+                  || ((state == RX_DATA) && damaged))
+                  && idle_run && (lfsr != ~hist);
       aligned = locked && !lose_lock;
 
       hist = {hist[9:0], changed};
@@ -335,44 +361,66 @@ module eth_100basetx_rx (
       else if (run < LOCK_RUN)
         run = run + 1'b1;
       locked = !lose_lock && (locked || idle_run);
-      window = aligned ? {window[8:0], plain} : 10'd0;
+      window = aligned ? {window[8:0], plain} : 10'h3ff;
+      if (!aligned) observed = 0;
+      else if (observed < 5) observed = observed + 1'b1;
 
-      case (state)
+      if (lose_lock && (state == RX_DATA)) begin
+        // Close the damaged frame even if lock was lost mid-group.
+        error = 1'b1;
+        state = RX_HUNT;
+      end else case (state)
         RX_HUNT: begin
-          if (aligned && window == SSD_PATTERN) begin
-            state = RX_DATA;
+          // Detect the second zero only if another zero is at least two
+          // positions back in this ten-bit window. For a valid SSD this
+          // occurs on the last bit of /J/ (11000).
+          if (aligned && !plain && !(&window[9:2])) begin
+            state = ((observed == 5) && (window[4:0] == CODE_J)) ? RX_SSD_K : RX_FALSE;
             bit_index = 0;
-            group_bits = 0;
-            in_frame = 1'b1;
           end
         end
-        RX_DATA, RX_ESD: begin
+        RX_FALSE: begin
+          if (!aligned || (window == 10'h3ff))
+            state = RX_HUNT;
+        end
+        default: begin
           group_bits = {group_bits[3:0], plain};
           if (bit_index == 4) begin
             bit_index = 0;
-            if (state == RX_DATA) begin
-              {valid, nibble} = decode_4b5b(group_bits);
-              if (group_bits == CODE_T) begin
-                eop = 1'b1;
-                state = RX_ESD;
-              end else if (!valid) begin
-                error = 1'b1;
-                state = RX_HUNT;
-                in_frame = 1'b0;
+            case (state)
+              RX_SSD_K: begin
+                state = (group_bits == CODE_K) ? RX_DATA : RX_FALSE;
+                recent_t = 0;
+                previous_i = 0;
+                damaged = 0;
               end
-            end else begin
-              nibble = 4'd0;
-              error = (group_bits != CODE_R);
-              state = RX_HUNT;
-              in_frame = 1'b0;
-            end
+              RX_DATA: begin
+                group_valid = 1'b1;
+                if (recent_t[0] && (group_bits == CODE_R)) begin
+                  eop = 1'b1;
+                  end_skip = 1; // /T/ before this /R/
+                  window = 10'h3ff; // start a fresh carrier observation
+                  observed = 0;
+                  state = RX_HUNT;
+                end else if (previous_i && (group_bits == CODE_I)) begin
+                  // Qualified IDLE. Exclude a trailing broken /T/X/
+                  // (including /T/I/) as well as the idle groups.
+                  error = 1'b1;
+                  end_skip = recent_t[2] ? 3 : (recent_t[1] ? 2 : 1);
+                  state = RX_HUNT;
+                end else begin
+                  {valid, nibble} = decode_4b5b(group_bits);
+                  error = recent_t[0] || (!valid && (group_bits != CODE_T));
+                  damaged = damaged || error;
+                end
+                recent_t = {recent_t[1:0], (group_bits == CODE_T)};
+                previous_i = (group_bits == CODE_I);
+              end
+              default: state = RX_HUNT;
+            endcase
           end else begin
             bit_index = bit_index + 1'b1;
           end
-        end
-        default: begin
-          state = RX_HUNT;
-          in_frame = 1'b0;
         end
       endcase
     end
@@ -385,12 +433,17 @@ module eth_100basetx_rx (
     lfsr = lfsr_q;
     run = run_q;
     window = window_q;
+    observed = observed_q;
     state = state_q;
+    recent_t = recent_t_q;
+    previous_i = previous_i_q;
+    damaged = damaged_q;
+    group_valid = 0;
+    end_skip = 0;
     bit_index = index_q;
     group_bits = group_q;
     nibble = rx_nibble;
     locked = rx_locked;
-    in_frame = rx_in_frame;
     // Clear pulses once per local clock, including empty words. Preserve
     // an event from the first step when the second starts a new group.
     valid = 1'b0;
@@ -409,7 +462,13 @@ module eth_100basetx_rx (
       history_q   <= 4'd0;
       lfsr_q      <= 11'd0;
       run_q       <= 5'd0;
-      window_q    <= 10'd0;
+      window_q    <= 10'h3ff;
+      observed_q  <= 0;
+      recent_t_q  <= 0;
+      previous_i_q <= 0;
+      damaged_q   <= 0;
+      rx_group_valid <= 0;
+      rx_end_skip <= 0;
       state_q     <= RX_HUNT;
       index_q     <= 3'd0;
       group_q     <= 5'd0;
@@ -419,6 +478,8 @@ module eth_100basetx_rx (
       rx_error    <= 1'b0;
       rx_locked   <= 1'b0;
       rx_in_frame <= 1'b0;
+      rx_carrier  <= 1'b0;
+      rx_false_carrier <= 1'b0;
     end else begin
       prev_q      <= prev_level;
       hist_q      <= hist;
@@ -426,6 +487,12 @@ module eth_100basetx_rx (
       lfsr_q      <= lfsr;
       run_q       <= run;
       window_q    <= window;
+      observed_q  <= observed;
+      recent_t_q  <= recent_t;
+      previous_i_q <= previous_i;
+      damaged_q   <= damaged;
+      rx_group_valid <= group_valid;
+      rx_end_skip <= end_skip;
       state_q     <= state;
       index_q     <= bit_index;
       group_q     <= group_bits;
@@ -434,7 +501,11 @@ module eth_100basetx_rx (
       rx_eop      <= eop;
       rx_error    <= error;
       rx_locked   <= locked;
-      rx_in_frame <= in_frame;
+      // Carrier crosses into REF_CLK. Register the decode in the source
+      // domain so changing state bits cannot glitch the synchronizer input.
+      rx_in_frame <= (state == RX_DATA);
+      rx_carrier  <= (state != RX_HUNT);
+      rx_false_carrier <= (state == RX_FALSE);
     end
   end
 endmodule

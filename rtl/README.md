@@ -35,6 +35,7 @@ Verilog sources.
 - `eth_10baset_squelch.v` -- the digital qualification of the 10BASE-T squelch
   comparator (`design/eth_rx_squelch.sch`, issue #66): pulse width, alternation
   and a fixed delay, ahead of `eth_10baset.rx_in` and `eth_autoneg.rx_pulse`.
+  Its `rx_carrier_sense` output supplies `eth_rmii.rx_bit_carrier`.
   The rules and the analog/digital split are in `design/README.md`; its bench
   is `verification/test_10baset_squelch.py`
   (`request-squelch.json`). No spec row is claimed as met by it.
@@ -152,6 +153,49 @@ Verilog sources.
   bit-stream contract (not RMII or MII), and the squelch comparator,
   polarity correction, the line driver, full-duplex carrier and collision
   behaviour and the Clause 28 fast link pulses are not modelled.
+- `eth_rmii.v` -- the RMII Rev 1.2 MAC interface (issue #46; proposed spec
+  rows 5, 21 and 22, section 5): 2-bit data, one 50 MHz `ref_clk`, `crs_dv`
+  and `rx_er`, between a MAC and the two line blocks. Transmit at 100
+  Mb/s consumes the first preamble octet (it is /J/ /K/ on the wire) and
+  hands `eth_100basetx_line` the nibbles on `line_clk` (125 MHz, derived
+  from REF_CLK, DR-0001 D6); transmit at 10 Mb/s samples each di-bit in
+  the middle of its ten-cycle cell, consumes the preamble and SFD, and
+  hands `eth_10baset` the bits on `ten_clk` (100 MHz) at its cell starts,
+  the cell grid counted from the same reset. Receive regenerates the
+  preamble (one octet at 100 Mb/s, the whole preamble and SFD at 10 Mb/s)
+  and streams the data on `ref_clk`. Line activity drives `crs_dv` before
+  the preamble is ready, with `rxd` zero while decoding starts or `10` for
+  a bad 100 Mb/s SSD. When carrier ends, `crs_dv` toggles as buffered
+  di-bits drain. A new carrier cannot cancel the previous frame's drain.
+  With less than 44 quiet di-bit times between carriers, the reader waits
+  for the next frame's FIFO handoff before presenting its carrier prefix.
+  A 100 Mb/s coding error substitutes
+  `01` di-bits through the end of the frame. A malformed end delimiter
+  invalidates the FCS.
+  At 10 Mb/s an error after SFD completes any partial nibble and asserts
+  `rx_er` for whole nibbles through carrier loss. The writer ignores any
+  embedded SFD after the error until squelch closes. Four asynchronous FIFOs with
+  gray-coded pointers cross `ref_clk` with `line_clk` and `ten_clk` (the list is in the header,
+  with every synchronizer); the receive buffers empty between frames, so
+  the rate difference of row 21 is absorbed in the interframe gap, and the
+  sticky `fault` bits report a buffer that ran dry or dropped an entry.
+  Supply `speed_100` synchronously to `ref_clk` and change it while both
+  directions are idle, including the receive drain interval. The start
+  of a transmit frame latches the selected speed through `tx_en` falling.
+  Its buffer depths are parameters, so a cut copy is the negative control
+  of the rate-offset tests. Bench `verification/test_rmii.py` through
+  `verification/rmii_tb.v` (`request-rmii.json`) against
+  `verification/rmii_model.py`, with the two line blocks instantiated
+  beside it and a far-end 10BASE-T block on a clock at +-100 ppm. No spec
+  row is claimed as met by it: row 5's setup, hold and output delay are
+  written down as constraints in `constraints/rmii.sdc` for later STA.
+  Its port list is provisional until the spec is ratified (issue #1); the
+  line IPG is the MAC's less the start latency (at most `TX100_START`
+  nibble times at 100 Mb/s and four cells at 10 Mb/s), the CDR that feeds
+  `rx_valid` and the top level are not modelled.
+- `constraints/rmii.sdc` -- row 5's RMII timing (setup 4 ns, hold 2 ns,
+  output delay 2 to 14 ns against 50 MHz REF_CLK) as SDC constraints for
+  the setup and hold STA of section 6.4; not claimed met.
 - `eth_10_100_pcs.v` -- the minimal PCS smoke stub the digital harness
   bootstraps against: 4B/5B encode, a loopback mux, and a decoder that flags
   invalid code groups. It is the `hdl_toplevel` of
