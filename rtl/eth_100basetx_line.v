@@ -265,9 +265,9 @@ module eth_100basetx_rx (
     output reg        rx_eop,
     output reg        rx_error,
     output reg        rx_locked,
-    output wire       rx_in_frame,
-    output wire       rx_carrier,
-    output wire       rx_false_carrier
+    output reg        rx_in_frame,
+    output reg        rx_carrier,
+    output reg        rx_false_carrier
 );
   localparam [4:0] CODE_I = 5'b11111;
   localparam [4:0] CODE_J = 5'b11000;
@@ -294,10 +294,6 @@ module eth_100basetx_rx (
   reg [2:0] index_q, bit_index;
   reg [3:0] nibble;
   reg valid, eop, error, locked;
-
-  assign rx_in_frame = (state_q == RX_DATA) || (state_q == RX_ESD);
-  assign rx_carrier = (state_q != RX_HUNT);
-  assign rx_false_carrier = (state_q == RX_FALSE);
 
   function [4:0] decode_4b5b;
     input [4:0] code;
@@ -438,6 +434,9 @@ module eth_100basetx_rx (
       rx_eop      <= 1'b0;
       rx_error    <= 1'b0;
       rx_locked   <= 1'b0;
+      rx_in_frame <= 1'b0;
+      rx_carrier  <= 1'b0;
+      rx_false_carrier <= 1'b0;
     end else begin
       prev_q      <= prev_level;
       hist_q      <= hist;
@@ -453,6 +452,11 @@ module eth_100basetx_rx (
       rx_eop      <= eop;
       rx_error    <= error;
       rx_locked   <= locked;
+      // Carrier crosses into REF_CLK. Register the decode in the source
+      // domain so changing state bits cannot glitch the synchronizer input.
+      rx_in_frame <= (state == RX_DATA) || (state == RX_ESD);
+      rx_carrier  <= (state != RX_HUNT);
+      rx_false_carrier <= (state == RX_FALSE);
     end
   end
 endmodule
