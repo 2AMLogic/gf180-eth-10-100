@@ -821,3 +821,162 @@ def test_a_refused_resume_does_not_clear_a_damaged_line_report(campaign, identit
     good = line_pin(32784)
     tree(campaign, campaign.BUILD / "local-line0" / "line0", "line0", outputs={"pin.txt": good})
     assert campaign.line_waveform("line0") is not None
+
+
+def attach_stub(campaign, monkeypatch, states: dict[str, str], ran: dict[str, list[str]] | None = None,
+                errors: dict[str, dict] | None = None):
+    """``klt`` for ``attach``: ``states`` maps a job id to its fleet state, and
+    a ``done`` job was submitted with ``ran[job]``, by default every deck of
+    the request it is probed with. A job whose decks differ refuses the whole
+    request on stderr, as klt does, and passes the one naming its decks; a job
+    in ``errors`` is refused by klt with that error envelope."""
+    def run(cmd, **kwargs):
+        if "--job-status" in cmd:
+            job = cmd[cmd.index("--job-status") + 1]
+            return campaign.subprocess.CompletedProcess(cmd, 0, json.dumps({"job_id": job, "state": states[job], "terminal": states[job] == "done"}))
+        job = cmd[cmd.index("--attach") + 1]
+        declared = [d["id"] for d in json.loads(Path(cmd[2]).read_text())["decks"]]
+        if (errors or {}).get(job):
+            return campaign.subprocess.CompletedProcess(cmd, 1, "", json.dumps({"schema_version": 1, "error": errors[job]}))
+        if declared != (ran or {}).get(job, declared):
+            message = (f"batch job {job!r} ran decks {(ran or {})[job]} but this request declares {declared}: --attach needs the request "
+                       "the job was submitted from (refused before the output directory was modified)")
+            return campaign.subprocess.CompletedProcess(cmd, 1, "", json.dumps({"schema_version": 1, "error": {"code": "attach_request_mismatch", "message": message}}))
+        units = [report_unit(uid) for uid in declared]
+        report = {"status": "pass", "unit_count": len(units), "passed": len(units), "errored": 0, "timed_out": 0, "mode": "decks",
+                  "units": units, "environment": {"remote": {"job_id": job, "state": "done", "instance_type": "m6i.4xlarge"}}}
+        Path(cmd[cmd.index("--report-out") + 1]).write_text(json.dumps(report))
+        return campaign.subprocess.CompletedProcess(cmd, 0, json.dumps(report), "")
+
+    monkeypatch.setattr(campaign.subprocess, "run", run)
+
+
+def attached_request(campaign, uids: tuple[str, ...]) -> None:
+    """A staged request of three AC decks."""
+    campaign.STAGE.mkdir(parents=True, exist_ok=True)
+    for uid in uids:
+        (campaign.STAGE / f"{uid}.spice").write_text(f"* {uid}\n")
+    (campaign.BUILD / "ac.request.json").write_text(json.dumps({"decks": [{"id": uid, "deck": f"stage/{uid}.spice"} for uid in uids]}))
+
+
+TWO_JOBS = ("klt-sim-a", "klt-sim-b")
+TWO_SLICES = {"klt-sim-a": ["ac_a", "ac_b"], "klt-sim-b": ["ac_c"]}
+
+
+def test_the_decks_a_job_ran_are_read_from_klt_s_own_refusal(campaign):
+    assert campaign.ran_decks("batch job 'klt-sim-a' ran decks ['line50'] but this request declares ['line0']: --attach") == ["line50"]
+    assert campaign.ran_decks("ran decks ['a', 'b'] but this request declares []") == ["a", "b"]
+    assert campaign.ran_decks("ran decks [not a list] but this request declares []") is None
+    assert campaign.ran_decks("no decks named") is None
+
+
+def test_attach_collects_each_job_with_the_decks_it_ran_and_merges_the_jobs(campaign, monkeypatch):
+    attached_request(campaign, ("ac_a", "ac_b", "ac_c"))
+    attach_stub(campaign, monkeypatch, {"klt-sim-a": "done", "klt-sim-b": "done", "klt-sim-c": "pending"}, TWO_SLICES)
+    assert campaign.attach("ac", [*TWO_JOBS, "klt-sim-c"]) == 1
+    fleet, by_id, attempt = campaign.load_fleet("ac")
+    assert attempt is None and list(by_id) == ["ac_a", "ac_b", "ac_c"]
+    summary = campaign.fleet_summary(fleet)
+    assert (summary["status"], summary["submitted"], summary["passed"], summary["errored"]) == ("pass", 3, 3, 0)
+    assert [s["job_id"] for s in summary["shards"]] == list(TWO_JOBS) and all(s["state"] == "done" for s in summary["shards"])
+    assert [(s["job_id"], s["unit_ids"]) for s in fleet["environment"]["remote"]["shards"]] == [("klt-sim-a", ["ac_a", "ac_b"]), ("klt-sim-b", ["ac_c"])]
+    assert fleet["environment"]["remote"]["attached"] == list(TWO_JOBS)
+    assert campaign.attached_jobs("ac") == list(TWO_JOBS)
+    assert campaign.launch_identity("ac")["request_sha256"] == campaign.request_identity(campaign.BUILD / "ac.request.json")
+    # Each shard was attached with a request naming exactly the decks klt said it ran.
+    for job, uids in TWO_SLICES.items():
+        assert [d["id"] for d in json.loads((campaign.BUILD / f"ac.{job}.request.json").read_text())["decks"]] == uids
+    assert "attach klt-sim-c: skipped, pending" in (campaign.BUILD / "ac-transcript.log").read_text()
+    assert campaign.attach("ac", ["klt-sim-c"]) == 1 and campaign.attached_jobs("ac") == list(TWO_JOBS)
+
+
+@pytest.mark.parametrize("states, errors", [({"klt-sim-a": "pending", "klt-sim-b": "running"}, None),
+                                            ({"klt-sim-a": "done"}, {"klt-sim-a": {"code": "batch_unknown_job", "message": "no job.json"}})])
+def test_nothing_is_written_as_a_launch_unless_a_job_came_back(campaign, monkeypatch, states, errors):
+    write_request(campaign, "ac")
+    attach_stub(campaign, monkeypatch, states, errors=errors)
+    assert campaign.attach("ac", list(states)) == 1
+    assert campaign.load_fleet("ac") == ({}, {}, None) and campaign.launch_identity("ac") == {}
+    assert campaign.fleet_line(campaign.launch_refusal("ac")) == "not submitted for this record."
+    assert not any((campaign.BUILD / name).exists() for name in ("ac-transcript.log", "ac-report.json"))
+
+
+def test_a_later_attach_adds_its_jobs_to_the_earlier_one(campaign, monkeypatch):
+    attached_request(campaign, ("ac_a", "ac_b", "ac_c"))
+    attach_stub(campaign, monkeypatch, {"klt-sim-a": "done", "klt-sim-b": "done"}, TWO_SLICES)
+    assert campaign.attach("ac", ["klt-sim-a"]) == 0 and campaign.attach("ac", ["klt-sim-b"]) == 0
+    _, by_id, attempt = campaign.load_fleet("ac")
+    assert attempt is None and set(by_id) == {"ac_a", "ac_b", "ac_c"} and campaign.attached_jobs("ac") == list(TWO_JOBS)
+    earlier, = campaign.earlier_launches("ac")
+    assert [s["job_id"] for s in earlier["shards"]] == ["klt-sim-a"] and earlier["passed"] == 2
+
+
+def attached_collection(campaign, monkeypatch, tmp_path) -> str:
+    """A checkout whose three AC units were attached from two fleet jobs."""
+    monkeypatch.setattr(campaign, "RECORDS", tmp_path / "records")
+    monkeypatch.setattr(campaign, "REPO", tmp_path)
+    monkeypatch.setattr(campaign, "DUT", "build/src/dut.spice")
+    real_run = campaign.subprocess.run
+    measures = list(campaign.tb_mod.load(SIM_DIR / "rx-fe-ac-grid/testbench").measure)
+    attached_request(campaign, ("ac_a", "ac_b", "ac_c"))
+    units = {}
+    for uid in ("ac_a", "ac_b", "ac_c"):
+        staged(campaign, uid)
+        set_inputs(campaign, uid, measure=measures)
+        home = tree(campaign, campaign.OUT / "ac" / uid, uid)
+        (home / "stdout.bin").write_text("".join(f"m_{m} = 1\n" for m in measures))
+        units[uid] = {"group": "ac", "experiment": "rx-fe-ac-grid", "point": NOMINAL | {"corner_id": uid}, "params": {}, "outputs": []}
+    (campaign.BUILD / "units.json").write_text(json.dumps(units))
+    attach_stub(campaign, monkeypatch, {"klt-sim-a": "done", "klt-sim-b": "done"}, TWO_SLICES)
+    assert campaign.attach("ac", list(TWO_JOBS)) == 0
+    monkeypatch.setattr(campaign.subprocess, "run", real_run)
+
+
+def newest(campaign) -> Path:
+    return max(campaign.RECORDS.glob("*.md"), key=lambda p: p.name)
+
+
+def test_the_record_grades_attached_trees_on_their_receipts_and_says_nothing_was_launched(campaign, monkeypatch, tmp_path):
+    attached_collection(campaign, monkeypatch, tmp_path)
+    assert campaign.collect() == 0
+    text = newest(campaign).read_text()
+    assert "**Units graded**: 3 of 3" in text
+    assert ("- **Fleet grid (AC grid)**: pass: 3 submitted / 3 passed / 0 errored / 0 timed out; 0 of 2 shard(s) reported an error, 0 of them a capacity refusal; jobs klt-sim-a, klt-sim-b.\n"
+            "  - no launch: the trees are those of the fleet's finished jobs klt-sim-a, klt-sim-b, collected with `klt sim --attach`; "
+            "each is graded on its own receipt, outputs and its job's report.") in text
+    assert json.loads(newest(campaign).with_suffix(".json").read_text())["units"]["ac_b"]["where"] == "build/fleet/ac/ac_b"
+    # Re-rendered, the line is carried as the older record states it.
+    campaign.rerender(newest(campaign).stem)
+    assert text.split("- **Units graded**")[0].count("no launch:") == 1 and "no launch: the trees are those" in newest(campaign).read_text()
+
+
+def test_a_refused_resume_after_an_attach_keeps_its_units_under_it(campaign, monkeypatch, tmp_path):
+    attached_collection(campaign, monkeypatch, tmp_path)
+    real_run = campaign.subprocess.run
+    fleet_stub(campaign, monkeypatch, "ac", NO_CAPACITY, True)
+    _, by_id, attempt = campaign.load_fleet("ac")
+    assert attempt == 1 and set(by_id) == {"ac_a", "ac_b", "ac_c"}
+    since, = campaign.later_refusals("ac", attempt)
+    assert since["code"] == "batch_no_capacity"
+    monkeypatch.setattr(campaign.subprocess, "run", real_run)
+    assert campaign.collect() == 0
+    text = newest(campaign).read_text()
+    assert "**Units graded**: 3 of 3" in text
+    assert ("  - no launch: the trees are those of the fleet's finished jobs klt-sim-a, klt-sim-b, collected with `klt sim --attach`; "
+            "each is graded on its own receipt, outputs and its job's report.\n"
+            "  - latest launch, a resume: REFUSED -- `batch_no_capacity` (shared_vcpu_budget): every launch was refused "
+            "(capacity wait budget of 600s exhausted after 6 launch attempt(s)); nothing ran on the fleet and the group's points are pending, not passed. "
+            "Its units are graded under the launch above, the one it meant to complete.") in text
+
+
+def test_an_attach_that_a_resume_completed_is_an_earlier_attach(campaign, monkeypatch, tmp_path):
+    attached_collection(campaign, monkeypatch, tmp_path)
+    real_run = campaign.subprocess.run
+    fleet_stub(campaign, monkeypatch, "ac", ["ac_a", "ac_b", "ac_c"], True)
+    monkeypatch.setattr(campaign.subprocess, "run", real_run)
+    assert campaign.collect() == 0
+    text = newest(campaign).read_text()
+    assert ("- **Fleet grid (AC grid)**: error: 95 submitted / 2 passed / 1 errored / 0 timed out; 0 of 1 shard(s) reported an error, 0 of them a capacity refusal; jobs klt-sim-a.\n"
+            "  - earlier attach 1: pass: 3 submitted / 3 passed / 0 errored / 0 timed out; 0 of 2 shard(s) reported an error, 0 of them a capacity refusal; "
+            "jobs klt-sim-a, klt-sim-b. The launch above kept its finished units and re-ran what it lost.") in text
+    assert "no launch:" not in text and "**Units graded**: 3 of 3" in text

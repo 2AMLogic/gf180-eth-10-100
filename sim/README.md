@@ -285,6 +285,7 @@ python3 sim/rx-front-end/campaign.py stage                    # now the replay d
 python3 sim/rx-front-end/campaign.py submit nominal            # the tt / 27 C / 3.30 V replay decks, one job
 python3 sim/rx-front-end/campaign.py submit replay
 python3 sim/rx-front-end/campaign.py submit replay --resume   # only when a shard was refused for capacity
+python3 sim/rx-front-end/campaign.py attach replay klt-sim-... # what an earlier launch's finished jobs ran
 python3 sim/rx-front-end/campaign.py collect
 python3 sim/rx-front-end/campaign.py local r0m_tt_27c_3.30v   # one debug point
 ```
@@ -296,6 +297,17 @@ budget) is left unlaunched and its units come back `error`; `submit <group>
 An earlier launch's report, stdout and transcript are set aside as
 `<stem>.attempt<k>.<ext>` under `_build/` and the record lists every
 launch, so a refusal is evidence, not a lost run.
+
+`_build/` is git-ignored, so a record's raw outputs stay on the host that
+ran them. `attach <group> <job id>...` brings back what the fleet kept: it
+collects each finished job with `klt sim --attach` (nothing is staged,
+uploaded or launched), with the decks the job was submitted with (a shard of
+the request gets a request of its own, named by klt's refusal of the whole
+one), skips a job that has not finished, and writes the jobs' merged report
+as the group's latest launch, which the record states as an attach rather
+than a launch. A tree is then graded as any other, on its receipt, outputs
+and report; `submit <group> --resume` re-runs only what the attach did not
+bring back. The job ids are in the earlier records' fleet lines.
 
 The 45-point grids are not run on a dispatch worker. There, the same
 command with `--backend batch` ships the harness-composed decks to the
