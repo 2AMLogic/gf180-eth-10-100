@@ -461,6 +461,11 @@ def local(group: str, uid: str) -> int:
     one = directory / f"local-{uid}.json"
     one.write_text(json.dumps(request))
     env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", OMP_THREAD_LIMIT="1", PDK_ROOT=str(PDK_ROOT))
+    # The PDK this run sees, for the record: `collect` may run elsewhere or later.
+    root = PDK_ROOT / PDK
+    sources = root / "SOURCES"
+    stamp = sources.read_text().splitlines()[0] if sources.is_file() else "no SOURCES file"
+    (directory / f"local-{uid}-pdk.txt").write_text(f"{PDK}, {stamp} at `{root}`\n")
     return subprocess.run(["klt", "sim", str(one), "--backend", "local", "--format", "json", "-o",
                            str(BUILD / "local" / group), "--report-out", str(directory / f"local-{uid}-report.json")],
                           cwd=REPO, env=env, stdout=subprocess.DEVNULL, check=False).returncode

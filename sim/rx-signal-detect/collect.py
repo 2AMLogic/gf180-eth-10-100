@@ -34,6 +34,8 @@ CLK_NS, WINDOW_NS = 20.0, 1280.0
 OFFSETS = [k * 80.0 + 5.0 * (k % 4) for k in range(16)]
 PULSE_OFFSETS = [0.0, 325.0, 650.0, 1215.0]
 TB = c.BUILD / "cosim.vvp"
+#: ``(group, uid)`` -> the unit directory whose outputs went into the record.
+GRADED: dict[tuple[str, str], Path] = {}
 
 
 sha = c.sha
@@ -60,6 +62,7 @@ def unit_dir(group: str, uid: str) -> Path | None:
                 continue
             inputs[c.DUT.name] = sha(c.DUT)
             if c.verified_unit(record, sha(deck), inputs, trace, stop_ns):
+                GRADED[group, uid] = record.parent
                 return record.parent
     return None
 
@@ -329,67 +332,121 @@ def span(values, f=us) -> str:
     return f"{f(min(vals))} to {f(max(vals))}" if vals else "pending"
 
 
+def select_line_units(line_inputs: dict) -> None:
+    """Add to ``GRADED`` the line units whose waveform the DUT decks were staged
+    from: the manifest names the backend and the bytes."""
+    for uid, info in line_inputs.items():
+        for record in sorted((c.BUILD / info["source"] / "line").rglob(f"{uid}/unit.json")):
+            pin = record.parent / "pin.txt"
+            if pin.is_file() and sha(pin) == info["sha256"]:
+                GRADED["line", uid] = record.parent
+                break
+
+
+def backend(directory: Path) -> str:
+    return directory.relative_to(c.BUILD).parts[0]
+
+
+def load(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def fleet_environment(group: str) -> dict[str, set]:
+    """Worker and client stamps from the group's last batch report."""
+    out = {k: set() for k in ("pdk", "worker_klt", "client_klt", "instances")}
+    remote = (load(c.BUILD / f"{group}-report.json").get("environment") or {}).get("remote") or {}
+    for shard in [remote, *(remote.get("shards") or [])]:
+        inner = shard if shard is remote else (shard.get("remote") or {})
+        inner = inner if isinstance(inner, dict) else {}
+        if inner.get("client_klt_version"):
+            out["client_klt"].add(inner["client_klt_version"])
+        pdk = (shard.get("worker_pdk") or (shard.get("worker_environment") or {}).get("pdk")
+               or (inner.get("worker_environment") or {}).get("pdk"))
+        if not pdk:
+            continue
+        out["pdk"].add(f"{pdk.get('variant') or c.PDK}, {pdk.get('stamp_text')}")
+        for key, field in (("instances", "instance_type"), ("worker_klt", "runner_klt_version")):
+            if shard.get(field) or inner.get(field):
+                out[key].add(shard.get(field) or inner.get(field))
+    return out
+
+
+def local_environment(group: str, uid: str) -> dict[str, set]:
+    """What ``campaign.py local`` left for this unit when it ran."""
+    stage = c.BUILD / "stage" / group
+    klt = (load(stage / f"local-{uid}-report.json").get("environment") or {}).get("klt_version")
+    stamp = stage / f"local-{uid}-pdk.txt"
+    return {"klt": {klt} if klt else set(), "pdk": {stamp.read_text().strip()} if stamp.is_file() else set()}
+
+
 def sources() -> dict:
-    """What the units ran on, read from the klt reports and the unit records:
-    per backend the engine version, the PDK stamp and the klt versions."""
+    """What the graded units ran on. Copies that were not graded (stale, failed
+    or duplicate) are history, not evidence, and contribute nothing. A field
+    that no run-time report or stamp holds is ``unknown``; nothing is read from
+    the collecting host's PDK."""
     sets = {"fleet": {k: set() for k in ("engine", "pdk", "worker_klt", "client_klt", "instances")},
             "local": {k: set() for k in ("engine", "klt", "pdk")}}
-    for group in ("line", "mc", "pins", "dut"):
-        try:
-            report = json.loads((c.BUILD / f"{group}-report.json").read_text())
-        except (OSError, ValueError):
+    graded = {"fleet": [], "local": []}
+    for (group, uid), directory in sorted(GRADED.items()):
+        where = backend(directory)
+        if where not in sets:  # the linear route is no simulator unit
             continue
-        env = report.get("environment") or {}
-        remote = env.get("remote") or {}
-        fleet = sets["fleet"]
-        for shard in [remote, *(remote.get("shards") or [])]:
-            inner = shard if shard is remote else (shard.get("remote") or {})
-            inner = inner if isinstance(inner, dict) else {}
-            if inner.get("client_klt_version"):
-                fleet["client_klt"].add(inner["client_klt_version"])
-            pdk = (shard.get("worker_pdk") or (shard.get("worker_environment") or {}).get("pdk")
-                   or (inner.get("worker_environment") or {}).get("pdk"))
-            if not pdk:
-                continue
-            fleet["pdk"].add(f"{pdk.get('variant') or c.PDK}, {pdk.get('stamp_text')}")
-            fleet["instances"].add(shard.get("instance_type") or inner.get("instance_type") or "unknown instance")
-            fleet["worker_klt"].add(shard.get("runner_klt_version") or inner.get("runner_klt_version")
-                                    or "version not reported")
-        for record in sorted((c.BUILD / "stage" / group).glob("local-*-report.json")):
-            try:
-                local = json.loads(record.read_text()).get("environment") or {}
-            except (OSError, ValueError, AttributeError):
-                continue
-            sets["local"]["klt"].add(local.get("klt_version") or "version not reported")
-    for where in ("fleet", "local"):
-        for record in sorted((c.BUILD / where).rglob("unit.json")):
-            try:
-                sets[where]["engine"].add(str(json.loads(record.read_text())["result"]["engine_version"]))
-            except (OSError, ValueError, KeyError, TypeError):
-                continue
-    root = c.PDK_ROOT / c.PDK
-    stamp = root / "SOURCES"
-    if sets["local"]["engine"]:
-        sets["local"]["pdk"].add(f"{c.PDK}, {stamp.read_text().splitlines()[0]}" if stamp.is_file()
-                                 else f"{c.PDK} (no SOURCES file)")
-        out_local_root = str(root)
-    else:
-        out_local_root = None
+        graded[where].append(uid)
+        found = fleet_environment(group) if where == "fleet" else local_environment(group, uid)
+        engine = (load(directory / "unit.json").get("result") or {}).get("engine_version")
+        found["engine"] = {str(engine)} if engine else set()
+        for key, values in sets[where].items():
+            values |= found[key] or {"unknown"}
     out = {where: {k: sorted(v) for k, v in d.items()} for where, d in sets.items()}
-    out["local"]["pdk_root"] = out_local_root
+    out["graded"] = graded
     out["replay"] = subprocess.run(["iverilog", "-V"], capture_output=True, text=True, check=True).stdout.splitlines()[0]
     return out
 
 
 def provenance_lines(s: dict) -> list[str]:
     joined = lambda values: ", ".join(values) or "none"  # noqa: E731
-    fleet, local = s["fleet"], s["local"]
-    lines = [f"- Batch fleet units: ngspice {joined(fleet['engine'])} on {joined(fleet['instances'])}; worker klt "
-             f"{joined(fleet['worker_klt'])}; client klt {joined(fleet['client_klt'])}; PDK {joined(fleet['pdk'])}.",
-             f"- Dispatch host units: ngspice {joined(local['engine'])}; klt {joined(local['klt'])}; "
-             f"PDK {joined(local['pdk'])} at `{local['pdk_root']}`."]
-    lines = [line for line, ran in zip(lines, (fleet["engine"], local["engine"])) if ran]
+    fleet, local, graded = s["fleet"], s["local"], s["graded"]
+    lines = []
+    if graded["fleet"]:
+        lines.append(f"- Graded batch fleet units ({len(graded['fleet'])}): ngspice {joined(fleet['engine'])} on "
+                     f"{joined(fleet['instances'])}; worker klt {joined(fleet['worker_klt'])}; client klt "
+                     f"{joined(fleet['client_klt'])}; PDK {joined(fleet['pdk'])} (stamps from each group's last batch report).")
+    if graded["local"]:
+        lines.append(f"- Graded dispatch host units ({len(graded['local'])}: {', '.join(graded['local'])}): ngspice "
+                     f"{joined(local['engine'])}; klt {joined(local['klt'])}; PDK {joined(local['pdk'])}.")
     return lines + [f"- The replay into the RTL ran under {s['replay']}."]
+
+
+def pinned(group: str, uid: str, directory: Path) -> bool | None:
+    """Whether the deck this unit ran sets one ngspice thread; None if the deck
+    text is no longer at hand."""
+    ran = (load(directory / "unit.json").get("key") or {}).get("deck_sha256")
+    staged = c.BUILD / "stage" / group / f"{uid}.spice"
+    texts = [staged.read_text()] if staged.is_file() else []
+    if group == "line" and uid in c.line_decks():
+        texts.append(c.line_decks()[uid][0])
+    for text in texts:
+        if hashlib.sha256(text.encode()).hexdigest() == ran:
+            return "set num_threads=1" in text.splitlines()
+    return None
+
+
+def thread_description() -> str:
+    """The thread pin, as found in the decks behind the graded units."""
+    parts = []
+    for label, groups in (("DUT-side (`mc`, `pins`, `dut`)", ("mc", "pins", "dut")), ("`line` stimulus", ("line",))):
+        found = [pinned(g, u, d) for (g, u), d in sorted(GRADED.items()) if g in groups and backend(d) != "linear"]
+        if not found:
+            continue
+        text = f"{found.count(True)} of {len(found)} graded {label} decks pin ngspice to one thread (`set num_threads=1`)"
+        if None in found:
+            text += f", {found.count(None)} with deck text not available to check"
+        parts.append(text)
+    return "- " + ("; ".join(parts) or "No graded deck to check for a thread pin") + "."
 
 
 def line_description(inputs: dict) -> str:
@@ -406,6 +463,7 @@ def line_description(inputs: dict) -> str:
 
 
 def collect(note: str) -> int:
+    GRADED.clear()
     (c.BUILD / "events").mkdir(parents=True, exist_ok=True)
     subprocess.run(["iverilog", "-g2012", "-o", str(TB), str(c.HERE / "cosim_tb.v"), str(c.RTL)], check=True)
     manifest = c.BUILD / "stage" / "dut" / "line-inputs.json"
@@ -417,6 +475,7 @@ def collect(note: str) -> int:
         # staging holds the same pin PWL.
         decks = sorted((c.BUILD / "stage" / "dut").glob("idle_*.spice"))
         t0 = staged_arrival(decks[0]) if decks else None
+    select_line_units(line_inputs)
     pts = [p[0] for p in c.points()]
     with ThreadPoolExecutor(2) as pool:
         idle = dict(zip(pts, pool.map(lambda p: grade_idle(p, t0), pts)))
@@ -458,8 +517,7 @@ def collect(note: str) -> int:
            "- Passive corners are not run: the detector and its load hold no on-chip resistor or MIM capacitor, and the threshold is not a resistor ratio "
            "(the levels are ideal), so M45 is the whole matrix and no ratio-mismatch envelope applies. An on-chip reference would reopen both.",
            "- Sense point: the RX pins.",
-            "- Every DUT-side deck (`mc`, `pins`, `dut`) pins ngspice to one thread (`set num_threads=1`): the fleet worker runs several decks side by side on one "
-            "instance, and an unpinned ngspice takes a thread per vCPU for each of them. The three `line` stimulus decks predate the pin and are unchanged, so their completed fleet run stands.",
+           thread_description(),
            "- The pin waveforms come from the section 4 launch, channel and magnetics at nominal values with 100 fF per pin standing in for the DUT's gates "
            "(linear, no PVT dependence). " + line_description(line_inputs),
            f"- The direct-pin IDLE cases set the differential pin voltage with an ideal source across the 49.9 ohm pair (spec section 4.4, direct-pin stimulus), {c.pat.EDGE_NS:g} ns edges.",
@@ -515,8 +573,9 @@ def collect(note: str) -> int:
     md += ["", "## Provenance", ""] + provenance_lines(env)
     md += ["", "## Runs", ""]
     for where, how in (("fleet", "batch fleet"), ("local", "dispatch host, one unit at a time")):
+        # History: every result on disk, graded or not.
         done = sorted(f"{d.parent.name}" for g in ("line", "mc", "pins", "dut") for d in (c.BUILD / where / g).rglob("unit.json"))
-        md.append(f"- Units with a result from the {how}: {len(done)}{' (' + ', '.join(done) + ')' if 0 < len(done) <= 16 else ''}.")
+        md.append(f"- Units with a result from the {how}, graded or not: {len(done)}{' (' + ', '.join(done) + ')' if 0 < len(done) <= 16 else ''}.")
     for group in ("line", "mc", "pins", "dut"):
         jobs = fleet_jobs(group)
         md.append(f"- `{group}`: batch job ids in the submission transcript (including failed attempts): {', '.join(jobs) if jobs else 'none'}.")

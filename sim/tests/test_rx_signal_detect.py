@@ -285,14 +285,41 @@ def test_every_dut_side_deck_pins_ngspice_to_one_thread(build, monkeypatch):
     assert all("num_threads" not in deck for deck, _, _ in line.values())
 
 
-def test_the_provenance_names_the_backends_that_ran():
+def test_the_provenance_names_the_backends_that_were_graded():
     empty = {"engine": [], "pdk": [], "worker_klt": [], "client_klt": [], "instances": []}
-    local = {"engine": ["47"], "klt": ["0.10.13"], "pdk": ["gf180mcuD, open_pdks 1234"], "pdk_root": "/pdk/gf180mcuD"}
-    lines = collect.provenance_lines({"fleet": empty, "local": local, "replay": "Icarus Verilog version 13.0"})
-    assert lines[0] == ("- Dispatch host units: ngspice 47; klt 0.10.13; PDK gf180mcuD, open_pdks 1234 at `/pdk/gf180mcuD`.")
-    assert lines[1] == "- The replay into the RTL ran under Icarus Verilog version 13.0."
-    lines = collect.provenance_lines({"fleet": {**empty, "engine": ["47"], "pdk": ["gf180mcuD, open_pdks 1234"]},
-                                       "local": local, "replay": "Icarus Verilog version 13.0"})
-    assert lines[0].startswith("- Batch fleet units: ngspice 47 on none; worker klt none; client klt none; "
-                               "PDK gf180mcuD, open_pdks 1234.")
-    assert len(lines) == 3
+    local = {"engine": ["47"], "klt": ["0.10.13"], "pdk": ["unknown"]}
+    s = {"fleet": empty, "local": local, "graded": {"fleet": [], "local": ["dc_tt"]}, "replay": "Icarus 13.0"}
+    assert collect.provenance_lines(s) == [
+        "- Graded dispatch host units (1: dc_tt): ngspice 47; klt 0.10.13; PDK unknown.",
+        "- The replay into the RTL ran under Icarus 13.0."]
+
+
+@pytest.mark.parametrize("captured", [True, False])
+def test_a_stale_fleet_copy_does_not_reach_the_attribution(build, monkeypatch, tmp_path, captured):
+    """A retry leaves a fleet copy of another deck beside the valid host one:
+    only the graded copy may name the backend, engine, klt, PDK and thread pin."""
+    monkeypatch.setattr(collect, "GRADED", {})
+    monkeypatch.setattr(campaign, "PDK_ROOT", tmp_path / "collecting-host")
+    stage = build / "stage" / "mc"
+    stage.mkdir(parents=True)
+    (stage / "dc_tt.spice").write_text(".control\necho DONE\n.endc\n")
+    deck = campaign.sha(stage / "dc_tt.spice")
+    inputs = {campaign.DUT.name: campaign.sha(campaign.DUT)}
+    (stage / campaign.DUT.name).write_bytes(campaign.DUT.read_bytes())
+    for where, deck_sha, engine in (("fleet", "0" * 64, "46"), ("local", deck, "47")):
+        directory = build / where / "mc" / "dc_tt"
+        _unit(directory, "dc_tt", deck_sha, inputs, {})
+        record = json.loads((directory / "unit.json").read_text())
+        record["result"]["engine_version"] = engine
+        (directory / "unit.json").write_text(json.dumps(record))
+    if captured:
+        (stage / "local-dc_tt-report.json").write_text(json.dumps({"environment": {"klt_version": "9.9"}}))
+        (stage / "local-dc_tt-pdk.txt").write_text("gf180mcuD, run-time stamp\n")
+
+    assert collect.unit_dir("mc", "dc_tt") == build / "local" / "mc" / "dc_tt"
+    env = collect.sources()
+    assert env["graded"] == {"fleet": [], "local": ["dc_tt"]}
+    assert env["fleet"]["engine"] == [] and env["local"]["engine"] == ["47"]
+    assert env["local"]["klt"] == (["9.9"] if captured else ["unknown"])
+    assert env["local"]["pdk"] == (["gf180mcuD, run-time stamp"] if captured else ["unknown"])
+    assert collect.thread_description().startswith("- 0 of 1 graded DUT-side")
