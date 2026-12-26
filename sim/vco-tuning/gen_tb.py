@@ -10,13 +10,15 @@ One transient per PVT point. The supply ramps from a quiet state (every
 source at zero) and VCTL then walks a staircase of ``nsteps`` control values
 from ``vc_lo`` to ``vdd_val - vc_margin``. Every step has two half-windows:
 the first at the point's supply, the second with the supply lowered by
-``dv``. In each half-window the bench measures eight periods of PH0, the
-seven inter-phase intervals PH(k-1) -> PH(k) and PH0 -> PH7, and so gets the
+``dv``. Between settling and the next supply ramp the bench measures three
+periods of PH0 and the eight adjacent inter-phase intervals, and so gets the
 frequency, the phase-spacing error and (from the two halves) the supply
 sensitivity at every control step. ``measure`` then selects the step pair
 that brackets the target frequency and reports its gain, spacing error,
 current and supply sensitivity, plus the control voltage that reaches the
-target and its margin to each end of the control range.
+target and its margin to each end of the control range. That placement
+assumes the frequency rises with VCTL at every step, so the bench also counts
+the adjacent steps that do (``n_rise``) and checks that all of them do.
 
 ``--extra-load F`` adds a capacitor to one stage output (the phase-spacing
 negative control) and ``--stair-top V`` caps the staircase below the target
@@ -141,17 +143,15 @@ def generate(
     for i in range(nsteps):
         for h in (0, 1):
             tag = f"{i}{'ab'[h]}"
-            td = t(i, h, tset)
-            analyses.append(f"meas tran t_{tag} WHEN {d[0]}=0 RISE=1 TD={td}")
-            ref = f"TD=$&t_{tag}"
-            analyses.append(f"meas tran p8_{tag} TRIG {d[0]} VAL=0 RISE=1 {ref} TARG {d[0]} VAL=0 RISE={PERIODS + 1} {ref}")
-            analyses.append(f"meas tran p1_{tag} TRIG {d[0]} VAL=0 RISE=1 {ref} TARG {d[0]} VAL=0 RISE=2 {ref}")
+            window = f"FROM={t(i, h, tset)} TO={t(i, h + 1, -t_edge)}"
+            trigger = f"TRIG {d[0]} VAL=0 RISE=1 {window}"
+            analyses.append(f"meas tran p8_{tag} {trigger} TARG {d[0]} VAL=0 RISE={PERIODS + 1} {window}")
+            analyses.append(f"meas tran p1_{tag} {trigger} TARG {d[0]} VAL=0 RISE=2 {window}")
             for k in range(PHASES):
-                # $&t rounds, so the reference crossing may sit just after TD;
-                # a negative interval is the one that wrapped past it.
+                # The first edges in the window can straddle a cycle boundary.
                 analyses.append(
-                    f"meas tran s_{tag}_{k} TRIG {d[(k - 1) % PHASES]} VAL=0 RISE=1 {ref} "
-                    f"TARG {d[k]} VAL=0 RISE=1 {ref}"
+                    f"meas tran s_{tag}_{k} TRIG {d[(k - 1) % PHASES]} VAL=0 RISE=1 {window} "
+                    f"TARG {d[k]} VAL=0 RISE=1 {window}"
                 )
                 analyses.append(f"let a_{tag}_{k} = (s_{tag}_{k} > 0 ? s_{tag}_{k} : s_{tag}_{k} + p1_{tag})")
                 analyses.append(f"let e_{tag}_{k} = abs(a_{tag}_{k}-p8_{tag}/{PERIODS * PHASES})")
@@ -176,6 +176,12 @@ def generate(
     analyses.append(f"let vc_target = vc_0+s_bracket*vc_span/{nsteps - 1}")
     analyses.append("let margin_lo = (vc_target-vc_0)/vc_span")
     analyses.append(f"let margin_hi = (vc_{nsteps - 1}-vc_target)/vc_span")
+    # The bracket sum above places the target only if the staircase rises at
+    # every step: a step pair whose frequency falls with VCTL adds 0 or 1
+    # out of order and moves vc_target off the bracket that holds the target.
+    analyses.append(
+        "let n_rise = " + "+".join(f"(f_{i + 1}a > f_{i}a ? 1 : 0)" for i in range(nsteps - 1))
+    )
 
     def pick(term) -> str:
         """``term(n)`` for the step pair ``n`` that brackets the target."""
@@ -195,7 +201,7 @@ def generate(
         if line.startswith("let ") and not line.startswith("let d"):
             measure[line.split()[1]] = line.split()[1]
     keep = {"t_start", "f_lo", "f_hi", "vc_target", "vc_span", "margin_lo", "margin_hi", "kvco", "ps",
-            "perr_op", "perr_max", "i_dd_op", "s_bracket"}
+            "perr_op", "perr_max", "i_dd_op", "s_bracket", "n_rise"}
     for i in range(nsteps):
         keep |= {f"f_{i}a", f"ps_{i}", f"perr_{i}a", f"i_dd_{i}", f"vswing_{i}", f"vc_{i}"}
     measure = {name: expr for name, expr in measure.items() if name in keep}
@@ -218,6 +224,11 @@ def generate(
         "perr_max over every step is reported, not checked: at the lowest "
         "steps the ring runs at the edge of oscillation and its crossings "
         "are not clean)")}
+    checks["n_rise"] = {"min": nsteps - 1, "description": (
+        "adjacent control steps, out of " + str(nsteps - 1) + ", whose frequency "
+        "rises with VCTL; the bracket sum that places the control voltage and "
+        "its margins (s_bracket, vc_target) is a position only when the "
+        "staircase rises at every step (PR #53 review)")}
 
     manifest = {
         "name": "vco-tuning",
@@ -250,7 +261,14 @@ def generate(
                 "Supply sensitivity step": f"-{dv:g} V in the second half of every control step",
                 "Phase-spacing limit": "100 ps (DR-0002 jitter split)",
                 "Per-point table columns": (
-                    "vc_target,margin_lo,margin_hi,kvco,ps,perr_op,i_dd_op,t_start,f_lo,f_hi"),
+                    "vc_target,margin_lo,margin_hi,kvco,ps,perr_op,i_dd_op,t_start,f_lo,f_hi,n_rise"),
+                "Per-point table units": (
+                    "vc_target in V (control voltage that reaches the target); "
+                    "margin_lo, margin_hi as a fraction of the control span "
+                    "(vc_span, in V); kvco and ps in MHz/V; perr_op in s; "
+                    "i_dd_op in A (supply current at the operating step); "
+                    "t_start in s; f_lo, f_hi in Hz (first and last control "
+                    "step at the point's supply); n_rise a count"),
             },
         },
     }

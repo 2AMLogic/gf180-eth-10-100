@@ -4,9 +4,10 @@ negative controls fail the check they exist to prove.
 
 The simulator tests need ``ngspice``, the ``gf180mcuD`` PDK and the toolchain
 ``sim/toolchain.json`` pins; when any is absent they skip with the reason.
-Each runs one PVT point (``tt``, 27 C, 3.3 V) on this host, which is the
-single-corner probe the dispatch rules allow; the 45-point grid runs on the
-batch fleet.
+Each circuit run is one PVT point (``tt``, 27 C, 3.3 V) on this host, which is
+the single-corner probe the dispatch rules allow; the 45-point grid runs on
+the batch fleet. The scalar staircase and ideal-waveform tests need only
+ngspice.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -23,7 +25,7 @@ SIM_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SIM_DIR / "vco-tuning"))
 import gen_tb  # noqa: E402
 
-from harness import cli, pdk, runner, toolchain  # noqa: E402
+from harness import cli, corners, pdk, runner, toolchain  # noqa: E402
 from harness.pdk import PdkConfigError, PdkNotFound  # noqa: E402
 from harness import testbench  # noqa: E402
 
@@ -32,7 +34,7 @@ FRAGMENT = EXPERIMENT / "testbench" / "vco_tuning.spice"
 DESIGN = SIM_DIR.parent / "design" / "clock_multiplier" / "vco.spice"
 simulator = pytest.mark.simulator
 LIMITS = {"t_start": ("max", 100e-9), "margin_lo": ("min", 0.10), "margin_hi": ("min", 0.10),
-          "perr_op": ("max", 100e-12)}
+          "perr_op": ("max", 100e-12), "n_rise": ("min", 6)}
 
 
 def test_the_committed_bench_is_what_the_generator_writes(tmp_path):
@@ -79,6 +81,24 @@ def test_the_ring_has_an_even_stage_count_and_one_swap():
     assert driven["ph2"] == ("ph5", "ph1") and driven["ph7"] == ("ph2", "ph6")
 
 
+def staircase_check() -> tuple[str, int]:
+    """The bench's ``n_rise`` control-block line and its number of steps."""
+    analyses = testbench.load(EXPERIMENT).analyses
+    steps = sum(1 for a in analyses if re.fullmatch(r"let f_\da = \d+/p8_\da", a))
+    return next(a for a in analyses if a.startswith("let n_rise")), steps
+
+
+def test_the_control_voltage_placement_assumes_a_rising_staircase_and_checks_it():
+    """``s_bracket`` sums a 0-to-1 share per step pair, so it is a position in
+    the staircase only when the frequency rises with VCTL at every step; the
+    bench requires exactly that many rises."""
+    expression, steps = staircase_check()
+    assert steps >= 3
+    for i in range(steps - 1):
+        assert f"(f_{i + 1}a > f_{i}a ? 1 : 0)" in expression
+    assert testbench.load(EXPERIMENT).checks["n_rise"]["min"] == steps - 1
+
+
 def require_tools():
     if shutil.which(runner.NGSPICE) is None:
         pytest.skip(f"{runner.NGSPICE} is not on PATH")
@@ -92,14 +112,14 @@ def require_tools():
                     + "; ".join(str(d) for d in drifts))
 
 
-def one_point_experiment(tmp_path: Path, **variant) -> Path:
+def one_point_experiment(tmp_path: Path, design: Path = DESIGN, **variant) -> Path:
     """The generated bench at one temperature and supply, in ``tmp_path``."""
     directory = tmp_path / "vco-tuning" / "testbench"
     gen_tb.generate(directory, **variant)
     doc = json.loads((directory / "tb.json").read_text())
     doc["temperatures_c"] = [27]
     doc["supply_tolerance"] = 0.0
-    doc["subckts"] = [str(DESIGN)]
+    doc["subckts"] = [str(design)]
     (directory / "tb.json").write_text(json.dumps(doc, indent=2) + "\n")
     return directory.parent
 
@@ -141,3 +161,72 @@ def test_a_control_range_that_stops_short_fails_the_margin_check(tmp_path, capsy
     assert rc == 1, text
     assert "1/1 points ok" in text, text
     assert got(text, "margin_hi") <= 0.0, text
+
+
+@simulator
+def test_the_staircase_check_counts_a_step_that_does_not_rise(tmp_path):
+    """``n_rise`` as ngspice evaluates it, on frequencies fed to it: the
+    nominal staircase scores six rises; a falling or a flat step loses one.
+    Needs ngspice only, no PDK."""
+    if shutil.which(runner.NGSPICE) is None:
+        pytest.skip(f"{runner.NGSPICE} is not on PATH")
+    expression, steps = staircase_check()
+
+    def n_rise(frequencies: list[float]) -> int:
+        lets = "\n".join(f"let f_{i}a = {f!r}" for i, f in enumerate(frequencies))
+        deck = tmp_path / "staircase.spice"
+        deck.write_text("V1 1 0 1\nR1 1 0 1k\n.op\n.control\n"
+                        f"{lets}\n{expression}\necho n_rise = $&n_rise\n.endc\n.end\n")
+        done = subprocess.run([runner.NGSPICE, "-b", str(deck)],
+                              capture_output=True, text=True, check=False)
+        match = re.search(r"^n_rise = (\d+)$", done.stdout, re.M)
+        assert match, done.stdout + done.stderr
+        return int(match.group(1))
+
+    rising = [20e6, 84e6, 143e6, 189e6, 238e6, 290e6, 329e6][:steps]
+    assert n_rise(rising) == steps - 1
+    assert n_rise(rising[:3] + [120e6] + rising[4:]) == steps - 2
+    assert n_rise(rising[:3] + [rising[2]] + rising[4:]) == steps - 2
+
+
+@simulator
+@pytest.mark.parametrize(("second_step_mhz", "missing"), [
+    ((84, 82), None),
+    ((1, 80), "f_1a"),    # nominal window has no settled PH0 crossing
+    ((9.9, 80), "f_1a"),  # fourth crossing falls during the supply ramp
+    ((84, 8), "ps_1"),    # reduced window starts a period measurement it cannot finish
+])
+def test_periods_must_fit_their_supply_window(tmp_path, second_step_mhz, missing):
+    if shutil.which(runner.NGSPICE) is None:
+        pytest.skip(f"{runner.NGSPICE} is not on PATH")
+
+    # A PWL phase in turns drives eight ideal outputs through the real bench.
+    # It starts at 20 ns and advances at a constant rate for each 400 ns half.
+    phase = 0.0
+    time_ns = 20
+    knots = ["0 0", "20n 0"]
+    for pair in [(20, 18), second_step_mhz, (140, 138), (190, 188),
+                 (240, 238), (290, 288), (330, 328)]:
+        for mhz in pair:
+            time_ns += 400
+            phase += mhz * 0.4
+            knots.append(f"{time_ns}n {phase:g}")
+    design = tmp_path / "ideal.spice"
+    design.write_text("\n".join([
+        ".subckt vco avdd vss ctl ph0 ph1 ph2 ph3 ph4 ph5 ph6 ph7",
+        f"Vphase turns 0 PWL({' '.join(knots)})",
+        *(f"B{k} ph{k} 0 V=sin(2*pi*(V(turns)-{k}/8+0.88))" for k in range(8)),
+        ".ends vco", "",
+    ]))
+    bench = testbench.load(one_point_experiment(tmp_path, design))
+    kit = pdk.Pdk(name="ideal", path=tmp_path, variant="ideal", source="test", model_lib_rel="unused")
+    point = corners.PvtPoint(corners.Corner("ideal", ()), 27.0, 3.3)
+    result = runner.run_point(bench, kit, point, tmp_path / "work", num_threads=1)
+    assert result.measurements["f_0a"] == pytest.approx(20e6)
+    if missing is None:
+        assert result.status == "ok", result.message
+        assert result.measurements["n_rise"] == 6
+        assert result.measurements["f_1a"] == pytest.approx(84e6)
+    else:
+        assert result.status == "failed", result.measurements
+        assert missing in result.missing, result.message

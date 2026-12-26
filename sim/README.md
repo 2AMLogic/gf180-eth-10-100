@@ -179,10 +179,13 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   The design it simulates is `design/clock_multiplier/vco.spice`, named in
   the manifest's `subckts` and frozen with each run. The bench starts every
   point from a quiet state (no `.ic`, no `uic`) and checks the start-up time,
-  the control-range margins and the phase-spacing limit of DR-0002; it is
-  open-loop schematic evidence and scores no row. Its two negative controls
-  (`gen_tb.py --extra-load`, `--stair-top`) are exercised in
-  `tests/test_vco_tuning.py`.
+  the control-range margins, the phase-spacing limit of DR-0002 and that the
+  frequency rises with VCTL at every step, which the placement of the control
+  voltage assumes. Every period and phase interval needs both crossings
+  after settling and before the next supply ramp. A missing crossing fails
+  the point. This open-loop schematic bench scores no row. Its two circuit
+  negative controls (`gen_tb.py --extra-load`, `--stair-top`) and the
+  short-window waveform cases run in `tests/test_vco_tuning.py`.
 
 ## Running it
 
@@ -238,7 +241,12 @@ batch fleet as one `klt sim` deck-list request (`harness/batch.py`,
 The evidence bundle and the frozen inputs are the same either way. A fleet
 point counts only if its unit is reported complete (`pass`, exit 0, no
 timeout or partial stream), and the record's engine, PDK stamp and toolchain
-verdict are the worker's, not the submitting host's:
+verdict come from the worker. The harness takes a snapshot of the selected
+install's `SOURCES` marker at preflight and writes its normalized digest to
+`models.pdk_expect.stamp_sha256` in the request. Collection uses that stamp
+even if the active install changes while the grid waits for capacity. On a
+host with several installs, select the pinned one with
+`GF180_PDK_PATH=<variant dir>` (see `harness/pdk.py`).
 
 ```
 python3 -m harness.cli run vco-tuning --backend batch --num-threads 1

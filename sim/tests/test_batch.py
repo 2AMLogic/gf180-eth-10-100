@@ -5,11 +5,15 @@ not claim pins the worker did not show."""
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from harness import batch
+from harness import batch, cli
 from harness.corners import Corner, build_grid
 
 PINS = {"pdk_version": "abc123", "ngspice_min_major": 46, "python_min": "3.11"}
@@ -85,13 +89,90 @@ def test_the_request_states_a_job_bound_and_requires_the_pdk_match(tmp_path, mon
     monkeypatch.setattr(batch, "compose_deck", lambda *a, **k: "* deck\n")
     decks = tmp_path / "decks"
     decks.mkdir()
-    request, paths = batch.build_request(None, _pdk(tmp_path), _points(), decks, {}, 600, 1)
+    pdk = _pdk(tmp_path)
+    pdk.path.mkdir()
+    (pdk.path / "SOURCES").write_text("open_pdks abc123\n")
+    request, paths = batch.build_request(None, pdk, _points(), decks, {}, 600, 1)
     assert request["batch"]["job_timeout_s"] <= 3600
     assert request["batch"]["job_ceiling_check"] == "enforce"
     assert request["options"]["require_pdk_match"] is True
     (unit,) = request["decks"]
     assert unit["timeout_s"] <= request["batch"]["job_timeout_s"]
     assert "inputs" not in unit and unit["id"] in paths
+
+
+def test_klt_is_shown_the_harness_pdk_install_as_pdk_root(tmp_path, monkeypatch):
+    """klt's local discovery uses the selected install and inherits the other environment."""
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(command=command, env=kwargs["env"])
+        (tmp_path / "report.json").write_text('{"units": []}')
+        return SimpleNamespace(returncode=0, stderr="", stdout="")
+
+    monkeypatch.setattr(batch.subprocess, "run", fake_run)
+    batch.submit(tmp_path / "request.json", tmp_path / "out", 600, pdk_root=Path("/pinned/pdk"))
+    assert seen["env"]["PDK_ROOT"] == "/pinned/pdk"
+    assert seen["env"]["PATH"] == os.environ["PATH"]
+    assert "--wait-for-capacity" in seen["command"] and "600" in seen["command"]
+    batch.submit(tmp_path / "request.json", tmp_path / "out", 600)
+    assert seen["env"] is None
+
+
+def test_batch_request_keeps_the_stamp_checked_before_the_active_pdk_changes(tmp_path, monkeypatch):
+    active = tmp_path / "gf180mcuD"
+    for install, revision in [("A", "abc123"), ("B", "def456")]:
+        root = tmp_path / install
+        model_dir = root / "libs.tech" / "ngspice"
+        model_dir.mkdir(parents=True)
+        (model_dir / "sm141064.ngspice").touch()
+        (root / "SOURCES").write_bytes(f"open_pdks {revision}  \r\nmodels {install}\t\r\n".encode())
+    active.symlink_to(tmp_path / "A")
+    monkeypatch.setenv("GF180_PDK_PATH", str(active))
+    monkeypatch.setattr(cli, "ngspice_version", lambda: "ngspice-46")
+    monkeypatch.setattr(cli.toolchain_mod, "load_pins", lambda _: PINS)
+    preflight = cli._toolchain_preflight
+
+    def switch_after_preflight(pdk, allow_drift):
+        result = preflight(pdk, allow_drift)
+        assert result[1]["conforms"]
+        active.unlink()
+        active.symlink_to(tmp_path / "B")
+        return result
+
+    monkeypatch.setattr(cli, "_toolchain_preflight", switch_after_preflight)
+    submitted = []
+
+    def capture(request_path, outdir, capacity_wait_s, pdk_root):
+        assert pdk_root == active.parent
+        request = json.loads(request_path.read_text())
+        deck = request_path.parent / request["decks"][0]["deck"]
+        assert "gf180mcuD@abc123" in deck.read_text()
+        submitted.append(request)
+        return {"units": []}
+
+    monkeypatch.setattr(batch, "submit", capture)
+    # No worker units come back from the capture, so the disposable run fails.
+    assert cli.main(["run", str(cli.SIM_DIR / "vco-tuning"), "--backend", "batch", "--corners", "tt",
+                     "--no-write", "--workdir", str(tmp_path / "run")]) == 1
+    (request,) = submitted
+    digest_a = hashlib.sha256(b"open_pdks abc123\nmodels A").hexdigest()
+    assert request["models"] == {"pdk": active.name, "pdk_expect": {"stamp_sha256": digest_a}}
+    assert request["options"]["require_pdk_match"] is True
+
+
+@pytest.mark.parametrize("contents", [None, b"  \r\n"])
+def test_batch_preflight_refuses_an_unavailable_stamp(tmp_path, monkeypatch, capsys, contents):
+    pdk = _pdk(tmp_path)
+    pdk.path.mkdir()
+    if contents is not None:
+        (pdk.path / "SOURCES").write_bytes(contents)
+    monkeypatch.setattr(cli, "_resolve_pdk", lambda: pdk)
+    workdir = tmp_path / "scratch"
+    assert cli.main(["run", str(cli.SIM_DIR / "vco-tuning"), "--backend", "batch",
+                     "--allow-toolchain-drift", "--no-write", "--workdir", str(workdir)]) == 3
+    assert "SOURCES" in capsys.readouterr().err
+    assert not workdir.exists()
 
 
 def _report(engine="46", stamp="open_pdks abc123"):

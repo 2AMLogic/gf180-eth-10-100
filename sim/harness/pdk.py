@@ -70,7 +70,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 HARNESS_DIR = Path(__file__).resolve().parent
@@ -139,6 +139,7 @@ class Pdk:
     source: str           # how it was found (for provenance)
     model_lib_rel: str    # relative path to the model .lib file, from config
     design_include_rel: str | None = None
+    sources_snapshot: str = field(default="", repr=False)  # set by batch preflight
 
     @property
     def model_lib(self) -> Path:
@@ -159,15 +160,16 @@ class Pdk:
         ``pdk_version`` pin names just the revision. Any other first line is
         returned as written (see the module docstring, THIS BLOCK).
         """
-        sources = self.path / "SOURCES"
-        if sources.is_file():
-            text = sources.read_text().strip()
-            if text:
-                first = text.splitlines()[0].strip()
-                parts = first.split()
-                if len(parts) >= 2 and parts[0] == "open_pdks":
-                    return parts[1]
-                return first
+        text = self.sources_snapshot
+        if not text:
+            sources = self.path / "SOURCES"
+            text = sources.read_text().strip() if sources.is_file() else ""
+        if text:
+            first = text.splitlines()[0].strip()
+            parts = first.split()
+            if len(parts) >= 2 and parts[0] == "open_pdks":
+                return parts[1]
+            return first
         return "unknown"
 
     def lib_sections(self) -> frozenset[str]:
