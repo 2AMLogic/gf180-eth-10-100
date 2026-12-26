@@ -761,3 +761,63 @@ def test_the_grid_ngspice_writes_from_tstart_is_accepted(campaign, start_ns):
     staged(campaign, "u")
     (campaign.STAGE / "u.spice").write_text("  tran 1n 32784n 16368n\n")
     campaign.check_grid("u", "eye", [t * 1e-9 for t in range(start_ns, 32785)])
+
+
+@pytest.mark.parametrize("t_end, reason", [(16608e-9, None), (5.05e-9, "stopped at 5.05 ns"), (None, "no evidence")])
+def test_a_terminal_run_is_graded_only_over_the_whole_transient(campaign, t_end, reason):
+    """An interrupted ngspice analysis exits zero and prints every scalar."""
+    staged(campaign, "u")
+    (campaign.STAGE / "u.spice").write_text("  tran 0.5n 16608n\n")
+    measurements = {"m": 1.0} | ({} if t_end is None else {campaign.END_TIME: t_end})
+    args = ("u", {"group": "term"}, campaign.OUT / "term" / "u", measurements, {}, {})
+    if reason is None:
+        assert campaign.grade_tree(*args)["terminal"]["within_limits"]
+    else:
+        with pytest.raises(campaign.Ungradable, match=reason):
+            campaign.grade_tree(*args)
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+@pytest.mark.parametrize("source", ["receipt", "report"])
+def test_a_stream_that_contradicts_its_recorded_digest_is_not_graded(campaign, ac_collection, stream, source):
+    uid, local = ac_collection
+    fleet = campaign.OUT / "ac" / uid
+    (local / "stderr.bin").write_bytes(b"")
+    shutil.copytree(local, fleet)
+    unit = report_unit(uid)
+    digest = {f"{stream}_sha256": campaign.sha256_file(fleet / f"{stream}.bin")}
+    if source == "receipt":
+        receipt = json.loads((fleet / "unit.json").read_text())
+        receipt["result"] |= digest
+        (fleet / "unit.json").write_text(json.dumps(receipt))
+    else:
+        unit |= digest
+    (campaign.BUILD / "ac-report.json").write_text(json.dumps(REPORT | {"units": [unit]}))
+
+    def graded_row() -> dict:
+        shutil.rmtree(campaign.RECORDS, ignore_errors=True)
+        assert campaign.collect() == 0
+        return json.loads(next(campaign.RECORDS.glob("*.json")).read_text())["units"][uid]
+
+    assert graded_row()["where"] == campaign.repo_path(fleet)
+    (fleet / f"{stream}.bin").write_bytes((fleet / f"{stream}.bin").read_bytes() + b"\n")
+    assert graded_row()["where"] == campaign.repo_path(local)
+    (local / "stdout.bin").unlink()
+    row = graded_row()
+    assert f"{stream}.bin does not match" in row["ungraded"] and "ac" not in row
+
+
+@pytest.mark.parametrize("identity", [True, False])
+def test_a_refused_resume_does_not_clear_a_damaged_line_report(campaign, identity):
+    staged(campaign, "line0")
+    tree(campaign, campaign.OUT / "line" / "line0", "line0", outputs={"pin.txt": line_pin(32784)})
+    (campaign.BUILD / "line-report.attempt1.json").write_text('{"units": [')
+    if identity:
+        (campaign.BUILD / "line-launch.attempt1.json").write_text(json.dumps({"request_sha256": "x"}))
+    (campaign.BUILD / "line-launch.json").write_text(json.dumps({"resume": True, "request_sha256": "x"}))
+    (campaign.BUILD / "line-stdout.json").write_text(json.dumps(NO_CAPACITY))
+    assert campaign.load_fleet("line") == (campaign.UNREADABLE, {}, 1)
+    assert campaign.line_waveform("line0") is None
+    good = line_pin(32784)
+    tree(campaign, campaign.BUILD / "local-line0" / "line0", "line0", outputs={"pin.txt": good})
+    assert campaign.line_waveform("line0") is not None

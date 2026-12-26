@@ -151,6 +151,8 @@ SOURCES = "sources.json"
 #: files by SHA-256, for a replay the line waveform too) and the measurements
 #: a gradable run of it prints.
 INPUTS = "inputs.json"
+# Measurement staged into every terminal deck: the last time point simulated.
+END_TIME = "t_end"
 #: The DUT netlist the record hashes.
 DUT = "design/netlist/eth_rx_fe.spice"
 #: Worker-pool size staged per group. Without it the fleet worker's pool is
@@ -266,6 +268,7 @@ def line_waveform(uid: str, expected_digest: str | None = None) -> LineWaveform 
         if run is not None and batch.unit_verdict(run)[0] != "ok":
             continue
         try:
+            verified_stdout(tree, receipt, run)
             data = verified_output(tree, receipt, "pin.txt")
             digest = receipt["output_sha256"]["pin.txt"]
             if expected_digest is None or expected_digest == digest:
@@ -330,7 +333,10 @@ def stage() -> dict[str, Path]:
         tb = loaded[directory]
         point = PvtPoint(resolve_corners([meta["point"]["corner"]])[0], meta["point"]["temp_c"], meta["point"]["vdd"])
         params = {k: v for k, v in {**tb.params, **meta["params"]}.items() if k in tb.params or k in meta["params"]}
-        variant = dataclasses.replace(tb, params=params)
+        # The terminal grading reduces whole vectors, so its decks also report
+        # how far the transient got.
+        measure = {**tb.measure, END_TIME: "vecmax(time)"} if meta["group"] == "term" else tb.measure
+        variant = dataclasses.replace(tb, params=params, measure=measure)
         try:
             deck, _ = batch.relocate(runner.compose_deck(variant, pdk, point, num_threads=1), pdk,
                                      {str(path): name for name, path in stage_files.items()})
@@ -341,7 +347,7 @@ def stage() -> dict[str, Path]:
         (STAGE / SOURCES).write_text(json.dumps({name: repo_path(path) for name, path in stage_files.items()}, indent=1) + "\n")
         files = {tb.directory / tb_mod.MANIFEST_NAME: tb.captured_manifest()}
         files |= {path: captured[path.name] for path in (tb.netlist, *tb.subckts)}
-        entry = {"measure": sorted(tb.measure)}
+        entry = {"measure": sorted(variant.measure)}
         if meta["group"] == "replay":
             # The replay bench drives the pins and has no MDI, yet declares its
             # extrema: ngspice prints none at 0 m, so they cannot be required.
@@ -576,7 +582,10 @@ def load_fleet(group: str) -> tuple[dict, dict, int | None]:
         for k in reversed(attempts(group)):
             report_k = launch_file(group, "report", k)
             if report_k.exists():
-                if launch_identity(group, k).get("request_sha256") == request and read_report(report_k) is not None:
+                recorded = launch_identity(group, k).get("request_sha256")
+                # A damaged report that may be of this request is still the
+                # predecessor: its unreadable outcome carries forward.
+                if recorded == request or (recorded is None and read_report(report_k) is None):
                     path, attempt = report_k, k
                 break
             if not capacity_refused_resume(group, request, k):
@@ -703,6 +712,21 @@ def verified_output(tree: Path, receipt: dict, name: str) -> bytes:
     return data
 
 
+def verified_stdout(tree: Path, receipt: dict, unit: dict | None) -> bytes:
+    """Read the streams once and check those bytes against every digest klt
+    recorded for them, in the receipt and in the launch's report. Records from
+    before klt wrote stream digests carry none. Returns stdout, the bytes the
+    measurements are read from."""
+    streams = {}
+    for stream in ("stdout", "stderr"):
+        recorded = {d for record in (receipt.get("result"), unit) if (d := (record or {}).get(f"{stream}_sha256")) is not None}
+        path = tree / f"{stream}.bin"
+        streams[stream] = path.read_bytes() if recorded or stream == "stdout" else b""
+        if recorded - {hashlib.sha256(streams[stream]).hexdigest()}:
+            raise Ungradable(f"{stream}.bin does not match its recorded digest")
+    return streams["stdout"]
+
+
 def reported_unit(uid: str, tree: Path, receipt: dict, fleet_units: dict) -> dict | None:
     """The unit from this candidate's own launch with a matching deck identity."""
     if tree.parent.name == f"local-{uid}":
@@ -723,9 +747,15 @@ class Ungradable(Exception):
     """A complete tree whose results cannot be graded."""
 
 
-def read_measurements(tree: Path) -> dict[str, float]:
-    stdout = tree / "stdout.bin"
-    return runner.parse_measurements(stdout.read_bytes().decode("utf-8", errors="replace") if stdout.exists() else "")
+def check_stop_time(uid: str, t_end: float) -> None:
+    """Require the transient of ``uid`` to have reached the stop time its staged
+    deck requests. An interrupted ngspice analysis exits zero and still prints
+    every measurement, over the part it simulated."""
+    match = re.search(r"^\s*tran[ \t]+\S+[ \t]+(\S+)n\s*$", (STAGE / f"{uid}.spice").read_text(), re.MULTILINE)
+    if match is None:
+        raise Ungradable("no transient stop time in the staged deck")
+    if not t_end * 1e9 >= float(match[1]) - 1e-3:
+        raise Ungradable(f"transient stopped at {t_end * 1e9:g} ns of the requested {float(match[1]):g} ns")
 
 
 def grade_tree(uid: str, meta: dict, tree: Path, measurements: dict[str, float],
@@ -743,6 +773,9 @@ def grade_tree(uid: str, meta: dict, tree: Path, measurements: dict[str, float],
         if meta["group"] == "ac":
             result["ac"] = ac_row(measurements)
         elif meta["group"] == "term":
+            if END_TIME not in measurements:
+                raise Ungradable("no evidence that the transient reached its stop time")
+            check_stop_time(uid, measurements[END_TIME])
             result["terminal"] = term_row(measurements, checks)
         elif meta["group"] == "line":
             parse_line_waveform(uid, tree, outputs["pin.txt"])
@@ -772,7 +805,8 @@ def select_tree(uid: str, meta: dict, reports: dict[str, dict], checks: dict,
             status, reason = batch.unit_verdict(receipt.get("result"))
         measurements = {}
         try:
-            measurements = read_measurements(tree)
+            stdout = verified_stdout(tree, receipt, unit)
+            measurements = runner.parse_measurements(stdout.decode("utf-8", errors="replace"))
             if status == "ok":
                 outputs = {name: verified_output(tree, receipt, name) for name in meta["outputs"]}
                 evidence = grade_tree(uid, meta, tree, measurements, outputs, checks)
