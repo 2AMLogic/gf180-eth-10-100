@@ -160,6 +160,28 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   when a `--resume` launch is refused outright (it writes none), and names
   that refusal as the latest launch; before, such a refusal graded every
   unit of the group as missing although their trees were there.
+  `collect` now grades a unit's tree only when klt's `unit.json` in it
+  names, by SHA-256, the deck and the includes staged now (the DUT among
+  them): a `_build/` left on a host by an earlier netlist grades nothing, its
+  launch is reported NOT GRADED with its own summary kept, and its units are
+  listed apart from those never run. `stage` composes the replay decks last,
+  from line trees that ran the staged line decks; the full-versus-replay
+  table carries eye height and width, slicing margin, sequence errors and
+  timing margin per code; and a resume stopped while waiting for capacity
+  leaves the units under the report it meant to complete.
+  [20261226-125531-423c07e](rx-front-end/records/20261226-125531-423c07e.md)
+  supersedes that on the same netlist: the earlier record's raw outputs
+  stayed on the host that ran them, so the whole campaign was run again
+  through the fleet, which refused most launches (shared vCPU budget). It is
+  incomplete, 112 of 175 units: the line benches, the full decks, the AC and
+  terminal grids and 31 of the 94 staged replay decks from the fleet; the
+  50 m deck as one local debug unit; 63 replay decks pending (32 at 0 m, 31
+  at 100 m). The nominal sequence check passes on the fleet at tt / 27 C /
+  3.30 V and 1.00 V peak: code 00 decodes all 2047 UIs at 0 m (1363 mV eye,
+  417 mV of slicing margin, 3 ns of timing margin) and code 10 all 2047 at
+  100 m (223 mV, 42 mV over 0.5 ns, 1 ns); the full decks agree to 7 mV of
+  eye height, and at 50 m codes 01 and 10 make 0 errors. One fixed code does
+  not cover the three lengths.
 - `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
   row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
   fleet (`submit`; `local` for one unit) and `collect.py` replays each
