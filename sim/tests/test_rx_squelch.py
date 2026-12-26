@@ -58,6 +58,14 @@ def test_committed_benches_match_the_generator():
         assert json.loads((directory / "tb.json").read_text()) == doc
 
 
+def test_the_matrix_is_m45_then_the_two_resistor_corners():
+    pts = campaign.points()
+    assert len(pts) == 7 * 9
+    assert [p.corner.name for p in pts[::9]] == ["tt", "ff", "ss", "fs", "sf", "res_ff", "res_ss"]
+    ids = [p.corner_id for p in pts]
+    assert ids[45] == "res_ff_-40c_2.97v" and ids[-1] == "res_ss_125c_3.63v"
+
+
 def test_threshold_cases_bracket_the_spec_levels_at_both_polarities():
     seen = {(kind, amp, sign) for _, kind, amp, _, sign in st.CASES}
     for sign in (1, -1):

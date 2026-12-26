@@ -73,7 +73,9 @@ def test_the_three_sigma_bounds_bracket_the_mean():
 
 
 def test_the_matrix_is_m45_and_the_control_sits_below_the_negative_level():
-    assert len(campaign.points()) == 45
+    pts = campaign.points()
+    assert len(pts) == 45
+    assert pts[0] == ("tt_m40c_2p97v", "tt", -40.0, 2.97) and pts[-1] == ("sf_125c_3p63v", "sf", 125.0, 3.63)
     assert campaign.VTH_SABOTAGE < campaign.VPEAK_NEG < campaign.VTH_OFF < campaign.VTH_ON
     assert 2 * campaign.VPEAK_NEG == 0.18 and 2 * campaign.VPEAK_HALF == 0.50
 

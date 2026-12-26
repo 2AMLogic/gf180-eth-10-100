@@ -7,7 +7,7 @@
 //   dat  = its polarity (high above a small positive level; idle reads low)
 //        --> rx_data          --> eth_10baset.rx_in
 //        --> link_pulse       --> eth_autoneg.rx_pulse
-//        --> rx_carrier_sense     (no RTL port takes it; it gates the two above)
+//        --> rx_carrier_sense --> eth_rmii.rx_bit_carrier
 //
 // Rules, at CLK_PERIOD_NS (10 ns: eth_10baset's clock):
 //   1. Width. pos and neg each pass a run-length filter: the filtered level

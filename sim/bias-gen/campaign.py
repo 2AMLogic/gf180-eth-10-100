@@ -41,7 +41,7 @@ sys.path.insert(0, str(SIM))
 from harness import batch, report, runner  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import testbench as tb_mod  # noqa: E402
-from harness.corners import PvtPoint, resolve_corners, supply_points  # noqa: E402
+from harness.corners import PvtPoint, default_pvt_grid, resolve_corners  # noqa: E402
 from measure import tx_waveform as tw  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("tx_campaign", SIM / "tx-line-driver" / "campaign.py")
@@ -71,8 +71,7 @@ ALLOWANCE_W = 1e-3
 
 
 def points() -> list[PvtPoint]:
-    return [PvtPoint(c, t, v) for c in resolve_corners(["m81"]) for t in (-40.0, 27.0, 125.0)
-            for v in supply_points(3.3, 0.1)]
+    return default_pvt_grid("m81")
 
 
 def typ_point() -> PvtPoint:

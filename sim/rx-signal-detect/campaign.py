@@ -44,7 +44,7 @@ REPO = SIM.parent
 sys.path.insert(0, str(SIM))
 
 from harness.batch import unit_verdict
-from harness.corners import CORNERS  # noqa: E402
+from harness.corners import CORNERS, default_pvt_grid  # noqa: E402
 from measure import rx_pattern as pat  # noqa: E402
 
 BUILD = HERE / "_build"
@@ -93,8 +93,8 @@ TERMINALS = (("mfp", "pa", "avdd", "x0.fp"), ("mfn", "na", "avdd", "x0.fn"),
 
 
 def points() -> list[tuple[str, str, float, float]]:
-    return [(f"{c}_{t:g}c_{v:.2f}v".replace("-", "m").replace(".", "p"), c, t, v)
-            for c in ("tt", "ff", "ss", "fs", "sf") for t in (-40.0, 27.0, 125.0) for v in (2.97, 3.30, 3.63)]
+    return [(p.corner_id.replace("-", "m").replace(".", "p"), p.corner.name, p.temp_c, p.vdd)
+            for p in default_pvt_grid("mos")]
 
 
 def header(title: str, corner: str, temp: float, vdd: float, mismatch: int) -> list[str]:

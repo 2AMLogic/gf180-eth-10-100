@@ -36,8 +36,10 @@ Conventions, fixed here so a bit-exact comparison is reproducible:
   lengths -- declare lock, after which the register free-runs. That takes
   11 + 22 bits, well inside the 88-bit window the target spec cites for
   row 22. While hunting for /J/ /K/, a fresh run of scrambled IDLE in a
-  different phase drops lock and restarts acquisition. /T/ ends a frame,
-  /R/ must follow it, and unexpected groups return the receiver to the hunt.
+  different phase drops lock and restarts acquisition. After a coding error,
+  the same evidence ends the damaged frame even if the group grid slipped.
+  Only /T/ /R/ completes the stream successfully. Bad groups raise an error without
+  losing alignment; IDLE without an end delimiter terminates with an error.
 """
 
 from __future__ import annotations
@@ -280,8 +282,8 @@ class Descrambler:
     (a scrambled /I/ bit always is), and ``LOCK_RUN_BITS`` of those in a row
     declare lock. The register it locks on is formed from the 11 bits ending
     with the one that declared lock. It free-runs during frames. During the
-    delimiter hunt, another idle-consistent run that implies a different
-    phase drops lock and starts a fresh acquisition.
+    delimiter hunt or after a coding error, another idle-consistent run that
+    implies a different phase drops lock and starts a fresh acquisition.
     """
 
     def __init__(self, initial_state: int = 0):
@@ -336,18 +338,18 @@ def lock_index(bits, initial_state: int = 0) -> int | None:
 
 @dataclass(frozen=True)
 class StreamError:
-    """A code group the receiver rejects inside a frame."""
+    """A rejected group or a loss of alignment inside a frame."""
 
-    index: int   #: the bit index at which the offending code group completed
-    group: int   #: the code group, as a 5-bit integer
+    index: int   #: the bit index at which the error was detected
+    group: int | None   #: the 5-bit group, or None on loss of alignment
     reason: str
 
 
 @dataclass(frozen=True)
 class BitEvent:
     """The receiver's output registers at one bit index: the three pulses are
-    zero except where a code group completes; ``in_frame`` is the receiver's
-    frame status after the bit."""
+    zero except where a code group completes or a loss of lock ends a frame;
+    ``in_frame`` is the receiver's frame status after the bit."""
 
     valid: int = 0
     nibble: int = 0
@@ -361,8 +363,8 @@ class BitEvent:
 class ParseResult:
     """What :func:`parse_stream` makes of a received bit stream."""
 
-    frames: tuple[tuple[int, ...], ...]      #: data nibbles of each complete frame
-    errors: tuple[StreamError, ...]          #: rejected code groups, in order
+    frames: tuple[tuple[int, ...], ...]      #: data nibbles of intact frames
+    errors: tuple[StreamError, ...]          #: receive errors, in order
     lock_index: int | None                   #: bit index of the first descrambler lock
     events: tuple[BitEvent, ...]             #: receiver outputs, one per bit index
 
@@ -380,11 +382,15 @@ def parse_stream(bits, initial_state: int = 0) -> ParseResult:
     nibbles: list[int] = []
     group: list[int] = []
     in_frame = False
-    after_t = False
+    previous = None
+    false_carrier = False
+    expect_k_at = None
+    corrupt = False
     lock = None
     for index, bit in enumerate(bits):
         was_locked = descrambler.locked
-        descrambled, locked = descrambler.feed(bit, hunting=not in_frame)
+        can_reacquire = corrupt if in_frame else expect_k_at is None
+        descrambled, locked = descrambler.feed(bit, hunting=can_reacquire)
         if locked and lock is None:
             lock = index
         if was_locked and locked:
@@ -393,33 +399,54 @@ def parse_stream(bits, initial_state: int = 0) -> ParseResult:
             window.clear()
         valid = eop = error = 0
         decoded = 0
-        if not in_frame:
-            if locked and list(window) == SSD_BITS:
-                in_frame, after_t, nibbles, group = True, False, [], []
+        if in_frame and not locked:
+            errors.append(StreamError(index, None, "scrambled IDLE in a different phase"))
+            error, in_frame = 1, False
+        elif not in_frame:
+            if not locked:
+                false_carrier, expect_k_at = False, None
+            elif false_carrier:
+                if list(window) == [1] * 10:
+                    false_carrier = False
+            elif expect_k_at == index:
+                in_frame = list(window) == SSD_BITS
+                false_carrier = not in_frame
+                expect_k_at = None
+                nibbles, group, previous, corrupt = [], [], None, False
+            elif expect_k_at is None and window and window[-1] == 0 and 0 in list(window)[:-2]:
+                # First pair of non-adjacent zeros in the last ten bits.
+                # A legal /J/ ends exactly here. Otherwise ignore any SSD
+                # embedded in this carrier event until ten idle bits.
+                if list(window)[-5:] == symbol_bits("J"):
+                    expect_k_at = index + GROUP_BITS
+                else:
+                    false_carrier = True
         else:
             group.append(descrambled)
             if len(group) == GROUP_BITS:
                 code_group = int("".join(map(str, group)), 2)
                 kind, value = code.decode(code_group)
                 group = []
-                if after_t:
-                    if kind == "control" and value == "R":
-                        in_frame = False
-                    else:
-                        errors.append(StreamError(index, code_group, "end delimiter is not /T/ /R/"))
-                        error, in_frame = 1, False
-                elif kind == "data":
-                    nibbles.append(value)
-                    valid, decoded = 1, value
-                elif kind == "control" and value == "T":
-                    frames.append(tuple(nibbles))
-                    nibbles = []
-                    eop, after_t = 1, True
-                else:
-                    what = f"/{value}/" if kind == "control" else f"{code_group:05b}"
-                    errors.append(StreamError(index, code_group, f"{what} inside a frame"))
+                if (previous, value) == ESD:
+                    eop, in_frame = 1, False
+                    if not corrupt:
+                        frames.append(tuple(nibbles))
+                    window.clear()
+                elif previous == value == "I":
+                    errors.append(StreamError(index, code_group, "IDLE without a complete end delimiter"))
                     error, in_frame = 1, False
-                    nibbles = []
+                else:
+                    if kind == "data":
+                        nibbles.append(value)
+                        valid, decoded = 1, value
+                    if previous == "T":
+                        errors.append(StreamError(index, code_group, "end delimiter is not /T/ /R/"))
+                        error, corrupt = 1, True
+                    elif kind != "data" and value != "T":
+                        what = f"/{value}/" if kind == "control" else f"{code_group:05b}"
+                        errors.append(StreamError(index, code_group, f"{what} inside a frame"))
+                        error, corrupt = 1, True
+                previous = value
         events.append(BitEvent(valid, decoded, eop, error, int(in_frame), int(locked)))
     return ParseResult(tuple(frames), tuple(errors), lock, tuple(events))
 

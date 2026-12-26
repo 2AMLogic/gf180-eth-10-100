@@ -70,13 +70,13 @@ def source(ppm, offset, hz=0, amplitude=0.7, acquire_only=False):
         data = frame(payload)
         symbols.extend(pcs.frame_symbols(data))
         # A code group completes at its fifth bit. In-frame from the end
-        # of /K/ to just before the end of /R/, EOP at the end of /T/.
+        # of /K/ to just before the end of /R/, EOP at the end of /R/.
         events.extend(bytes(9))
         events.append(IN_FRAME)
         for nibble in data:
             events.extend([IN_FRAME] * 4)
             events.append(IN_FRAME | VALID | nibble)
-        events.extend([IN_FRAME] * 4 + [IN_FRAME | EOP] + [IN_FRAME] * 4 + [0])
+        events.extend([IN_FRAME] * 9 + [EOP])
 
     idle(IDLE_UI)
     send(rng.randbytes(46))
