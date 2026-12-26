@@ -8,6 +8,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -292,6 +293,21 @@ def test_the_provenance_names_the_backends_that_were_graded():
     assert collect.provenance_lines(s) == [
         "- Graded dispatch host units (1: dc_tt): ngspice 47; klt 0.10.13; PDK unknown.",
         "- The replay into the RTL ran under Icarus 13.0."]
+
+
+@pytest.mark.parametrize("probe, expected", [
+    (FileNotFoundError("iverilog"), "unknown"),
+    (subprocess.CalledProcessError(1, "iverilog"), "unknown"),
+    ("", "unknown"),
+    ("Icarus 13.0\nmore\n", "Icarus 13.0")])
+def test_the_replay_tool_is_unknown_when_iverilog_cannot_say(monkeypatch, probe, expected):
+    def run(cmd, **kwargs):
+        if isinstance(probe, Exception):
+            raise probe
+        return subprocess.CompletedProcess(cmd, 0, stdout=probe)
+
+    monkeypatch.setattr(collect.subprocess, "run", run)
+    assert collect.replay_tool() == expected
 
 
 @pytest.mark.parametrize("captured", [True, False])

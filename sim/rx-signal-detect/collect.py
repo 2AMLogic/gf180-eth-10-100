@@ -383,6 +383,16 @@ def local_environment(group: str, uid: str) -> dict[str, set]:
     return {"klt": {klt} if klt else set(), "pdk": {stamp.read_text().strip()} if stamp.is_file() else set()}
 
 
+def replay_tool() -> str:
+    """The collecting host's Icarus banner, or ``unknown`` if it cannot say.
+    Attribution only: ``collect`` itself still fails without ``iverilog``."""
+    try:
+        run = subprocess.run(["iverilog", "-V"], capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+    return next(iter(run.stdout.splitlines()), "unknown")
+
+
 def sources() -> dict:
     """What the graded units ran on. Copies that were not graded (stale, failed
     or duplicate) are history, not evidence, and contribute nothing. A field
@@ -403,7 +413,7 @@ def sources() -> dict:
             values |= found[key] or {"unknown"}
     out = {where: {k: sorted(v) for k, v in d.items()} for where, d in sets.items()}
     out["graded"] = graded
-    out["replay"] = subprocess.run(["iverilog", "-V"], capture_output=True, text=True, check=True).stdout.splitlines()[0]
+    out["replay"] = replay_tool()
     return out
 
 
