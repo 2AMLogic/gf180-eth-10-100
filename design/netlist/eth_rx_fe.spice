@@ -28,6 +28,8 @@ XMEN eqn fn esn vss nfet_03v3 L=0.5u W=40u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
 XRLP eqp avdd avdd ppolyf_u r_width=1u r_length=36.6u m=1
 XRLN eqn avdd avdd ppolyf_u r_width=1u r_length=36.6u m=1
+XRBLP vss eqp avdd ppolyf_u_3k r_width=0.8u r_length=200u m=1
+XRBLN vss eqn avdd ppolyf_u_3k r_width=0.8u r_length=200u m=1
 XRSA st esp avdd ppolyf_u r_width=1u r_length=13.8u m=1
 XRSB st esn avdd ppolyf_u r_width=1u r_length=13.8u m=1
 XCA1 esp ma1 cap_mim_2f0_m3m4_noshield c_width=45u c_length=45u m=1

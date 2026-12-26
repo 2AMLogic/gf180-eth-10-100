@@ -501,7 +501,35 @@ def terminal_measurements() -> tuple[dict[str, str], dict]:
     measure.update(MDI_EXTREMA)
     measure.update({"i_mfp_max": "vecmax(abs(@m.xd00.xmfp.m0[id]))", "i_mfn_max": "vecmax(abs(@m.xd00.xmfn.m0[id]))",
                     "i_mep_max": "vecmax(abs(@m.xd00.xmep.m0[id]))", "i_men_max": "vecmax(abs(@m.xd00.xmen.m0[id]))"})
+    measure.update(excursions(("mep", "eqp"), ("men", "eqn")))
     return measure, checks
+
+
+#: An excursion "beyond the screen by more than the solver's own tolerance of
+#: the rail": the transient's reltol (1e-3) on a 3.63 V node. A cut-off output
+#: resting within that of AVDD is at the rail; the spike past it is the stress.
+EXCURSION_FLOOR_V = 0.004
+
+
+def excursions(*devices: tuple[str, str]) -> dict[str, str]:
+    """Row 26's excursion duration and junction current of the equalizer pair
+    (issue #64): per device, how far its drain rose above AVDD (V; the bench
+    runs at 3.63 V, so above AVDD is past the D10 screen), for how long in
+    total over the launch (ns: at all, and past ``EXCURSION_FLOOR_V``), and
+    the extrema of its drain-body and source-body diode currents (A; negative
+    in reverse bias). ``integ`` of an indicator accumulates the time its
+    condition holds."""
+    measure: dict[str, str] = {}
+    for tag, drain in devices:
+        m = f"@m.xd00.xm{tag[1:]}.m0"
+        measure.update({
+            f"over_{tag}_max_v": f"vecmax(v({drain})-v(avdd))",
+            f"over_{tag}_ns": f"vecmax(integ(v({drain}) > v(avdd)))*1e9",
+            f"over_{tag}_stress_ns": f"vecmax(integ(v({drain})-v(avdd) > {EXCURSION_FLOOR_V:g}))*1e9",
+            f"ijbd_{tag}_min_a": f"vecmin({m}[ibd])", f"ijbd_{tag}_max_a": f"vecmax({m}[ibd])",
+            f"ijbs_{tag}_min_a": f"vecmin({m}[ibs])", f"ijbs_{tag}_max_a": f"vecmax({m}[ibs])",
+        })
+    return measure
 
 
 def terminal_fragment() -> tuple[list[str], list[str], dict[str, str], dict, dict[str, str]]:
@@ -526,6 +554,9 @@ def terminal_fragment() -> tuple[list[str], list[str], dict[str, str], dict, dic
         "* short lossless 100 ohm link -- a direct connection -- into the DUT's RX transformer and 49.9 ohm pair.",
         "* mode10 = 0: 1.05 V peak MLT-3, one 2047-bit scrambler period of scrambled IDLE, 5 ns linear edges.",
         "* mode10 = 1: 2.80 V peak Manchester (FF 00 55 01, twice: both polarities), 10 ns linear edges.",
+        "* Row 26's excursion record (issue #64): each equalizer drain's largest rise above AVDD (here the D10",
+        "* screen), the time it spends there and the pair's drain-body and source-body diode currents are",
+        "* measured beside the terminal extrema.",
         "Vavdd avdd 0 {vdd_val}",
         "Vvss vss 0 0",
         ".param ap100={1.05} an100={-1.05} ap10={2.8} an10={-2.8}",
@@ -598,8 +629,9 @@ def generate_all(directory: Path | None = None) -> list[Path]:
         data_provenance="simulated: ngspice transient, schematic netlist, ideal bias input currents and an ideal tracking threshold reference (bias generator left out); the launch and magnetics are the spec section 4 models at nominal values",
         extra={"ideal_reference": IDEAL_REFERENCE_TRACKING,
                "fixture": "the section 4.4 far-end source into an electrically short lossless 100 ohm link (a direct connection), the DUT's RX transformer and 49.9 ohm pair at AVDD",
-               "limits": "DR-0001 D10: |gate-to-node| <= 6.0 V and |VDS| <= 6.6 V for the 6 V followers, 3.63 V for the 3.3 V pair; no body junction forward-biased beyond 0.3 V"},
-        notes=["Row 26 is not claimed: this is the RX maximum-launch case at one supply (3.63 V), not the M81 fixture matrix of section 6.6, and junction currents are not tabulated.",
+               "limits": "DR-0001 D10: |gate-to-node| <= 6.0 V and |VDS| <= 6.6 V for the 6 V followers, 3.63 V for the 3.3 V pair; no body junction forward-biased beyond 0.3 V",
+               "excursions": "row 26's duration and junction current of the equalizer pair: over_mep / over_men are each drain's largest rise above AVDD, the time it spends there at all and past 4 mV (0 ns once the bleeds of issue #64 hold it below the rail); ijbd_* / ijbs_* are the drain-body and source-body diode currents (negative in reverse bias)"},
+        notes=["Row 26 is not claimed: this is the RX maximum-launch case at one supply (3.63 V), not the M81 fixture matrix of section 6.6; the junction currents recorded are the equalizer pair's (issue #64), not the followers'.",
                "The AC asks for the terminal voltages at 3.63 V; the record runs every MOS corner and temperature at that supply."]))
     return written
 
