@@ -246,3 +246,25 @@ def test_the_tx_record_reads_the_shared_fleet_summary(monkeypatch, tmp_path):
         "- **Fleet grid**: error: 45 submitted / 40 passed / 5 errored / 0 timed out; "
         "1 of 2 shards reported an error, 1 of them the shared vCPU budget",
         "- **Units tabulated below**: 0, of which 0 are single local debug points"]
+
+
+def test_rx_stage_hashes_the_bytes_it_composed_from(monkeypatch, tmp_path):
+    """A manifest changed right after it was loaded is recorded as the one the
+    deck was composed from, so the change ungrades what runs that deck."""
+    module = _campaign("rx-front-end", monkeypatch, tmp_path)
+    manifest = module.SIM / module.EXPERIMENTS["ac"] / "testbench" / "tb.json"
+    original = manifest.read_bytes()
+    load, read_bytes = module.tb_mod.load, Path.read_bytes
+    changed = []
+
+    def load_then_change(directory):
+        loaded = load(directory)
+        if loaded.directory == manifest.parent:
+            changed.append(True)
+        return loaded
+
+    monkeypatch.setattr(module.tb_mod, "load", load_then_change)
+    monkeypatch.setattr(Path, "read_bytes", lambda self: b"changed" if changed and self == manifest else read_bytes(self))
+    module.stage()
+    inputs = json.loads((module.STAGE / module.INPUTS).read_text())["ac_tt_27c_3.30v"]["files"]
+    assert inputs[module.repo_path(manifest)] == hashlib.sha256(original).hexdigest()

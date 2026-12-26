@@ -705,3 +705,59 @@ def test_interrupted_resume_inherits_only_while_waiting(campaign, log, message):
     assert campaign.launch_refusal("replay")["message"] == getattr(campaign, message)
     _, units, attempt = campaign.load_fleet("replay")
     assert (set(units), attempt) == (({"u"}, 1) if message == "NO_VERDICT" else (set(), None))
+
+
+@pytest.mark.parametrize("step_ns, start_ns, stop_ns", [(8, 16368, 32784), (1, 16370, 32784), (1, 16369, 32783)])
+def test_an_eye_trace_off_the_requested_grid_is_not_graded(campaign, step_ns, start_ns, stop_ns):
+    staged(campaign, "u")
+    (campaign.STAGE / "u.spice").write_text("  tran 1n 32784n 16368n\n")
+    rows = "".join(" ".join(f"{t}e-9 0" for _ in range(9)) + "\n" for t in range(start_ns, stop_ns + 1, step_ns))
+    with pytest.raises(campaign.eye.WaveformError, match="one eye sample per ns"):
+        campaign.grade_transient({"point": NOMINAL, "len_m": 0}, campaign.OUT / "replay" / "u", rows.encode())
+
+
+def test_a_damaged_report_is_named_and_credits_nothing(campaign):
+    staged(campaign, "line0")
+    tree(campaign, campaign.OUT / "line" / "line0", "line0", outputs={"pin.txt": line_pin(32784)})
+    assert campaign.line_waveform("line0") is not None
+    for name in ("line-report.json", "line-report.attempt1.json"):
+        (campaign.BUILD / name).write_text('{"units": [')
+    assert campaign.load_fleet("line") == (campaign.UNREADABLE, {}, None)
+    assert campaign.line_waveform("line0") is None
+    assert campaign.earlier_launches("line") == [campaign.UNREADABLE]
+    assert campaign.fleet_line(campaign.UNREADABLE).startswith("UNREADABLE REPORT")
+    good = line_pin(32784)
+    tree(campaign, campaign.BUILD / "local-line0" / "line0", "line0", outputs={"pin.txt": good})
+    assert campaign.line_waveform("line0") is not None
+
+
+def test_a_collection_survives_damaged_reports(campaign, ac_collection):
+    for name in ("line-report.json", "line-report.attempt1.json"):
+        (campaign.BUILD / name).write_text('{"units": [')
+    assert campaign.collect() == 0
+    record = next(campaign.RECORDS.glob("*.md")).read_text()
+    assert record.count("UNREADABLE REPORT") == 2
+
+
+@pytest.mark.parametrize("code", ["batch_no_capacity", "batch_concurrency_cap"])
+def test_either_capacity_refusal_keeps_the_earlier_report(campaign, code):
+    (campaign.BUILD / "replay-report.attempt1.json").write_text(json.dumps({"units": [report_unit("u")]}))
+    (campaign.BUILD / "replay-launch.attempt1.json").write_text(json.dumps({"request_sha256": "x"}))
+    (campaign.BUILD / "replay-launch.json").write_text(json.dumps({"resume": True, "request_sha256": "x"}))
+    (campaign.BUILD / "replay-stdout.json").write_text(json.dumps({"error": {"code": code}}))
+    _, units, attempt = campaign.load_fleet("replay")
+    assert (set(units), attempt) == ({"u"}, 1)
+
+
+def test_a_launch_with_an_empty_transcript_is_not_read_as_never_submitted(campaign):
+    (campaign.BUILD / "replay-launch.json").write_text(json.dumps({"resume": False, "request_sha256": "x"}))
+    (campaign.BUILD / "replay-transcript.log").write_text("")
+    assert campaign.launch_refusal("replay")["message"] == campaign.UNRECORDED
+    assert campaign.launch_refusal("line") is None
+
+
+@pytest.mark.parametrize("start_ns", [16368, 16369])
+def test_the_grid_ngspice_writes_from_tstart_is_accepted(campaign, start_ns):
+    staged(campaign, "u")
+    (campaign.STAGE / "u.spice").write_text("  tran 1n 32784n 16368n\n")
+    campaign.check_grid("u", "eye", [t * 1e-9 for t in range(start_ns, 32785)])

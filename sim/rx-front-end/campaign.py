@@ -63,6 +63,7 @@ import dataclasses
 import datetime as dt
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -90,6 +91,9 @@ from measure import rx_pattern as pat  # noqa: E402
 sys.path.insert(0, str(HERE))
 import gen_benches as gen  # noqa: E402
 
+#: The generator's bytes as imported: what composes the replay decks.
+GEN_BYTES = Path(gen.__file__).read_bytes()
+
 EXPERIMENTS = {"line": None, "full": None, "ac": "rx-fe-ac-grid", "term": "rx-fe-terminal", "replay": "rx-fe-replay"}
 LINE_EXPERIMENTS = {0: "rx-fe-line-direct", 50: "rx-fe-line-chan", 100: "rx-fe-line-chan"}
 FULL_EXPERIMENTS = {0: "rx-fe-direct", 100: "rx-fe-chan"}
@@ -98,7 +102,8 @@ BUILD = HERE / "_build"
 STAGE = BUILD / "stage"
 OUT = BUILD / "fleet"
 RECORDS = HERE / "records"
-CAPACITY_REFUSAL = "batch_no_capacity"
+#: Refusals the fleet makes before it admits anything, after the capacity wait.
+CAPACITY_REFUSALS = ("batch_no_capacity", "batch_concurrency_cap")
 CAPACITY_WAIT_S = 600
 #: What the record says of a launch whose passed units all left trees of
 #: another staging (``collect`` grades none of them); ``launch`` keeps the
@@ -111,6 +116,10 @@ NO_VERDICT = "the launch ended without a verdict while waiting for capacity"
 #: was never reported.
 UNKNOWN_OUTCOME = "the fleet admitted the launch and its outcome is unknown"
 UNCONFIRMED = "the launch ended before its admission was confirmed"
+#: The refusal of a launch that was submitted and left nothing that says how it went.
+UNRECORDED = "the launch was submitted and its outcome was not recorded"
+#: What the record says of a launch whose report file cannot be read.
+UNREADABLE = {"status": "unreadable report"}
 #: A transcript line showing that something of a launch was admitted.
 ADMISSION = re.compile(
     r"^klt sim: shards [1-9]\d*/\d+ launched\b"
@@ -220,22 +229,34 @@ class LineWaveform(NamedTuple):
     sha256: str
 
 
-def parse_line_waveform(uid: str, tree: Path, data: bytes) -> list[tuple[float, float]]:
-    """Check the whole 1 ns output grid requested by this staged line deck."""
-    match = re.search(r"^\s*tran[ \t]+1n[ \t]+(\d+)n[ \t]*$", (STAGE / f"{uid}.spice").read_text(), re.MULTILINE)
+def check_grid(uid: str, name: str, times: list[float]) -> None:
+    """Require the whole 1 ns output grid that the staged deck of ``uid``
+    requests. With a ``tstart`` above zero ngspice's first interpolated sample
+    is one step after it, so that one may be absent."""
+    match = re.search(r"^\s*tran[ \t]+1n[ \t]+(\S+)n(?:[ \t]+(\S+)n)?\s*$", (STAGE / f"{uid}.spice").read_text(), re.MULTILINE)
     if match is None:
-        raise eye.WaveformError(f"{uid}: no 1 ns line analysis in the staged deck")
-    stop_ns = int(match[1])
+        raise eye.WaveformError(f"{uid}: no 1 ns transient analysis in the staged deck")
+    stop_ns, start_ns = float(match[1]), float(match[2] or 0)
+    first = times[0] * 1e9 if times else math.inf
+    offset = round(first - start_ns) if math.isfinite(first) else -1
+    if (offset not in ((0, 1) if start_ns else (0,)) or len(times) != round(stop_ns - start_ns) - offset + 1
+            or any(abs(t * 1e9 - start_ns - offset - i) > 1e-3 for i, t in enumerate(times))):
+        raise eye.WaveformError(f"{uid}: expected one {name} sample per ns from {start_ns:g} through {stop_ns:g} ns")
+
+
+def parse_line_waveform(uid: str, tree: Path, data: bytes) -> list[tuple[float, float]]:
+    """The pin trace of a line unit, on the grid its staged deck requests."""
     times, columns = eye.parse_wrdata(data.decode(), 1, tree / "pin.txt")
-    if len(times) != stop_ns + 1 or any(abs(t * 1e9 - i) > 1e-3 for i, t in enumerate(times)):
-        raise eye.WaveformError(f"{uid}: expected one pin sample per ns from 0 through {stop_ns} ns")
+    check_grid(uid, "pin", times)
     return [(t * 1e9, v) for t, v in zip(times, columns[0])]
 
 
 def line_waveform(uid: str, expected_digest: str | None = None) -> LineWaveform | None:
     """Select a line stimulus and its identity from the same verified bytes."""
-    _, reports, _ = load_fleet("line")
+    fleet, reports, _ = load_fleet("line")
     for tree in unit_trees(uid, "line"):
+        if fleet == UNREADABLE and tree.parent == OUT / "line":
+            continue
         receipt = staged_receipt(uid, tree)
         if not receipt or batch.unit_verdict(receipt.get("result"))[0] != "ok":
             continue
@@ -276,6 +297,7 @@ def stage() -> dict[str, Path]:
     stage_files: dict[str, Path] = {}
     decks: dict[str, list] = {group: [] for group in EXPERIMENTS}
     loaded = {}
+    captured: dict[str, bytes] = {}
     inputs: dict[str, dict] = {}
     ordered = sorted(units().items())
     waves: dict[int, LineWaveform | None] = {}
@@ -296,11 +318,14 @@ def stage() -> dict[str, Path]:
             directory = SIM / experiment / "testbench"
         if directory not in loaded:
             tb = tb_mod.load(directory)
-            for path in (tb.netlist, *tb.subckts):
-                if path.name in stage_files:
-                    continue
-                shutil.copyfile(path, STAGE / path.name)
-                stage_files[path.name] = path
+            # The bytes the testbench was validated against, never a later
+            # read: the hashes below are of the same bytes.
+            for path, data in zip((tb.netlist, *tb.subckts), (tb.captured_netlist(), *tb.captured_subckts()), strict=True):
+                if captured.setdefault(path.name, data) != data:
+                    raise SystemExit(f"{path.name} changed during staging; run `stage` again")
+                if path.name not in stage_files:
+                    (STAGE / path.name).write_bytes(data)
+                    stage_files[path.name] = path
             loaded[directory] = tb
         tb = loaded[directory]
         point = PvtPoint(resolve_corners([meta["point"]["corner"]])[0], meta["point"]["temp_c"], meta["point"]["vdd"])
@@ -314,16 +339,17 @@ def stage() -> dict[str, Path]:
         # Written as decks are, so that the replay waveforms read below can
         # check the line decks' inputs against their sources.
         (STAGE / SOURCES).write_text(json.dumps({name: repo_path(path) for name, path in stage_files.items()}, indent=1) + "\n")
-        files = [tb.directory / tb_mod.MANIFEST_NAME, tb.netlist, *tb.subckts]
+        files = {tb.directory / tb_mod.MANIFEST_NAME: tb.captured_manifest()}
+        files |= {path: captured[path.name] for path in (tb.netlist, *tb.subckts)}
         entry = {"measure": sorted(tb.measure)}
         if meta["group"] == "replay":
             # The replay bench drives the pins and has no MDI, yet declares its
             # extrema: ngspice prints none at 0 m, so they cannot be required.
             entry["measure"] = [m for m in entry["measure"] if not m.startswith("mdi_")]
-            files.append(HERE / "gen_benches.py")
+            files[HERE / "gen_benches.py"] = GEN_BYTES
             line = f"line{meta['len_m']}"
             entry["line"] = {"unit": line, "pin_sha256": wave.sha256}
-        inputs[uid] = entry | {"files": {repo_path(f): sha256_file(f) for f in files}}
+        inputs[uid] = entry | {"files": {repo_path(f): hashlib.sha256(data).hexdigest() for f, data in files.items()}}
         (STAGE / INPUTS).write_text(json.dumps(inputs, indent=1) + "\n")
         (STAGE / f"{uid}.spice").write_text(deck)
         decks[meta["group"]].append({"id": uid, "deck": f"stage/{uid}.spice", "outputs": list(meta["outputs"]),
@@ -497,12 +523,30 @@ def launch_file(group: str, stem: str, attempt: int | None, ext: str = ".json") 
 
 def launch_identity(group: str, attempt: int | None = None) -> dict:
     """How a launch was submitted; empty when that was not recorded."""
-    path = launch_file(group, "launch", attempt)
-    return json.loads(path.read_text()) if path.exists() else {}
+    try:
+        identity = json.loads(launch_file(group, "launch", attempt).read_text())
+    except (OSError, ValueError):
+        return {}
+    return identity if isinstance(identity, dict) else {}
 
 
 def launch_refusal(group: str, attempt: int | None = None) -> dict | None:
-    return refusal(launch_file(group, "stdout", attempt), launch_file(group, "transcript", attempt, ".log"))
+    outcome = refusal(launch_file(group, "stdout", attempt), launch_file(group, "transcript", attempt, ".log"))
+    if outcome is None and launch_file(group, "launch", attempt).exists() and not launch_file(group, "report", attempt).exists():
+        return {"status": "refused", "code": None, "limit": None, "message": UNRECORDED,
+                "launch_attempts": 0, "capacity_wait_s": CAPACITY_WAIT_S}
+    return outcome
+
+
+def read_report(path: Path) -> dict | None:
+    """A fleet report; None when the file does not hold a whole one."""
+    try:
+        fleet = json.loads(path.read_text())
+        if not isinstance(fleet, dict) or not all(isinstance(u, dict) and "id" in u for u in fleet.get("units", [])):
+            return None
+    except (OSError, ValueError, TypeError):
+        return None
+    return fleet
 
 
 def capacity_refused_resume(group: str, request: str, attempt: int | None = None) -> bool:
@@ -513,7 +557,7 @@ def capacity_refused_resume(group: str, request: str, attempt: int | None = None
     if not (identity.get("resume") is True and identity.get("request_sha256") == request):
         return False
     outcome = launch_refusal(group, attempt) or {}
-    return outcome.get("code") == CAPACITY_REFUSAL or outcome.get("message") == NO_VERDICT
+    return outcome.get("code") in CAPACITY_REFUSALS or outcome.get("message") == NO_VERDICT
 
 
 def load_fleet(group: str) -> tuple[dict, dict, int | None]:
@@ -532,14 +576,16 @@ def load_fleet(group: str) -> tuple[dict, dict, int | None]:
         for k in reversed(attempts(group)):
             report_k = launch_file(group, "report", k)
             if report_k.exists():
-                if launch_identity(group, k).get("request_sha256") == request:
+                if launch_identity(group, k).get("request_sha256") == request and read_report(report_k) is not None:
                     path, attempt = report_k, k
                 break
             if not capacity_refused_resume(group, request, k):
                 break
         if attempt is None:
             return {}, {}, None
-    fleet = json.loads(path.read_text())
+    fleet = read_report(path)
+    if fleet is None:
+        return UNREADABLE, {}, attempt
     return fleet, {u["id"]: u for u in fleet.get("units", [])}, attempt
 
 
@@ -552,7 +598,11 @@ def earlier_launches(group: str, upto: int | None = None) -> list[dict | None]:
         if upto is not None and k >= upto:
             break
         report = launch_file(group, "report", k)
-        out.append(fleet_summary(json.loads(report.read_text())) if report.exists() else launch_refusal(group, k))
+        if report.exists():
+            fleet = read_report(report)
+            out.append(UNREADABLE if fleet is None else fleet_summary(fleet))
+        else:
+            out.append(launch_refusal(group, k))
     return out
 
 
@@ -568,6 +618,9 @@ def fleet_line(s: dict | None) -> str:
     """One fleet launch, as the record states it."""
     if s is None or not s.get("status"):
         return "not submitted for this record."
+    if s.get("status") == UNREADABLE["status"]:
+        return ("UNREADABLE REPORT -- the launch's report file is damaged: nothing is credited on its word, "
+                "and its outcome is unknown.")
     if s.get("status") == ANOTHER_STAGING["status"]:
         return ("NOT GRADED -- the unit trees on disk ran another staging of the decks (the netlist or a bench changed since they ran), "
                 "so nothing of this launch is graded and the group's points are pending, not passed."
@@ -757,6 +810,7 @@ def search_ns(len_m: float) -> tuple[float, float]:
 def grade_transient(meta: dict, unit: Path, waveform: bytes) -> dict:
     names = [f"d{tag}" for tag in ("00", "01", "10", "11", "x")] + [f"vd{tag}" for tag in ("00", "01", "10", "11")]
     times, columns = eye.parse_wrdata(waveform.decode(), len(names), unit / "eye.txt")
+    check_grid(unit.name, "eye", times)
     vdd = meta["point"]["vdd"]
     levels = pat.scrambled_mlt3(pat.LAUNCHED_BITS)[pat.SCORED_BITS:]
     result = eye.grade_unit(times, dict(zip(names, columns)), levels, vdd, search_ns(meta["len_m"]),
@@ -797,7 +851,7 @@ def collect(note: str | None = None) -> int:
     # The grid's launches, then the one-job launch of the nominal replay decks.
     for group in (*EXPERIMENTS, NOMINAL):
         fleet, reports[group], graded[group] = load_fleet(group)
-        fleets[group] = fleet_summary(fleet) or launch_refusal(group)
+        fleets[group] = UNREADABLE if fleet == UNREADABLE else fleet_summary(fleet) or launch_refusal(group)
         refused_since[group] = later_refusals(group, graded[group])
     for uid, meta in sorted(all_units.items()):
         group = meta["group"]
