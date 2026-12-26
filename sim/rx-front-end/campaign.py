@@ -754,8 +754,8 @@ def summary_section(results: dict[str, dict]) -> list[str]:
                and r["ac"].get("thresholds", {}).get("sp_eq_v") is not None), None)
     if dc:
         out.append(f"- **Margin against the DC switching point (tt / 27 C / 3.30 V)**: slicing margins are measured to the ideal +/- {gen.THRESHOLD_MV} mV, "
-                   f"while the slicer pair `sp` switches at {fmt(abs(1e3 * dc['sp_eq_v']), 4)} mV differential at DC; a positive margin smaller than the difference "
-                   f"({fmt(abs(abs(1e3 * dc['sp_eq_v']) - float(gen.THRESHOLD_MV)), 2)} mV) does not by itself clear the switching point.")
+                   f"while `sp` switches at {fmt(1e3 * dc['sp_eq_v'], 4)} mV in v(eqp) - v(eqn) at DC because the equalizer inverts. "
+                   f"A positive margin smaller than the difference in magnitudes ({fmt(abs(abs(1e3 * dc['sp_eq_v']) - float(gen.THRESHOLD_MV)), 2)} mV) does not by itself clear the switching point.")
     controls = [(uid, r) for uid, r in results.items() if "transient" in r]
     if controls:
         strong = sum(r["transient"]["control"]["errors"] > r["transient"]["codes"]["11"]["sequence"]["errors"] for _, r in controls)
@@ -871,6 +871,7 @@ def sequence_section(results: dict[str, dict]) -> list[str]:
             ok = [code for code in EYE_CODES if r["transient"]["codes"][code]["sequence"]["errors"] == 0]
             out.append(f"| {pvt(r['point'])} | {fmt_ns(r['transient']['latency_ns'])} | " + " | ".join(cells) + f" | {', '.join(ok) or 'none'} |")
         out += ["", f"Zero-error points per code at {len_m} m: " + ", ".join(f"{c}: {n} of {counted}" for c, n in passing.items()) + "."]
+    out += [""] + supply_section(results)
     out += ["### Launch endpoints at tt / 27 C / 3.30 V", "",
             "| length | launch peak (V) | errors 00 / 01 / 10 / 11 |", "|---|---|---|"]
     for len_m in LENGTHS:
@@ -885,6 +886,26 @@ def sequence_section(results: dict[str, dict]) -> list[str]:
     return out + [""]
 
 
+def supply_section(results: dict[str, dict]) -> list[str]:
+    decks = [r for _, r in graded_decks(results, 100)]
+    if not decks:
+        return []
+    out = ["### 100 m replay by supply", "",
+           "Each graded 1.00 V-peak point counts once. The last column requires zero sequence errors and a positive analog slicing margin from the same boost code. "
+           "The decoded sequence and the slicer-input margin each use their own best phase.", "",
+           "| supply | graded points | any code with zero errors | same code with zero errors and positive slicing margin |",
+           "|---|---|---|---|"]
+    for vdd in sorted({r["point"]["vdd"] for r in decks}):
+        zero_error_margins = [
+            [code["eye"]["margin_v"] for code in r["transient"]["codes"].values() if code["sequence"]["errors"] == 0]
+            for r in decks if r["point"]["vdd"] == vdd
+        ]
+        zero_errors = sum(bool(margins) for margins in zero_error_margins)
+        positive_margin = sum(any(margin > 0 for margin in margins) for margins in zero_error_margins)
+        out.append(f"| {vdd:.2f} V | {len(zero_error_margins)} | {zero_errors} | {positive_margin} |")
+    return out + [""]
+
+
 def one_fixed_setting(results: dict[str, dict]) -> list[str]:
     out = ["## Does one fixed equalizer setting cover 0 to 100 m?", ""]
     table = {}
@@ -894,7 +915,7 @@ def one_fixed_setting(results: dict[str, dict]) -> list[str]:
         table[len_m]["_n"] = len(decks)
     inter = [(uid, r) for uid, r in nominal_only(transient_decks(results, INTERMEDIATE_LEN_M)) if "transient" in r]
     cover = [c for c in EYE_CODES if all(table[len_m][c] == table[len_m]["_n"] and table[len_m]["_n"] for len_m in LENGTHS)]
-    out += ["A setting covers a length when its slicer outputs match the launched sequence at every scored UI at every one of the 45 points (and at 50 m for the one point run):", ""]
+    out += ["At each endpoint length, a code covers the graded points if it decodes every scored UI in each 1.00 V-peak deck. The 50 m column shows the nominal replay.", ""]
     out += ["| code | 0 m: zero-error points | 100 m: zero-error points | 50 m (tt / 27 C / 3.30 V) |", "|---|---|---|---|"]
     for c in EYE_CODES:
         mid = next((r["transient"]["codes"][c]["sequence"]["errors"] for _, r in inter), None)
@@ -903,23 +924,28 @@ def one_fixed_setting(results: dict[str, dict]) -> list[str]:
     if not table[0]["_n"] or not table[100]["_n"]:
         out.append("Not decidable from this record: a length has no graded deck.")
     elif cover:
-        out.append(f"**Yes: one fixed setting (b1 b0 = {', '.join(cover)}) covers 0 to 100 m** on the points run.")
+        codes = ", ".join(f"`{c}`" for c in cover)
+        out.append(f"**Yes.** The sequence matches at every graded point at both endpoint lengths with {codes}.")
     else:
-        best = {len_m: max(table[len_m][c] for c in EYE_CODES) for len_m in LENGTHS}
+        maxima = []
+        for len_m in LENGTHS:
+            counts = table[len_m]
+            best = max(counts[c] for c in EYE_CODES)
+            codes = ", ".join(f"`{c}`" for c in EYE_CODES if counts[c] == best)
+            maxima.append(f"At {len_m} m, the maximum is {best} of {counts['_n']} zero-error points ({codes}).")
+        out.append("**No.** " + " ".join(maxima))
         covering = {len_m: [c for c in EYE_CODES if table[len_m][c] == table[len_m]["_n"]] for len_m in LENGTHS}
-        out.append(f"**No.** The best single setting has zero errors at {best[0]} of {table[0]['_n']} point(s) at 0 m and {best[100]} of {table[100]['_n']} at 100 m. "
-                   f"Settings with zero errors at every point of one length: 0 m: {', '.join(covering[0]) or 'none'}; 100 m: {', '.join(covering[100]) or 'none'}.")
         if covering[0] and covering[100]:
             out.append("Two settings cover the two lengths on the points run (one per length); the adaptation loop that would choose between them is out of scope.")
         elif covering[0]:
             far = length_stats(results, 100, with_full=True)
-            out.append("No setting decodes 100 m on the points run, so the number of settings needed is not bounded by this record: at least two (the flat code for 0 m and a "
-                       f"boosted code behind the channel). At 100 m the boosted codes open the eye between adjacent levels to {fmt(far['eye'][0], 4)} mV at most ({fmt(far['eye'][1], 3)} of the outer amplitude), "
+            out.append("Every code has sequence errors at some graded 100 m points. "
+                       f"At 100 m the boosted codes open the eye between adjacent levels to {fmt(far['eye'][0], 4)} mV at most ({fmt(far['eye'][1], 3)} of the outer amplitude), "
                        f"but {zero_share(far)} % of the wrong UIs are zero-level UIs and {far['positive']} of {far['margins']} code-points keep every scored UI clear of the +/- {gen.THRESHOLD_MV} mV thresholds "
                        "(a slicing margin above zero): the channel's ISI moves the zero level by more than the thresholds allow. The channel removes 9.1 dB more at 31.25 MHz than at 1 MHz and 14.1 dB more at 62.5 MHz (spec section 4.4); the equalizer "
                        "must put that back, and a single-pole shelf cannot follow a square-root loss (the AC table's shortfall at 62.5 MHz). The record does not say which change would close it.")
         else:
-            out.append("No setting decodes 0 m on the points run; see the eye and sequence tables.")
+            out.append("Every code has sequence errors at some graded 0 m points.")
     return out + [""]
 
 

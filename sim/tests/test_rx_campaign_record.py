@@ -32,7 +32,8 @@ def code(errors: int, zero: int | None = None, height_mv: float = 100.0, norm: f
     at the zero level and the rest at +1."""
     zero = errors if zero is None else zero
     return {"eye": {"height_mv": height_mv, "height_norm": norm, "margin_v": margin_v},
-            "sequence": {"errors": errors, "errors_by_level": {"1": errors - zero, "0": zero, "-1": 0}}}
+            "sequence": {"errors": errors, "timing_margin_ns": 0.0,
+                         "errors_by_level": {"1": errors - zero, "0": zero, "-1": 0}}}
 
 
 def deck(len_m: float, errors: list[int], amp: float = 1.0, zero: int | None = None, margin_v: float = -0.1) -> dict:
@@ -113,16 +114,45 @@ def test_the_summary_and_the_fixed_setting_verdict_are_counted_from_the_units(ca
     assert "2.80 V peak Manchester**: 1 of 2 points are inside the D10 limits; the others fail on vbd_mep_min (see the table)." in summary
     assert campaign.summary_section({}) == ["## Summary", ""]
     verdict = "\n".join(campaign.one_fixed_setting(results))
-    assert "**No.** The best single setting has zero errors at 2 of 2 point(s) at 0 m and 0 of 2 at 100 m." in verdict
-    assert "0 m: 00; 100 m: none" in verdict and "at least two (the flat code for 0 m and a boosted code behind the channel)" in verdict
+    assert "**No.** At 0 m, the maximum is 2 of 2 zero-error points (`00`)." in verdict
     assert "but 43 % of the wrong UIs are zero-level UIs and 4 of 8 code-points keep every scored UI clear" in verdict
     assert "errors 00 | margin ns" not in verdict
+
+
+def test_fixed_setting_report_names_different_winners_by_length(campaign):
+    results = {
+        "r0m": deck(0, [0, 10, 20, 30]),
+        "r100m_a": deck(100, [300, 0, 250, 400]),
+        "r100m_b": deck(100, [310, 210, 0, 410]),
+    }
+    verdict = "\n".join(campaign.one_fixed_setting(results))
+    assert "**No.** At 0 m, the maximum is 1 of 1 zero-error points (`00`)." in verdict
+    assert "At 100 m, the maximum is 1 of 2 zero-error points (`01`, `10`)." in verdict
+
+
+def test_supply_counts_require_zero_errors_and_positive_margin_on_the_same_code(campaign):
+    low = deck(100, [30, 0, 0, 40], margin_v=0.05) | {"point": NOMINAL | {"vdd": 2.97}}
+    nominal = deck(100, [30, 0, 20, 40])
+    nominal["transient"]["codes"]["10"]["eye"]["margin_v"] = 0.05
+    results = {
+        "low": low,
+        "nominal": nominal,
+        "high": deck(100, [30, 10, 20, 40], margin_v=0.05) | {"point": NOMINAL | {"vdd": 3.63}},
+        "launch_endpoint": deck(100, [0, 0, 0, 0], amp=0.95, margin_v=0.05),
+        "full": deck(100, [0, 0, 0, 0], margin_v=0.05) | {"group": "full", "full": True},
+        "missing": {"group": "replay", "point": NOMINAL, "len_m": 100, "status": "missing"},
+    }
+    sequence = campaign.sequence_section(results)
+    assert "| 2.97 V | 1 | 1 | 1 |" in sequence
+    assert "| 3.30 V | 1 | 1 | 0 |" in sequence
+    assert "| 3.63 V | 1 | 0 | 0 |" in sequence
 
 
 def test_a_full_deck_stands_in_when_no_replay_deck_is_graded(campaign):
     full = deck(100, [310, 210, 260, 410]) | {"group": "line", "full": True}
     verdict = "\n".join(campaign.one_fixed_setting({"r0m": deck(0, [0, 40, 50, 60]), "full100m": full}))
-    assert "| 00 | 1 of 1 | 0 of 1 | not run |" in verdict and "0 m: 00; 100 m: none" in verdict
+    assert "| 00 | 1 of 1 | 0 of 1 | not run |" in verdict
+    assert "At 100 m, the maximum is 0 of 1 zero-error points" in verdict
     assert "Not decidable from this record" in "\n".join(campaign.one_fixed_setting({}))
 
 
@@ -154,7 +184,9 @@ def test_the_ac_table_states_both_pin_thresholds_in_millivolts(campaign):
                     "shortfall_db": {c: {f: 1.0 for f in ("31m25mhz", "62m5mhz")} for c in codes},
                     "thresholds": {"sp_in_v": 0.3083, "sn_in_v": -0.3083, "sp_eq_v": -0.4563, "sn_eq_v": 0.4563, "eq_out_cm_v": 1.94}}
     assert "| 308.3 / -308.3 | -456.3 / 456.3 |" in "\n".join(campaign.ac_section({"ac_tt": point}))
-    assert "a positive margin smaller than the difference (6.3 mV)" in "\n".join(campaign.summary_section({"ac_tt": point}))
+    summary = "\n".join(campaign.summary_section({"ac_tt": point}))
+    assert "`sp` switches at -456.3 mV in v(eqp) - v(eqn) at DC" in summary
+    assert "A positive margin smaller than the difference in magnitudes (6.3 mV)" in summary
 
 
 def test_a_unit_is_graded_only_from_the_launch_whose_status_it_carries(campaign):
