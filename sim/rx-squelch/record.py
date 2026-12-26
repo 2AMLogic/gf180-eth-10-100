@@ -147,7 +147,7 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
             "- **Evidence class**: schematic (pre-layout), interim -- **no spec row is scored** (spec section 2.3). The spec is `proposed`.",
             f"- **DUT**: design/netlist/eth_rx_squelch.spice (klt netlist --block export of design/eth_rx_squelch.sch), sha256 {dut}; rtl/eth_10baset_squelch.v",
             "- **Ideal elements**: the nine tail current sources inside the DUT (three per comparator, 100 uA each); the RX pins are driven by ideal voltage sources about AVDD (spec section 4.4 direct-pin rule: channel, magnetics and termination bypassed)",
-            "- **Coding order**: the bench drives today's RTL order (a 1 is high then low), the reverse of IEEE 802.3 (issue #45)",
+            "- **Coding order**: the bench drives a 1 low then high and a 0 high then low, matching the receiver after #45. The earlier single-point record used the previous order.",
             f"- **Matrix requested**: M45 plus res_ff and res_ss at the nine temperature-supply points ({total} points): the threshold string and the loads are on-chip resistors. No MIM capacitor is in the block.",
             f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
             f"- **Engine**: ngspice {env.get('engine_version')} on the batch fleet" if not fleet.get("local") else f"- **Engine**: ngspice {env.get('engine_version')}, local single units",

@@ -45,10 +45,10 @@ PULSE_SPACING_NS = 2500.0
 
 
 def frame_levels() -> list[int]:
-    """The line level (+1 / -1) of every half bit: a 1 is high then low."""
+    """The line level (+1 / -1) of every half bit in IEEE 802.3 order."""
     out = []
     for bit in PREAMBLE + PAYLOAD:
-        out += [1, -1] if bit else [-1, 1]
+        out += [-1, 1] if bit else [1, -1]
     return out
 
 
