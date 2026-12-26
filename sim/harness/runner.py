@@ -8,23 +8,14 @@ the ``.control`` measurement block) is generated here; the fragment supplies
 only the circuit. :func:`run_point` / :func:`run_grid` invoke ngspice on the
 composed deck and parse its ``print`` output back into named measurements.
 
-EXTENSION POINT -- ``extra_subckts``: a callable ``(pdk) -> list[str]`` a
-block passes to :func:`compose_deck` to inject block-specific subckt
-wrappers ahead of the testbench include -- gf180-sar-adc's harness uses
-exactly this shape (there named ``mim_wrapper_subckts``) to bind a
-PDK-variant-specific MIM capacitor model to a stable subckt name a CDAC
-testbench can instantiate without hardcoding a metal-stack assumption. A
-block with no such need passes nothing; the generic core never assumes one
-exists.
-
 SHARED SUBCIRCUITS -- a testbench manifest may name shared subcircuit files
 (``"subckts": ["../../common/channel_100basetx.spice"]``, this block's
 off-chip channel fixture) that the fragment instantiates but cannot
 ``.include`` itself. ``testbench.load`` resolves and captures them,
 :func:`compose_deck` includes each one -- the frozen copy once
-``testbench.freeze`` has run -- between the PDK models and any
-``extra_subckts``, and the same ownership rules as the fragment apply to
-their text.
+``testbench.freeze`` has run -- between the PDK models and the
+fragment, and the same ownership rules as the fragment apply to their
+text.
 """
 
 from __future__ import annotations
@@ -38,7 +29,6 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from collections.abc import Callable
 
 from .corners import PvtPoint, check_unique_artifact_ids
 from .pdk import Pdk
@@ -69,8 +59,6 @@ _ERROR_RE = re.compile(
 # explicit `quit N` in the control block exits N. Only 0 is success; there is
 # no documented benign nonzero exit, so none is whitelisted.
 ACCEPTED_EXIT_CODES = frozenset({0})
-
-ExtraSubckts = Callable[[Pdk], list[str]]
 
 
 def absolute_path(path: Path | str) -> Path:
@@ -109,7 +97,6 @@ def compose_deck(
     pdk: Pdk,
     point: PvtPoint,
     num_threads: int = 0,
-    extra_subckts: ExtraSubckts | None = None,
 ) -> str:
     """Build the complete, self-contained ngspice deck for one PVT point.
 
@@ -121,8 +108,6 @@ def compose_deck(
     caller's ``jobs`` (see :func:`run_grid`), not from ngspice's internal
     threads; ``num_threads=1`` is usually the faster setting on a
     contended host.
-
-    ``extra_subckts`` -- see the module docstring's EXTENSION POINT.
 
     Composition refuses competing definitions of the harness-owned PVT
     parameters from either side: a ``params`` collision or a fragment
@@ -166,9 +151,6 @@ def compose_deck(
         lines.append("* ---- shared subcircuits (manifest 'subckts', frozen with the run) --")
         for path in tb.subckt_paths:
             lines.append(f'.include "{absolute_path(path)}"')
-
-    if extra_subckts is not None:
-        lines += ["", *extra_subckts(pdk)]
 
     lines += [
         "",
@@ -275,7 +257,6 @@ def run_point(
     timeout_s: int = DEFAULT_TIMEOUT_S,
     log_dir: Path | None = None,
     num_threads: int = 0,
-    extra_subckts: ExtraSubckts | None = None,
 ) -> PointResult:
     """Simulate one PVT point. Never raises for simulation failure.
 
@@ -296,9 +277,7 @@ def run_point(
     log_dir.mkdir(parents=True, exist_ok=True)
     deck_path = workdir / f"{point.corner_id}.spice"
     log_path = log_dir / f"{point.corner_id}.log"
-    deck_text = compose_deck(
-        tb, pdk, point, num_threads=num_threads, extra_subckts=extra_subckts
-    )
+    deck_text = compose_deck(tb, pdk, point, num_threads=num_threads)
     deck_path.write_text(deck_text)
     kept_deck = deck_path
     if log_dir != workdir:
@@ -404,7 +383,6 @@ def run_grid(
     on_result=None,
     log_dir: Path | None = None,
     num_threads: int = 0,
-    extra_subckts: ExtraSubckts | None = None,
 ) -> list[PointResult]:
     """Run every PVT point; results come back in grid order regardless of jobs."""
     # Refuse before any worker starts: points sharing an id would overwrite
@@ -419,7 +397,7 @@ def run_grid(
         index, point = index_point
         result = run_point(
             tb, pdk, point, workdir, timeout_s=timeout_s, log_dir=log_dir,
-            num_threads=num_threads, extra_subckts=extra_subckts,
+            num_threads=num_threads,
         )
         results[index] = result
         if on_result is not None:
