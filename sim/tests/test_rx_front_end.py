@@ -1,8 +1,9 @@
 """The 100BASE-TX receive front end of issue #49: the committed schematic
 sheets and netlist are what their generator writes and say what it means,
-the bench is labelled as the schematic evidence it is, and on the pinned
-toolchain one PVT point shows the equalizer boosting and both slicers
-switching, while the first cut's 153 fF capacitors show no boost.
+the AC bench (the issue #55 grid, built from the generator) is labelled as
+the schematic evidence it is, and on the pinned toolchain one PVT point
+shows the equalizer boosting and both slicers switching, while the first
+cut's 153 fF capacitors show no boost.
 
 The simulator tests need ``ngspice``, the ``gf180mcuD`` PDK and the toolchain
 ``sim/toolchain.json`` pins; when any is absent they skip with the reason.
@@ -33,7 +34,9 @@ from harness import pdk, runner, testbench, toolchain  # noqa: E402
 from harness.corners import PvtPoint, resolve_corners  # noqa: E402
 from harness.pdk import PdkConfigError, PdkNotFound  # noqa: E402
 
-EXPERIMENT = SIM_DIR / "rx-fe-dc-ac"
+#: The AC bench is the issue #55 grid: the issue #49 measurement, whose
+#: single-point bench was removed in issue #79, at every PVT point.
+EXPERIMENT = SIM_DIR / "rx-fe-ac-grid"
 NETLIST = DESIGN / "netlist" / "eth_rx_fe.spice"
 #: The top sheet has no symbol of its own; the two cells do.
 SHEETS = {"eth_rx_fe": (".sch",), "rx_slicer": (".sch", ".sym"), "rx_inv": (".sch", ".sym")}
@@ -132,16 +135,9 @@ def test_the_slicers_share_the_reference_and_swap_the_signal():
     assert p[5] == "sp" and n[5] == "sn"
 
 
-def test_the_committed_bench_is_what_the_generator_writes(tmp_path):
-    gen_benches.generate(tmp_path)
-    for name in ("tb.json", "rx_fe_dc_ac.spice"):
-        assert (tmp_path / name).read_text() == (EXPERIMENT / "testbench" / name).read_text(), (
-            f"{name} was edited by hand; re-run sim/rx-front-end/gen_benches.py")
-
-
 def test_the_bench_is_labelled_as_schematic_evidence_with_its_ideal_elements():
     tb = testbench.load(EXPERIMENT)
-    assert tb.corners == ("tt",) and tb.temperatures_c == (27.0,) and tb.supply_tolerance == 0
+    assert tb.corners == ("mos",) and tb.temperatures_c == (-40.0, 27.0, 125.0) and tb.supply_tolerance == 0.1
     assert tb.nominal_supply_v == 3.3 and tb.netlist_provenance == "schematic"
     assert tb.subckts == (NETLIST,)
     assert "no spec row" in tb.claim and "not claimed" in tb.claim and "row 17" in tb.claim
@@ -192,11 +188,11 @@ def require_tools():
 
 
 def one_point(tmp_path: Path, dut: Path | None = None) -> dict[str, float]:
-    """Measurements of the bench at tt / 27 C / 3.3 V, optionally against
-    another copy of the DUT netlist."""
+    """Measurements of the AC bench at tt / 27 C / 3.3 V, built from the
+    generator, optionally against another copy of the DUT netlist."""
     found = require_tools()
-    directory = tmp_path / "rx-fe-dc-ac" / "testbench"
-    gen_benches.generate(directory)
+    gen_benches.generate_all(tmp_path)
+    directory = tmp_path / "rx-fe-ac-grid" / "testbench"
     doc = json.loads((directory / "tb.json").read_text())
     doc["subckts"] = [str(dut or NETLIST)]
     (directory / "tb.json").write_text(json.dumps(doc, indent=2) + "\n")

@@ -10,6 +10,46 @@ _None yet._
 
 ## Entries
 
+### 2026-12-26
+
+- **PR #97**: Re-run the RX front end campaign on the fleet and grade only trees that ran the staged decks (issue #55)
+- **PR #100**: perf(sim): load each bias-generator testbench once per stage (issue #99)
+- **PR #101**: refactor(sim): run the squelch campaign's debug unit through harness.batch.run_local
+- **PR #96**: refactor(verification): share one scratch request builder across the four RTL fault regressions (issue #87)
+- **PR #94**: refactor(sim): use the harness PVT grid in five analog campaigns
+- **PR #92**: feat(rtl): RMII Rev 1.2 MAC interface with golden model, bench and CI job (issue #46)
+- **PR #93**: sim(rx-squelch): launch the fleet job without blocking, name refused launches, sweep the data check (issue #66)
+- **PR #90**: refactor(sim): share the campaigns' run_local and fleet_summary through harness.batch
+- **PR #91**: Equalizer tail mirror at 41/40 um restores the nominal 100 m decode; RX campaign record (issue #55)
+- **PR #89**: test(sim): characterize signal detect at the hot slow corner
+- **PR #82**: sim(rx-front-end): record on the mirrored-tail netlist; the 100 m sequence check fails
+- **PR #84**: fix(sim): batch submit hands klt the harness's PDK install; VCO bench checks the staircase rises (issue #50)
+- **PR #85**: feat: recover 100BASE-TX data with an eight-phase digital CDR
+- **PR #86**: fix: drive the squelch bench in receiver Manchester order
+- **PR #83**: fix(rtl): 10BASE-T Manchester in IEEE 802.3 order, a 1 low then high (issue #45)
+- **Issue #74** (closed): Remove the unused *_spread_pct check kinds and allow_unswept_axes from the sim harness
+- **Issue #73** (closed): Remove the unfilled layout/toolchain.json starter pin, which no layout runner reads
+- **Issue #99** (closed): Load each bias-generator testbench once per stage instead of 496 times
+- **Issue #95** (closed): Reuse the harness single-unit runner for 10BASE-T squelch debug runs
+- **Issue #87** (closed): Share the scratch request builder for four cocotb RTL fault regressions
+- **Issue #88** (closed): Use the harness PVT grid in five analog campaigns
+- **Issue #46** (closed): Add the RMII interface with TX and RX elasticity buffers, and run the cocotb benches in CI
+- **Issue #81** (closed): Share the copied run_local and fleet_summary helpers across the sim campaigns
+- **Issue #47** (closed): Design the 100BASE-TX phase-picking CDR: decision record, RTL and lock and jitter bench
+- **Issue #45** (closed): 10BASE-T Manchester polarity is reversed relative to IEEE 802.3 (transmit, receive and golden model)
+
+### 2026-12-25
+
+- **PR #78**: 10BASE-T receive comparator with squelch and bench (tt only; M45 grid pending)
+- **PR #80**: feat(sim): MDI return-loss bench for spec row 16 (M45 record pending)
+- **PR #76**: Add 100BASE-TX signal detect circuit, filter and bench (first point only; grid pending)
+- **PR #75**: feat(design): RX slicer threshold at 450 mV; 100 m sequence record is on the ideal-tail netlist (issue #55, partial)
+- **PR #77**: feat(analog): bias generator from the pinned bandgap (M81 campaign pending)
+- **PR #72**: docs(sim): index all 27 spec rows in sim/spec-coverage.md, with a test
+- **Issue #68** (closed): Add an MDI return-loss bench for the TX and RX pairs over 1 to 31.25 MHz (spec row 16)
+- **Issue #65** (closed): Design the bias generator from the pinned gf180-bandgap reference and replace the ideal current sources
+- **Issue #69** (closed): Add sim/spec-coverage.md indexing all 27 spec rows, with a test that keeps it complete
+
 ### 2026-12-24
 
 - **PR #63**: feat(sim): RX front end through the channel: the whole campaign on the batch fleet, every grid graded (issue #55)

@@ -77,49 +77,55 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   (`stage`, `submit bias|trim|typ`, `collect`, `local`) runs them over M81 (the
   `m81` corner set) on the batch fleet and writes the record under
   `bias-gen/records/`.
-- `rx-front-end/` — the 100BASE-TX receive front end bench (issue #49):
-  `gen_benches.py` authors `rx-fe-dc-ac/`, one `tb.json` + fragment that
-  instantiates `design/netlist/eth_rx_fe.spice` four times (the boost codes
-  `b1 b0` of instances 00, 01, 10 and 11) and records in one deck per PVT
-  point the operating point, the equalizer's differential AC gain from the
-  pins at 1, 5, 10, 20, 31.25, 62.5, 100 and 200 MHz for every code, and the
-  two slicer thresholds from a DC sweep of the differential pin voltage
-  about the rail common mode. Derived measurements sit beside them in the
-  same record: each code's tilt at 31.25 and 62.5 MHz against 1 MHz, its
-  boost over the flat code, the section 4.4 channel loss at 1, 31.25 and
-  62.5 MHz, and the shortfall against the 9.1 dB and 14.1 dB loss
-  differences. It is a `characterization` record with no checks: the bias
-  currents are current sources inside the DUT and the threshold reference
+- `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
+  and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
+  fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the
+  boost codes `b1 b0` of instances 00, 01, 10 and 11) and records in one deck
+  per PVT point, over the 45-point grid, the operating point, the
+  equalizer's differential AC gain from the pins at 1, 5, 10, 20, 31.25,
+  62.5, 100 and 200 MHz for every code, and the two slicer thresholds from a
+  DC sweep of the differential pin voltage about the rail common mode.
+  Derived measurements sit beside them in the same record: each code's tilt
+  at 31.25 and 62.5 MHz against 1 MHz, its boost over the flat code, the
+  section 4.4 channel loss at 1, 31.25 and 62.5 MHz, and the shortfall
+  against the 9.1 dB and 14.1 dB loss differences. It is a
+  `characterization` record with no checks: the bias input is an ideal
+  50 uA source into each instance's `ibias` port and the threshold reference
   is an ideal `vrefp` / `vrefn` pair per instance, centred on that instance's
   equalizer output common mode and spanning the grader's threshold
-  (`measure/rx_eye.py` `VTH`, 450 mV), and every record says so. The committed
-  #49 record predates issue #55's threshold change (it was taken with a
-  120 mV reference on that issue's netlist; its frozen inputs are beside
-  it). It is the single point tt / 27 C / 3.30 V
-  (`--subset-reason` carries why); `tests/test_rx_front_end.py` also holds
-  the generator, netlist-connectivity and labelling checks of
-  `design/eth_rx_fe.sch`.
-  Issue #55 adds, from the same generator: `rx-fe-ac-grid/` (that fragment
-  over the 45-point grid), `rx-fe-terminal/` (the spec section 6.6 RX
-  fixture at 3.63 V: signed terminal voltages of the 6 V followers and the
-  3.3 V equalizer pair against the DR-0001 D10 limits, for the 1.05 V
-  MLT-3 and the 2.80 V Manchester launch), and the transient benches in two
-  stages because a deck with the 100 m channel costs about half an hour of
-  one core: `rx-fe-line-chan/` / `rx-fe-line-direct/` drive the section
-  4.4 launch through the channel and the DUT's RX magnetics once and bring
-  the differential pin voltage home (`pin.txt`), and `rx-fe-replay/` --
-  written by `campaign.py` under `_build/` from that waveform -- drives it
-  into the front end at every PVT point; `rx-fe-chan/` / `rx-fe-direct/`
-  keep the channel, the magnetics and the DUT in one deck and check the
-  replay. Every transient deck holds the four boost codes and one control
-  instance whose reference pair is swapped. `campaign.py` (`stage`,
-  `submit`, `collect`, `local`) ships the decks to the batch fleet as
-  `klt sim` deck lists and grades what comes back into the append-only
-  record under `rx-front-end/records/`; `measure/rx_pattern.py` is the
-  stimulus (2047 bits of scrambled IDLE from the reset state, twice, the
-  second copy scored) and `measure/rx_eye.py` the grader (best phase,
-  sequence check, eye). `tests/test_rx_channel.py` holds the generator,
-  labelling, stimulus and grader checks, and `tests/test_rx_campaign_record.py`
+  (`measure/rx_eye.py` `VTH`, 450 mV), and every record says so. The
+  issue #49 single-corner record (tt / 27 C / 3.30 V) is kept under
+  `rx-fe-dc-ac/records/` with its frozen inputs and netlist snapshot. It
+  predates issue #55's threshold change (it was taken with a 120 mV
+  reference and ideal tail current sources inside the cell, on that
+  issue's netlist) and is reproduced from those frozen inputs, not from a
+  current bench: the one-point `rx-fe-dc-ac` bench was removed in issue #79
+  because the grid bench's fragment was byte-identical and the grid covers
+  that point. `tests/test_rx_front_end.py` also holds the generator,
+  netlist-connectivity and labelling checks of `design/eth_rx_fe.sch`, and
+  its simulator tests build the AC bench from the generator and run the
+  single point tt / 27 C / 3.30 V locally.
+  From the same generator, issue #55 adds `rx-fe-terminal/` (the spec
+  section 6.6 RX fixture at 3.63 V: signed terminal voltages of the 6 V
+  followers and the 3.3 V equalizer pair against the DR-0001 D10 limits, for
+  the 1.05 V MLT-3 and the 2.80 V Manchester launch), and the transient
+  benches in two stages because a deck with the 100 m channel costs about
+  half an hour of one core: `rx-fe-line-chan/` / `rx-fe-line-direct/` drive
+  the section 4.4 launch through the channel and the DUT's RX magnetics
+  once and bring the differential pin voltage home (`pin.txt`), and
+  `rx-fe-replay/` -- written by `campaign.py` under `_build/` from that
+  waveform -- drives it into the front end at every PVT point;
+  `rx-fe-chan/` / `rx-fe-direct/` keep the channel, the magnetics and the
+  DUT in one deck and check the replay. Every transient deck holds the four
+  boost codes and one control instance whose reference pair is swapped.
+  `campaign.py` (`stage`, `submit`, `collect`, `local`) ships the decks to
+  the batch fleet as `klt sim` deck lists and grades what comes back into
+  the append-only record under `rx-front-end/records/`;
+  `measure/rx_pattern.py` is the stimulus (2047 bits of scrambled IDLE from
+  the reset state, twice, the second copy scored) and `measure/rx_eye.py`
+  the grader (best phase, sequence check, eye).
+  `tests/test_rx_channel.py` holds the generator, labelling, stimulus and
+  grader checks, and `tests/test_rx_campaign_record.py`
   the record layer: what it says of a fleet launch, of an earlier launch
   kept beside it, and the Summary it counts from the graded units. The
   first record (`20261224-162028-62f8fad`) holds seven single local points
@@ -275,22 +281,14 @@ python3 -m harness.cli selftest smoke-tx-channel --jobs 2 --num-threads 1
 python3 -m harness.cli run smoke-tx-channel --jobs 2 --num-threads 1      # records the 45-point matrix
 ```
 
-The receive front end bench is a one-point characterization, so a recorded
-run names why it is not a matrix (the reason is kept in the record):
-
-```
-python3 -m harness.cli run rx-fe-dc-ac --corners tt --num-threads 1 \
-    --subset-reason "single-corner schematic record (issue #49); the grid is issue #55"
-```
-
-The issue #55 benches go through their campaign, never the local grid runner
-(a stated `batch.job_timeout_s` keeps each job under the fleet's ceiling; on
-the fleet the 100 m line deck took 1054 s, the 100 m full deck 1680 s and a
-replay deck 90 to 135 s). A job's decks run concurrently in waves of the
-fleet worker's pool, which is two without `options.max_workers`; the line
-benches (no DUT in them) and the two full decks (with it) are separate
-groups of two decks per job, and the replay grid stages a pool of eight with
-16 decks per job:
+The receive front end benches go through their campaign, never the local
+grid runner (a stated `batch.job_timeout_s` keeps each job under the
+fleet's ceiling; on the fleet the 100 m line deck took 1054 s, the 100 m
+full deck 1680 s and a replay deck 90 to 135 s). A job's decks run
+concurrently in waves of the fleet worker's pool, which is two without
+`options.max_workers`; the line benches (no DUT in them) and the two full
+decks (with it) are separate groups of two decks per job, and the replay
+grid stages a pool of eight with 16 decks per job:
 
 ```
 python3 sim/rx-front-end/campaign.py stage
@@ -302,7 +300,15 @@ python3 sim/rx-front-end/campaign.py submit replay --resume   # only when a shar
 python3 sim/rx-front-end/campaign.py attach replay klt-sim-... # what an earlier launch's finished jobs ran
 python3 sim/rx-front-end/campaign.py collect
 python3 sim/rx-front-end/campaign.py local r0m_tt_27c_3.30v   # one debug point
+python3 sim/rx-front-end/campaign.py local ac_tt_27c_3.30v    # one AC point, likewise
 ```
+
+There is no one-point `harness.cli run` for the AC bench any more: the
+single-point `rx-fe-dc-ac` bench was removed in issue #79, and `run
+rx-fe-ac-grid --corners tt` is nine points, which belongs on the fleet. A
+single local AC point is `campaign.py local ac_<pvt>` above, or the
+simulator tests in `tests/test_rx_front_end.py`, which build the bench from
+the generator and run tt / 27 C / 3.30 V.
 
 `submit` passes `--wait-for-capacity 600`. A shard whose launch is still
 refused after that wait (`batch_no_capacity`, the fleet's shared vCPU
