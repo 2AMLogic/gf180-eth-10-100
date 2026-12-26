@@ -1,0 +1,13 @@
+{
+  "schema": "klt.functional_verification.request/1",
+  "engine": "icarus",
+  "sources": ["../rtl/eth_100basetx_line.v", "../rtl/eth_100basetx_cdr.v"],
+  "hdl_toplevel": "eth_100basetx_cdr",
+  "testbench": { "module": "test_cdr", "testcase": null },
+  "requires_tools": [ { "name": "iverilog", "version": "13.0" } ],
+  "options": {
+    "coverage": false,
+    "timescale": ["1ns", "1ps"],
+    "random_seed": 20261226
+  }
+}

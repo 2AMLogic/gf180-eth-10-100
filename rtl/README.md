@@ -94,6 +94,14 @@ Verilog sources.
   monitor that tells fast link pulses from normal ones, the link pulse
   detector and the connection to the 10BASE-T and 100BASE-TX blocks in a
   top level are not modelled.
+- [`eth_100basetx_cdr.v`](eth_100basetx_cdr.v) recovers 100BASE-TX data
+  from eight retimed slicer samples per 125 MHz clock. It tracks the
+  transition phase, selects the eye center and passes zero, one or two
+  symbols per word to `eth_100basetx_rx` in `eth_100basetx_line.v`.
+  `rx_valid` qualifies a recovered nibble. `rx_locked` reports descrambler
+  lock. Tie `freeze` low for normal operation. The sampler interface is
+  provisional. [DR-0003](../spec/decision-records/DR-0003-100basetx-cdr.md)
+  describes the filter, wrap handling and timing reserve.
 - `eth_100basetx_line.v` -- the 100BASE-TX line-coding chain of the IEEE 802.3
   Clause 24 PCS: 4B/5B framing with the /J/ /K/, /T/ /R/ and /I/ code groups,
   the 11-bit side-stream scrambler, NRZI and MLT-3 on the transmit side, and
@@ -106,8 +114,9 @@ Verilog sources.
   met by it. Yosys synthesizes it without a finding. Its port names, the
   nibble-wide MAC interface and its one-unit-interval clock are provisional
   until the spec is ratified (issue #1); the RMII/MII timing, 10BASE-T,
-  auto-negotiation, the CDR, the elasticity buffer and the analog pin
-  contract are not modelled.
+  auto-negotiation, the elasticity buffer and the analog pin contract
+  are not modelled. This top uses the shared receiver at a fixed one
+  symbol per clock, bypassing the CDR.
 - `eth_10baset.v` -- the 10BASE-T digital line side of IEEE 802.3 Clause 14:
   Manchester coding in the IEEE 802.3 order (a 1 low then high; issue #45
   found it reversed) with the preamble and SFD and the start-of-idle on the
