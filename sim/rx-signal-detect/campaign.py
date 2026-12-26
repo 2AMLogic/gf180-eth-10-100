@@ -29,7 +29,9 @@ the RTL's sd picks the select state's comparator pair) and writes the record.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -41,6 +43,7 @@ SIM = HERE.parent
 REPO = SIM.parent
 sys.path.insert(0, str(SIM))
 
+from harness.batch import unit_verdict
 from harness.corners import CORNERS  # noqa: E402
 from measure import rx_pattern as pat  # noqa: E402
 
@@ -143,11 +146,49 @@ def idle_points(vpeak: float, stop_ns: float, step_ns: float | None = None, afte
             for t, level in pat.trapezoid(levels, pat.UI_NS, pat.EDGE_NS, pat.T0_NS)]
 
 
+def pin_samples(data: bytes) -> list[tuple[float, float]]:
+    """ngspice wrdata time (seconds) and differential voltage, in ns and V."""
+    return [(float(t) * 1e9, float(v)) for t, v in (row.split() for row in data.splitlines())]
+
+
+def line_input(uid: str) -> tuple[list[tuple[float, float]], dict]:
+    """Select one complete waveform and describe the same bytes used by the deck."""
+    stop_ns = line_stimuli()[uid][2]
+    for source in ("fleet", "local", "linear"):
+        info = {"source": source}
+        if source == "linear":
+            directory = BUILD / "linear"
+            check = directory / "check.txt"
+            if uid != "idle100" or not check.is_file():
+                continue
+            info["pulse_check"] = check.read_text().split()
+        else:
+            directory = BUILD / source / "line" / uid
+            record = directory / "unit.json"
+            if not record.is_file():
+                continue
+            unit = json.loads(record.read_text())
+            if unit_verdict(unit["result"])[0] != "ok":
+                continue
+        path = directory / "pin.txt"
+        if not path.is_file():
+            continue
+        data = path.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if source != "linear" and digest != unit["output_sha256"].get("pin.txt"):
+            continue
+        points = pin_samples(data)
+        if not points or points[0][0] != 0 or not math.isclose(points[-1][0], stop_ns):
+            continue
+        info["sha256"] = digest
+        if uid == "idle100":
+            info["arrival_ns"] = next((t for t, v in points if abs(v) > 0.05), None)
+        return points, info
+    raise FileNotFoundError(f"{uid}: no complete pin waveform ending at {stop_ns:g} ns")
+
+
 def load_pin(uid: str) -> list[tuple[float, float]]:
-    path = BUILD / "fleet" / "line" / uid / "pin.txt"
-    if not path.exists():
-        path = BUILD / "local" / "line" / uid / "pin.txt"
-    return [(float(a) * 1e9, float(b)) for a, b in (ln.split()[:2] for ln in path.read_text().splitlines())]
+    return line_input(uid)[0]
 
 
 def simplify(pts: list[tuple[float, float]], tol: float = 1e-3) -> list[tuple[float, float]]:
@@ -169,10 +210,9 @@ def simplify(pts: list[tuple[float, float]], tol: float = 1e-3) -> list[tuple[fl
     return [pts[i] for i in sorted(keep)]
 
 
-def pulse_response(path: str) -> list[tuple[float, float]]:
+def pulse_response(wave: list[tuple[float, float]]) -> list[tuple[float, float]]:
     """The pin response to one positive pulse launched at 1000 ns, as
     (time after the launch, V), ending where it has settled to zero."""
-    wave = load_pin(f"pulse_{path}")
     live = [i for i, (_, v) in enumerate(wave) if abs(v) > 2e-3]
     body = simplify(wave[max(live[0] - 1, 0):live[-1] + 2])
     return [(t - 1000.0, v) for t, v in body[1:-1]]
@@ -241,12 +281,12 @@ def mc_decks() -> dict[str, tuple[str, list[str], list[str]]]:
     return out
 
 
-def transient_decks(from_line: bool) -> dict[str, tuple[str, list[str], list[str]]]:
+def transient_decks(line: dict | None = None) -> dict[str, tuple[str, list[str], list[str]]]:
     inputs = [DUT.name, MODELS[1]]
-    if from_line:
-        idle100 = simplify(load_pin("idle100"))
+    if line:
+        idle100 = simplify(line["idle100"])
         idle_stop = idle100[-1][0]
-        responses = {p: pulse_response(p) for p in ("direct", "100m")}
+        responses = {p: pulse_response(line[f"pulse_{p}"]) for p in ("direct", "100m")}
     half = idle_points(VPEAK_HALF, STEP_STOP_NS, STEP_NS, VPEAK_BELOW)
     neg = idle_points(VPEAK_NEG, NEG_STOP_NS)
     out = {}
@@ -258,7 +298,7 @@ def transient_decks(from_line: bool) -> dict[str, tuple[str, list[str], list[str
             text = "\n".join(deck + code_tail([str(i) for i in range(count)], tran, vdd / 2))
             out[uid] = (text, inputs, ["code.txt"])
 
-        if from_line:
+        if line:
             deck = base(f"idle_{pid}") + references() + pins("a", idle100)
             deck += [instance("0", "pa", "na", "vron", "vroff", "0"), instance("1", "pa", "na", "vron", "vroff", "avdd")]
             finish(f"idle_{pid}", deck, 2, f"tran 1n {idle_stop:.9g}n 0 1n")
@@ -297,11 +337,18 @@ def transient_decks(from_line: bool) -> dict[str, tuple[str, list[str], list[str
     return out
 
 
-DECKS = {"line": line_decks, "mc": mc_decks, "pins": lambda: transient_decks(False),
-         "dut": lambda: transient_decks(True)}
+DECKS = {"line": line_decks, "mc": mc_decks, "pins": transient_decks}
 
 
 def stage(group: str) -> Path:
+    sources = {}
+    if group == "dut":
+        waves = {}
+        for uid in line_stimuli():
+            waves[uid], sources[uid] = line_input(uid)
+        decks = transient_decks(waves)
+    else:
+        decks = DECKS[group]()
     directory = BUILD / "stage" / group
     if directory.exists():
         shutil.rmtree(directory)
@@ -309,8 +356,10 @@ def stage(group: str) -> Path:
     shutil.copyfile(DUT, directory / DUT.name)
     for name in MODELS:
         shutil.copyfile(SIM / "models" / name, directory / name)
+    if sources:
+        (directory / "line-inputs.json").write_text(json.dumps(sources, indent=2) + "\n")
     entries = []
-    for uid, (deck, inputs, outputs) in DECKS[group]().items():
+    for uid, (deck, inputs, outputs) in decks.items():
         (directory / f"{uid}.spice").write_text(deck)
         entries.append({"id": uid, "deck": f"{uid}.spice", "inputs": inputs, "outputs": outputs,
                         "timeout_s": GROUPS[group]["timeout"]})
@@ -348,7 +397,7 @@ def local(group: str, uid: str) -> int:
     del request["batch"]
     one = directory / f"local-{uid}.json"
     one.write_text(json.dumps(request))
-    env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", PDK_ROOT=str(Path.home() / ".ciel"))
+    env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", OMP_THREAD_LIMIT="1", PDK_ROOT=str(Path.home() / ".ciel"))
     return subprocess.run(["klt", "sim", str(one), "--backend", "local", "--format", "json", "-o",
                            str(BUILD / "local" / group), "--report-out", str(directory / f"local-{uid}-report.json")],
                           cwd=REPO, env=env, stdout=subprocess.DEVNULL, check=False).returncode

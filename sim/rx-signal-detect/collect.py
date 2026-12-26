@@ -37,12 +37,23 @@ TB = c.BUILD / "cosim.vvp"
 # -- units --------------------------------------------------------------------
 
 def unit_dir(group: str, uid: str) -> Path | None:
-    """The unit's tree (the fleet's, else a local single-unit run's), only if
-    its deck ran to its final DONE."""
+    """A completed unit for the staged deck and the detector being recorded."""
+    deck = c.BUILD / "stage" / group / f"{uid}.spice"
+    if not deck.is_file():
+        return None
     for where in ("fleet", "local"):
-        for out in (c.BUILD / where / group).rglob(f"{uid}/stdout.bin"):
-            if b"\nDONE" in out.read_bytes():
-                return out.parent
+        for record in (c.BUILD / where / group).rglob(f"{uid}/unit.json"):
+            unit = json.loads(record.read_text())
+            if c.unit_verdict(unit["result"])[0] != "ok":
+                continue
+            key = unit["key"]
+            if key["deck_sha256"] != sha(deck) or key["inputs"].get(c.DUT.name) != sha(c.DUT):
+                continue
+            if any(sha(deck.parent / name) != digest for name, digest in key["inputs"].items()):
+                continue
+            stdout = record.parent / "stdout.bin"
+            if stdout.is_file() and b"DONE" in stdout.read_bytes().splitlines():
+                return record.parent
     return None
 
 
@@ -136,10 +147,12 @@ def timed(tag: str, on, off, stop_ns: float, t0: float, step: float | None) -> d
             "clean": clean, "complete": full}
 
 
-def grade_idle(pid: str, t0: float) -> dict | None:
+def grade_idle(pid: str, t0: float | None) -> dict | None:
     unit = unit_dir("dut", f"idle_{pid}")
     if unit is None:
         return None
+    if t0 is None:
+        raise ValueError(f"idle_{pid}: cannot time assertion without the valid IDLE arrival at the pins")
     spans, end = hits(unit / "code.txt", 2)
     r = timed(f"idle_{pid}", spans[0], spans[1], end, t0, None)
     r["max_gap_ns"] = max_gap(wide(spans[0]), t0 + 100, end)
@@ -296,26 +309,35 @@ def span(values, f=us) -> str:
     return f"{f(min(vals))} to {f(max(vals))}" if vals else "pending"
 
 
-def line_check() -> str:
-    path = c.BUILD / "linear" / "check.txt"
-    if not path.exists():
-        return "No cross-check of that route was recorded."
-    direct, peak, ladder, peak100 = path.read_text().split()
-    return (f"Cross-check against the transients: direct pulse, worst difference {direct} mV on {peak} V (the 1 ns gear transient is itself that far out: "
-            "refining its maximum step to 0.25 and 0.05 ns takes the difference from 19.5 to 11.1 and 9.7 mV; the 28 mV guard was set after seeing the first figure). "
-            f"100 m pulse, worst difference {ladder} mV on {peak100} V, on the pulse's fast edge; the tails agree to 0.1 mV. A 0.25 ns transient of that "
-            "deck over the first 2.1 us (run by hand, not part of collect) is 42 mV from the frequency response and 219 mV from the 1 ns transient, so the 1 ns "
-            "run is the less accurate one. The link-pulse cases still use it: the error is on an edge far above threshold.")
+def line_description(inputs: dict) -> str:
+    if not inputs:
+        return "No line-input provenance was recorded at DUT staging."
+    methods = {"fleet": "batch fleet transient", "local": "dispatch host transient",
+               "linear": "dispatch host AC response convolved with the launch by FFT"}
+    description = ". ".join(f"`{uid}` used the {methods[info['source']]}" for uid, info in inputs.items()) + "."
+    if "pulse_check" in inputs["idle100"]:
+        direct, peak, ladder, peak100 = inputs["idle100"]["pulse_check"]
+        description += (f" Maximum differences against the reference pulse transients in the FFT cross-check were "
+                        f"{direct} mV on {peak} V peak (direct) and {ladder} mV on {peak100} V peak (100 m).")
+    return description
 
 
 def collect(note: str) -> int:
     (c.BUILD / "events").mkdir(parents=True, exist_ok=True)
     subprocess.run(["iverilog", "-g2012", "-o", str(TB), str(c.HERE / "cosim_tb.v"), str(c.RTL)], check=True)
-    try:
-        pin = c.load_pin("idle100")
-    except FileNotFoundError:
-        pin = []
-    t0 = next((t for t, v in pin if abs(v) > 0.05), None)
+    manifest = c.BUILD / "stage" / "dut" / "line-inputs.json"
+    line_inputs = json.loads(manifest.read_text()) if manifest.exists() else {}
+    if line_inputs:
+        t0 = line_inputs["idle100"]["arrival_ns"]
+    else:
+        # Older staged DUT decks have no manifest. Recover the timing origin
+        # from their line waveform without attributing a generating method.
+        try:
+            pin = c.load_pin("idle100")
+        except FileNotFoundError:
+            legacy = c.BUILD / "local" / "line" / "idle100" / "pin.txt"
+            pin = c.pin_samples(legacy.read_bytes()) if legacy.is_file() else []
+        t0 = next((t for t, v in pin if abs(v) > 0.05), None)
     pts = [p[0] for p in c.points()]
     with ThreadPoolExecutor(2) as pool:
         idle = dict(zip(pts, pool.map(lambda p: grade_idle(p, t0), pts)))
@@ -358,9 +380,7 @@ def collect(note: str) -> int:
            "(the levels are ideal), so M45 is the whole matrix and no ratio-mismatch envelope applies. An on-chip reference would reopen both.",
            "- Sense point: the RX pins.",
            "- The pin waveforms come from the section 4 launch, channel and magnetics at nominal values with 100 fF per pin standing in for the DUT's gates "
-           "(linear, no PVT dependence), made on the dispatch host after the fleet refused the `line` job for capacity. The two link-pulse ones are single transient units. "
-           "The 100 m IDLE one is the same netlist's `.ac` response convolved with the launch by FFT (`linear.py`), because its transient would not finish in the time available. "
-           + line_check(),
+           "(linear, no PVT dependence). " + line_description(line_inputs),
            f"- The direct-pin IDLE cases set the differential pin voltage with an ideal source across the 49.9 ohm pair (spec section 4.4, direct-pin stimulus), {c.pat.EDGE_NS:g} ns edges.",
            f"- Assert time runs from the first valid IDLE at the pins ({'pending' if t0 is None else f'{t0:.0f} ns'} for 100 m, {c.pat.T0_NS:g} ns direct) to sd, "
            f"release from the step at {c.STEP_NS / 1000:g} us. Each is the worst of {len(OFFSETS)} stimulus positions against the RTL's window boundaries. "
@@ -416,7 +436,7 @@ def collect(note: str) -> int:
         md.append(f"- Units with a result from the {how}: {len(done)}{' (' + ', '.join(done) + ')' if 0 < len(done) <= 16 else ''}.")
     for group in ("line", "mc", "pins", "dut"):
         jobs = fleet_jobs(group)
-        md.append(f"- `{group}`: batch job ids submitted (including refused launches): {', '.join(jobs) if jobs else 'none'}.")
+        md.append(f"- `{group}`: batch job ids in the submission transcript (including failed attempts): {', '.join(jobs) if jobs else 'none'}.")
     md.append("")
 
     c.RECORDS.mkdir(exist_ok=True)
@@ -424,8 +444,8 @@ def collect(note: str) -> int:
     base.with_suffix(".md").write_text("\n".join(md))
     base.with_suffix(".json").write_text(json.dumps(
         {"issue": 67, "status": "schematic-level interim evidence; no spec row scored", "dut_sha256": sha(c.DUT),
-         "rtl_sha256": sha(c.RTL), "idle100": idle, "step": step, "negative": neg, "pulse": pulse, "threshold": mc,
-         "terminals": term}, indent=1) + "\n")
+         "rtl_sha256": sha(c.RTL), "note": note, "line_inputs": line_inputs, "idle100": idle, "step": step,
+         "negative": neg, "pulse": pulse, "threshold": mc, "terminals": term}, indent=1) + "\n")
     print("\n".join(md[:30]))
     print(base.with_suffix(".md"))
     return 0

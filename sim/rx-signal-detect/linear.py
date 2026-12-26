@@ -96,8 +96,6 @@ def run() -> None:
         (work / "h.txt").rename(cached)
     ladder, peak100 = difference(h, "pulse_100m", c.PULSE_LINE_STOP_NS)
     print(f"pulse_100m: transient peak {peak100:.4f} V, worst difference {ladder * 1000:.2f} mV")
-    out = c.BUILD / "local" / "line" / "idle100"
-    out.mkdir(parents=True, exist_ok=True)
     wave = respond(h, stimuli["idle100"][0], c.IDLE100_STOP_NS)
-    (out / "pin.txt").write_text("".join(f"{i * DT_NS * 1e-9:.9e} {v:.6e}\n" for i, v in enumerate(wave)))
+    (work / "pin.txt").write_text("".join(f"{i * DT_NS * 1e-9:.9e} {v:.6e}\n" for i, v in enumerate(wave)))
     (work / "check.txt").write_text(f"{direct * 1000:.2f} {peak:.4f} {ladder * 1000:.0f} {peak100:.4f}\n")

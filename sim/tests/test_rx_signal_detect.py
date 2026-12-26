@@ -82,3 +82,65 @@ def test_the_frequency_route_returns_the_launch_through_a_flat_delay():
     h[-1] = complex(h[-1].real)
     out = linear.respond(h, [(0.0, 0.0), (100.0, 0.0), (110.0, 1.0), (200.0, 1.0), (210.0, 0.0)], 300.0)
     assert abs(out[108] - 0.5) < 1e-6 and abs(out[163] - 1.0) < 1e-6 and abs(out[260]) < 1e-6
+
+
+def test_staging_uses_complete_line_inputs_and_freezes_their_sources(tmp_path, monkeypatch):
+    """A partial fleet IDLE file must not shadow the checked FFT waveform.
+    A later line result must not rewrite the provenance of already staged DUT decks."""
+    import hashlib
+    import json
+
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign, "points", lambda: [("tt", "tt", 27.0, 3.30)])
+
+    def transient(uid, where, stop):
+        unit = tmp_path / where / "line" / uid
+        unit.mkdir(parents=True, exist_ok=True)
+        pin = unit / "pin.txt"
+        pin.write_text(f"0 0\n1e-6 0\n1.01e-6 1\n1.02e-6 2\n1.03e-6 1\n1.04e-6 0\n{stop * 1e-9} 0\n")
+        (unit / "stdout.bin").write_bytes(b"\nDONE\n")
+        (unit / "unit.json").write_text(json.dumps({
+            "result": {"id": uid, "status": "pass", "exit_code": 0},
+            "output_sha256": {"pin.txt": hashlib.sha256(pin.read_bytes()).hexdigest()},
+        }))
+        return pin
+
+    transient("pulse_direct", "fleet", 20_000)
+    transient("pulse_100m", "local", 8_000)
+    # The engine can print DONE after a truncated transient.
+    transient("idle100", "fleet", 1_100)
+    fft_dir = tmp_path / "linear"
+    fft_dir.mkdir()
+    (fft_dir / "pin.txt").write_text("0 0\n5e-7 0.1\n2.6e-5 0\n")
+    (fft_dir / "check.txt").write_text("12.00 2.8000 34 2.0000\n")
+
+    campaign.stage("dut")
+    manifest = json.loads((tmp_path / "stage" / "dut" / "line-inputs.json").read_text())
+    assert manifest["idle100"]["source"] == "linear"
+    assert manifest["idle100"]["arrival_ns"] == 500
+    assert manifest["pulse_direct"]["source"] == "fleet"
+    assert manifest["pulse_100m"]["source"] == "local"
+
+    # A previous result may survive restaging. It counts only while the deck
+    # and its detector netlist match the ones being attributed in the record.
+    stage = tmp_path / "stage" / "dut"
+    done = tmp_path / "local" / "dut" / "idle_tt"
+    done.mkdir(parents=True)
+    (done / "stdout.bin").write_bytes(b"\nDONE\n")
+    (done / "unit.json").write_text(json.dumps({
+        "key": {"deck_sha256": collect.sha(stage / "idle_tt.spice"),
+                "inputs": {campaign.DUT.name: collect.sha(campaign.DUT)}},
+        "result": {"id": "idle_tt", "status": "pass", "exit_code": 0},
+    }))
+    assert collect.unit_dir("dut", "idle_tt") == done
+
+    transient("idle100", "fleet", 26_000)
+    assert campaign.load_pin("idle100")[-1][0] == 26_000
+    text = collect.line_description(manifest)
+    assert "FFT" in text and "12.00 mV" in text and "34 mV" in text
+    assert "0.25 ns" not in text and "capacity" not in text
+    campaign.stage("dut")
+    updated = json.loads((tmp_path / "stage" / "dut" / "line-inputs.json").read_text())
+    assert updated["idle100"]["source"] == "fleet"
+    assert "FFT" not in collect.line_description(updated)
+    assert collect.unit_dir("dut", "idle_tt") is None
