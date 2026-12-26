@@ -204,8 +204,9 @@ with codes 01 and 10 (one local deck) and at 100 m with code 10 (223 mV eye,
 100 m results are from the fleet. There the full decks agree with the replays
 to 7 mV of eye height on the two codes quoted (up to 12.2 mV over all codes,
 at 0 m code 10). No one code covers the three lengths. In the transient decks at tt / 3.63 V
-the boost code makes no difference: every code gives the same 0 m eye and
-every code fails at 100 m.
+the boost code makes no difference to pass or fail: the four codes give the
+same outcome at each length, and every code fails at 100 m (their eyes
+differ).
 
 ## Bias generator (issue #65)
 
