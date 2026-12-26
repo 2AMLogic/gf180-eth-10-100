@@ -30,7 +30,14 @@ def load_report(local: bool) -> tuple[dict, dict]:
     """The fleet's report, or, with ``local``, the single debug units run on
     this host (``campaign.py local``)."""
     if not local:
-        fleet = json.loads((c.BUILD / "report.json").read_text())
+        receipt = c.read_receipt(c.BUILD / "submit.json")
+        job = receipt["job_id"]
+        fleet = c.read_job_report(c.OUT / job / "report.json", job)
+        fleet["refused_launches"] = receipt.get("refused_launches", [])
+        fleet["staged_sha256"] = receipt.get("staged_sha256")
+        if "attempt" in receipt:
+            netlist = c.request_for(receipt).parent / "stage" / "eth_rx_squelch.spice"
+            fleet["dut_sha256_16"] = hashlib.sha256(netlist.read_bytes()).hexdigest()[:16]
         return fleet, {u["id"]: u for u in fleet.get("units") or []}
     units, env = {}, {}
     for path in sorted(c.BUILD.glob("local-*/report.json")):
@@ -80,14 +87,20 @@ def terminal_extrema(m: dict) -> dict:
 
 def fleet_line(fleet: dict) -> str:
     if fleet.get("local"):
-        return ("NOT RUN. The batch fleet refused every launch for capacity (batch_no_capacity / "
-                "batch_concurrency_cap) from 17:35 UTC on 2026-12-25 to the time of this record. "
-                "The units below are single debug points run on the dispatch host; the grid is pending")
-    env = fleet.get("environment", {}).get("remote", {})
-    shards = env.get("shards") or [env]
-    jobs = ", ".join(str(s.get("job_id")) for s in shards if s.get("job_id"))
-    return (f"{fleet.get('status')}: {fleet.get('unit_count')} submitted / {fleet.get('passed')} passed / "
-            f"{fleet.get('errored')} errored / {fleet.get('timed_out')} timed out; jobs {jobs}")
+        return "Single-unit debug runs on the dispatch host."
+    job = fleet["environment"]["remote"]["job_id"]
+    line = (f"{fleet.get('status')}: {fleet.get('unit_count')} submitted / {fleet.get('passed')} passed / "
+            f"{fleet.get('errored')} errored / {fleet.get('timed_out')} timed out; jobs {job}")
+    refused = []
+    for r in fleet.get("refused_launches", []):
+        wait = re.search(r"\((capacity wait budget of .*?)\)\s*$", r.get("message") or "")
+        reason = r["code"] + (f", {r['limit']}" if r.get("limit") else "")
+        if wait:
+            reason += f"; {wait[1]}"
+        refused.append(f"{r['job_id']} at {r['refused_at']} ({reason})")
+    if refused:
+        line += ". Earlier launches of this request that the fleet did not admit, so they ran nothing: " + "; ".join(refused)
+    return line
 
 
 def collect(local: bool = False) -> int:
@@ -104,7 +117,13 @@ def collect(local: bool = False) -> int:
                 results[uid] = entry
                 if status != "ok":
                     continue
-                stream = c.find_unit(uid, "stdout.bin", local)
+                root = c.BUILD / f"local-{uid}" if local else Path(fleet["outdir"])
+                unit_dir = root / uid
+                stream = unit_dir / "stdout.bin"
+                if not local and by_id[uid].get("stdout") != f"{uid}/stdout.bin":
+                    raise SystemExit(f"Report names an unexpected stdout for {uid}")
+                if not stream.is_file():
+                    raise SystemExit(f"Missing collected artifact: {stream}")
                 text = stream.read_text(errors="replace")
                 entry["measurements"] = runner.parse_measurements(text)
                 if group == "mc":
@@ -112,8 +131,13 @@ def collect(local: bool = False) -> int:
                     if any(len(entry["draws"].get(k, [])) != 200 for k in ("tp", "tn", "td")):
                         entry["status"], entry["message"] = "failed", "fewer than 200 draws in the stream"
                 else:
-                    code = c.find_unit(uid, "code.txt", local)
-                    if code is None:
+                    code = unit_dir / "code.txt"
+                    if not local and "code.txt" not in by_id[uid].get("outputs", []):
+                        entry["status"], entry["message"] = "failed", "no code.txt in the fleet report"
+                        continue
+                    if not code.is_file():
+                        if not local:
+                            raise SystemExit(f"Missing collected artifact: {code}")
                         entry["status"], entry["message"] = "failed", "no code.txt"
                         continue
                     codes = grading.load_codes(code)
@@ -137,7 +161,7 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
     git = report.git_provenance(c.REPO)
     rid = report.format_record_id(git["short"], dt.datetime.now(dt.timezone.utc))
     netlist = c.REPO / "design/netlist/eth_rx_squelch.spice"
-    dut = hashlib.sha256(netlist.read_bytes()).hexdigest()[:16]
+    dut = fleet.get("dut_sha256_16") or hashlib.sha256(netlist.read_bytes()).hexdigest()[:16]
     tran = {u: r for u, r in results.items() if r["group"] == "tran" and r["status"] == "ok"}
     mc = {u: r for u, r in results.items() if r["group"] == "mc" and r["status"] == "ok"}
     total = len(c.points())
@@ -266,7 +290,7 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
               "- Grading: each comparator output is thresholded at AVDD/2 on the 1 ns grid and replayed through rtl/eth_10baset_squelch.v and rtl/eth_10baset.v in Icarus at a 10 ns clock, once for each of the ten 1 ns clock phases. A case passes only if it passes at all ten. The raw comparator outputs are kept beside this record (run-length form).",
               "- Data check: rx_data sampled at the middle of every half bit, at one constant latency per run, against the launched level.",
               "- MC: DC sweep of the pin differential (2 mV step, interpolated), sw_stat_mismatch=1, sw_stat_global=0, setseed 1, 200 draws.",
-              "- Reproduce: `python3 sim/rx-squelch/gen_benches.py`, then `campaign.py stage`, `submit`, `collect` (or `local <unit>` and `collect --local`).", ""]
+              "- Reproduce: `python3 sim/rx-squelch/gen_benches.py`, then `campaign.py stage`, `submit`, `attach`, `collect` (or `local <unit>` and `collect --local`).", ""]
 
     c.RECORDS.mkdir(exist_ok=True)
     md = c.RECORDS / f"{rid}.md"
@@ -274,8 +298,11 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
     for r in results.values():
         if "draws" in r:
             r["draws"] = {k: [round(x, 5) for x in v] for k, v in r["draws"].items()}
-    (c.RECORDS / f"{rid}.json").write_text(json.dumps(
-        {"record_id": rid, "git": git, "dut_sha256_16": dut, "units": results}, separators=(",", ":")) + "\n")
+    data = {"record_id": rid, "git": git, "dut_sha256_16": dut, "units": results}
+    if not fleet.get("local"):
+        data["fleet_job_id"] = fleet["environment"]["remote"]["job_id"]
+        data["staged_sha256"] = fleet["staged_sha256"]
+    (c.RECORDS / f"{rid}.json").write_text(json.dumps(data, separators=(",", ":")) + "\n")
     with open(c.RECORDS / f"{rid}.codes.json.gz", "wb") as fh:
         fh.write(gzip.compress(json.dumps(codes_all, separators=(",", ":")).encode(), mtime=0))
     print(md)

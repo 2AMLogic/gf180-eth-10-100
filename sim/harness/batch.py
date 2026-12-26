@@ -43,6 +43,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections import deque
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -104,6 +105,41 @@ def relocate(deck: str, pdk: Pdk, staged: dict[str, str]) -> tuple[str, list[str
 
     text = re.sub(r'"(/[^"]+)"', rewrite, deck)
     return text, inputs
+
+
+_SPICE_INCLUDE = re.compile(r"""^[ \t]*\.(?:include|inc|lib)[ \t]+("[^"\r\n]+"|'[^'\r\n]+'|\S+)""",
+                            re.IGNORECASE | re.MULTILINE)
+
+
+def request_identity(request_path: Path) -> str:
+    """Hash a campaign request, its decks, explicit inputs and local SPICE includes.
+
+    Keep the front-end campaign's digest order and framing so its historical
+    launch records still match. The worker supplies the PDK includes.
+    """
+    digest = hashlib.sha256()
+    seen: set[Path] = set()
+    pending = deque([request_path])
+    try:
+        for deck in json.loads(request_path.read_text())["decks"]:
+            pending.append(request_path.parent / deck["deck"])
+            for item in deck.get("inputs", []):
+                source = item["path"] if isinstance(item, dict) else item
+                pending.append(request_path.parent / source)
+    except (OSError, ValueError, KeyError, TypeError):
+        pending = deque([request_path])  # Identify an unreadable request by its bytes alone.
+    while pending:
+        path = pending.popleft().resolve()
+        if path in seen or not path.is_file():
+            continue
+        seen.add(path)
+        data = path.read_bytes()
+        digest.update(f"{path.name}\0{len(data)}\0".encode() + data)
+        for match in _SPICE_INCLUDE.finditer(data.decode("utf-8", errors="replace")):
+            target = match[1].strip("\"'")
+            if not target.startswith(("$", "/")):
+                pending.append(path.parent / target)
+    return digest.hexdigest()
 
 
 def run_grid_batch(

@@ -275,29 +275,7 @@ def rotate(group: str) -> int:
     return k
 
 
-def request_identity(request_path: Path) -> str:
-    """A digest of what a launch of ``request_path`` would simulate: the
-    request, the decks it names and every staged file they include. Staging
-    another group does not change it; a new netlist or deck does."""
-    digest = hashlib.sha256()
-    seen: set[Path] = set()
-    pending = [request_path]
-    try:
-        pending += [BUILD / d["deck"] for d in json.loads(request_path.read_text())["decks"]]
-    except (OSError, ValueError, KeyError, TypeError):
-        pass  # an unreadable request is identified by its bytes alone
-    while pending:
-        path = pending.pop(0)
-        if path in seen or not path.is_file():
-            continue
-        seen.add(path)
-        data = path.read_bytes()
-        digest.update(f"{path.name}\0{len(data)}\0".encode() + data)
-        for line in data.decode("utf-8", errors="replace").splitlines():
-            words = line.split()
-            if len(words) > 1 and words[0].lower() in (".include", ".inc", ".lib"):
-                pending.append(STAGE / Path(words[1].strip("\"'")).name)
-    return digest.hexdigest()
+request_identity = batch.request_identity
 
 
 def submit(group: str, resume: bool = False) -> int:
