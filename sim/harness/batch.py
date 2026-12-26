@@ -25,9 +25,11 @@ and swaps only the executor:
    toolchain verdict from what the *worker* reported, never from this host.
 
 The campaign scripts (``sim/*/campaign.py``), which stage their own deck-list
-requests, share two more helpers here: :func:`run_local` runs one debug unit
-of a staged request on this host, and :func:`fleet_summary` is the portable
-part of a ``klt sim`` report.
+requests, share three more helpers here: :func:`run_local` runs one debug unit
+of a staged request on this host, :func:`run_grouped_local` is the same for a
+campaign that stages one request per group and indexes them in
+``units.json``, and :func:`fleet_summary` is the portable part of a ``klt
+sim`` report.
 
 Nothing here grades the electrical result: the deck ships byte-for-byte and
 the harness's own checks evaluate the measurements.
@@ -285,6 +287,22 @@ def run_local(
             print(unit["id"], unit["status"], unit.get("exit_code"), unit.get("duration_s"), unit.get("diagnostics"),
                   unit.get("missing_outputs"))
     return proc.returncode
+
+
+def run_grouped_local(build: Path, uid: str, *, cwd: Path | None = None) -> int:
+    """Run one debug unit of a campaign that stages one request per group.
+
+    ``build`` holds the index ``units.json`` (unit id -> ``group``) and
+    ``<group>.request.json``, both written by the campaign's ``stage`` and
+    both read when called. An id the index does not name is refused before
+    any request is opened; a named one goes to :func:`run_local`, which
+    refuses a group whose request is not staged (a campaign may index a unit
+    before it has composed that unit's deck).
+    """
+    meta = json.loads((build / "units.json").read_text())
+    if uid not in meta:
+        raise SystemExit(f"no unit {uid!r}")
+    return run_local(build / f"{meta[uid]['group']}.request.json", uid, cwd=cwd)
 
 
 def _diagnostics(entry: dict) -> str:

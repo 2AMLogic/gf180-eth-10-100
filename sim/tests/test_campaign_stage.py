@@ -10,8 +10,10 @@ the variant the decks were rewritten for. A PDK of another variant, or a deck
 naming a file that is neither, stops ``stage`` with a one-line refusal.
 
 ``local <unit-id>`` is the one run a shared host allows. Each campaign names
-the request its unit was staged in and ``harness.batch.run_local`` (issue #81)
-cuts that request to the one deck and runs it.
+the request its unit was staged in -- bias-gen and rx-front-end look the
+unit's group up in ``units.json`` through ``harness.batch.run_grouped_local``
+(issue #117) -- and ``harness.batch.run_local`` (issue #81) cuts that request
+to the one deck and runs it.
 """
 
 from __future__ import annotations
