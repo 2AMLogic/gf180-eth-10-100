@@ -113,8 +113,13 @@ def test_only_the_pin_followers_touch_the_pins_and_the_dut_has_no_ideal_element(
     assert all(name[0] == "X" for name in netlist_instances("rx_slicer"))
     # every tail is a mirror of the one diode on ibias (issue #65)
     assert top["XMBN"][:3] == ["ibias", "ibias", "vss"]
-    for name, node in (("XMTFP", "fp"), ("XMTFN", "fn"), ("XMTEQ", "st")):
+    for name, (node, w) in {"XMTFP": ("fp", "40u"), "XMTFN": ("fn", "40u"), "XMTEQ": ("st", "41u"), "XMBN": ("ibias", "40u")}.items():
         assert top[name][:3] == [node, "ibias", "vss"], name
+        assert f"W={w}" in top[name] and "L=1u" in top[name], name
+    # the equalizer tail's unit is 41 um against the diode's 40 um: at its 0.29 V node
+    # channel-length modulation takes 2.4 % of a 4:1 copy, and the 100 m eye follows that
+    # current (issue #55); every mirror keeps L 1 um so its threshold matches the diode's
+    assert "m=4" in top["XMTEQ"] and "m=2" in top["XMTFP"] and "m=1" in top["XMBN"]
 
 
 def test_the_slicers_share_the_reference_and_swap_the_signal():
