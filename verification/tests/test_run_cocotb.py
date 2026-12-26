@@ -8,8 +8,8 @@ never a pass or a crash.
 Simulator-backed (``-m simulator``, skipped with the reason otherwise): the
 committed PCS loopback request, the committed 100BASE-TX line-coding
 request, the committed Clause 22 management request, the committed
-10BASE-T line-side request and the committed Clause 28 auto-negotiation
-request run clean through cocotb + Icarus, a planted
+10BASE-T line-side request, the committed Clause 28 auto-negotiation
+request and the committed RMII request run clean through cocotb + Icarus, a planted
 failing testbench is reported as a failure, a planted fault in each
 line-coding stage (scrambler tap, NRZI polarity, MLT-3 state) fails the
 line bench, a planted fault in the management slave (wrong turnaround
@@ -21,7 +21,10 @@ first transition for a cell boundary, a missing link pulse, a disabled
 jabber timer) fails the 10BASE-T bench on the tests that bite, a planted
 fault in the auto-negotiation block (an
 acknowledge after two words, a wrong priority order, data pulses in swapped
-positions) fails the auto-negotiation bench on the tests that bite, the
+positions) fails the auto-negotiation bench on the tests that bite, a planted
+fault in the RMII path (rxd bits swapped on the 100 Mb/s receive path, a
+receive buffer cut below what row 21 needs at either speed, a 10 Mb/s
+transmit bit offered twice) fails the RMII bench on the tests that bite, the
 slave refuses to elaborate without its PHY address and identifier, and --
 where ``klt`` is installed -- every request passes through ``klt
 functional-verification``.
@@ -983,4 +986,146 @@ class TestAutonegRegressions:
         assert (report["passed_count"], report["failed_count"], report["skipped_count"]) == (len(AUTONEG_TESTCASES), 0, 0)
         assert report["hdl_toplevel"] == "autoneg_tb" and report["testbench"] == "test_autoneg"
         assert report["environment"]["random_seed"] == 20261223
+        assert report["environment"]["engine_version"] == "13.0"
+
+
+RMII_REQUEST = VERIFICATION / "request-rmii.json"
+RMII_RTL = REPO_ROOT / "rtl" / "eth_rmii.v"
+RMII_WRAPPER = VERIFICATION / "rmii_tb.v"
+RMII_TX_100 = "test_tx_100_matches_the_golden_model_through_the_line_loopback"
+RMII_TX_10 = "test_tx_10_matches_the_golden_model_at_the_far_phy"
+RMII_ELASTICITY_100_PLUS = "test_rx_elasticity_100_at_plus_100_ppm"
+RMII_ELASTICITY_100_MINUS = "test_rx_elasticity_100_at_minus_100_ppm"
+RMII_ELASTICITY_10_PLUS = "test_rx_elasticity_10_at_plus_100_ppm"
+RMII_ELASTICITY_10_MINUS = "test_rx_elasticity_10_at_minus_100_ppm"
+RMII_TOGGLE = "test_crs_dv_toggles_before_the_last_dibit_of_an_odd_frame"
+RMII_RX_ER = "test_rx_er_ends_a_frame_the_line_side_abandons_at_both_speeds"
+RMII_RESET = "test_reset_clears_the_rmii_outputs"
+RMII_TESTCASES = [
+    RMII_TX_100,
+    RMII_TX_10,
+    RMII_ELASTICITY_100_PLUS,
+    RMII_ELASTICITY_100_MINUS,
+    RMII_ELASTICITY_10_PLUS,
+    RMII_ELASTICITY_10_MINUS,
+    RMII_TOGGLE,
+    RMII_RX_ER,
+    RMII_RESET,
+]
+#: every test that compares 100 Mb/s receive data with the model: a 4-entry
+#: 100 Mb/s buffer fails them all, the rate-offset tests with the rest
+RMII_RECEIVE_100 = [RMII_TX_100, RMII_ELASTICITY_100_PLUS, RMII_ELASTICITY_100_MINUS, RMII_TOGGLE, RMII_RX_ER]
+#: every test that compares 10 Mb/s receive data with the model: a 16-entry
+#: 10 Mb/s buffer cannot hold the 32 pairs the regenerated preamble lets arrive
+RMII_RECEIVE_10 = [RMII_ELASTICITY_10_PLUS, RMII_ELASTICITY_10_MINUS, RMII_TOGGLE, RMII_RX_ER]
+#: (fault, file, text to replace, planted fault, tests that fail)
+RMII_PLANTED_FAULTS = [
+    ("rxd bits swapped on the 100 Mb/s receive path", RMII_RTL,
+     "      rxd    <= mode100 ? rxd100 : rxd10;",
+     "      rxd    <= mode100 ? {rxd100[0], rxd100[1]} : rxd10;",
+     RMII_RECEIVE_100),
+    ("the 100 Mb/s receive buffer cut below what it needs", RMII_WRAPPER,
+     "    parameter integer RX100_DEPTH     = 8,",
+     "    parameter integer RX100_DEPTH     = 4,",
+     RMII_RECEIVE_100),
+    ("the 10 Mb/s receive buffer cut below what it needs", RMII_WRAPPER,
+     "    parameter integer RX10_DEPTH      = 64\n",
+     "    parameter integer RX10_DEPTH      = 16\n",
+     RMII_RECEIVE_10),
+    ("the 10 Mb/s transmit path offers bit 0 twice", RMII_RTL,
+     "            tx10_din  <= {K_DATA, txd[1]};",
+     "            tx10_din  <= {K_DATA, txd[0]};",
+     [RMII_TX_10]),
+]
+
+
+def write_rmii_request(tmp_path: Path, rtl: Path, wrapper: Path, testcase=None) -> Path:
+    """The RMII request pointed at ``rtl`` through ``wrapper``, beside copies
+    of its testbench and models (the line blocks are named by absolute path)."""
+    directory = tmp_path / f"rmii-{len(list(tmp_path.iterdir()))}"
+    directory.mkdir()
+    for name in ("test_rmii.py", "rmii_model.py", "pcs_line_model.py", "pcs_code_groups.py", "eth_10baset_model.py"):
+        shutil.copy(VERIFICATION / name, directory / name)
+    doc = json.loads(RMII_REQUEST.read_text())
+    doc["sources"] = [str(rtl), str(REPO_ROOT / "rtl" / "eth_100basetx_line.v"),
+                      str(REPO_ROOT / "rtl" / "eth_10baset.v"), str(wrapper)]
+    doc["testbench"]["testcase"] = testcase
+    path = directory / "request.json"
+    path.write_text(json.dumps(doc))
+    return path
+
+
+class TestRmiiRegressions:
+    """The RMII request through cocotb + Icarus and klt, and the planted
+    faults its bench must refuse."""
+
+    pytestmark = pytest.mark.simulator
+
+    def require(self):
+        missing = rc.missing_prerequisites(rc.load_request(RMII_REQUEST).iverilog_version)
+        if missing:
+            pytest.skip("; ".join(missing))
+
+    def test_the_committed_rmii_request_runs_clean(self, tmp_path):
+        self.require()
+        work = tmp_path / "run"
+        assert rc.main(["--request", str(RMII_REQUEST), "--build-dir", str(work), "--test-dir", str(work)]) == 0
+        report = rc.parse_results(work / "results.xml")
+        assert report.passed == len(RMII_TESTCASES) and report.failed == 0 and report.skipped == 0
+        assert [name.split("::")[1] for name, _ in report.tests] == RMII_TESTCASES
+        assert (work / "sim.vvp").is_file() and (work / "results.xml").is_file()
+
+    @pytest.mark.parametrize(
+        "fault, source, needle, planted, failing", RMII_PLANTED_FAULTS,
+        ids=[fault[0] for fault in RMII_PLANTED_FAULTS],
+    )
+    def test_a_planted_fault_in_the_rmii_path_fails_the_bench(
+        self, tmp_path, capfd, fault, source, needle, planted, failing,
+    ):
+        """A swapped rxd pair on the 100 Mb/s receive path, a receive buffer
+        cut at either speed (the negative control of the row 21 rate-offset
+        tests) or a 10 Mb/s transmit bit offered twice makes the runner exit
+        1 with exactly the tests that look at that behaviour failing, and
+        the rest passing."""
+        self.require()
+        text = source.read_text()
+        assert text.count(needle) == 1, f"the {fault} mutation no longer applies"
+        rtl, wrapper = RMII_RTL, RMII_WRAPPER
+        mutated = tmp_path / source.name
+        mutated.write_text(text.replace(needle, planted))
+        if source == RMII_RTL:
+            rtl = mutated
+        else:
+            wrapper = mutated
+        code, report, out = line_report(tmp_path, write_rmii_request(tmp_path, rtl, wrapper), capfd)
+        assert code == 1
+        assert sorted(name.split("::")[1] for name, status in report.tests if status == "failed") == sorted(failing)
+        assert sorted(name.split("::")[1] for name, status in report.tests if status == "passed") == sorted(
+            set(RMII_TESTCASES) - set(failing)
+        )
+        assert report.skipped == 0, out[-3000:]
+
+    def test_the_clean_rmii_rtl_passes_where_the_mutations_fail(self, tmp_path, capfd):
+        """The same scratch path with the unmodified RTL and wrapper: exit 0,
+        every test passes -- the mutations, not the harness, cause the
+        failures above."""
+        self.require()
+        code, report, _ = line_report(tmp_path, write_rmii_request(tmp_path, RMII_RTL, RMII_WRAPPER), capfd)
+        assert code == 0 and report.passed == len(RMII_TESTCASES) and report.failed == 0
+
+    def test_the_rmii_request_also_passes_through_klt(self, tmp_path):
+        self.require()
+        klt = shutil.which("klt")
+        if klt is None:
+            pytest.skip("klt is not on PATH")
+        proc = subprocess.run(
+            [klt, "functional-verification", str(RMII_REQUEST), "--format", "json", "-o", str(tmp_path / "klt")],
+            capture_output=True, text=True, check=False, timeout=1800,
+        )
+        assert proc.returncode == 0, proc.stderr[-2000:]
+        report = json.loads(proc.stdout)
+        assert report["status"] == "pass"
+        assert (report["passed_count"], report["failed_count"], report["skipped_count"]) == (len(RMII_TESTCASES), 0, 0)
+        assert report["hdl_toplevel"] == "rmii_tb" and report["testbench"] == "test_rmii"
+        assert report["environment"]["random_seed"] == 20261227
         assert report["environment"]["engine_version"] == "13.0"

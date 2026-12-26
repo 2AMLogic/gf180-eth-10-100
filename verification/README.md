@@ -324,6 +324,34 @@ release times with 1 ns pulses on either input; no assertion for NLPs or FLP
 bursts; release with only FLP-spaced pulses present; random active / quiet
 window runs against the model.
 
+## RMII MAC interface (issue #46)
+
+`test_rmii.py` with `rmii_tb.v`, `rmii_model.py` and `request-rmii.json`
+benches `rtl/eth_rmii.v` beside the two line blocks it serves: the cocotb
+bench acts as the channel and an ideal CDR on the 100BASE-TX side (it hands
+`eth_100basetx_rx` the symbols whose unit-interval centres fell in each
+125 MHz clock: zero, one or two) and puts a far-end `eth_10baset` on its
+own clock at the rate offset on the 10BASE-T side. `rmii_model.py` is the
+golden model: the RMII cycles of a frame as plain lists, written from the
+RMII and Ethernet rules with no structure shared with the RTL.
+
+- Transmit at 100 Mb/s: the first preamble octet is consumed, the nibbles
+  the line block accepts are the model's, and through the line block's
+  loopback the frame returns on RMII as the model lists it.
+- Transmit at 10 Mb/s: the preamble and SFD are consumed, the bits the
+  10BASE-T block samples at its cell starts are the model's, and the
+  far-end block at +100 ppm recovers the frame bit for bit.
+- Receive elasticity (proposed row 21): the source at +100 ppm and at
+  -100 ppm over two 1526-byte frames and a short one at each speed, every
+  RMII cycle as the model lists it and no `fault` bit set; a buffer cut
+  below what the path needs fails these tests (the negative control in
+  `tests/test_run_cocotb.py`).
+- `crs_dv` toggles before the last di-bit of an odd frame (a six-bit frame
+  at 10 Mb/s); whole nibbles at 100 Mb/s never make an odd frame.
+- A frame the line side abandons (an invalid code group, a Manchester
+  violation) ends with the `rx_er` cycle at both speeds, and the frame
+  that follows is received whole; reset clears the outputs.
+
 ## Running it
 
 From the repository root:
@@ -338,13 +366,17 @@ python3 verification/run_cocotb.py --request verification/request-10baset.json -
 python3 verification/run_cocotb.py --request verification/request-autoneg.json --build-dir verification/_build/autoneg
 python3 verification/run_cocotb.py --request verification/request-signal-detect.json --build-dir verification/_build/signal-detect
 python3 verification/run_cocotb.py --request verification/request-squelch.json --build-dir verification/_build/squelch
+python3 verification/run_cocotb.py --request verification/request-rmii.json --build-dir verification/_build/rmii
 klt functional-verification verification/request-pcs-loopback.json --format json
 klt functional-verification verification/request-pcs-line.json --format json
 klt functional-verification verification/request-mdio.json --format json
 klt functional-verification verification/request-10baset.json --format json
 klt functional-verification verification/request-autoneg.json --format json
+klt functional-verification verification/request-rmii.json --format json
 pytest verification/tests -m "not simulator"
 pytest verification/tests
+python3 tools/run_cocotb_ci.py            # every committed request; a skip (exit 77) is a failure
+python3 tools/run_cocotb_ci.py --negative-control   # a broken RTL copy must fail the RMII bench
 ```
 
 `run_cocotb.py` writes its build and test directories under

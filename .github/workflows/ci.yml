@@ -39,3 +39,35 @@ jobs:
         run: python3 tools/check_test_collection.py -m "$UNIT_TEST_MARKER" $UNIT_TEST_SUITES
       - name: Repo hygiene
         run: python3 tools/check_repo_hygiene.py
+
+  # The cocotb benches that run_cocotb.py drives (issue #46). The committed
+  # requests pin iverilog 13.0, so the runner exits 77 without it; the CI
+  # script turns that skip into a failure, since a bench that never ran
+  # must not leave a regression green, and proves on every run that a
+  # broken RTL copy fails the RMII bench.
+  cocotb:
+    name: cocotb benches (Icarus Verilog 13.0, cocotb 2.1.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Icarus Verilog 13.0
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends autoconf g++ make bison flex libfl-dev git ca-certificates
+          git clone --depth 1 --branch v13_0 https://github.com/steveicarus/iverilog.git
+          cd iverilog
+          sh autoconf.sh
+          ./configure
+          make -j"$(nproc)"
+          sudo make install
+          iverilog -V | head -1
+      - name: Install cocotb
+        run: python3 -m pip install --disable-pip-version-check "cocotb==2.1.0"
+      - name: Every committed cocotb request (a skip is a failure)
+        run: python3 tools/run_cocotb_ci.py
+      - name: Negative control (a broken RTL copy fails the RMII bench)
+        run: python3 tools/run_cocotb_ci.py --negative-control

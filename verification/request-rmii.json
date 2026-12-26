@@ -1,0 +1,13 @@
+{
+  "schema": "klt.functional_verification.request/1",
+  "engine": "icarus",
+  "sources": ["../rtl/eth_rmii.v", "../rtl/eth_100basetx_line.v", "../rtl/eth_10baset.v", "rmii_tb.v"],
+  "hdl_toplevel": "rmii_tb",
+  "testbench": { "module": "test_rmii", "testcase": null },
+  "requires_tools": [ { "name": "iverilog", "version": "13.0" } ],
+  "options": {
+    "coverage": false,
+    "timescale": ["1ns", "1ps"],
+    "random_seed": 20261227
+  }
+}
