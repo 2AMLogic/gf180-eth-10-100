@@ -56,7 +56,7 @@ from pathlib import Path
 
 from . import HARNESS_VERSION
 from . import toolchain as toolchain_mod
-from .batch import fleet_environment, run_grid_batch
+from .batch import BatchError, fleet_environment, pin_pdk_sources, run_grid_batch
 from .corners import (
     Corner,
     CornerSelectionError,
@@ -274,6 +274,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     if pdk is None:
         return 1
 
+    if getattr(args, "backend", "local") == "batch":
+        try:
+            pdk = pin_pdk_sources(pdk)
+        except BatchError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 3
     pre = _toolchain_preflight(pdk, args.allow_toolchain_drift)
     if isinstance(pre, int):
         return pre

@@ -14,9 +14,8 @@ and swaps only the executor:
    referenced by basename.
 3. :func:`submit` writes one deck-list request and runs ``klt sim`` with
    ``--wait-for-capacity``; the fleet runs each deck verbatim, in its own
-   directory, with ``ngspice -b``. ``klt`` is given the harness's PDK
-   install as ``$PDK_ROOT``, so the stamp match the request requires is
-   judged against the install the pins were checked on.
+   directory, with ``ngspice -b``. The request pins the worker's expected
+   PDK stamp to the SOURCES marker captured for the harness's preflight.
 4. :func:`collect` takes each unit's completion verdict from the report
    (:func:`unit_verdict`), and only for a verified unit parses its captured
    stdout with the same ``parse_measurements`` a local run uses. The stream
@@ -31,6 +30,7 @@ the harness's own checks evaluate the measurements.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -56,6 +56,23 @@ JOB_TIMEOUT_S = 3600
 
 class BatchError(RuntimeError):
     """The fleet did not run the request; nothing was simulated."""
+
+
+def pin_pdk_sources(pdk: Pdk) -> Pdk:
+    """Capture the SOURCES text used for preflight, deck headers and klt's stamp."""
+    if pdk.sources_snapshot:
+        return pdk
+    path = pdk.path / "SOURCES"
+    try:
+        with path.open("rb") as stream:
+            # klt's sources-sha256 scheme hashes the normalized first 16 KiB.
+            text = stream.read(16 * 1024).decode("utf-8", "replace")
+    except OSError as exc:
+        raise BatchError(f"cannot read {path} to pin the expected worker stamp: {exc}") from exc
+    normalized = "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").strip().split("\n"))
+    if not normalized:
+        raise BatchError(f"cannot pin the expected worker stamp: {path} is empty")
+    return replace(pdk, sources_snapshot=normalized)
 
 
 def relocate(deck: str, pdk: Pdk, staged: dict[str, str]) -> tuple[str, list[str]]:
@@ -123,6 +140,8 @@ def build_request(
     """Write every point's relocated deck into ``decks_dir`` and return the
     ``klt sim`` deck-list request (saved beside ``decks_dir``) and the deck
     paths by corner id."""
+    pdk = pin_pdk_sources(pdk)
+    expected = hashlib.sha256(pdk.sources_snapshot.encode("utf-8")).hexdigest()
     units = []
     decks: dict[str, str] = {}
     for point in points:
@@ -142,7 +161,7 @@ def build_request(
         })
     request = {
         "backend": "batch",
-        "models": {"pdk": pdk.variant},
+        "models": {"pdk": pdk.variant, "pdk_expect": {"stamp_sha256": expected}},
         "decks": units,
         "options": {"threads_per_worker": num_threads, "require_pdk_match": True},
         # One instance for the whole grid (sharding asks the fleet for one per
@@ -159,12 +178,8 @@ def submit(
     """Run ``klt sim`` on ``request_path`` and return its report envelope.
 
     ``pdk_root`` is the parent of the PDK variant the harness resolved. It
-    goes to ``klt`` as ``$PDK_ROOT``, because the request requires a PDK
-    stamp match and ``klt`` takes the expected stamp from the install its own
-    search order picks -- which on a host with several installs (a volare
-    and a ciel one, say) need not be the one the harness checked against
-    the pins. Without it a worker running the pinned PDK can be reported
-    as a mismatch.
+    goes to ``klt`` as ``$PDK_ROOT`` for local discovery. The request itself
+    carries the expected stamp for collection.
     """
     report_path = absolute_path(request_path.parent / "report.json")
     command = [

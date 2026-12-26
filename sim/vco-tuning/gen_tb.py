@@ -10,8 +10,8 @@ One transient per PVT point. The supply ramps from a quiet state (every
 source at zero) and VCTL then walks a staircase of ``nsteps`` control values
 from ``vc_lo`` to ``vdd_val - vc_margin``. Every step has two half-windows:
 the first at the point's supply, the second with the supply lowered by
-``dv``. In each half-window the bench measures eight periods of PH0, the
-seven inter-phase intervals PH(k-1) -> PH(k) and PH0 -> PH7, and so gets the
+``dv``. Between settling and the next supply ramp the bench measures three
+periods of PH0 and the eight adjacent inter-phase intervals, and so gets the
 frequency, the phase-spacing error and (from the two halves) the supply
 sensitivity at every control step. ``measure`` then selects the step pair
 that brackets the target frequency and reports its gain, spacing error,
@@ -143,17 +143,15 @@ def generate(
     for i in range(nsteps):
         for h in (0, 1):
             tag = f"{i}{'ab'[h]}"
-            td = t(i, h, tset)
-            analyses.append(f"meas tran t_{tag} WHEN {d[0]}=0 RISE=1 TD={td}")
-            ref = f"TD=$&t_{tag}"
-            analyses.append(f"meas tran p8_{tag} TRIG {d[0]} VAL=0 RISE=1 {ref} TARG {d[0]} VAL=0 RISE={PERIODS + 1} {ref}")
-            analyses.append(f"meas tran p1_{tag} TRIG {d[0]} VAL=0 RISE=1 {ref} TARG {d[0]} VAL=0 RISE=2 {ref}")
+            window = f"FROM={t(i, h, tset)} TO={t(i, h + 1, -t_edge)}"
+            trigger = f"TRIG {d[0]} VAL=0 RISE=1 {window}"
+            analyses.append(f"meas tran p8_{tag} {trigger} TARG {d[0]} VAL=0 RISE={PERIODS + 1} {window}")
+            analyses.append(f"meas tran p1_{tag} {trigger} TARG {d[0]} VAL=0 RISE=2 {window}")
             for k in range(PHASES):
-                # $&t rounds, so the reference crossing may sit just after TD;
-                # a negative interval is the one that wrapped past it.
+                # The first edges in the window can straddle a cycle boundary.
                 analyses.append(
-                    f"meas tran s_{tag}_{k} TRIG {d[(k - 1) % PHASES]} VAL=0 RISE=1 {ref} "
-                    f"TARG {d[k]} VAL=0 RISE=1 {ref}"
+                    f"meas tran s_{tag}_{k} TRIG {d[(k - 1) % PHASES]} VAL=0 RISE=1 {window} "
+                    f"TARG {d[k]} VAL=0 RISE=1 {window}"
                 )
                 analyses.append(f"let a_{tag}_{k} = (s_{tag}_{k} > 0 ? s_{tag}_{k} : s_{tag}_{k} + p1_{tag})")
                 analyses.append(f"let e_{tag}_{k} = abs(a_{tag}_{k}-p8_{tag}/{PERIODS * PHASES})")
