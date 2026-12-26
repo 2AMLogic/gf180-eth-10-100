@@ -33,7 +33,9 @@ Design stage: spec
 
 The target specification is proposed. The 10BASE-T and 100BASE-TX line coding,
 Clause 22 management and Clause 28 auto-negotiation blocks have RTL and
-block-level testbenches. Analog schematics and full-PHY integration are pending.
+block-level testbenches. Analog block schematics and benches are checked in.
+Their results are indexed by spec row in [simulation coverage](sim/spec-coverage.md).
+Full-PHY integration is pending.
 See the [RTL inventory](rtl/README.md) and [verification benches](verification/README.md).
 
 **Not being built yet:**

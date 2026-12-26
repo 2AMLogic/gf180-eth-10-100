@@ -21,11 +21,14 @@ Groups, each one ``klt sim`` deck list on the batch fleet:
   dut   per M45 point, from the `line` waveforms: (idle) the 100 m case and
         (pulse) link pulses, both polarities, with and without the channel.
 
-Every deck pins ngspice to one thread (``set num_threads=1``): the worker
-pool runs several decks side by side on one instance, and an OpenMP ngspice
+Every DUT-side deck (mc, pins, dut) pins ngspice to one thread
+(``set num_threads=1``): the worker pool runs several decks side by side on one instance, and an OpenMP ngspice
 left at its default takes a thread per vCPU for each of them. The request's
 ``threads_per_worker`` is not enough on its own: a fleet runner that does not
 apply it reports the option as null and runs the decks oversubscribed.
+The three ``line`` decks are the exception: they predate the pin and are left
+as run, because their text is hashed into ``line_inputs`` and the completed
+fleet run stands. Pin them when the stimulus next changes and they run again.
 
 Each DUT group is one job. Its units take seconds each on a worker (0.6 to
 21 s, eight workers on one 16-vCPU instance), so a whole group is one to

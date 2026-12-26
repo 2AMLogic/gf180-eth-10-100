@@ -263,7 +263,7 @@ def test_the_fft_run_writes_what_staging_accepts(build, monkeypatch):
     assert set(info["pulse_reference_sha256"]) == {"pulse_direct", "pulse_100m"}
 
 
-def test_every_detector_deck_pins_ngspice_to_one_thread(build, monkeypatch):
+def test_every_dut_side_deck_pins_ngspice_to_one_thread(build, monkeypatch):
     """The fleet worker runs several decks side by side; unpinned, each takes a
     thread per vCPU and a shard of minute-long units runs past the job bound."""
     monkeypatch.setattr(campaign, "points", lambda: [("tt", "tt", 27.0, 3.30), ("tt63", "tt", 27.0, 3.63)])
@@ -278,6 +278,11 @@ def test_every_detector_deck_pins_ngspice_to_one_thread(build, monkeypatch):
     for deck in decks:
         lines = deck.read_text().splitlines()
         assert lines.count(".control") == 1 and lines[lines.index(".control") + 1] == "set num_threads=1", deck
+    # The known exception: the `line` decks are hashed into `line_inputs`, so
+    # pinning them would orphan their completed run. Pin them when they re-run.
+    line = campaign.line_decks()
+    assert set(line) == {"idle100", "pulse_direct", "pulse_100m"}
+    assert all("num_threads" not in deck for deck, _, _ in line.values())
 
 
 def test_the_provenance_names_the_backends_that_ran():

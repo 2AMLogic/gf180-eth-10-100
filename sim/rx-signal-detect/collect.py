@@ -458,8 +458,8 @@ def collect(note: str) -> int:
            "- Passive corners are not run: the detector and its load hold no on-chip resistor or MIM capacitor, and the threshold is not a resistor ratio "
            "(the levels are ideal), so M45 is the whole matrix and no ratio-mismatch envelope applies. An on-chip reference would reopen both.",
            "- Sense point: the RX pins.",
-            "- Every deck pins ngspice to one thread (`set num_threads=1`): the fleet worker runs several decks side by side on one "
-            "instance, and an unpinned ngspice takes a thread per vCPU for each of them.",
+            "- Every DUT-side deck (`mc`, `pins`, `dut`) pins ngspice to one thread (`set num_threads=1`): the fleet worker runs several decks side by side on one "
+            "instance, and an unpinned ngspice takes a thread per vCPU for each of them. The three `line` stimulus decks predate the pin and are unchanged, so their completed fleet run stands.",
            "- The pin waveforms come from the section 4 launch, channel and magnetics at nominal values with 100 fF per pin standing in for the DUT's gates "
            "(linear, no PVT dependence). " + line_description(line_inputs),
            f"- The direct-pin IDLE cases set the differential pin voltage with an ideal source across the 49.9 ohm pair (spec section 4.4, direct-pin stimulus), {c.pat.EDGE_NS:g} ns edges.",

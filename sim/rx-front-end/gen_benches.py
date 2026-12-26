@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Author the receive front end bench (issue #49): the experiment directory
-under sim/ that drives design/netlist/eth_rx_fe.spice and records, at one
-PVT point, its DC operating point, the equalizer's AC response for every
-boost setting, and the two slicer thresholds.
+"""Author the receive front end benches (issue #55): the experiment
+directories under sim/ that drive design/netlist/eth_rx_fe.spice. The AC
+bench records, at every PVT point of the 45-point grid, the DC operating
+point, the equalizer's AC response for every boost setting, and the two
+slicer thresholds -- the measurement of issue #49, whose single-point bench
+this generator no longer writes (issue #79; its record and frozen inputs
+stay under sim/rx-fe-dc-ac/).
 
-  sim/rx-fe-dc-ac/   four instances of the DUT, one per boost code b1 b0,
-                     beside a fifth share of the same sources; op, ac, dc
+  sim/rx-fe-ac-grid/   four instances of the DUT, one per boost code b1 b0,
+                       sharing the pins, the bias and the stimulus; op, ac, dc
 
 Everything is generated, never edited by hand; run from the repository
 root:
@@ -13,8 +16,9 @@ root:
     python3 sim/rx-front-end/gen_benches.py
 
 The harness composes one deck per PVT point from these (sim/harness/runner.py
-compose_deck) and `python3 -m harness.cli run rx-fe-dc-ac --corners tt
---subset-reason "..."` records it. The DUT netlist is a shared subcircuit.
+compose_deck) and sim/rx-front-end/campaign.py stages them for the batch
+fleet (`stage`, `submit`, `collect`, `local`). The DUT netlist is a shared
+subcircuit.
 
 What the one deck holds, in this order:
 
@@ -52,7 +56,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SIM = HERE.parent
-EXPERIMENT = "rx-fe-dc-ac"
 DUT = "../../../design/netlist/eth_rx_fe.spice"
 FRAGMENT = "rx_fe_dc_ac.spice"
 
@@ -184,42 +187,27 @@ def fragment() -> tuple[list[str], list[str], dict[str, str], dict[str, str]]:
     return lines, analyses, measure, {}
 
 
-def generate(directory: Path | None = None) -> Path:
-    """Write the manifest and the fragment into ``directory`` (default: the
-    experiment's ``testbench/``); returns the directory."""
-    lines, analyses, measure, params = fragment()
-    return write_experiment(
-        EXPERIMENT, lines, analyses, measure, params, grid=False, directory=directory, claim=SINGLE_CLAIM,
-        notes=["Schematic evidence (spec section 2.3): no extraction, no mismatch, one PVT point (tt / 27 C / 3.30 V).",
-               "The 45-point grid, the transient eye and sequence benches and the terminal-voltage checks are issue #55.",
-               "The adaptation loop, signal detect, the 10BASE-T receiver, noise and the BER estimate are out of scope.",
-               "shortfall = channel loss difference - boost over the flat setting; positive means the setting boosts less than the channel removes."],
-        extra={"ideal_reference": IDEAL_REFERENCE_TRACKING,
-               "boost_codes": "b1 b0 of instances 00, 01, 10, 11: flat, RZA branch, RZB branch, both",
-               "channel_loss_db": "section 4.4, 100 m Cat 5: 1.9 dB at 1 MHz, 11.0 dB at 31.25 MHz, 16.0 dB at 62.5 MHz; loss differences against 1 MHz: 9.1 and 14.1 dB"})
-
-
 def write_experiment(experiment: str, lines: list[str], analyses: list[str], measure: dict[str, str],
-                     params: dict[str, str], *, grid: bool, directory: Path | None = None,
-                     description: str = "", subckts: tuple[str, ...] = (DUT,), options: list[str] | None = None,
+                     params: dict[str, str], *, description: str, directory: Path | None = None,
+                     subckts: tuple[str, ...] = (DUT,), options: list[str] | None = None,
                      checks: dict | None = None, extra: dict | None = None, notes: list[str] | None = None,
                      data_provenance: str = "", claim: str = "", fragment: str = FRAGMENT) -> Path:
-    """Write one experiment's manifest and fragment; the single-point and the
-    45-point AC manifests share everything but their axes."""
+    """Write one experiment's manifest and fragment; every bench carries the
+    45-point grid's PVT axes."""
     d = SIM / experiment / "testbench" if directory is None else directory
     d.mkdir(parents=True, exist_ok=True)
     (d / fragment).write_text("\n".join(lines) + "\n")
     manifest = {
         "name": fragment[:-6],
-        "description": description or "100BASE-TX receive front end at one PVT point: operating point, equalizer AC response for every boost code, and the two slicer thresholds (issue #49; DR-0001 D9).",
+        "description": description,
         "claim": claim or CLAIM,
         "netlist": fragment,
         "subckts": list(subckts),
         "netlist_provenance": "schematic",
         "nominal_supply_v": 3.3,
-        "supply_tolerance": 0.1 if grid else 0,
-        "temperatures_c": [-40, 27, 125] if grid else [27],
-        "corners": ["mos"] if grid else ["tt"],
+        "supply_tolerance": 0.1,
+        "temperatures_c": [-40, 27, 125],
+        "corners": ["mos"],
         "params": params,
         "analyses": analyses,
         "options": options or [],
@@ -250,9 +238,6 @@ DIRECT = "rx-fe-direct"
 TERMINAL = "rx-fe-terminal"
 MODELS = ("../../models/transformer_ct.spice", "../../models/ref_network.spice",
           "../../models/thevenin_launch.spice", "../../models/channel_cat5.spice")
-SINGLE_CLAIM = ("None. Schematic-level characterization of design/netlist/eth_rx_fe.spice (klt netlist export of "
-                "design/eth_rx_fe.sch) at tt / 27 C / 3.30 V. Scores no spec row (spec section 2.3); row 17 "
-                "(100BASE-TX RX cable reach and BER) is not claimed.")
 CLAIM = ("None. Schematic-level characterization of design/netlist/eth_rx_fe.spice (klt netlist export of "
          "design/eth_rx_fe.sch). Scores no spec row (spec section 2.3); row 17 (100BASE-TX RX cable reach "
          "and BER) is not claimed.")
@@ -302,6 +287,17 @@ def instances(sab_bits: tuple[int, int]) -> list[str]:
     return out
 
 
+MDI_EXTREMA = (("mdi_max", "vecmax(v(mdi))"), ("mdi_min", "vecmin(v(mdi))"))
+PIN_EXTREMA = (("vpin_p_max", "vecmax(v(rxp))"), ("vpin_p_min", "vecmin(v(rxp))"),
+               ("vpin_n_max", "vecmax(v(rxn))"), ("vpin_n_min", "vecmin(v(rxn))"))
+
+
+def mdi_and_pin_extrema(with_channel: bool) -> dict[str, str]:
+    """A fresh measurement dict: the MDI extrema first when the deck carries
+    the channel, then the pin extrema."""
+    return dict((MDI_EXTREMA + PIN_EXTREMA) if with_channel else PIN_EXTREMA)
+
+
 def transient_analyses(tstart: float, tstop: float, with_channel: bool = True) -> tuple[list[str], dict[str, str]]:
     """The control-block lines after the transient and the scalar measurements.
 
@@ -318,10 +314,8 @@ def transient_analyses(tstart: float, tstop: float, with_channel: bool = True) -
         analyses.append(f"let d{tag} = v(sp{tag}) + 3*v(sn{tag})")
     analyses.append("wrdata eye.txt " + " ".join(f"d{tag}" for tag in tags)
                     + " " + " ".join(f"vd{tag}" for tag, _, _ in CODES))
-    measure = {"mdi_max": "vecmax(v(mdi))", "mdi_min": "vecmin(v(mdi))"} if with_channel else {}
-    measure.update({"vpin_p_max": "vecmax(v(rxp))", "vpin_p_min": "vecmin(v(rxp))",
-                    "vpin_n_max": "vecmax(v(rxn))", "vpin_n_min": "vecmin(v(rxn))",
-                    "eq_cm00": "mean(v(eqp00))", "fp_max": "vecmax(v(xd00.fp))", "fp_min": "vecmin(v(xd00.fp))",
+    measure = mdi_and_pin_extrema(with_channel)
+    measure.update({"eq_cm00": "mean(v(eqp00))", "fp_max": "vecmax(v(xd00.fp))", "fp_min": "vecmin(v(xd00.fp))",
                "st_max": "vecmax(v(xd00.st))", "st_min": "vecmin(v(xd00.st))",
                "sp_high_v": "vecmax(v(sp00))", "sp_low_v": "vecmin(v(sp00))",
                     "sn_high_v": "vecmax(v(sn00))", "sn_low_v": "vecmin(v(sn00))"})
@@ -364,11 +358,7 @@ def launch_front(with_channel: bool, name: str) -> list[str]:
     return lines
 
 
-def analyses_for(with_channel: bool, tstart: float, tstop: float) -> tuple[list[str], dict[str, str]]:
-    return transient_analyses(tstart, tstop, with_channel)
-
-
-def transient_fragment(with_channel: bool) -> tuple[list[str], dict[str, str]]:
+def transient_fragment(with_channel: bool) -> tuple[list[str], list[str], dict[str, str], dict[str, str]]:
     """The netlist of the full transient bench: the launch, the channel, the
     magnetics and the five instances of the front end in one deck."""
     name = "rx_fe_chan" if with_channel else "rx_fe_direct"
@@ -380,9 +370,8 @@ def transient_fragment(with_channel: bool) -> tuple[list[str], dict[str, str]]:
     params = {"amp": "1.0", "sab_b1": "1" if with_channel else "0", "sab_b0": "1" if with_channel else "0"}
     if with_channel:
         params["len_m"] = "100"
-    _, tstop = pat.pattern_window(latency_ns=CHANNEL_DELAY_NS if with_channel else 0.0)
-    tstart, _ = pat.pattern_window(latency_ns=CHANNEL_DELAY_NS if with_channel else 0.0)
-    return lines, *analyses_for(with_channel, tstart, tstop), params
+    tstart, tstop = pat.pattern_window(latency_ns=CHANNEL_DELAY_NS if with_channel else 0.0)
+    return lines, *transient_analyses(tstart, tstop, with_channel), params
 
 
 #: The line bench stands in for the DUT's loading of the pins: the followers'
@@ -411,10 +400,7 @@ def line_fragment(with_channel: bool) -> tuple[list[str], list[str], dict[str, s
     params = {"amp": "1.0"}
     if with_channel:
         params["len_m"] = "100"
-    measure = ({"mdi_max": "vecmax(v(mdi))", "mdi_min": "vecmin(v(mdi))"} if with_channel else {})
-    measure.update({"vpin_p_max": "vecmax(v(rxp))", "vpin_p_min": "vecmin(v(rxp))",
-                    "vpin_n_max": "vecmax(v(rxn))", "vpin_n_min": "vecmin(v(rxn))"})
-    return lines, ["set interp", f"tran 1n {tstop:g}n", "let vdpin = v(rxn)*0+v(rxp)-v(rxn)", "wrdata pin.txt vdpin"], measure, params
+    return lines, ["set interp", f"tran 1n {tstop:g}n", "let vdpin = v(rxn)*0+v(rxp)-v(rxn)", "wrdata pin.txt vdpin"], mdi_and_pin_extrema(with_channel), params
 
 
 def replay_fragment(diff: list[tuple[float, float]], amplitude: float, tstart: float, tstop: float) -> tuple[list[str], list[str], dict[str, str]]:
@@ -470,7 +456,7 @@ def write_replay(directory: Path, diff: list[tuple[float, float]], len_m: float,
     rel = lambda target: os.path.relpath(SIM / target, directory)  # noqa: E731
     subckts = (rel("models/transformer_ct.spice"), rel("models/ref_network.spice"), rel("../design/netlist/eth_rx_fe.spice"))
     return write_experiment(
-        REPLAY, lines, analyses, measure, params, grid=True, directory=directory, subckts=subckts,
+        REPLAY, lines, analyses, measure, params, directory=directory, subckts=subckts,
         fragment=f"rx_fe_replay_l{len_m:g}_a{amplitude:.2f}.spice".replace(".", "p"), options=["klu", "method=gear", "abstol=1e-10"],
         description="100BASE-TX scrambled MLT-3: the channel-and-magnetics pin waveform of the line bench replayed into the receive front end -- the eye at the slicer input and the slicer outputs against the launched sequence (issue #55; DR-0001 D9).",
         data_provenance="simulated: ngspice transient, schematic netlist, ideal bias input currents and an ideal tracking threshold reference (bias generator left out); the pin waveform is the line bench's response of the spec section 4 launch, channel and magnetics at nominal values",
@@ -511,10 +497,9 @@ def terminal_measurements() -> tuple[dict[str, str], dict]:
                         else f"|{term.upper()}| <= {limit:g} V (drain-bias limit, DR-0001 D10)")
                 checks[f"{term}_{tag}_max"] = {"max": limit, "description": f"{term.upper()} max of {what}: {rule}"}
                 checks[f"{term}_{tag}_min"] = {"min": -limit, "description": f"{term.upper()} min of {what}: {rule}"}
-    measure.update({"vpin_p_max": "vecmax(v(rxp))", "vpin_p_min": "vecmin(v(rxp))",
-                    "vpin_n_max": "vecmax(v(rxn))", "vpin_n_min": "vecmin(v(rxn))",
-                    "mdi_max": "vecmax(v(mdi))", "mdi_min": "vecmin(v(mdi))",
-                    "i_mfp_max": "vecmax(abs(@m.xd00.xmfp.m0[id]))", "i_mfn_max": "vecmax(abs(@m.xd00.xmfn.m0[id]))",
+    measure.update(PIN_EXTREMA)
+    measure.update(MDI_EXTREMA)
+    measure.update({"i_mfp_max": "vecmax(abs(@m.xd00.xmfp.m0[id]))", "i_mfn_max": "vecmax(abs(@m.xd00.xmfn.m0[id]))",
                     "i_mep_max": "vecmax(abs(@m.xd00.xmep.m0[id]))", "i_men_max": "vecmax(abs(@m.xd00.xmen.m0[id]))"})
     return measure, checks
 
@@ -562,23 +547,23 @@ def terminal_fragment() -> tuple[list[str], list[str], dict[str, str], dict, dic
 
 
 def generate_all(directory: Path | None = None) -> list[Path]:
-    """Write every experiment of issue #55 beside the #49 one (``directory``
-    / <experiment> / ``testbench``; default: under ``sim/``)."""
+    """Write every experiment (``directory`` / <experiment> / ``testbench``;
+    default: under ``sim/``)."""
     written = []
     here = lambda experiment: None if directory is None else directory / experiment / "testbench"  # noqa: E731
     lines, analyses, measure, params = fragment()
     written.append(write_experiment(
-        AC_GRID, lines, analyses, measure, params, grid=True, directory=here(AC_GRID),
+        AC_GRID, lines, analyses, measure, params, directory=here(AC_GRID),
         description="100BASE-TX receive front end over the 45-point grid (M45): operating point, equalizer AC response for every boost code and the two slicer thresholds (issue #55; DR-0001 D9).",
         notes=["The 45-point grid of issue #55; the same fragment as rx-fe-dc-ac (issue #49), whose single-corner record is kept.",
                "shortfall = channel loss difference - boost over the flat setting; positive means the setting boosts less than the channel removes."],
         extra={"ideal_reference": IDEAL_REFERENCE_TRACKING,
                "boost_codes": "b1 b0 of instances 00, 01, 10, 11: flat, RZA branch, RZB branch, both",
                "channel_loss_db": "section 4.4, 100 m Cat 5: 1.9 dB at 1 MHz, 11.0 dB at 31.25 MHz, 16.0 dB at 62.5 MHz; loss differences against 1 MHz: 9.1 and 14.1 dB"}))
-    for with_channel, experiment, latency in ((False, DIRECT, 0.0), (True, CHAN, CHANNEL_DELAY_NS)):
+    for with_channel, experiment in ((False, DIRECT), (True, CHAN)):
         lines, analyses, measure, params = transient_fragment(with_channel)
         written.append(write_experiment(
-            experiment, lines, analyses, measure, params, grid=True, directory=here(experiment),
+            experiment, lines, analyses, measure, params, directory=here(experiment),
             subckts=(*MODELS, DUT) if with_channel else (*MODELS[:3], DUT),
             fragment="rx_fe_chan.spice" if with_channel else "rx_fe_direct.spice",
             options=["klu", "method=gear", "abstol=1e-10"],
@@ -596,7 +581,7 @@ def generate_all(directory: Path | None = None) -> list[Path]:
     for with_channel, experiment in ((False, LINE_DIRECT), (True, LINE_CHAN)):
         lines, analyses, measure, params = line_fragment(with_channel)
         written.append(write_experiment(
-            experiment, lines, analyses, measure, params, grid=True, directory=here(experiment),
+            experiment, lines, analyses, measure, params, directory=here(experiment),
             subckts=MODELS[:4] if with_channel else MODELS[:3],
             fragment="rx_fe_line_chan.spice" if with_channel else "rx_fe_line_direct.spice",
             options=["klu", "method=gear", "abstol=1e-10"],
@@ -606,7 +591,7 @@ def generate_all(directory: Path | None = None) -> list[Path]:
             notes=[*NOTES, "The output pin.txt is the differential pin voltage v(rxp) - v(rxn) on a 1 ns grid over the whole run at a 1.00 V peak launch."]))
     lines, analyses, measure, checks, params = terminal_fragment()
     written.append(write_experiment(
-        TERMINAL, lines, analyses, measure, params, grid=True, checks=checks, fragment="rx_fe_terminal.spice",
+        TERMINAL, lines, analyses, measure, params, checks=checks, fragment="rx_fe_terminal.spice",
         directory=here(TERMINAL), subckts=(*MODELS[:3], DUT),
         options=["klu", "method=gear", "abstol=1e-10"],
         description="Spec section 6.6 RX fixture at the maximum launch: signed terminal voltages of the receive front end's pin-facing followers and equalizer pair (issue #55; DR-0001 D9 and D10).",
@@ -620,5 +605,4 @@ def generate_all(directory: Path | None = None) -> list[Path]:
 
 
 if __name__ == "__main__":
-    generate()
     generate_all()
