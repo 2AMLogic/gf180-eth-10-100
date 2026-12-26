@@ -5,6 +5,7 @@ the unit trees are synthetic and shaped as ``collect`` writes them."""
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -260,9 +261,9 @@ def test_the_ac_table_states_both_pin_thresholds_in_millivolts(campaign):
 
 
 def test_a_unit_is_graded_only_from_the_launch_whose_status_it_carries(campaign):
+    staged(campaign, "u")
     for launch_name in ("replay", "nominal"):
-        (campaign.OUT / launch_name / "u").mkdir(parents=True)
-        (campaign.OUT / launch_name / "u" / "stdout.bin").write_bytes(b"")
+        tree(campaign, campaign.OUT / launch_name / "u", "u")
     assert campaign.unit_dir("u", "replay", "nominal") == campaign.OUT / "nominal" / "u"
     assert campaign.unit_dir("u", "replay", "replay") == campaign.OUT / "replay" / "u"
     (campaign.OUT / "nominal" / "u" / "stdout.bin").unlink()
@@ -286,3 +287,125 @@ def test_a_rerender_supersedes_without_touching_the_older_record(campaign, monke
     (campaign.RECORDS / "old.json").write_text(json.dumps(old | {"dut_sha256_16": "0"}))
     with pytest.raises(SystemExit):
         campaign.rerender("old")
+
+
+def staged(campaign, uid: str, netlist: str = "r1 a b 1") -> None:
+    """A staged deck for ``uid`` that includes ``dut.spice``."""
+    campaign.STAGE.mkdir(parents=True, exist_ok=True)
+    (campaign.STAGE / "dut.spice").write_text(netlist)
+    (campaign.STAGE / f"{uid}.spice").write_text(f".include dut.spice\n* {uid}\n")
+
+
+def tree(campaign, where: Path, uid: str, netlist: str = "r1 a b 1", record: bool = True) -> Path:
+    """A unit tree with a stream and klt's ``unit.json`` of a run of exactly
+    the staged deck and ``dut.spice`` as ``netlist``."""
+    where.mkdir(parents=True)
+    (where / "stdout.bin").write_bytes(b"m = 1\n")
+    if record:
+        key = {"deck": f"{uid}.spice", "deck_sha256": campaign.sha256_file(campaign.STAGE / f"{uid}.spice"),
+               "inputs": {}, "includes": {"dut.spice": hashlib.sha256(netlist.encode()).hexdigest()}}
+        (where / "unit.json").write_text(json.dumps({"record_version": 1, "key": key, "result": {"status": "pass", "exit_code": 0}}))
+    return where
+
+
+def test_a_tree_is_graded_only_when_it_ran_the_staged_deck(campaign):
+    staged(campaign, "ac_tt")
+    home = tree(campaign, campaign.OUT / "ac" / "ac_tt", "ac_tt")
+    assert campaign.unit_dir("ac_tt", "ac") == home and not campaign.stale_tree("ac_tt", "ac")
+    # Staging adds a deck beside it: the completed unit stays graded.
+    staged(campaign, "ac_ss")
+    assert campaign.unit_dir("ac_tt", "ac") == home and campaign.unit_dir("ac_ss", "ac") is None and not campaign.stale_tree("ac_ss", "ac")
+    # The netlist changes: the tree on disk ran other inputs.
+    staged(campaign, "ac_ss", "r1 a b 2")
+    assert campaign.unit_dir("ac_tt", "ac") is None and campaign.stale_tree("ac_tt", "ac")
+
+
+def test_a_tree_without_klt_s_record_is_not_graded(campaign):
+    staged(campaign, "ac_tt")
+    tree(campaign, campaign.OUT / "ac" / "ac_tt", "ac_tt", record=False)
+    assert campaign.unit_dir("ac_tt", "ac") is None and campaign.stale_tree("ac_tt", "ac")
+
+
+def test_a_local_tree_is_graded_only_when_it_ran_the_staged_deck(campaign):
+    staged(campaign, "ac_tt")
+    home = tree(campaign, campaign.BUILD / "local-ac_tt" / "ac_tt", "ac_tt")
+    assert campaign.unit_dir("ac_tt", "ac") == home
+    (campaign.STAGE / "ac_tt.spice").write_text(".include dut.spice\n* a changed bench\n")
+    assert campaign.unit_dir("ac_tt", "ac") is None and campaign.stale_tree("ac_tt", "ac")
+
+
+def test_collect_leaves_the_units_of_another_staging_missing(campaign, monkeypatch, tmp_path):
+    """``collect`` on a host whose ``_build/`` ran another netlist writes the
+    units as missing and says why, instead of grading them under the netlist
+    now checked out."""
+    monkeypatch.setattr(campaign, "RECORDS", tmp_path / "records")
+    monkeypatch.setattr(campaign, "REPO", tmp_path)
+    (tmp_path / "design/netlist").mkdir(parents=True)
+    (tmp_path / "design/netlist/eth_rx_fe.spice").write_text("r1 a b 1\n")
+    unit = {"group": "ac", "experiment": "rx-fe-ac-grid", "point": NOMINAL | {"corner_id": "tt_27c_3.30v"}, "params": {}, "outputs": []}
+    (campaign.BUILD / "units.json").write_text(json.dumps({"ac_tt": unit}))
+    write_request(campaign, "ac", "r1 a b 1")
+    real_run = campaign.subprocess.run
+    fleet_stub(campaign, monkeypatch, "ac", ["ac_tt"], False)
+    monkeypatch.setattr(campaign.subprocess, "run", real_run)
+    staged(campaign, "ac_tt")
+    tree(campaign, campaign.OUT / "ac" / "ac_tt", "ac_tt")
+    assert campaign.collect() == 0
+    first = max(campaign.RECORDS.glob("*.md"), key=lambda p: p.name)
+    assert json.loads(first.with_suffix(".json").read_text())["units"]["ac_tt"]["status"] == "pass (exit 0)"
+    assert "- **Fleet grid (AC grid)**: error: 95 submitted / 2 passed / 1 errored / 0 timed out; 0 of 1 shard(s) reported an error, 0 of them a capacity refusal; jobs klt-sim-a." in first.read_text()
+    # The netlist changes; the tree on disk ran the earlier one.
+    staged(campaign, "ac_tt", "r1 a b 2")
+    assert campaign.collect() == 0
+    newest = max(campaign.RECORDS.glob("*.md"), key=lambda p: p.name)
+    text = newest.read_text()
+    assert "**Units graded**: 0 of 1" in text
+    assert ("- **Fleet grid (AC grid)**: NOT GRADED -- the unit trees on disk ran another staging of the decks (the netlist or a bench changed since they ran), "
+            "so nothing of this launch is graded and the group's points are pending, not passed. The launch itself: error: 95 submitted / 2 passed / 1 errored / 0 timed out;") in text
+    assert "- Not graded from the trees on disk (ac: 1): those trees ran another staging of the decks" in text
+    assert "- Not run (" not in text
+    assert json.loads(newest.with_suffix(".json").read_text())["units"]["ac_tt"]["status"] == "missing"
+
+
+def test_a_launch_that_ended_without_a_verdict_is_not_read_as_never_submitted(campaign):
+    (campaign.BUILD / "term-transcript.log").write_text("klt sim: waiting for capacity: job j: launch refused [batch_no_capacity]\n")
+    refused = campaign.launch_refusal("term")
+    assert refused["status"] == "refused" and refused["code"] is None and refused["launch_attempts"] == 1
+    line = campaign.fleet_line(refused)
+    assert line.startswith("LAUNCH FAILED -- the launch ended without a verdict while waiting for capacity: no report came back") and "pending, not passed" in line
+    assert campaign.capacity_refused_resume("term", "x") is False
+    (campaign.BUILD / "term-transcript.log").write_text("klt sim: notice: something else\n")
+    assert campaign.launch_refusal("term") is None and campaign.fleet_line(campaign.launch_refusal("term")) == "not submitted for this record."
+
+
+def test_a_resume_stopped_while_waiting_for_capacity_keeps_the_earlier_report(campaign, monkeypatch):
+    """Stopped before the fleet gave it a verdict: nothing of it is graded, and
+    the units stay under the report of the launch it meant to complete."""
+    write_request(campaign, "line")
+    fleet_stub(campaign, monkeypatch, "line", ["line0"], False)
+    fleet_stub(campaign, monkeypatch, "line", None, True)
+    _, by_id, graded = campaign.load_fleet("line")
+    assert graded == 1 and set(by_id) == {"line0"}
+    since, = campaign.later_refusals("line", graded)
+    assert since["code"] is None and since["message"] == campaign.NO_VERDICT
+
+
+def graded_deck(len_m: float, full: bool = False) -> dict:
+    """A graded deck with every quantity the replay check compares: eye height
+    and width, slicing margin, sequence errors and timing margin per code."""
+    codes = {c: {"eye": {"height_mv": 100.0 * (i + 1) + len_m, "eye_width_ns": 3.5 - 0.5 * i, "margin_v": -0.4 + 0.1 * i},
+                 "sequence": {"errors": i, "timing_margin_ns": 4.0 - i, "errors_by_level": {"1": 0, "0": i, "-1": 0}}}
+             for i, c in enumerate(CODES)}
+    return {"group": "full" if full else "replay", "point": NOMINAL, "len_m": len_m, "amp": 1.0, "full": full, "status": "pass (exit 0)",
+            "measurements": {"vpin_p_min": 2.78, "vpin_p_max": 3.82},
+            "transient": {"latency_ns": 6.0 + 5.35 * len_m, "codes": codes, "control": {"errors": 1018, "errors_by_phase": [1018] * 8}}}
+
+
+def test_the_replay_check_compares_every_quantity_of_the_full_deck(campaign):
+    table = "\n".join(campaign.replay_section({"full0m_tt": graded_deck(0, full=True), "r0m_tt": graded_deck(0), "full100m_tt": graded_deck(100, full=True)}))
+    assert "| code 00: eye mV / width ns / slicing mV / errors / timing ns |" in table
+    full0 = "| 0 m | full (pass (exit 0)) | 6 | 2.78 / 3.82 | 100 / 3.5 / -400 / 0 / 4 | 200 / 3 / -300 / 1 / 3 | 300 / 2.5 / -200 / 2 / 2 | 400 / 2 / -100 / 3 / 1 | 1018 |"
+    assert full0 in table
+    assert full0.replace("| full (", "| replay (") in table
+    assert "| 100 m | full (pass (exit 0)) | 541 | 2.78 / 3.82 | 200 / 3.5 / -400 / 0 / 4 | 300 / 3 / -300 / 1 / 3 | 400 / 2.5 / -200 / 2 / 2 | 500 / 2 / -100 / 3 / 1 | 1018 |" in table
+    assert "| 100 m | replay (pass (exit 0))" not in table

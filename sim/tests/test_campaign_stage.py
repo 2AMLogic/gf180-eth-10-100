@@ -16,9 +16,11 @@ cuts that request to the one deck and runs it.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import re
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -174,6 +176,44 @@ def test_rx_local_refuses_a_replay_unit_before_line_waveforms_exist(monkeypatch,
         module.run_local(uid)
     assert str(refused.value) == f"no unit {uid!r}: replay.request.json has not been staged"
     assert not list(module.BUILD.glob("local-*"))
+
+
+def test_rx_replay_decks_are_staged_from_line_trees_that_ran_the_staged_benches(monkeypatch, tmp_path):
+    """``stage`` reads the line waveforms only once the line decks are staged,
+    and only from a tree that ran the deck staged for it: after the line
+    benches ran, a second ``stage`` writes the replay decks; a line tree of
+    another staging lends none, and a length without one is left out."""
+    module = _campaign("rx-front-end", monkeypatch, tmp_path)
+    module.stage()
+    assert not (module.BUILD / "replay.request.json").exists()
+
+    def line_tree(len_m: int, ran: str | None = None) -> None:
+        """A line bench's tree with a pin waveform; ``ran`` is the deck text it
+        ran, the staged one unless given."""
+        uid = f"line{len_m}"
+        tree = module.OUT / "line" / uid
+        tree.mkdir(parents=True)
+        (tree / "stdout.bin").write_bytes(b"")
+        (tree / "pin.txt").write_text("0e-09 0.0\n1e-09 0.001\n2e-09 -0.001\n")
+        deck = (module.STAGE / f"{uid}.spice").read_text() if ran is None else ran
+        includes = {target: hashlib.sha256((module.STAGE / target).read_bytes()).hexdigest()
+                    for target in INCLUDE.findall(deck) if not target.startswith("$PDK_ROOT")}
+        key = {"deck": f"{uid}.spice", "deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "inputs": {}, "includes": includes}
+        (tree / "unit.json").write_text(json.dumps({"record_version": 1, "key": key}))
+
+    line_tree(0)
+    line_tree(100, ran="* a deck of another staging\n")
+    requests = module.stage()
+    assert [d["id"] for d in json.loads(requests["replay"].read_text())["decks"] if not d["id"].startswith("r0m_")] == []
+    assert len(json.loads(requests["nominal"].read_text())["decks"]) == 3
+    shutil.rmtree(module.OUT / "line" / "line100")
+    line_tree(100)
+    requests = module.stage()
+    decks = [d["id"] for d in json.loads(requests["replay"].read_text())["decks"]]
+    assert len(decks) == 94 and not [uid for uid in decks if uid.startswith("r50m_")]
+    assert len(json.loads(requests["nominal"].read_text())["decks"]) == 6
+    line_tree(50)
+    assert len(json.loads(module.stage()["replay"].read_text())["decks"]) == 95
 
 
 def test_the_tx_record_reads_the_shared_fleet_summary(monkeypatch, tmp_path):

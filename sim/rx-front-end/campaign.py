@@ -22,7 +22,10 @@ this script only adds what the fleet needs and what the benches grade:
            earlier report of the same request; any other launch without a
            report grades nothing from an earlier one.
   collect  grade every unit under _build/ and write the append-only record
-           under sim/rx-front-end/records/.
+           under sim/rx-front-end/records/. A unit tree is graded only when
+           klt's ``unit.json`` in it names the deck and the includes staged
+           now (by SHA-256): a ``_build/`` left from another netlist grades
+           nothing, and the record says so.
   rerender write a superseding record from a committed record's graded units
            (a wording or formatting fix; no simulation, no re-grading).
   local    one debug point locally (allowed: a single unit, never a grid).
@@ -92,6 +95,13 @@ OUT = BUILD / "fleet"
 RECORDS = HERE / "records"
 CAPACITY_REFUSAL = "batch_no_capacity"
 CAPACITY_WAIT_S = 600
+#: What the record says of a launch whose passed units all left trees of
+#: another staging (``collect`` grades none of them); ``launch`` keeps the
+#: summary of the launch itself.
+ANOTHER_STAGING = {"status": "another staging"}
+#: The refusal of a launch that stopped while waiting for capacity, before
+#: the fleet gave it a verdict.
+NO_VERDICT = "the launch ended without a verdict while waiting for capacity"
 #: Per-unit engine timeouts, s, by group. The whole-job bound is stated
 #: separately (JOB_TIMEOUT_S) so a job may hold more units than the serial
 #: bound of these would allow.
@@ -198,7 +208,9 @@ def line_waveform(len_m: float) -> list[tuple[float, float]] | None:
 def stage() -> dict[str, Path]:
     """Compose every deck whose inputs exist into STAGE and write one request
     per group. The replay group needs the line group's pin waveforms, so it
-    is staged once they are in (`stage` again after `submit line`)."""
+    is staged once they are in (`stage` again after `submit line`); those
+    waveforms are read from the line benches' trees once the line decks are
+    staged, since a tree counts only when it ran the deck staged for it."""
     pdk = pdk_mod.find_pdk(SIM)
     if pdk.variant != PDK_REL:
         raise SystemExit(f"the PDK found is {pdk.variant}, not {PDK_REL} as the request names")
@@ -208,12 +220,15 @@ def stage() -> dict[str, Path]:
     stage_files: dict[str, Path] = {}
     decks: dict[str, list] = {group: [] for group in EXPERIMENTS}
     loaded = {}
-    waves = {len_m: line_waveform(len_m) for len_m in (0, INTERMEDIATE_LEN_M, 100)}
-    for uid, meta in sorted(units().items()):
+    ordered = sorted(units().items())
+    waves: dict[float, list | None] = {}
+    for uid, meta in [i for i in ordered if i[1]["group"] != "replay"] + [i for i in ordered if i[1]["group"] == "replay"]:
         experiment = meta["experiment"]
         if experiment is None:
             experiment = LINE_EXPERIMENTS[meta["len_m"]] if not meta.get("full") else FULL_EXPERIMENTS[meta["len_m"]]
         if meta["group"] == "replay":
+            if not waves:
+                waves = {len_m: line_waveform(len_m) for len_m in (0, INTERMEDIATE_LEN_M, 100)}
             if waves[meta["len_m"]] is None:
                 continue
             experiment = str(gen.write_replay(replay_dir(meta["len_m"], meta["amp"]), waves[meta["len_m"]], meta["len_m"], meta["amp"]))
@@ -349,6 +364,9 @@ def refusal(*paths: Path) -> dict | None:
             if isinstance(error, dict):
                 break
     else:
+        if transcript.exists() and "waiting for capacity" in transcript.read_text(errors="replace"):
+            return {"status": "refused", "code": None, "limit": None, "message": NO_VERDICT,
+                    "launch_attempts": transcript.read_text(errors="replace").count("waiting for capacity"), "capacity_wait_s": CAPACITY_WAIT_S}
         return None
     attempts = transcript.read_text(errors="replace").count("waiting for capacity") if transcript.exists() else 0
     return {"status": "refused", "code": error.get("code"), "limit": error.get("limit"), "message": error.get("message"),
@@ -382,11 +400,14 @@ def launch_refusal(group: str, attempt: int | None = None) -> dict | None:
 
 
 def capacity_refused_resume(group: str, request: str, attempt: int | None = None) -> bool:
-    """Whether a launch was a ``--resume`` of ``request`` that the fleet refused
-    for capacity, the one case that leaves an older report standing."""
+    """Whether a launch was a ``--resume`` of ``request`` that left no report
+    for the fleet's sake -- refused for capacity, or ended without a verdict
+    while waiting for it -- the case that leaves an older report standing."""
     identity = launch_identity(group, attempt)
-    return (identity.get("resume") is True and identity.get("request_sha256") == request
-            and (launch_refusal(group, attempt) or {}).get("code") == CAPACITY_REFUSAL)
+    if not (identity.get("resume") is True and identity.get("request_sha256") == request):
+        return False
+    outcome = launch_refusal(group, attempt) or {}
+    return outcome.get("code") == CAPACITY_REFUSAL or outcome.get("message") == NO_VERDICT
 
 
 def load_fleet(group: str) -> tuple[dict, dict, int | None]:
@@ -395,7 +416,8 @@ def load_fleet(group: str) -> tuple[dict, dict, int | None]:
     for capacity writes none; its units then stay under the newest earlier
     report of the same request, reached through such refusals only, and
     ``attempt`` is that launch's number. Any other launch without a report
-    inherits nothing."""
+    inherits nothing. A status is worth grading only with the tree that earned
+    it: :func:`unit_dir` admits a tree that ran the decks staged now."""
     path, attempt = BUILD / f"{group}-report.json", None
     if not path.exists():
         request = launch_identity(group).get("request_sha256")
@@ -440,6 +462,10 @@ def fleet_line(s: dict | None) -> str:
     """One fleet launch, as the record states it."""
     if s is None or not s.get("status"):
         return "not submitted for this record."
+    if s.get("status") == ANOTHER_STAGING["status"]:
+        return ("NOT GRADED -- the unit trees on disk ran another staging of the decks (the netlist or a bench changed since they ran), "
+                "so nothing of this launch is graded and the group's points are pending, not passed."
+                + (f" The launch itself: {fleet_line(s['launch'])}" if s.get("launch") else ""))
     if s.get("status") == "refused" and not s.get("code"):
         return (f"LAUNCH FAILED -- {s.get('message')}: no report came back; nothing from this launch is graded and "
                 "its points are pending, not passed.")
@@ -456,19 +482,48 @@ def fleet_line(s: dict | None) -> str:
             + (f"; jobs {', '.join(str(sh['job_id']) for sh in shards)}" if shards else "") + ".")
 
 
-def unit_dir(uid: str, group: str, launch: str | None = None) -> Path | None:
-    """Where a unit's tree landed: the fleet's ``_build/fleet/<group>/<uid>`` or
-    a local debug point's ``_build/local-<uid>/<uid>``. ``launch`` is the
-    fleet launch whose status the unit carries: only that launch's tree (or a
-    local point's) may be graded under it."""
+def unit_trees(uid: str, group: str, launch: str | None = None) -> list[Path]:
+    """Where a unit's tree may be, in order of authority: the fleet launch
+    whose status the unit carries (``launch``), else the group's own launch
+    and, for a replay deck, the one-job launch of the nominal decks; then a
+    local debug point's ``_build/local-<uid>/<uid>``."""
     if launch is not None:
         shipped = [OUT / launch / uid]
     else:
         shipped = [OUT / group / uid] + ([OUT / NOMINAL / uid] if group == "replay" else [])
-    for d in (*shipped, BUILD / f"local-{uid}" / uid):
-        if (d / "stdout.bin").exists():
+    return [*shipped, BUILD / f"local-{uid}" / uid]
+
+
+def ran_staged_deck(uid: str, tree: Path) -> bool:
+    """Whether a unit's tree ran the deck staged for it now. ``klt`` records
+    in ``unit.json`` the SHA-256 of the deck and of every include it resolved
+    beside it; each must equal the staged file's. So a tree of another
+    staging -- an earlier netlist's ``_build/`` -- is not graded, while a
+    completed unit stays graded when staging adds decks beside it."""
+    record, deck = tree / "unit.json", STAGE / f"{uid}.spice"
+    if not record.is_file() or not deck.is_file():
+        return False
+    try:
+        key = json.loads(record.read_text())["key"]
+        files = {key["deck"]: key["deck_sha256"], **key["includes"]}
+    except (ValueError, KeyError, TypeError):
+        return False
+    return all((STAGE / name).is_file() and sha256_file(STAGE / name) == digest for name, digest in files.items())
+
+
+def unit_dir(uid: str, group: str, launch: str | None = None) -> Path | None:
+    """The tree whose result the unit is graded from: the first of
+    :func:`unit_trees` with a stream that ran the decks staged now."""
+    for d in unit_trees(uid, group, launch):
+        if (d / "stdout.bin").exists() and ran_staged_deck(uid, d):
             return d
     return None
+
+
+def stale_tree(uid: str, group: str, launch: str | None = None) -> bool:
+    """Whether a unit with no gradable tree has one with a stream that ran
+    another staging of its deck."""
+    return any((d / "stdout.bin").exists() and not ran_staged_deck(uid, d) for d in unit_trees(uid, group, launch))
 
 
 def ac_row(m: dict[str, float]) -> dict:
@@ -549,6 +604,8 @@ def collect(note: str | None = None) -> int:
         entry = {"group": group, "point": meta["point"], "len_m": meta.get("len_m"), "amp": meta.get("amp", 1.0),
                  "mode10": meta.get("mode10"), "full": bool(meta.get("full")), "status": "missing", "where": None, "measurements": {}}
         if unit is None:
+            if stale_tree(uid, group, launches.get(uid)):
+                entry["tree"] = "another staging"
             results[uid] = entry
             continue
         entry["where"] = str(unit.relative_to(REPO))
@@ -582,6 +639,12 @@ def collect(note: str | None = None) -> int:
         except eye.WaveformError as exc:
             entry["ungraded"] = f"waveform: {exc}"
         results[uid] = entry
+    # A launch may have passed on the fleet and still grade nothing here, when
+    # every tree it passed ran another staging of the decks.
+    for name in sorted(set(launches.values())):
+        passed = [u for u, s in statuses.items() if launches[u] == name and s.get("status") == "pass"]
+        if passed and all(results[u]["status"] == "missing" for u in passed) and any(results[u].get("tree") for u in passed):
+            fleets[name] = {**ANOTHER_STAGING, "launch": fleets[name]}
     md = write_record(fleets, results, note, graded=graded, refused_since=refused_since)
     print(f"wrote {md}")
     return 0
@@ -628,8 +691,9 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
             which = "latest" if k == len(since) else "later"
             lines.append(f"  - {which} launch, a resume: {fleet_line(refused)} Its units are graded under the launch above, the one it meant to complete.")
         # Only a resume builds on what an earlier launch left behind.
+        stands = (fleets.get(group) or {}).get("status") != ANOTHER_STAGING["status"]
         kept = (" The launch above kept its finished units and re-ran what it lost."
-                if since or (launch_identity(group).get("resume") and (BUILD / f"{group}-report.json").exists()) else " No unit is graded from it.")
+                if since or (stands and launch_identity(group).get("resume") and (BUILD / f"{group}-report.json").exists()) else " No unit is graded from it.")
         for k, earlier in enumerate(earlier_launches(group, (graded or {}).get(group)), 1):
             lines.append(f"  - earlier launch {k}: {fleet_line(earlier)}{kept}")
     lines += fleet_lines or []
@@ -835,7 +899,9 @@ EYE_CODES = ("00", "01", "10", "11")
 
 def replay_section(results: dict[str, dict]) -> list[str]:
     out = ["## Check of the replay: the full decks (channel, magnetics and DUT in one simulation) against the replayed pin waveform, tt / 27 C / 3.30 V", "",
-           "| length | deck | latency (ns) | pin P min / max (V) | " + " | ".join(f"code {c}: eye mV / errors / margin ns" for c in EYE_CODES) + " | control errors |",
+           "Per code: the eye height at the best phase, the eye width (the phase interval with both eyes open), the slicing margin to the +/- "
+           f"{gen.THRESHOLD_MV} mV thresholds at its own best phase, the sequence errors of 2047 and the timing margin of the decoded sequence.", "",
+           "| length | deck | latency (ns) | pin P min / max (V) | " + " | ".join(f"code {c}: eye mV / width ns / slicing mV / errors / timing ns" for c in EYE_CODES) + " | control errors |",
            "|---|---|---|---|---|---|---|---|---|"]
     for len_m in (0, 100):
         rows = []
@@ -855,7 +921,7 @@ def replay_section(results: dict[str, dict]) -> list[str]:
             cells = [fmt_ns(r["transient"]["latency_ns"]), f"{fmt(m.get('vpin_p_min'), 4)} / {fmt(m.get('vpin_p_max'), 4)}"]
             for c in EYE_CODES:
                 e, s = r["transient"]["codes"][c]["eye"], r["transient"]["codes"][c]["sequence"]
-                cells.append(f"{fmt(e['height_mv'], 4)} / {s['errors']} / {fmt(s['timing_margin_ns'], 2)}")
+                cells.append(f"{fmt(e['height_mv'], 4)} / {fmt(e['eye_width_ns'], 2)} / {fmt(1e3 * e['margin_v'], 3)} / {s['errors']} / {fmt(s['timing_margin_ns'], 2)}")
             cells.append(str(r["transient"]["control"]["errors"]))
             out.append(head + " | ".join(cells) + " |")
     out += ["", "Line benches (what the replay drives):", "",
@@ -1085,7 +1151,7 @@ def failures(results: dict[str, dict]) -> list[str]:
     out = []
     missing: dict[str, int] = {}
     for uid, r in sorted(results.items()):
-        if r["status"] == "missing":
+        if r["status"] == "missing" and not r.get("tree"):
             missing[r["group"]] = missing.get(r["group"], 0) + 1
         elif "ungraded" in r:
             out.append(f"- {uid}: {r['ungraded']}")
@@ -1099,6 +1165,13 @@ def failures(results: dict[str, dict]) -> list[str]:
             out.append(f"- {uid}: the threshold control did NOT fail")
     if missing:
         out.append("- Not run (" + ", ".join(f"{g}: {n}" for g, n in sorted(missing.items())) + "): no complete fleet unit came back for these points (see the fleet lines above) and the grid was not run locally; these points are pending, not passed.")
+    stale: dict[str, int] = {}
+    for uid, r in sorted(results.items()):
+        if r["status"] == "missing" and r.get("tree"):
+            stale[r["group"]] = stale.get(r["group"], 0) + 1
+    if stale:
+        out.append("- Not graded from the trees on disk (" + ", ".join(f"{g}: {n}" for g, n in sorted(stale.items())) + "): those trees ran another staging of the decks (the netlist or a bench "
+                    "changed since they ran); these points are pending, not passed.")
     return sorted(out)
 
 
