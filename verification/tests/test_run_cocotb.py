@@ -15,9 +15,11 @@ line-coding stage (scrambler tap, NRZI polarity, MLT-3 state) fails the
 line bench, a planted fault in the management slave (wrong turnaround
 drive, LSB-first read data, an ignored PHY address, a 31-bit preamble)
 fails the management bench on the tests that bite, a planted fault in the
-10BASE-T block (inverted Manchester polarity, a missing link pulse, a
-disabled jabber timer, an inverting decoder) fails the 10BASE-T bench on
-the tests that bite, a planted fault in the auto-negotiation block (an
+10BASE-T block (inverted Manchester polarity on the payload or at the
+start of a frame, a decoder that inverts its bits, a hunt that takes the
+first transition for a cell boundary, a missing link pulse, a disabled
+jabber timer) fails the 10BASE-T bench on the tests that bite, a planted
+fault in the auto-negotiation block (an
 acknowledge after two words, a wrong priority order, data pulses in swapped
 positions) fails the auto-negotiation bench on the tests that bite, the
 slave refuses to elaborate without its PHY address and identifier, and --
@@ -27,6 +29,7 @@ functional-verification``.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
@@ -99,18 +102,22 @@ MDIO_IDENTITY = [("", "PHY_ADDR"), (".PHY_ID(32'h1)", "PHY_ADDR"), (".PHY_ADDR(5
 TENBASET_REQUEST = VERIFICATION / "request-10baset.json"
 TENBASET_RTL = REPO_ROOT / "rtl" / "eth_10baset.v"
 TENBASET_WRAPPER = VERIFICATION / "eth_10baset_tb.v"
+TENBASET_BENCH = VERIFICATION / "test_10baset.py"
+TENBASET_ORDER = "test_the_line_uses_the_ieee_802_3_manchester_order"
 TENBASET_FRAMES = "test_frames_match_the_golden_model_on_every_cycle"
 TENBASET_PULSES = "test_idle_sends_link_pulses_on_schedule_and_none_in_a_frame"
 TENBASET_JABBER = "test_a_long_transmission_is_cut_off_and_released_by_the_jabber_timers"
 TENBASET_DECODES = "test_the_decoder_recovers_frames_at_every_phase_and_rate_offset"
 TENBASET_VIOLATIONS = "test_the_decoder_flags_code_violations_and_recovers"
+TENBASET_LINK = "test_link_integrity_follows_link_pulses_and_frames"
 TENBASET_TESTCASES = [
+    TENBASET_ORDER,
     TENBASET_FRAMES,
     TENBASET_PULSES,
     TENBASET_JABBER,
     TENBASET_DECODES,
     TENBASET_VIOLATIONS,
-    "test_link_integrity_follows_link_pulses_and_frames",
+    TENBASET_LINK,
     "test_reset_clears_every_output",
 ]
 TENBASET_RESET = TENBASET_TESTCASES[-1]
@@ -119,7 +126,19 @@ TENBASET_PLANTED_FAULTS = [
     ("inverted Manchester polarity on the payload",
      "                tx_cell_bit <= tx_bit;",
      "                tx_cell_bit <= ~tx_bit;",
-     [TENBASET_FRAMES, TENBASET_PULSES, TENBASET_JABBER], "the model's schedule"),
+     [TENBASET_ORDER, TENBASET_FRAMES, TENBASET_PULSES, TENBASET_JABBER], "the model's schedule"),
+    ("a frame started from idle opens high: its first half bit is not the complement of the preamble's 1",
+     "              tx_level    <= 1'b0;   // a 1 is low then high: the line stays at the idle level for its first half",
+     "              tx_level    <= 1'b1;   // a 1 is low then high: the line stays at the idle level for its first half",
+     [TENBASET_ORDER, TENBASET_FRAMES, TENBASET_PULSES, TENBASET_JABBER], "IEEE 802.3 order"),
+    ("a frame started at the end of the start-of-idle opens high",
+     "                tx_level    <= 1'b0;\n                tx_en       <= 1'b1;",
+     "                tx_level    <= 1'b1;\n                tx_en       <= 1'b1;",
+     [TENBASET_ORDER, TENBASET_FRAMES], "IEEE 802.3 order"),
+    ("the hunt takes the first transition for a cell boundary",
+     "          rx_ph    <= 1;\n          rx_mid   <= 1'b1;",
+     "          rx_ph    <= HALF_BIT_CYCLES + 1;\n          rx_mid   <= 1'b0;",
+     [TENBASET_ORDER, TENBASET_DECODES, TENBASET_VIOLATIONS, TENBASET_LINK, TENBASET_RESET], "IEEE 802.3 order"),
     ("every other link pulse missing",
      "            end else if (tx_running && (tx_state == TX_IDLE) && (idle_cells == NLP_PERIOD_CELLS - 1)) begin",
      "            end else if (tx_running && (tx_state == TX_IDLE) && (idle_cells == 2 * NLP_PERIOD_CELLS - 1)) begin",
@@ -129,9 +148,9 @@ TENBASET_PLANTED_FAULTS = [
      "  wire tx_cutoff   = 1'b0;",
      [TENBASET_JABBER], "jabber: cycle"),
     ("decoder inverts the bits",
+     "              rx_bit  <= rx_cell_bit;",
      "              rx_bit  <= rx_first;",
-     "              rx_bit  <= ~rx_first;",
-     [TENBASET_DECODES, TENBASET_VIOLATIONS], "recovered"),
+     [TENBASET_ORDER, TENBASET_DECODES, TENBASET_VIOLATIONS], "recovered"),
 ]
 AUTONEG_REQUEST = VERIFICATION / "request-autoneg.json"
 AUTONEG_RTL = REPO_ROOT / "rtl" / "eth_autoneg.v"
@@ -272,6 +291,28 @@ def write_autoneg_request(tmp_path: Path, rtl: Path) -> Path:
     return path
 
 
+def bench_definitions() -> dict:
+    """The 10BASE-T bench's top-level functions and classes, by name."""
+    return {
+        node.name: node for node in ast.parse(TENBASET_BENCH.read_text()).body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+    }
+
+
+def bench_reaches(name: str) -> set[str]:
+    """``name`` and every top-level definition of the 10BASE-T bench that it
+    uses, directly or through those."""
+    definitions = bench_definitions()
+    reached, pending = set(), [name]
+    while pending:
+        current = pending.pop()
+        if current not in reached:
+            reached.add(current)
+            used = {node.id for node in ast.walk(definitions[current]) if isinstance(node, ast.Name)}
+            pending += [name for name in used if name in definitions]
+    return reached
+
+
 def line_report(tmp_path: Path, request: Path, capfd) -> tuple[int, object, str]:
     """Run ``request`` through the runner in its own scratch directory and
     return its exit code, the parsed report and everything it printed."""
@@ -372,6 +413,11 @@ class TestRequest:
         # The wrapper shortens the timers the bench walks; the defaults stay the spec's.
         assert "localparam integer JABBER_CUTOFF_NS  = 20_000;" in wrapper
         assert "parameter integer JABBER_CUTOFF_NS  = 85_000_000," in TENBASET_RTL.read_text()
+        # Every planted fault still has its one place in the RTL.
+        rtl = TENBASET_RTL.read_text()
+        assert all(rtl.count(needle) == 1 for _, needle, _, _, _ in TENBASET_PLANTED_FAULTS)
+        # The order test is in the bench, by the name the regression lists.
+        assert f"async def {TENBASET_ORDER}(" in TENBASET_BENCH.read_text()
 
     def test_the_committed_autoneg_request_loads_and_points_at_real_files(self):
         request = rc.load_request(AUTONEG_REQUEST)
@@ -452,6 +498,32 @@ class TestRequest:
         path.write_text(text)
         with pytest.raises(rc.RequestError, match="duplicate JSON object key 'engine'"):
             rc.load_request(path)
+
+
+class Test10basetBenchSources:
+    """What the 10BASE-T bench claims about its IEEE 802.3 order test, read
+    from the bench's text."""
+
+    def test_the_order_test_builds_its_line_and_its_hopes_without_the_golden_model(self):
+        """The order test is the bench's witness of the Manchester order the
+        golden model had reversed with the RTL (issue #45), so it, the
+        functions that build its line and the ones that read the DUT back
+        may not so much as name the model: its stimulus and its expectations
+        are written from the order alone."""
+        reached = bench_reaches(TENBASET_ORDER)
+        assert {"ieee_cells", "wire_bits", "line_changes", "run_line", "Bench"} <= reached, reached
+        for name in reached:
+            used = {node.id for node in ast.walk(bench_definitions()[name]) if isinstance(node, ast.Name)}
+            assert "model" not in used, f"{name} names the golden model"
+
+    def test_the_rest_of_the_bench_does_compare_against_the_golden_model(self):
+        """The model-comparison tests still reach the model, so the bench
+        keeps checking the RTL against something written independently of
+        its structure."""
+        for name in TENBASET_TESTCASES:
+            if name != TENBASET_ORDER:
+                used = {node.id for node in ast.walk(bench_definitions()[name]) if isinstance(node, ast.Name)}
+                assert "model" in used, name
 
 
 class TestVerdict:
@@ -796,10 +868,12 @@ class Test10basetRegressions:
     def test_a_planted_fault_in_the_10baset_block_fails_the_bench(
         self, tmp_path, capfd, stage, needle, fault, failing, message,
     ):
-        """A temporary mutation of the payload polarity, the link pulse
+        """A temporary mutation of the polarity at the start of a frame or
+        on the payload, of the hunt's first alignment, of the link pulse
         schedule, the jabber cut-off or the decoder's bit makes the runner
         exit 1 with exactly the tests that look at that behaviour failing
-        on a comparison with the model, and the rest passing."""
+        on a comparison with the model or on the order test's own line, and
+        the rest passing."""
         self.require()
         rtl = TENBASET_RTL.read_text()
         assert rtl.count(needle) == 1, f"the {stage} mutation no longer applies"
