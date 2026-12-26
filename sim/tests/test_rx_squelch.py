@@ -41,5 +41,5 @@ def test_threshold_cases_bracket_the_spec_levels_at_both_polarities():
 def test_frame_is_preamble_sfd_and_payload_in_the_rtl_order():
     levels = st.frame_levels()
     assert len(levels) == 2 * (64 + 32)
-    assert levels[:4] == [1, -1, -1, 1]  # a 1 is high then low
+    assert levels[:4] == [-1, 1, 1, -1]  # IEEE 802.3: a 1 is low then high
     assert st.PREAMBLE[-4:] == [1, 0, 1, 1]
