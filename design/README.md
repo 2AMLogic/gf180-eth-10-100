@@ -60,6 +60,21 @@ netlisted with the same `klt netlist` commands on `eth_rx_fe.sch`, output
     its corner is `C (RS + RZ)`. `CA` / `CB` are 4 pF of MIM each (45 um x
     45 um, `cap_mim_2f0_m3m4_noshield`): at 153 fF (the 8.55 um square of
     the first cut) the corners sit near 100 MHz and nothing moves in band.
+  - `RBLP` / `RBLN` (issue #64) are the output bleeds: `ppolyf_u_3k`
+    (3 kohm per square), 0.8 um x 200 um, 750 kohm at tt / 27 C, from each
+    output to vss. On the spec section 6.6 short link at 3.63 V the 2.80 V
+    Manchester launch cuts the pair off hard, and a cut-off output rests at
+    AVDD; there the pair's gate-drain overlap (4 to 5 fF) couples the
+    follower's 2.4 V step in 10 ns into the 13.6 kohm load (about 1 uA), and
+    the output rose up to 17 mV above AVDD at ss / -40 C, past the DR-0001
+    D10 drain-to-body screen. The bleed holds it
+    AVDD x R_L / (R_L + R_BL) = 65 mV below the rail (55 mV at ss / -40 C),
+    more than the feedthrough can lift it, on both launches. It costs
+    about 2.5 uA per output at the common mode, 33 mV of output common
+    mode and 0.15 dB of gain (0.23 dB at 62.5 MHz); the boost and the
+    slicers' switching point do not move. A diode clamp, a smaller load, a cascode or a
+    slower first stage only scale the excursion; a cascode passes the
+    displacement current on to the output unchanged.
 - `rx_slicer.sch` -- one MLT-3 threshold: a signal pair and a reference pair
   (`nfet_03v3`, W 4 um, L 1 um, a mirrored 100 uA tail each) sharing two
   drains, a `pfet_03v3` mirror load, and `rx_inv`. The output is high while
