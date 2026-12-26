@@ -11,7 +11,6 @@ is listed as pending and counts as neither a pass nor a failure.
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import json
 import math
 import re
@@ -34,6 +33,8 @@ CLK_NS, WINDOW_NS = 20.0, 1280.0
 OFFSETS = [k * 80.0 + 5.0 * (k % 4) for k in range(16)]
 PULSE_OFFSETS = [0.0, 325.0, 650.0, 1215.0]
 TB = c.BUILD / "cosim.vvp"
+#: Producer captured when the receipt was verified, keyed by (group, uid).
+GRADED: dict[tuple[str, str], dict] = {}
 
 
 sha = c.sha
@@ -47,7 +48,7 @@ def unit_dir(group: str, uid: str) -> Path | None:
     deck = c.BUILD / "stage" / group / f"{uid}.spice"
     if not deck.is_file():
         return None
-    text = deck.read_text()
+    text = deck.read_bytes().decode()
     # A deck that writes a trace owes all of it, up to its own tran stop time.
     trace = "code.txt" if "wrdata code.txt" in text else None
     stop_ns = float(re.search(r"^tran \S+ (\S+)n\b", text, re.M)[1]) if trace else None
@@ -59,7 +60,9 @@ def unit_dir(group: str, uid: str) -> Path | None:
             except (OSError, ValueError, KeyError, TypeError):
                 continue
             inputs[c.DUT.name] = sha(c.DUT)
-            if c.verified_unit(record, sha(deck), inputs, trace, stop_ns):
+            producer = c.verified_unit(record, text, inputs, trace, stop_ns)
+            if producer:
+                GRADED[group, uid] = producer
                 return record.parent
     return None
 
@@ -329,6 +332,85 @@ def span(values, f=us) -> str:
     return f"{f(min(vals))} to {f(max(vals))}" if vals else "pending"
 
 
+def select_line_units(line_inputs: dict) -> None:
+    """Legacy manifests identify the backend and waveform. Even one surviving
+    verified match can be a later run of the same stimulus."""
+    for uid, info in line_inputs.items():
+        source = info["source"]
+        if source not in ("fleet", "local"):
+            continue
+        producer = info.get("producer") or {}
+        if producer.get("source") == source and producer.get("trace_sha256") == info["sha256"]:
+            GRADED["line", uid] = producer
+        else:
+            candidates = [p for _, p in c.line_units(uid, (source,)) if p["trace_sha256"] == info["sha256"]]
+            GRADED["line", uid] = {"source": source, "verified_candidates": candidates}
+
+
+def replay_tool() -> str:
+    """The collecting host's Icarus banner, or ``unknown`` if it cannot say.
+    Attribution only: ``collect`` itself still fails without ``iverilog``."""
+    try:
+        run = subprocess.run(["iverilog", "-V"], capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+    return next(iter(run.stdout.splitlines()), "unknown")
+
+
+def sources() -> dict:
+    """What the graded units ran on. Copies that were not graded (stale, failed
+    or duplicate) are history, not evidence, and contribute nothing. A field
+    that no run-time report or stamp holds is ``unknown``; nothing is read from
+    the collecting host's PDK."""
+    sets = {"fleet": {k: set() for k in ("engine", "pdk", "worker_klt", "client_klt", "instances")},
+            "local": {k: set() for k in ("engine", "klt", "pdk")}}
+    graded = {"fleet": [], "local": []}
+    for (_, uid), producer in sorted(GRADED.items()):
+        where = producer["source"]
+        graded[where].append(uid)
+        fields = {**producer.get("environment", {}), "engine": producer.get("engine")}
+        for key, values in sets[where].items():
+            values.add(str(fields.get(key) or "unknown"))
+    out = {where: {k: sorted(v) for k, v in d.items()} for where, d in sets.items()}
+    out["graded"] = graded
+    out["producers"] = {f"{g}/{uid}": p for (g, uid), p in sorted(GRADED.items())}
+    out["replay"] = replay_tool()
+    return out
+
+
+def provenance_lines(s: dict) -> list[str]:
+    joined = lambda values: ", ".join(values) or "none"  # noqa: E731
+    fleet, local, graded = s["fleet"], s["local"], s["graded"]
+    lines = []
+    if graded["fleet"]:
+        lines.append(f"- Graded batch fleet units ({len(graded['fleet'])}): ngspice {joined(fleet['engine'])} on "
+                     f"{joined(fleet['instances'])}; worker klt {joined(fleet['worker_klt'])}; client klt "
+                     f"{joined(fleet['client_klt'])}; PDK {joined(fleet['pdk'])}.")
+    if graded["local"]:
+        lines.append(f"- Graded dispatch host units ({len(graded['local'])}: {', '.join(graded['local'])}): ngspice "
+                     f"{joined(local['engine'])}; klt {joined(local['klt'])}; PDK {joined(local['pdk'])}.")
+    unresolved = [name for name, p in s.get("producers", {}).items() if "verified_candidates" in p]
+    if unresolved:
+        lines.append(f"- The staging manifest identifies the backend and waveform for {', '.join(unresolved)}. "
+                     "Their producing receipts are unknown. The JSON lists any surviving verified matches.")
+    return lines + [f"- The replay into the RTL ran under {s['replay']}."]
+
+
+def thread_description() -> str:
+    """The thread pin, as found in the decks behind the graded units."""
+    parts = []
+    for label, groups in (("DUT-side (`mc`, `pins`, `dut`)", ("mc", "pins", "dut")), ("`line` stimulus", ("line",))):
+        found = [producer.get("thread_pin") for (group, _), producer in GRADED.items() if group in groups]
+        unknown = found.count(None)
+        checked = len(found) - unknown
+        if checked:
+            parts.append(f"{found.count(True)} of {checked} graded {label} decks checked "
+                         "pin ngspice to one thread (`set num_threads=1`)")
+        if unknown:
+            parts.append(f"thread setting unknown for {unknown} graded {label} deck(s)")
+    return "- " + ("; ".join(parts) or "No graded deck to check for a thread pin") + "."
+
+
 def line_description(inputs: dict) -> str:
     if not inputs:
         return "No line-input provenance was recorded at DUT staging."
@@ -343,6 +425,7 @@ def line_description(inputs: dict) -> str:
 
 
 def collect(note: str) -> int:
+    GRADED.clear()
     (c.BUILD / "events").mkdir(parents=True, exist_ok=True)
     subprocess.run(["iverilog", "-g2012", "-o", str(TB), str(c.HERE / "cosim_tb.v"), str(c.RTL)], check=True)
     manifest = c.BUILD / "stage" / "dut" / "line-inputs.json"
@@ -354,6 +437,7 @@ def collect(note: str) -> int:
         # staging holds the same pin PWL.
         decks = sorted((c.BUILD / "stage" / "dut").glob("idle_*.spice"))
         t0 = staged_arrival(decks[0]) if decks else None
+    select_line_units(line_inputs)
     pts = [p[0] for p in c.points()]
     with ThreadPoolExecutor(2) as pool:
         idle = dict(zip(pts, pool.map(lambda p: grade_idle(p, t0), pts)))
@@ -395,6 +479,7 @@ def collect(note: str) -> int:
            "- Passive corners are not run: the detector and its load hold no on-chip resistor or MIM capacitor, and the threshold is not a resistor ratio "
            "(the levels are ideal), so M45 is the whole matrix and no ratio-mismatch envelope applies. An on-chip reference would reopen both.",
            "- Sense point: the RX pins.",
+           thread_description(),
            "- The pin waveforms come from the section 4 launch, channel and magnetics at nominal values with 100 fF per pin standing in for the DUT's gates "
            "(linear, no PVT dependence). " + line_description(line_inputs),
            f"- The direct-pin IDLE cases set the differential pin voltage with an ideal source across the 49.9 ohm pair (spec section 4.4, direct-pin stimulus), {c.pat.EDGE_NS:g} ns edges.",
@@ -446,10 +531,13 @@ def collect(note: str) -> int:
         if len([q for q in pts if pulse[q] or mc[q]["mc"]]) > 3:
             md += ["", "Further points are in the JSON beside this file."]
             break
+    env = sources()
+    md += ["", "## Provenance", ""] + provenance_lines(env)
     md += ["", "## Runs", ""]
     for where, how in (("fleet", "batch fleet"), ("local", "dispatch host, one unit at a time")):
+        # History: every result on disk, graded or not.
         done = sorted(f"{d.parent.name}" for g in ("line", "mc", "pins", "dut") for d in (c.BUILD / where / g).rglob("unit.json"))
-        md.append(f"- Units with a result from the {how}: {len(done)}{' (' + ', '.join(done) + ')' if 0 < len(done) <= 16 else ''}.")
+        md.append(f"- Units with a result from the {how}, graded or not: {len(done)}{' (' + ', '.join(done) + ')' if 0 < len(done) <= 16 else ''}.")
     for group in ("line", "mc", "pins", "dut"):
         jobs = fleet_jobs(group)
         md.append(f"- `{group}`: batch job ids in the submission transcript (including failed attempts): {', '.join(jobs) if jobs else 'none'}.")
@@ -461,7 +549,7 @@ def collect(note: str) -> int:
     base.with_suffix(".json").write_text(json.dumps(
         {"issue": 67, "status": "schematic-level interim evidence; no spec row scored", "dut_sha256": sha(c.DUT),
          "rtl_sha256": sha(c.RTL), "note": note, "line_inputs": line_inputs, "idle100": idle, "step": step,
-         "negative": neg, "pulse": pulse, "threshold": mc, "terminals": term}, indent=1) + "\n")
+         "negative": neg, "pulse": pulse, "threshold": mc, "terminals": term, "environment": env}, indent=1) + "\n")
     print("\n".join(md[:30]))
     print(base.with_suffix(".md"))
     return 0

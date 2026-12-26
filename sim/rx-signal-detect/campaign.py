@@ -21,6 +21,20 @@ Groups, each one ``klt sim`` deck list on the batch fleet:
   dut   per M45 point, from the `line` waveforms: (idle) the 100 m case and
         (pulse) link pulses, both polarities, with and without the channel.
 
+Every DUT-side deck (mc, pins, dut) pins ngspice to one thread
+(``set num_threads=1``): the worker pool runs several decks side by side on one instance, and an OpenMP ngspice
+left at its default takes a thread per vCPU for each of them. The request's
+``threads_per_worker`` is not enough on its own: a fleet runner that does not
+apply it reports the option as null and runs the decks oversubscribed.
+The three ``line`` decks are the exception: they predate the pin and are left
+as run, because their text is hashed into ``line_inputs`` and the completed
+fleet run stands. Pin them when the stimulus next changes and they run again.
+
+Each DUT group is one job. Its units take seconds each on a worker (0.6 to
+21 s, eight workers on one 16-vCPU instance), so a whole group is one to
+four minutes there, and a launch, not compute, is what the fleet's shared
+vCPU budget rations.
+
 ``collect`` (collect.py) turns each transient's comparator outputs into hit
 intervals, replays them into rtl/eth_signal_detect.v with Icarus (cosim_tb.v;
 the RTL's sd picks the select state's comparator pair) and writes the record.
@@ -34,7 +48,6 @@ import json
 import math
 import os
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -43,6 +56,7 @@ SIM = HERE.parent
 REPO = SIM.parent
 sys.path.insert(0, str(SIM))
 
+import run_evidence
 from harness.batch import unit_verdict
 from harness.corners import CORNERS, default_pvt_grid  # noqa: E402
 from measure import rx_pattern as pat  # noqa: E402
@@ -53,6 +67,7 @@ MODELS = ("transformer_ct.spice", "ref_network.spice", "thevenin_launch.spice", 
 DUT = REPO / "design" / "netlist" / "eth_sig_det.spice"
 RTL = REPO / "rtl" / "eth_signal_detect.v"
 PDK = "gf180mcuD"
+PDK_ROOT = Path.home() / ".ciel"
 
 #: Threshold levels below AVDD, V (differential peak at the pins), and the
 #: forced-low level of the negative control.
@@ -81,9 +96,9 @@ IDLE100_STOP_NS, PULSE_LINE_STOP_NS = 26_000.0, 8_000.0
 PULSE_CASES = [(sign, path) for path in ("direct", "100m") for sign in (1, -1)]
 
 GROUPS = {"line": dict(timeout=3000, per_job=3, jobs=1, pool=3),
-          "mc": dict(timeout=2400, per_job=30, jobs=3, pool=8),
-          "pins": dict(timeout=2400, per_job=24, jobs=4, pool=8),
-          "dut": dict(timeout=2400, per_job=24, jobs=4, pool=8)}
+          "mc": dict(timeout=2400, per_job=90, jobs=1, pool=8),
+          "pins": dict(timeout=2400, per_job=105, jobs=1, pool=8),
+          "dut": dict(timeout=2400, per_job=90, jobs=1, pool=8)}
 
 #: (tag, gate, drain, source) of the pin-facing followers and of the comparator
 #: inputs they drive (both comparators take fp and fn).
@@ -136,7 +151,7 @@ def code_tail(tags: list[str], tran: str, half: float) -> list[str]:
     expr = " + ".join(f"{4 ** i}*(v(dp{t}) lt {half:g}) + {2 * 4 ** i}*(v(dn{t}) lt {half:g})"
                       for i, t in enumerate(tags))
     saves = " ".join(f"v(dp{t}) v(dn{t})" for t in tags)
-    return [".control", "set wr_singlescale", "set numdgt=9", f"save {saves}", tran, f"let code = {expr}",
+    return [".control", "set num_threads=1", "set wr_singlescale", "set numdgt=9", f"save {saves}", tran, f"let code = {expr}",
             "wrdata code.txt code", "echo DONE", ".endc", ".end", ""]
 
 
@@ -155,19 +170,22 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def verified_unit(record: Path, deck_sha: str, inputs: dict[str, str], trace: str | None = None,
+def verified_unit(record: Path, deck: str, inputs: dict[str, str], trace: str | None = None,
                   stop_ns: float | None = None) -> dict | None:
-    """``unit.json`` at ``record``, if it ran the deck and input files named
+    """The producer at ``record``, if it ran the deck and input files named
     here and the files beside it are still the ones that run wrote. ``trace``
     is a declared output that has to reach ``stop_ns``: ngspice can end a
     transient early and still exit 0 after ``echo DONE``."""
     try:
-        unit = json.loads(record.read_text())
-        if unit_verdict(unit["result"])[0] != "ok":
+        raw = record.read_bytes()
+        unit = json.loads(raw)
+        if unit["result"]["id"] != record.parent.name or unit_verdict(unit["result"])[0] != "ok":
             return None
         key = unit["key"]
         ran = {**(key.get("includes") or {}), **key["inputs"]}
-        if key["deck_sha256"] != deck_sha or any(ran.get(name) != digest for name, digest in inputs.items()):
+        if key["deck_sha256"] != hashlib.sha256(deck.encode()).hexdigest():
+            return None
+        if any(ran.get(name) != digest for name, digest in inputs.items()):
             return None
         outputs = unit.get("output_sha256") or {}
         if any(sha(record.parent / name) != digest for name, digest in outputs.items()):
@@ -186,7 +204,10 @@ def verified_unit(record: Path, deck_sha: str, inputs: dict[str, str], trace: st
             last = (record.parent / trace).read_bytes().splitlines()[-1]
             if not math.isclose(float(last.split()[0]) * 1e9, stop_ns, abs_tol=1e-3):
                 return None
-        return unit
+        producer = run_evidence.producer(record, raw, unit, build=BUILD, deck=deck)
+        if trace:
+            producer["trace_sha256"] = outputs[trace]
+        return producer
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
         return None
 
@@ -200,31 +221,43 @@ def linear_inputs() -> dict[str, str]:
     return out
 
 
-def line_input(uid: str) -> tuple[list[tuple[float, float]], dict]:
-    """Select one complete waveform and describe the same bytes used by the deck."""
+def line_units(uid: str, sources: tuple[str, ...]):
+    """Only receipts eligible to supply this line waveform at DUT staging."""
     stop_ns = line_stimuli()[uid][2]
     deck, models, _ = line_decks()[uid]
-    deck_sha = hashlib.sha256(deck.encode()).hexdigest()
     inputs = {name: sha(SIM / "models" / name) for name in models}
-    candidates = [(where, record.parent) for where in ("fleet", "local")
-                  for record in sorted((BUILD / where / "line").rglob(f"{uid}/unit.json"))
-                  if verified_unit(record, deck_sha, inputs, "pin.txt", stop_ns)]
+    for source in sources:
+        for record in sorted((BUILD / source / "line").rglob(f"{uid}/unit.json")):
+            producer = verified_unit(record, deck, inputs, "pin.txt", stop_ns)
+            if producer:
+                yield record.parent, producer
+
+
+def line_input(uid: str) -> tuple[list[tuple[float, float]], dict]:
+    """Select one complete waveform and freeze the producer of the bytes staged."""
+    stop_ns = line_stimuli()[uid][2]
+    candidates = [(directory, {"source": producer["source"], "producer": producer})
+                  for directory, producer in line_units(uid, ("fleet", "local"))]
     if uid == "idle100":
-        candidates.append(("linear", BUILD / "linear"))
-    for source, directory in candidates:
-        info = {"source": source}
+        candidates.append((BUILD / "linear", {"source": "linear"}))
+    for directory, info in candidates:
         path = directory / "pin.txt"
-        if source == "linear":
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        digest = hashlib.sha256(data).hexdigest()
+        if info["source"] == "linear":
             try:
                 made = json.loads((directory / "manifest.json").read_text())
-                if made["inputs"] != linear_inputs() or made["pin_sha256"] != sha(path):
+                if made["inputs"] != linear_inputs() or made["pin_sha256"] != digest:
                     continue
                 info["pulse_check"] = made["pulse_check"]
                 info["pulse_reference_sha256"] = made["pulse_reference_sha256"]
             except (OSError, ValueError, KeyError):
                 continue
-        data = path.read_bytes()
-        digest = hashlib.sha256(data).hexdigest()
+        elif digest != info["producer"]["trace_sha256"]:
+            continue
         points = pin_samples(data)
         if not points or points[0][0] != 0 or not math.isclose(points[-1][0], stop_ns):
             continue
@@ -314,7 +347,7 @@ def mc_decks() -> dict[str, tuple[str, list[str], list[str]]]:
             deck += references() + ["Vcm cm 0 {vdd}", "Vd vd 0 0", "Ep p cm vd 0 0.5", "En n cm vd 0 -0.5",
                                     "Vsel sel 0 0", instance("0", "p", "n", "vron", "vroff", "sel")]
             # The loop counter lives in `const`, which survives `destroy all`.
-            deck += [".control", "set numdgt=8", "let const.k = 1", f"while const.k <= {draws}",
+            deck += [".control", "set num_threads=1", "set numdgt=8", "let const.k = 1", f"while const.k <= {draws}",
                      "  set s = $&const.k", "  set rndseed = $s", "  reset"]
             deck += [f"  set {name} = nan" for name in ("th_on_p", "th_on_n", "th_off_p", "th_off_n")]
             for state, level in (("on", 0.0), ("off", vdd)):
@@ -374,7 +407,7 @@ def transient_decks(line: dict | None = None) -> dict[str, tuple[str, list[str],
                       pat.trapezoid(pat.manchester_levels(1), 50.0, pat.EDGE10_NS, pat.T0_10_NS)]
             deck = base(f"term_{pid}") + references() + pins("a", square)
             deck += [instance("0", "pa", "na", "vron", "vroff", "0"),
-                     ".control", f"tran 0.5n {square[-1][0] + 200:g}n 0 0.5n"]
+                     ".control", "set num_threads=1", f"tran 0.5n {square[-1][0] + 200:g}n 0 0.5n"]
             for tag, g, d, s in TERMINALS:
                 for term, expr in (("vgs", f"v({g})-v({s})"), ("vgd", f"v({g})-v({d})"), ("vgb", f"v({g})"),
                                    ("vds", f"v({d})-v({s})"), ("vbs", f"0-v({s})"), ("vbd", f"0-v({d})")):
@@ -425,12 +458,12 @@ def submit(group: str, resume: bool) -> int:
     cfg = GROUPS[group]
     cmd = ["klt", "sim", str(BUILD / "stage" / group / "request.json"), "--backend", "batch",
            "--wait-for-capacity", "600", "--max-units-per-job", str(cfg["per_job"]),
-           "--max-concurrent-jobs", str(cfg["jobs"]), "--format", "json", "-o", str(BUILD / "fleet" / group),
+           "--max-concurrent-jobs", str(cfg["jobs"]), "--format", "json",
            "--report-out", str(BUILD / f"{group}-report.json")]
     if resume:
         cmd.append("--resume")
     with open(BUILD / f"{group}-transcript.log", "a") as fh:
-        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
+        done = run_evidence.run(cmd, BUILD / "fleet" / group, cwd=REPO, stderr=fh)
     (BUILD / f"{group}-stdout.json").write_text(done.stdout)
     print(f"{group}: klt sim exit {done.returncode}")
     return done.returncode
@@ -445,10 +478,10 @@ def local(group: str, uid: str) -> int:
     del request["batch"]
     one = directory / f"local-{uid}.json"
     one.write_text(json.dumps(request))
-    env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", OMP_THREAD_LIMIT="1", PDK_ROOT=str(Path.home() / ".ciel"))
-    return subprocess.run(["klt", "sim", str(one), "--backend", "local", "--format", "json", "-o",
-                           str(BUILD / "local" / group), "--report-out", str(directory / f"local-{uid}-report.json")],
-                          cwd=REPO, env=env, stdout=subprocess.DEVNULL, check=False).returncode
+    env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", OMP_THREAD_LIMIT="1", PDK_ROOT=str(PDK_ROOT))
+    cmd = ["klt", "sim", str(one), "--backend", "local", "--format", "json",
+           "--report-out", str(directory / f"local-{uid}-report.json")]
+    return run_evidence.run(cmd, BUILD / "local" / group, cwd=REPO, pdk=PDK_ROOT / PDK, env=env).returncode
 
 
 def main() -> int:

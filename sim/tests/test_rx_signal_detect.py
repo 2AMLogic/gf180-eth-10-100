@@ -8,6 +8,8 @@ import hashlib
 import importlib.util
 import json
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -141,6 +143,7 @@ def _idle_stop(build):
 @pytest.fixture
 def build(tmp_path, monkeypatch):
     monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(collect, "GRADED", {})
     monkeypatch.setattr(campaign, "points", lambda: [("tt", "tt", 27.0, 3.30)])
     return tmp_path
 
@@ -261,3 +264,280 @@ def test_the_fft_run_writes_what_staging_accepts(build, monkeypatch):
     assert info["source"] == "linear" and info["arrival_ns"] == pytest.approx(500)
     assert info["pulse_check"] == ["12.00", "2.8000", "12", "2.8000"]
     assert set(info["pulse_reference_sha256"]) == {"pulse_direct", "pulse_100m"}
+
+
+def test_every_dut_side_deck_pins_ngspice_to_one_thread(build, monkeypatch):
+    """The fleet worker runs several decks side by side; unpinned, each takes a
+    thread per vCPU and a shard of minute-long units runs past the job bound."""
+    monkeypatch.setattr(campaign, "points", lambda: [("tt", "tt", 27.0, 3.30), ("tt63", "tt", 27.0, 3.63)])
+    campaign.stage("mc")
+    campaign.stage("pins")
+    _line_unit(build, "pulse_direct", "fleet", 20_000)
+    _line_unit(build, "pulse_100m", "local", 8_000)
+    _line_unit(build, "idle100", "fleet", 26_000)
+    campaign.stage("dut")
+    decks = sorted(p for p in (build / "stage").glob("*/*.spice") if p.name not in (campaign.DUT.name, *campaign.MODELS))
+    assert len(decks) == 4 + 5 + 4
+    for deck in decks:
+        lines = deck.read_text().splitlines()
+        assert lines.count(".control") == 1 and lines[lines.index(".control") + 1] == "set num_threads=1", deck
+    # The known exception: the `line` decks are hashed into `line_inputs`, so
+    # pinning them would orphan their completed run. Pin them when they re-run.
+    line = campaign.line_decks()
+    assert set(line) == {"idle100", "pulse_direct", "pulse_100m"}
+    assert all("num_threads" not in deck for deck, _, _ in line.values())
+
+
+def test_the_provenance_names_the_backends_that_were_graded():
+    empty = {"engine": [], "pdk": [], "worker_klt": [], "client_klt": [], "instances": []}
+    local = {"engine": ["47"], "klt": ["0.10.13"], "pdk": ["unknown"]}
+    s = {"fleet": empty, "local": local, "graded": {"fleet": [], "local": ["dc_tt"]}, "replay": "Icarus 13.0"}
+    assert collect.provenance_lines(s) == [
+        "- Graded dispatch host units (1: dc_tt): ngspice 47; klt 0.10.13; PDK unknown.",
+        "- The replay into the RTL ran under Icarus 13.0."]
+
+
+@pytest.mark.parametrize("probe, expected", [
+    (FileNotFoundError("iverilog"), "unknown"),
+    (subprocess.CalledProcessError(1, "iverilog"), "unknown"),
+    ("", "unknown"),
+    ("Icarus 13.0\nmore\n", "Icarus 13.0")])
+def test_the_replay_tool_is_unknown_when_iverilog_cannot_say(monkeypatch, probe, expected):
+    def run(cmd, **kwargs):
+        if isinstance(probe, Exception):
+            raise probe
+        return subprocess.CompletedProcess(cmd, 0, stdout=probe)
+
+    monkeypatch.setattr(collect.subprocess, "run", run)
+    assert collect.replay_tool() == expected
+
+
+@pytest.mark.parametrize("captured", [True, False])
+def test_a_stale_fleet_copy_does_not_reach_the_attribution(build, monkeypatch, tmp_path, captured):
+    """A retry leaves a fleet copy of another deck beside the valid host one:
+    only the graded copy may name the backend, engine, klt, PDK and thread pin."""
+    monkeypatch.setattr(campaign, "PDK_ROOT", tmp_path / "collecting-host")
+    stage = build / "stage" / "mc"
+    stage.mkdir(parents=True)
+    (stage / "dc_tt.spice").write_text(".control\necho DONE\n.endc\n")
+    deck = campaign.sha(stage / "dc_tt.spice")
+    inputs = {campaign.DUT.name: campaign.sha(campaign.DUT)}
+    (stage / campaign.DUT.name).write_bytes(campaign.DUT.read_bytes())
+    for where, deck_sha, engine in (("fleet", "0" * 64, "46"), ("local", deck, "47")):
+        directory = build / where / "mc" / "dc_tt"
+        _unit(directory, "dc_tt", deck_sha, inputs, {})
+        record = json.loads((directory / "unit.json").read_text())
+        record["result"]["engine_version"] = engine
+        (directory / "unit.json").write_text(json.dumps(record))
+    if captured:
+        local = build / "local" / "mc" / "dc_tt"
+        (local / "environment.json").write_text(json.dumps({
+            "receipt_sha256": campaign.sha(local / "unit.json"),
+            "environment": {"klt": "9.9", "pdk": "gf180mcuD, run-time stamp"},
+        }))
+
+    assert collect.unit_dir("mc", "dc_tt") == build / "local" / "mc" / "dc_tt"
+    env = collect.sources()
+    assert env["graded"] == {"fleet": [], "local": ["dc_tt"]}
+    assert env["fleet"]["engine"] == [] and env["local"]["engine"] == ["47"]
+    assert env["local"]["klt"] == (["9.9"] if captured else ["unknown"])
+    assert env["local"]["pdk"] == (["gf180mcuD, run-time stamp"] if captured else ["unknown"])
+    assert collect.thread_description().startswith("- 0 of 1 graded DUT-side")
+
+
+def _collect_record(build, monkeypatch):
+    """Exercise the record writer on DC or line inputs only. No RTL events to replay."""
+    records = build / "records"
+    run = subprocess.run
+
+    def no_replay(cmd, **kwargs):
+        if cmd[0] == "iverilog":
+            return subprocess.CompletedProcess(cmd, 0, stdout="Icarus fixture\n")
+        return run(cmd, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(campaign, "RECORDS", records)
+        m.setattr(collect.subprocess, "run", no_replay)
+        collect.collect("")
+    json_path = max(records.glob("*.json"))
+    return json.loads(json_path.read_text()), json_path.with_suffix(".md").read_text()
+
+
+def _klt_report(cmd, report, status=0):
+    text = json.dumps(report)
+    Path(cmd[cmd.index("--report-out") + 1]).write_text(text)
+    return subprocess.CompletedProcess(cmd, status, text)
+
+
+def _nominal_result(build, outdir):
+    uid = "dc_tt"
+    directory = outdir / uid
+    deck = campaign.sha(build / "stage" / "mc" / f"{uid}.spice")
+    _unit(directory, uid, deck, {campaign.DUT.name: campaign.sha(campaign.DUT)}, {})
+    stdout = directory / "stdout.bin"
+    stdout.write_text("TH 1 0.18 0.17 0.15 0.14\nDONE\n")
+    path = directory / "unit.json"
+    unit = json.loads(path.read_text())
+    unit["result"].update(engine_version="47", stdout_sha256=campaign.sha(stdout), deck_sha256=deck)
+    path.write_text(json.dumps(unit))
+    return unit["result"]
+
+
+def test_failed_or_cached_local_retry_preserves_the_measured_pdk(build, monkeypatch):
+    campaign.stage("mc")
+    monkeypatch.setattr(campaign, "PDK_ROOT", build / "pdk-root")
+    stamp = campaign.PDK_ROOT / campaign.PDK / "SOURCES"
+    stamp.parent.mkdir(parents=True)
+    stamp.write_text("PDK A\n")
+    directory = build / "local" / "mc" / "dc_tt"
+    receipt = directory / "unit.json"
+
+    def success(cmd, **kwargs):
+        row = _nominal_result(build, Path(cmd[cmd.index("-o") + 1]))
+        return _klt_report(cmd, {"units": [row], "environment": {"klt_version": "1"}})
+
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", success)
+        assert campaign.local("mc", "dc_tt") == 0
+    original = campaign.sha(receipt)
+    stamp.write_text("PDK B\n")
+    cached = {"units": [{**json.loads(receipt.read_text())["result"], "resumed": True}],
+              "environment": {"klt_version": "2"}}
+    for status, report in [(1, {}), (0, cached)]:
+        with monkeypatch.context() as m:
+            m.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, status, json.dumps(report)))
+            assert campaign.local("mc", "dc_tt") == status
+        record, md = _collect_record(build, monkeypatch)
+        assert record["threshold"]["tt"]["nominal"] == dict(on_p=0.18, on_n=0.17, off_p=0.15, off_n=0.14)
+        assert record["environment"]["local"] == {"engine": ["47"], "klt": ["1"], "pdk": ["gf180mcuD, PDK A"]}
+        assert record["environment"]["producers"]["mc/dc_tt"]["receipt_sha256"] == original == campaign.sha(receipt)
+        assert "klt 1; PDK gf180mcuD, PDK A" in md
+
+    # An old stage stamp and report have no binding to a receipt. Neither can
+    # restore attribution when a different receipt occupies the same directory.
+    stage = build / "stage" / "mc"
+    (stage / "local-dc_tt-pdk.txt").write_text("PDK B")
+    (stage / "local-dc_tt-report.json").write_text(json.dumps(cached))
+    other = json.loads(receipt.read_text())
+    other["result"]["duration_s"] = 1.23
+    receipt.write_text(json.dumps(other))
+    env = _collect_record(build, monkeypatch)[0]["environment"]
+    assert env["local"] == {"engine": ["47"], "klt": ["unknown"], "pdk": ["unknown"]}
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_fleet_attribution_follows_the_unit_job_and_shard_across_submissions(build, monkeypatch, split):
+    campaign.stage("mc")
+
+    def job(tag):
+        return {"job_id": f"job-{tag}", "instance_type": f"instance-{tag}", "runner_klt_version": f"worker-{tag}",
+                "client_klt_version": f"client-{tag}", "worker_environment": {
+                    "pdk": {"variant": "gf180mcuD", "stamp_text": f"PDK {tag}"}}}
+
+    def submit(cmd, **kwargs):
+        measured = _nominal_result(build, Path(cmd[cmd.index("-o") + 1]))
+        remote = job("measured")
+        if split:
+            remote = {"split": True, "shards": [
+                {"index": 0, "job_id": "job-other", "unit_ids": ["mc_tt"], "remote": job("other")},
+                {"index": 1, "job_id": "job-measured", "unit_ids": ["dc_tt"], "remote": remote}]}
+        rows = [measured, {"id": "mc_tt", "status": "error"}] if split else [measured]
+        report = {"units": rows, "environment": {"remote": remote}}
+        return _klt_report(cmd, report, 1 if split else 0)
+
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", submit)
+        assert campaign.submit("mc", False) == (1 if split else 0)
+    # A later group report has no dc_tt, even though the old receipt survives.
+    latest = {"units": [{"id": "mc_tt", "status": "error"}], "environment": {"remote": job("later")}}
+    (build / "mc-report.json").write_text(json.dumps(latest))
+    record, md = _collect_record(build, monkeypatch)
+    env = record["environment"]
+    assert record["threshold"]["tt"]["nominal"]["on_p"] == 0.18
+    assert env["graded"]["fleet"] == ["dc_tt"]
+    assert env["fleet"] == {"engine": ["47"], "instances": ["instance-measured"], "worker_klt": ["worker-measured"],
+                            "client_klt": ["client-measured"], "pdk": ["gf180mcuD, PDK measured"]}
+    stamp = env["producers"]["mc/dc_tt"]["environment"]
+    assert stamp["job_id"] == "job-measured" and stamp.get("shard_index") == (1 if split else None)
+    assert "instance-measured" in md and "instance-other" not in md and "instance-later" not in md
+
+    (build / "fleet" / "mc" / "dc_tt" / "environment.json").unlink()
+    env = _collect_record(build, monkeypatch)[0]["environment"]["fleet"]
+    assert env["engine"] == ["47"]
+    assert all(values == ["unknown"] for key, values in env.items() if key != "engine")
+
+
+@pytest.mark.parametrize("mismatch", ["receipt", "job"])
+def test_fleet_report_naming_the_same_unit_must_match_its_receipt_and_job(build, monkeypatch, mismatch):
+    campaign.stage("mc")
+
+    def submit(cmd, **kwargs):
+        row = _nominal_result(build, Path(cmd[cmd.index("-o") + 1]))
+        remote = {"job_id": "job-this", "instance_type": "reported-instance",
+                  "worker_environment": {"pdk": {"variant": "gf180mcuD", "stamp_text": "another run"}}}
+        if mismatch == "receipt":
+            row["stdout_sha256"] = "0" * 64
+        else:
+            remote = {"shards": [{"job_id": "job-other", "unit_ids": ["dc_tt"], "remote": remote}]}
+        report = {"units": [row], "environment": {"remote": remote}}
+        return _klt_report(cmd, report)
+
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", submit)
+        assert campaign.submit("mc", False) == 0
+    record, md = _collect_record(build, monkeypatch)
+    assert record["threshold"]["tt"]["nominal"]["on_p"] == 0.18
+    assert record["environment"]["fleet"]["instances"] == ["unknown"]
+    assert "reported-instance" not in md
+
+
+@pytest.mark.parametrize("rejected", ["failed", "wrong deck"])
+def test_line_staging_binds_the_verified_receipt_even_for_identical_waveforms(build, monkeypatch, rejected):
+    uid = "pulse_direct"
+    good = _line_unit(build, uid, "fleet", 20_000)
+    first = good.parent / "a" / uid
+    shutil.copytree(good, first)
+    good_path, first_path = good / "unit.json", first / "unit.json"
+    unit = json.loads(good_path.read_text())
+    unit["result"]["engine_version"] = "47"
+    good_path.write_text(json.dumps(unit))
+    unit["result"]["engine_version"] = "46"
+    acceptable = json.dumps(unit)
+    if rejected == "failed":
+        unit["result"]["status"] = "error"
+    else:
+        unit["key"]["deck_sha256"] = "0" * 64
+    first_path.write_text(json.dumps(unit))
+    _line_unit(build, "idle100", "local", 26_000)
+    _line_unit(build, "pulse_100m", "local", 8_000)
+    campaign.stage("dut")
+    manifest = build / "stage" / "dut" / "line-inputs.json"
+    inputs = json.loads(manifest.read_text())
+    assert _collect_record(build, monkeypatch)[0]["environment"]["fleet"]["engine"] == ["47"]
+    producer = inputs[uid]["producer"]
+    assert producer["receipt"] == good_path.relative_to(build).as_posix()
+    assert producer["receipt_sha256"] == campaign.sha(good_path)
+    assert producer["trace_sha256"] == campaign.sha(first / "pin.txt") == campaign.sha(good / "pin.txt")
+
+    # Older staging saved just the backend and waveform hash. Both copies
+    # match those bytes, but only one still verifies against the line request.
+    del inputs[uid]["producer"]
+    manifest.write_text(json.dumps(inputs))
+    legacy = _collect_record(build, monkeypatch)[0]["environment"]
+    assert legacy["fleet"]["engine"] == ["unknown"]
+    candidates = legacy["producers"][f"line/{uid}"]["verified_candidates"]
+    assert [p["engine"] for p in candidates] == ["47"]
+    first_path.write_text(acceptable)
+    legacy = _collect_record(build, monkeypatch)[0]["environment"]
+    assert legacy["graded"]["fleet"] == [uid] and legacy["fleet"]["engine"] == ["unknown"]
+    candidates = legacy["producers"][f"line/{uid}"]["verified_candidates"]
+    assert {p["engine"] for p in candidates} == {"46", "47"}
+
+    # The new manifest keeps the original evidence even after that producer
+    # vanishes and a different valid receipt for the same trace survives.
+    good_path.unlink()
+    inputs[uid]["producer"] = producer
+    manifest.write_text(json.dumps(inputs))
+    record, _ = _collect_record(build, monkeypatch)
+    assert record["environment"]["producers"][f"line/{uid}"] == producer
+    assert record["environment"]["fleet"]["engine"] == ["47"]
