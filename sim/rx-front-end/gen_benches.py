@@ -287,6 +287,17 @@ def instances(sab_bits: tuple[int, int]) -> list[str]:
     return out
 
 
+MDI_EXTREMA = (("mdi_max", "vecmax(v(mdi))"), ("mdi_min", "vecmin(v(mdi))"))
+PIN_EXTREMA = (("vpin_p_max", "vecmax(v(rxp))"), ("vpin_p_min", "vecmin(v(rxp))"),
+               ("vpin_n_max", "vecmax(v(rxn))"), ("vpin_n_min", "vecmin(v(rxn))"))
+
+
+def mdi_and_pin_extrema(with_channel: bool) -> dict[str, str]:
+    """A fresh measurement dict: the MDI extrema first when the deck carries
+    the channel, then the pin extrema."""
+    return dict((MDI_EXTREMA + PIN_EXTREMA) if with_channel else PIN_EXTREMA)
+
+
 def transient_analyses(tstart: float, tstop: float, with_channel: bool = True) -> tuple[list[str], dict[str, str]]:
     """The control-block lines after the transient and the scalar measurements.
 
@@ -303,10 +314,8 @@ def transient_analyses(tstart: float, tstop: float, with_channel: bool = True) -
         analyses.append(f"let d{tag} = v(sp{tag}) + 3*v(sn{tag})")
     analyses.append("wrdata eye.txt " + " ".join(f"d{tag}" for tag in tags)
                     + " " + " ".join(f"vd{tag}" for tag, _, _ in CODES))
-    measure = {"mdi_max": "vecmax(v(mdi))", "mdi_min": "vecmin(v(mdi))"} if with_channel else {}
-    measure.update({"vpin_p_max": "vecmax(v(rxp))", "vpin_p_min": "vecmin(v(rxp))",
-                    "vpin_n_max": "vecmax(v(rxn))", "vpin_n_min": "vecmin(v(rxn))",
-                    "eq_cm00": "mean(v(eqp00))", "fp_max": "vecmax(v(xd00.fp))", "fp_min": "vecmin(v(xd00.fp))",
+    measure = mdi_and_pin_extrema(with_channel)
+    measure.update({"eq_cm00": "mean(v(eqp00))", "fp_max": "vecmax(v(xd00.fp))", "fp_min": "vecmin(v(xd00.fp))",
                "st_max": "vecmax(v(xd00.st))", "st_min": "vecmin(v(xd00.st))",
                "sp_high_v": "vecmax(v(sp00))", "sp_low_v": "vecmin(v(sp00))",
                     "sn_high_v": "vecmax(v(sn00))", "sn_low_v": "vecmin(v(sn00))"})
@@ -349,11 +358,7 @@ def launch_front(with_channel: bool, name: str) -> list[str]:
     return lines
 
 
-def analyses_for(with_channel: bool, tstart: float, tstop: float) -> tuple[list[str], dict[str, str]]:
-    return transient_analyses(tstart, tstop, with_channel)
-
-
-def transient_fragment(with_channel: bool) -> tuple[list[str], dict[str, str]]:
+def transient_fragment(with_channel: bool) -> tuple[list[str], list[str], dict[str, str], dict[str, str]]:
     """The netlist of the full transient bench: the launch, the channel, the
     magnetics and the five instances of the front end in one deck."""
     name = "rx_fe_chan" if with_channel else "rx_fe_direct"
@@ -365,9 +370,8 @@ def transient_fragment(with_channel: bool) -> tuple[list[str], dict[str, str]]:
     params = {"amp": "1.0", "sab_b1": "1" if with_channel else "0", "sab_b0": "1" if with_channel else "0"}
     if with_channel:
         params["len_m"] = "100"
-    _, tstop = pat.pattern_window(latency_ns=CHANNEL_DELAY_NS if with_channel else 0.0)
-    tstart, _ = pat.pattern_window(latency_ns=CHANNEL_DELAY_NS if with_channel else 0.0)
-    return lines, *analyses_for(with_channel, tstart, tstop), params
+    tstart, tstop = pat.pattern_window(latency_ns=CHANNEL_DELAY_NS if with_channel else 0.0)
+    return lines, *transient_analyses(tstart, tstop, with_channel), params
 
 
 #: The line bench stands in for the DUT's loading of the pins: the followers'
@@ -396,10 +400,7 @@ def line_fragment(with_channel: bool) -> tuple[list[str], list[str], dict[str, s
     params = {"amp": "1.0"}
     if with_channel:
         params["len_m"] = "100"
-    measure = ({"mdi_max": "vecmax(v(mdi))", "mdi_min": "vecmin(v(mdi))"} if with_channel else {})
-    measure.update({"vpin_p_max": "vecmax(v(rxp))", "vpin_p_min": "vecmin(v(rxp))",
-                    "vpin_n_max": "vecmax(v(rxn))", "vpin_n_min": "vecmin(v(rxn))"})
-    return lines, ["set interp", f"tran 1n {tstop:g}n", "let vdpin = v(rxn)*0+v(rxp)-v(rxn)", "wrdata pin.txt vdpin"], measure, params
+    return lines, ["set interp", f"tran 1n {tstop:g}n", "let vdpin = v(rxn)*0+v(rxp)-v(rxn)", "wrdata pin.txt vdpin"], mdi_and_pin_extrema(with_channel), params
 
 
 def replay_fragment(diff: list[tuple[float, float]], amplitude: float, tstart: float, tstop: float) -> tuple[list[str], list[str], dict[str, str]]:
@@ -496,10 +497,9 @@ def terminal_measurements() -> tuple[dict[str, str], dict]:
                         else f"|{term.upper()}| <= {limit:g} V (drain-bias limit, DR-0001 D10)")
                 checks[f"{term}_{tag}_max"] = {"max": limit, "description": f"{term.upper()} max of {what}: {rule}"}
                 checks[f"{term}_{tag}_min"] = {"min": -limit, "description": f"{term.upper()} min of {what}: {rule}"}
-    measure.update({"vpin_p_max": "vecmax(v(rxp))", "vpin_p_min": "vecmin(v(rxp))",
-                    "vpin_n_max": "vecmax(v(rxn))", "vpin_n_min": "vecmin(v(rxn))",
-                    "mdi_max": "vecmax(v(mdi))", "mdi_min": "vecmin(v(mdi))",
-                    "i_mfp_max": "vecmax(abs(@m.xd00.xmfp.m0[id]))", "i_mfn_max": "vecmax(abs(@m.xd00.xmfn.m0[id]))",
+    measure.update(PIN_EXTREMA)
+    measure.update(MDI_EXTREMA)
+    measure.update({"i_mfp_max": "vecmax(abs(@m.xd00.xmfp.m0[id]))", "i_mfn_max": "vecmax(abs(@m.xd00.xmfn.m0[id]))",
                     "i_mep_max": "vecmax(abs(@m.xd00.xmep.m0[id]))", "i_men_max": "vecmax(abs(@m.xd00.xmen.m0[id]))"})
     return measure, checks
 
@@ -560,7 +560,7 @@ def generate_all(directory: Path | None = None) -> list[Path]:
         extra={"ideal_reference": IDEAL_REFERENCE_TRACKING,
                "boost_codes": "b1 b0 of instances 00, 01, 10, 11: flat, RZA branch, RZB branch, both",
                "channel_loss_db": "section 4.4, 100 m Cat 5: 1.9 dB at 1 MHz, 11.0 dB at 31.25 MHz, 16.0 dB at 62.5 MHz; loss differences against 1 MHz: 9.1 and 14.1 dB"}))
-    for with_channel, experiment, latency in ((False, DIRECT, 0.0), (True, CHAN, CHANNEL_DELAY_NS)):
+    for with_channel, experiment in ((False, DIRECT), (True, CHAN)):
         lines, analyses, measure, params = transient_fragment(with_channel)
         written.append(write_experiment(
             experiment, lines, analyses, measure, params, directory=here(experiment),
