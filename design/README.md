@@ -210,12 +210,12 @@ with codes 01 and 10 and at 100 m with code 10 (223 mV eye,
 agree with the replays to 7 mV of eye height on the two codes quoted (up to
 12.2 mV over all codes, at 0 m code 10). No one code covers the three
 lengths: at 0 m code 00 decodes every UI at all 45 points, and at
-100 m code 10 does so at 22 of 45 and code 01 at 17; by supply, 14 of 15 points at 2.97 V, 8 of 15 at 3.30 V and
-2 of 15 at 3.63 V have a code with zero errors, 9, 4 and 0 of them with a
-positive slicing margin on the same code. In the transient decks at tt /
-3.63 V the boost code makes no difference to pass or fail: the four codes
-give the same outcome at each length, and every code fails at 100 m (their
-eyes differ).
+100 m code 10 does so at 22 of 45 and code 01 at 17. By supply, 14 of 15
+points at 2.97 V, 8 of 15 at 3.30 V and 2 of 15 at 3.63 V have a code
+with zero errors, 9, 4 and 0 of them with a positive slicing margin on
+the same code. In the transient decks at tt / 3.63 V the boost code makes
+no difference to pass or fail: the four codes give the same outcome at
+each length, and every code fails at 100 m (their eyes differ).
 
 ## Bias generator (issue #65)
 
