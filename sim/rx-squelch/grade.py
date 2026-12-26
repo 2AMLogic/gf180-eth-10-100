@@ -20,10 +20,13 @@ LATENCY_NS = range(300, 701)
 NLP_WINDOW_NS = (50, 200)
 
 
+#: The replay's Verilog, in compile order: the bench, the qualifier, the receiver.
+SOURCES = (HERE / "squelch_tb.v", RTL / "eth_10baset_squelch.v", RTL / "eth_10baset.v")
+
+
 def build(directory: Path) -> Path:
     out = directory / "squelch_tb.vvp"
-    subprocess.run(["iverilog", "-g2012", "-o", str(out), str(HERE / "squelch_tb.v"),
-                    str(RTL / "eth_10baset_squelch.v"), str(RTL / "eth_10baset.v")], check=True)
+    subprocess.run(["iverilog", "-g2012", "-o", str(out), *map(str, SOURCES)], check=True)
     return out
 
 

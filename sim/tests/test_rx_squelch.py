@@ -6,6 +6,7 @@ harness's shared runner (issue #95). No PDK, no simulator."""
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import sys
@@ -283,6 +284,156 @@ def test_only_earlier_refusals_of_identical_inputs_are_named(staged, monkeypatch
     assert line.index(JOB_B) < line.index(other) and "(batch_concurrency_cap)" in line
     assert "klt-sim-00 at" not in line and "klt-sim-dd" not in line
     assert "shared_vcpu_budget" in line and "8 launch attempt(s)" in line
+
+
+def test_capacity_refusals_inside_the_admitted_submit_are_named(staged, monkeypatch):
+    """The fleet refused this job's own launch twice before admitting it."""
+    def respond(cmd):
+        assert "--wait-for-capacity" in cmd and cmd[cmd.index("--wait-for-capacity") + 1] == "3000"
+        refused = ("klt sim: waiting for capacity: job klt-sim-0000000000aa: launch refused [batch_no_capacity] -- "
+                   "1 instance(s) of up to 32 vCPU exceeds BATCH_MAX_VCPU=224; attempt {}, {{}}s of 3000s capacity wait left\n")
+        log = refused.format(1, 2981) + refused.format(2, 2944) + "klt: batch job klt-sim-0000000000aa submitting to storage\n"
+        return 0, {"status": "submitted", "job_id": JOB_A}, log
+
+    assert run_with_klt(monkeypatch, ["submit", "3000"], respond) == 0
+    assert attach_job(monkeypatch, JOB_A) == 0
+    fleet, _ = record.load_report(False)
+    assert fleet["capacity_refusals"] == 2
+    line = record.fleet_line(fleet)
+    assert f"jobs {JOB_A} (admitted after 2 capacity refusal(s) inside its submit, " in line
+    assert campaign.main(["collect"]) == 1
+    assert json.loads(next(campaign.RECORDS.glob("*.json")).read_text())["capacity_refusals"] == 2
+
+
+def attach_units(monkeypatch, job, units, outdir="{dest}", deck_sha256=None):
+    """Collect ``units`` of ``job``: unit id -> (stdout text, code.txt text or None).
+    ``outdir`` is the report's, with ``{dest}`` the directory KLT was given."""
+    def respond(cmd):
+        assert cmd[cmd.index("--attach") + 1] == job
+        dest = Path(cmd[cmd.index("-o") + 1])
+
+        def resolve(value):
+            return value.format(dest=dest) if isinstance(value, str) else value
+
+        rows = []
+        for uid, (stream, code) in units.items():
+            unit_dir = dest / uid
+            unit_dir.mkdir()
+            (unit_dir / "stdout.bin").write_text(stream)
+            outputs = []
+            if code is not None:
+                (unit_dir / "code.txt").write_text(code)
+                outputs.append("code.txt")
+            row = {"id": uid, "status": "pass", "exit_code": 0, "stdout": f"{uid}/stdout.bin", "outputs": outputs}
+            if deck_sha256 is not None:
+                row["deck_sha256"] = deck_sha256.get(uid)
+            rows.append(row)
+        payload = {"outdir": {k: resolve(v) for k, v in outdir.items()} if isinstance(outdir, dict) else resolve(outdir),
+                   "status": "pass", "unit_count": len(rows), "passed": len(rows),
+                   "timed_out": 0, "errored": 0, "environment": {"remote": {"job_id": job, "state": "done"}},
+                   "units": rows}
+        Path(cmd[cmd.index("--report-out") + 1]).write_text(json.dumps(payload))
+        return 0, payload, ""
+
+    return run_with_klt(monkeypatch, ["attach"], respond)
+
+
+@pytest.mark.parametrize("outdir", ["{dest}", {"path": None, "scope": "external"}])
+def test_the_artifacts_are_the_campaign_s_directory_when_the_report_names_none(staged, monkeypatch, outdir):
+    """A schema 4 report gives ``outdir`` as ``{path, scope}``, and a git-ignored
+    ``-o`` (this campaign's) is ``external``: it names no path, so the directory
+    the campaign passed is where the unit trees are."""
+    assert submit_job(monkeypatch, JOB_A) == 0
+    assert attach_units(monkeypatch, JOB_A, {UNIT: ("m_marker = 2\n", None)}, outdir=outdir) == 0
+    fleet, _ = record.load_report(False)
+    assert fleet["outdir"] == str((campaign.OUT / JOB_A / campaign.ARTIFACTS).resolve())
+    assert campaign.main(["collect"]) == 1
+
+
+def test_a_report_of_another_artifact_directory_is_refused(staged, monkeypatch):
+    assert submit_job(monkeypatch, JOB_A) == 0
+    for outdir in ({"path": ".", "scope": "repo"}, {"path": "../elsewhere", "scope": "repo"}, "{dest}/../other"):
+        with pytest.raises(SystemExit, match="does not belong"):
+            attach_units(monkeypatch, JOB_A, {}, outdir=outdir)
+    assert not (campaign.OUT / JOB_A / "report.json").exists()
+
+
+def test_a_unit_that_ran_another_deck_is_not_graded(staged, monkeypatch):
+    """The fleet's deck hash binds a unit to the deck this campaign staged."""
+    assert submit_job(monkeypatch, JOB_A) == 0
+    staged = hashlib.sha256((campaign.STAGE / "point.spice").read_bytes()).hexdigest()
+    one = {UNIT: ("m_marker = 2\n", None)}
+    assert attach_units(monkeypatch, JOB_A, one, deck_sha256={UNIT: staged}) == 0
+    assert campaign.main(["collect"]) == 1
+    assert json.loads(next(campaign.RECORDS.glob("*.json")).read_text())["units"][UNIT]["measurements"] == {"marker": 2}
+    assert attach_units(monkeypatch, JOB_A, one, deck_sha256={UNIT: "0" * 64}) == 0
+    assert campaign.main(["collect"]) == 1
+    unit = json.loads(next(campaign.RECORDS.glob("*.json")).read_text())["units"][UNIT]
+    assert unit["status"] == "failed" and unit["message"] == "ran a deck other than the staged one"
+    assert "measurements" not in unit
+
+
+def declared(experiment):
+    """Every measurement a bench declares, as the harness prints it."""
+    names = json.loads((REPO / "sim" / experiment / "testbench" / "tb.json").read_text())["measure"]
+    return "".join(f"m_{name} = 1.0\n" for name in names)
+
+
+def mc_stream(thresholds, without=()):
+    """An mc unit's stdout: one sweep per ``(tpos, tneg, tdat)`` triple, with no
+    ``meas`` line for each ``(draw, name)`` in ``without`` (no crossing found),
+    then the ``print tp`` table holding the draw's index where its assignment failed."""
+    lines = []
+    for i, triple in enumerate(thresholds):
+        lines += ["Reset re-loads circuit * rx_squelch_mc", "", "Doing analysis at TEMP = 27.000000 and TNOM = 27.000000", "",
+                  "No. of Data Rows : 801"]
+        lines += [f"{name}                =  {value:.6e}" for name, value in zip(("tpos", "tneg", "tdat"), triple)
+                  if (i, name) not in without]
+    lines += ["Index   tp", * (f"{i}\t{i:.10e}" for i, _ in enumerate(thresholds))]
+    return "\n".join(lines) + "\n"
+
+
+def test_parse_draws_reads_each_draw_and_leaves_one_without_a_crossing_empty():
+    thresholds = [(0.42, -0.43, 0.06), (0.44, -0.45, 0.07), (0.46, -0.41, 0.06)]
+    text = mc_stream(thresholds, without={(1, "tneg"), (2, "tpos")})
+    assert record.parse_draws(text) == {"tp": [0.42, 0.44, None], "tn": [0.43, None, 0.41], "td": [0.06, 0.07, 0.06]}
+
+
+def test_a_draw_whose_measurement_found_no_crossing_has_no_threshold(staged, monkeypatch):
+    """ngspice finds no crossing for a draw and its table slot then holds the
+    draw's index (191, 191 V). That draw has no threshold, the statistics are
+    over the others, and the point is outside 300 to 585 mV for it."""
+    assert submit_job(monkeypatch, JOB_A) == 0
+    thresholds = [(0.42, -0.42, 0.06)] * 200
+    text = declared("rx-squelch-mc") + mc_stream(thresholds, without={(191, "tpos")})
+    assert attach_units(monkeypatch, JOB_A, {UNIT: (text, None)}) == 0
+    assert campaign.main(["collect"]) == 1
+    unit = json.loads(next(campaign.RECORDS.glob("*.json")).read_text())["units"][UNIT]
+    assert unit["status"] == "ok" and unit["no_crossing"] == {"tp": [191]}
+    assert unit["draws"]["tp"][191] is None and unit["thresholds"]["tp"]["n"] == 199
+    assert abs(unit["thresholds"]["tp"]["mean"] - 0.42) < 1e-9
+    md = next(campaign.RECORDS.glob("*.md")).read_text()
+    assert "NO: positive: 1 of 200 draws with no crossing in the sweep" in md
+    assert "1.9100000000e+02" not in md and "-1" not in md.split("Sample extrema")[1].split(".")[0]
+    assert "| mismatch MC, 3 sigma inside 300 to 585 mV | 0 of 1 |" in md
+
+
+def test_a_short_transient_and_a_stream_without_its_measurements_are_failed_units(staged, monkeypatch):
+    """A pass verdict from the fleet is not the grade: a transient that stopped
+    early leaves fewer rows than its 1 ns grid, and a unit whose stream lacks
+    what its bench declares is failed with the reason, not crashed on."""
+    assert submit_job(monkeypatch, JOB_A) == 0
+    assert attach_units(monkeypatch, JOB_A, {TRAN: (declared("rx-squelch-tran"), "0 0\n0.000000001 0\n"),
+                                             UNIT: ("m_marker = 2\n", None)}) == 0
+    assert campaign.main(["collect"]) == 1
+    units = json.loads(next(campaign.RECORDS.glob("*.json")).read_text())["units"]
+    assert units[TRAN]["status"] == "failed" and units[TRAN]["message"] == "code.txt: 2 rows, expected 11601"
+    assert "cases" not in units[TRAN]
+    assert units[UNIT]["status"] == "failed"
+    assert units[UNIT]["message"].startswith("12 declared measurement(s) missing from the stream (")
+    md = next(campaign.RECORDS.glob("*.md")).read_text()
+    assert f"- {TRAN}: failed: code.txt: 2 rows, expected 11601" in md
+    assert f"- {UNIT}: failed: 12 declared measurement(s) missing" in md
 
 
 def test_the_launch_error_is_read_from_either_stream():
