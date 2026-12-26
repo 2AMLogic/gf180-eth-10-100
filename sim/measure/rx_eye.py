@@ -78,6 +78,11 @@ def load_wrdata(path: str | os.PathLike[str], nvec: int) -> tuple[list[float], l
         text = path.read_text()
     except OSError as exc:
         raise WaveformError(f"{path}: cannot be read: {exc}") from exc
+    return parse_wrdata(text, nvec, path)
+
+
+def parse_wrdata(text: str, nvec: int, path: Path) -> tuple[list[float], list[list[float]]]:
+    """Parse a snapshot of a wrdata file, using its path in diagnostics."""
     times: list[float] = []
     columns: list[list[float]] = [[] for _ in range(nvec)]
     width = 2 * nvec
@@ -281,5 +286,5 @@ def grade_unit(times: list[float], columns: dict[str, list[float]], levels: list
     return out
 
 
-__all__ = ["UI_S", "VTH", "PHASES", "EYE_STEP_NS", "SN_FLOOR", "SP_FLOOR", "BOTH_FLOOR", "WaveformError", "load_wrdata",
+__all__ = ["UI_S", "VTH", "PHASES", "EYE_STEP_NS", "SN_FLOOR", "SP_FLOOR", "BOTH_FLOOR", "WaveformError", "load_wrdata", "parse_wrdata",
            "decode", "latency", "sequence", "best_phase", "eye_at", "eye", "grade_unit"]

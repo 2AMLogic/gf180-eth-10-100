@@ -263,7 +263,7 @@ def test_the_ac_table_states_both_pin_thresholds_in_millivolts(campaign):
 
 def graded_tree(campaign, uid: str, group: str) -> Path | None:
     """The tree :func:`select_tree` picks for a unit no launch reports on."""
-    return campaign.select_tree(uid, {"group": group, "outputs": []}, {})[0]
+    return campaign.select_tree(uid, {"group": group, "outputs": []}, {}, {}, None)[0]
 
 
 def report_unit(uid: str, status: str = "pass") -> dict:
@@ -271,14 +271,19 @@ def report_unit(uid: str, status: str = "pass") -> dict:
 
 
 @pytest.mark.parametrize("grid_is_current", [False, True])
-def test_the_complete_candidate_is_graded_whatever_the_other_launch_says(campaign, grid_is_current):
+def test_the_complete_candidate_is_graded_whatever_the_other_launch_says(campaign, grid_is_current, monkeypatch):
     """A stale tree the grid's report passed does not hide the nominal launch's
     current pass, nor does a current grid tree that failed."""
     staged(campaign, "u")
-    home = tree(campaign, campaign.OUT / "nominal" / "u", "u")
+    home = tree(campaign, campaign.OUT / "nominal" / "u", "u", outputs={"eye.txt": b"nominal waveform"})
     tree(campaign, campaign.OUT / "replay" / "u", "u", netlist="r1 a b 1" if grid_is_current else "r1 a b 9")
     reports = {"replay": {"u": report_unit("u", "error" if grid_is_current else "pass")}, "nominal": {"u": report_unit("u")}}
-    assert campaign.select_tree("u", {"group": "replay", "outputs": []}, reports) == (home, reports["nominal"]["u"], True)
+    # The streams carry distinct measurements so the winning tree is observable.
+    (home / "stdout.bin").write_bytes(b"m_m = 7\n")
+    monkeypatch.setattr(campaign, "grade_transient", lambda meta, tree, waveform: waveform.decode())
+    picked, run, grade = campaign.select_tree("u", {"group": "replay", "outputs": ["eye.txt"]}, reports, {}, None)
+    assert (picked, run) == (home, reports["nominal"]["u"])
+    assert grade == {"measurements": {"m": 7}, "transient": "nominal waveform"}
 
 
 def test_a_local_error_is_not_completed_by_a_stale_fleet_pass(campaign):
@@ -286,8 +291,8 @@ def test_a_local_error_is_not_completed_by_a_stale_fleet_pass(campaign):
     tree(campaign, campaign.OUT / "ac" / "u", "u", netlist="r1 a b 9")
     home = tree(campaign, campaign.BUILD / "local-u" / "u", "u")
     (home.parent / "report.json").write_text(json.dumps({"units": [report_unit("u", "error")]}))
-    picked, run, complete = campaign.select_tree("u", {"group": "ac", "outputs": []}, {"ac": {"u": report_unit("u")}})
-    assert (picked, run["status"], complete) == (home, "error", False)
+    picked, run, evidence = campaign.select_tree("u", {"group": "ac", "outputs": []}, {"ac": {"u": report_unit("u")}}, {}, None)
+    assert (picked, run["status"]) == (home, "error") and "ungraded" in evidence
 
 
 def test_another_unit_s_tree_is_not_graded(campaign):
@@ -307,18 +312,22 @@ def test_a_source_changed_after_staging_ungrades_an_intact_build(campaign):
     assert graded_tree(campaign, "ac_tt", "ac") is None and campaign.stale_tree("ac_tt", "ac")
 
 
+def line_pin(stop_ns: int, step_ns: int = 1, start_ns: int = 0) -> bytes:
+    return "".join(f"{i}e-9 0.1\n" for i in range(start_ns, stop_ns + 1, step_ns)).encode()
+
+
 @pytest.mark.parametrize("fault", ["failed", "short waveform"])
 def test_a_line_waveform_is_lent_only_by_a_successful_run_as_recorded(campaign, fault):
     staged(campaign, "line0")
-    home = tree(campaign, campaign.OUT / "line" / "line0", "line0", outputs={"pin.txt": b"0e-09 0.0\n1e-09 0.1\n"})
-    assert len(campaign.line_waveform(0)) == 2
+    home = tree(campaign, campaign.OUT / "line" / "line0", "line0", outputs={"pin.txt": line_pin(32784)})
+    assert len(campaign.line_waveform("line0").samples) == 32785
     if fault == "failed":
         record = json.loads((home / "unit.json").read_text())
         record["result"] |= {"status": "error", "exit_code": 1}
         (home / "unit.json").write_text(json.dumps(record))
     else:
         (home / "pin.txt").write_bytes(b"0e-09 0.0\n")
-    assert campaign.line_waveform(0) is None
+    assert campaign.line_waveform("line0") is None
 
 
 def test_a_rerender_supersedes_without_touching_the_older_record(campaign, monkeypatch, tmp_path):
@@ -352,7 +361,8 @@ def staged(campaign, uid: str, netlist: str = "r1 a b 1") -> None:
     inputs = json.loads(path.read_text()) if path.exists() else {}
     inputs[uid] = {"measure": ["m"], "files": {}}
     path.write_text(json.dumps(inputs))
-    (campaign.STAGE / f"{uid}.spice").write_text(f".include dut.spice\n* {uid}\n")
+    analysis = f"  tran 1n {32784 if uid == 'line0' else 33319}n\n" if uid.startswith("line") else ""
+    (campaign.STAGE / f"{uid}.spice").write_text(f".include dut.spice\n* {uid}\n{analysis}")
 
 
 def tree(campaign, where: Path, uid: str, netlist: str = "r1 a b 1", record: bool = True,
@@ -404,8 +414,7 @@ def test_collect_leaves_the_units_of_another_staging_missing(campaign, monkeypat
     now checked out."""
     monkeypatch.setattr(campaign, "RECORDS", tmp_path / "records")
     monkeypatch.setattr(campaign, "REPO", tmp_path)
-    (tmp_path / "design/netlist").mkdir(parents=True)
-    (tmp_path / "design/netlist/eth_rx_fe.spice").write_text("r1 a b 1\n")
+    monkeypatch.setattr(campaign, "DUT", campaign.repo_path(campaign.BUILD / "src/dut.spice"))
     unit = {"group": "ac", "experiment": "rx-fe-ac-grid", "point": NOMINAL | {"corner_id": "tt_27c_3.30v"}, "params": {}, "outputs": []}
     (campaign.BUILD / "units.json").write_text(json.dumps({"ac_tt": unit}))
     write_request(campaign, "ac", "r1 a b 1")
@@ -514,7 +523,7 @@ def test_a_changed_manifest_ungrades_the_tree(campaign):
 
 
 def test_a_replay_does_not_outlive_its_line_stimulus(campaign):
-    pin = b"0e-09 0.0\n1e-09 0.1\n"
+    pin = line_pin(32784)
     staged(campaign, "line0")
     tree(campaign, campaign.OUT / "line" / "line0", "line0", outputs={"pin.txt": pin})
     staged(campaign, "r0m")
@@ -529,20 +538,18 @@ def test_a_replay_does_not_outlive_its_line_stimulus(campaign):
 def test_a_candidate_that_cannot_be_graded_yields_to_the_next(campaign, fleet_stream):
     staged(campaign, "u")
     set_inputs(campaign, "u", measure=["m", "n"])
-    fleet = tree(campaign, campaign.OUT / "line" / "u", "u")
+    fleet = tree(campaign, campaign.OUT / "ac" / "u", "u")
     (fleet / "stdout.bin").write_bytes(fleet_stream)
     local = tree(campaign, campaign.BUILD / "local-u" / "u", "u")
     (local / "stdout.bin").write_bytes(b"m_m = 1\nm_n = 2\n")
     (local.parent / "report.json").write_text(json.dumps({"units": [report_unit("u")]}))
-    meta = {"group": "line", "outputs": []}
-    grade = lambda t: campaign.grade_tree("u", meta, t, {})  # noqa: E731
-    reports = {"line": {"u": report_unit("u")}}
-    assert campaign.select_tree("u", meta, reports, grade)[0] == local
+    meta = {"group": "ac", "outputs": []}
+    reports = {"ac": {"u": report_unit("u")}}
+    assert campaign.select_tree("u", meta, reports, {}, None)[0] == local
     # With nothing gradable the unit is reported, not fatal.
     (local / "stdout.bin").write_bytes(fleet_stream)
-    assert campaign.select_tree("u", meta, reports, grade)[0] == fleet
-    with pytest.raises(campaign.Ungradable):
-        grade(fleet)
+    picked, _, evidence = campaign.select_tree("u", meta, reports, {}, None)
+    assert picked == fleet and "ungraded" in evidence
 
 
 def test_restaging_retires_requests_and_a_stale_request_is_not_submitted(campaign):
@@ -554,15 +561,147 @@ def test_restaging_retires_requests_and_a_stale_request_is_not_submitted(campaig
     assert (campaign.BUILD / "line-report.json").read_text() == "kept"
 
 
+@pytest.fixture
+def ac_collection(campaign, monkeypatch, tmp_path):
+    """A checkout with one gradable AC result and a local copy of its DUT."""
+    monkeypatch.setattr(campaign, "REPO", tmp_path)
+    monkeypatch.setattr(campaign, "DUT", "build/src/dut.spice")
+    monkeypatch.setattr(campaign, "RECORDS", tmp_path / "records")
+    uid = "ac_tt_27c_3.30v"
+    staged(campaign, uid)
+    measures = campaign.tb_mod.load(SIM_DIR / "rx-fe-ac-grid/testbench").measure
+    set_inputs(campaign, uid, measure=list(measures))
+    meta = campaign.units()[uid]
+    (campaign.BUILD / "units.json").write_text(json.dumps({uid: meta}))
+    home = tree(campaign, campaign.BUILD / f"local-{uid}" / uid, uid)
+    (home / "stdout.bin").write_text("".join(f"m_{m} = 1\n" for m in measures))
+    (home.parent / "report.json").write_text(json.dumps({"units": [report_unit(uid)]}))
+    return uid, home
+
+
+def test_collect_pins_the_dut_through_publication(campaign, ac_collection, monkeypatch):
+    uid, _ = ac_collection
+    write = campaign.write_record
+
+    def change_before_write(fleets, results, *args, **kwargs):
+        assert "ac" in results[uid]
+        (campaign.REPO / campaign.DUT).write_text("changed after grading")
+        return write(fleets, results, *args, **kwargs)
+
+    monkeypatch.setattr(campaign, "write_record", change_before_write)
+    with pytest.raises(SystemExit, match="DUT changed"):
+        campaign.collect()
+    assert not list(campaign.RECORDS.glob("*"))
+
+
+def test_receipt_dut_must_match_the_digest_pinned_before_grading(campaign, ac_collection, monkeypatch):
+    uid, _ = ac_collection
+    # The working DUT matches the receipt only while candidates are being graded.
+    dut = campaign.REPO / campaign.DUT
+    ran = dut.read_bytes()
+    dut.write_bytes(b"the pinned DUT")
+    select, write = campaign.select_tree, campaign.write_record
+
+    def change_before_grading(*args, **kwargs):
+        dut.write_bytes(ran)
+        return select(*args, **kwargs)
+
+    def restore_before_publication(*args, **kwargs):
+        dut.write_bytes(b"the pinned DUT")
+        return write(*args, **kwargs)
+
+    monkeypatch.setattr(campaign, "select_tree", change_before_grading)
+    monkeypatch.setattr(campaign, "write_record", restore_before_publication)
+    assert campaign.collect() == 0
+    record = json.loads(next(campaign.RECORDS.glob("*.json")).read_text())
+    assert record["dut_sha256_16"] == campaign.sha256_file(dut)[:16]
+    assert record["units"][uid]["tree"] == "another staging"
+    assert "ac" not in record["units"][uid]
+
+
+@pytest.mark.parametrize("flag", ["stdout_partial", "stderr_partial"])
+@pytest.mark.parametrize("source", ["receipt", "report"])
+def test_collect_skips_partial_streams_and_uses_a_complete_candidate(campaign, ac_collection, source, flag):
+    uid, local = ac_collection
+    fleet = campaign.OUT / "ac" / uid
+    shutil.copytree(local, fleet)
+    unit = report_unit(uid)
+    if source == "receipt":
+        receipt = json.loads((fleet / "unit.json").read_text())
+        receipt["result"][flag] = True
+        (fleet / "unit.json").write_text(json.dumps(receipt))
+    else:
+        unit[flag] = True
+    (campaign.BUILD / "ac-report.json").write_text(json.dumps(REPORT | {"units": [unit]}))
+    assert campaign.collect() == 0
+    row = json.loads(next(campaign.RECORDS.glob("*.json")).read_text())["units"][uid]
+    assert row["where"] == campaign.repo_path(local) and "ac" in row
+
+    # The same complete-looking stream alone cannot earn a grade.
+    (local / "stdout.bin").unlink()
+    assert campaign.collect() == 0
+    row = json.loads(max(campaign.RECORDS.glob("*.json")).read_text())["units"][uid]
+    assert flag in row["ungraded"] and "ac" not in row
+
+
+def test_ungradable_lines_leave_empty_cells_and_other_units_graded(campaign, ac_collection):
+    uid, _ = ac_collection
+    units = campaign.units()
+    line_ids = ["line0", "line50", "line100"]
+    for line in line_ids:
+        staged(campaign, line)
+        measures = campaign.tb_mod.load(SIM_DIR / units[line]["experiment"] / "testbench").measure
+        set_inputs(campaign, line, measure=list(measures))
+        # A legitimate digest and every scalar with a truncated trace at 0 m.
+        # The longer lines have complete traces and only the first MDI scalar.
+        pin = line_pin(2 if line == "line0" else 33319)
+        home = tree(campaign, campaign.OUT / "line" / line, line, outputs={"pin.txt": pin})
+        stream = "".join(f"m_{m} = 1\n" for m in measures) if line == "line0" else "m_mdi_max = 1\n"
+        (home / "stdout.bin").write_text(stream)
+    (campaign.BUILD / "line-report.json").write_text(json.dumps(REPORT | {"units": [report_unit(i) for i in line_ids]}))
+    (campaign.BUILD / "units.json").write_text(json.dumps({i: units[i] for i in [uid, *line_ids]}))
+    assert campaign.collect() == 0
+    md = next(campaign.RECORDS.glob("*.md"))
+    rows = json.loads(md.with_suffix(".json").read_text())["units"]
+    assert "ac" in rows[uid] and "**Units graded**: 1 of 4" in md.read_text()
+    for line in line_ids:
+        reason = rows[line]["ungraded"]
+        assert ("expected one pin sample per ns" if line == "line0" else "mdi_min") in reason
+        if line != "line0":
+            assert rows[line]["measurements"] == {"mdi_max": 1}
+        assert f"| {units[line]['len_m']} m | {reason} | -- | -- | -- |" in md.read_text()
+    assert campaign.line_waveform("line0") is None
+
+
+@pytest.mark.parametrize("pin", [line_pin(32784, step_ns=2), line_pin(32785, start_ns=1)])
+def test_wrong_pin_grid_yields_to_a_valid_local_trace(campaign, pin):
+    uid = "line0"
+    staged(campaign, uid)
+    tree(campaign, campaign.OUT / "line" / uid, uid, outputs={"pin.txt": pin})
+    assert campaign.line_waveform(uid) is None
+    good = line_pin(32784)
+    tree(campaign, campaign.BUILD / "local-line0" / uid, uid, outputs={"pin.txt": good})
+    assert campaign.line_waveform(uid).sha256 == hashlib.sha256(good).hexdigest()
+
+
 @pytest.mark.parametrize("log, message", [
     ("waiting for capacity: 2 of 2 shards pending, 2 waiting on a launch\n", "NO_VERDICT"),
-    ("waiting for capacity: 2 of 2 shards pending, 1 waiting on a launch\n", "UNKNOWN_OUTCOME"),
+    ("waiting for capacity: 2 of 2 shards pending, 1 waiting on a launch\n", "UNCONFIRMED"),
     ("waiting for capacity: 2 of 2 shards pending, 2 waiting on a launch\n"
      "klt sim: shards 2/2 launched, 0 launching, 0 pending, 0 collected\n", "UNKNOWN_OUTCOME"),
     ("waiting for capacity: job j: refused\nklt: batch job j state=running elapsed=64s\n", "UNKNOWN_OUTCOME"),
+    ("shards 0/2 launched, 1 launching, 1 pending, 0 collected; launch rate unknown, ETA unknown\n"
+     "klt sim: waiting for capacity: 2 of 2 shards pending, 2 waiting on a launch (last refusal: batch_no_capacity)\n", "NO_VERDICT"),
+    ("waiting for capacity: job j: refused\nklt sim: batch job j state=running elapsed=15s\n", "UNKNOWN_OUTCOME"),
+    ("waiting for capacity: 2 of 2 shards pending, 2 waiting on a launch\n"
+     "klt sim: shards 0/2 launched, 1 launching, 1 pending, 0 collected\n", "UNCONFIRMED"),
+    ("waiting for capacity: job j: refused\nklt sim: batch job j launched; re-attach with klt sim\n", "UNKNOWN_OUTCOME"),
 ])
-def test_an_admitted_launch_is_not_read_as_still_waiting(campaign, log, message):
+def test_interrupted_resume_inherits_only_while_waiting(campaign, log, message):
+    (campaign.BUILD / "replay-report.attempt1.json").write_text(json.dumps({"units": [report_unit("u")]}))
+    (campaign.BUILD / "replay-launch.attempt1.json").write_text(json.dumps({"request_sha256": "x"}))
     (campaign.BUILD / "replay-transcript.log").write_text("klt sim: " + log)
     (campaign.BUILD / "replay-launch.json").write_text(json.dumps({"resume": True, "request_sha256": "x"}))
     assert campaign.launch_refusal("replay")["message"] == getattr(campaign, message)
-    assert campaign.capacity_refused_resume("replay", "x") is (message == "NO_VERDICT")
+    _, units, attempt = campaign.load_fleet("replay")
+    assert (set(units), attempt) == (({"u"}, 1) if message == "NO_VERDICT" else (set(), None))
