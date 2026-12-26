@@ -11,7 +11,6 @@ is listed as pending and counts as neither a pass nor a failure.
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import json
 import math
 import re
@@ -34,8 +33,8 @@ CLK_NS, WINDOW_NS = 20.0, 1280.0
 OFFSETS = [k * 80.0 + 5.0 * (k % 4) for k in range(16)]
 PULSE_OFFSETS = [0.0, 325.0, 650.0, 1215.0]
 TB = c.BUILD / "cosim.vvp"
-#: ``(group, uid)`` -> the unit directory whose outputs went into the record.
-GRADED: dict[tuple[str, str], Path] = {}
+#: Producer captured when the receipt was verified, keyed by (group, uid).
+GRADED: dict[tuple[str, str], dict] = {}
 
 
 sha = c.sha
@@ -49,7 +48,7 @@ def unit_dir(group: str, uid: str) -> Path | None:
     deck = c.BUILD / "stage" / group / f"{uid}.spice"
     if not deck.is_file():
         return None
-    text = deck.read_text()
+    text = deck.read_bytes().decode()
     # A deck that writes a trace owes all of it, up to its own tran stop time.
     trace = "code.txt" if "wrdata code.txt" in text else None
     stop_ns = float(re.search(r"^tran \S+ (\S+)n\b", text, re.M)[1]) if trace else None
@@ -61,8 +60,9 @@ def unit_dir(group: str, uid: str) -> Path | None:
             except (OSError, ValueError, KeyError, TypeError):
                 continue
             inputs[c.DUT.name] = sha(c.DUT)
-            if c.verified_unit(record, sha(deck), inputs, trace, stop_ns):
-                GRADED[group, uid] = record.parent
+            producer = c.verified_unit(record, text, inputs, trace, stop_ns)
+            if producer:
+                GRADED[group, uid] = producer
                 return record.parent
     return None
 
@@ -333,54 +333,18 @@ def span(values, f=us) -> str:
 
 
 def select_line_units(line_inputs: dict) -> None:
-    """Add to ``GRADED`` the line units whose waveform the DUT decks were staged
-    from: the manifest names the backend and the bytes."""
+    """Legacy manifests identify the backend and waveform. Even one surviving
+    verified match can be a later run of the same stimulus."""
     for uid, info in line_inputs.items():
-        for record in sorted((c.BUILD / info["source"] / "line").rglob(f"{uid}/unit.json")):
-            pin = record.parent / "pin.txt"
-            if pin.is_file() and sha(pin) == info["sha256"]:
-                GRADED["line", uid] = record.parent
-                break
-
-
-def backend(directory: Path) -> str:
-    return directory.relative_to(c.BUILD).parts[0]
-
-
-def load(path: Path) -> dict:
-    try:
-        data = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def fleet_environment(group: str) -> dict[str, set]:
-    """Worker and client stamps from the group's last batch report."""
-    out = {k: set() for k in ("pdk", "worker_klt", "client_klt", "instances")}
-    remote = (load(c.BUILD / f"{group}-report.json").get("environment") or {}).get("remote") or {}
-    for shard in [remote, *(remote.get("shards") or [])]:
-        inner = shard if shard is remote else (shard.get("remote") or {})
-        inner = inner if isinstance(inner, dict) else {}
-        if inner.get("client_klt_version"):
-            out["client_klt"].add(inner["client_klt_version"])
-        pdk = (shard.get("worker_pdk") or (shard.get("worker_environment") or {}).get("pdk")
-               or (inner.get("worker_environment") or {}).get("pdk"))
-        if not pdk:
+        source = info["source"]
+        if source not in ("fleet", "local"):
             continue
-        out["pdk"].add(f"{pdk.get('variant') or c.PDK}, {pdk.get('stamp_text')}")
-        for key, field in (("instances", "instance_type"), ("worker_klt", "runner_klt_version")):
-            if shard.get(field) or inner.get(field):
-                out[key].add(shard.get(field) or inner.get(field))
-    return out
-
-
-def local_environment(group: str, uid: str) -> dict[str, set]:
-    """What ``campaign.py local`` left for this unit when it ran."""
-    stage = c.BUILD / "stage" / group
-    klt = (load(stage / f"local-{uid}-report.json").get("environment") or {}).get("klt_version")
-    stamp = stage / f"local-{uid}-pdk.txt"
-    return {"klt": {klt} if klt else set(), "pdk": {stamp.read_text().strip()} if stamp.is_file() else set()}
+        producer = info.get("producer") or {}
+        if producer.get("source") == source and producer.get("trace_sha256") == info["sha256"]:
+            GRADED["line", uid] = producer
+        else:
+            candidates = [p for _, p in c.line_units(uid, (source,)) if p["trace_sha256"] == info["sha256"]]
+            GRADED["line", uid] = {"source": source, "verified_candidates": candidates}
 
 
 def replay_tool() -> str:
@@ -401,18 +365,15 @@ def sources() -> dict:
     sets = {"fleet": {k: set() for k in ("engine", "pdk", "worker_klt", "client_klt", "instances")},
             "local": {k: set() for k in ("engine", "klt", "pdk")}}
     graded = {"fleet": [], "local": []}
-    for (group, uid), directory in sorted(GRADED.items()):
-        where = backend(directory)
-        if where not in sets:  # the linear route is no simulator unit
-            continue
+    for (_, uid), producer in sorted(GRADED.items()):
+        where = producer["source"]
         graded[where].append(uid)
-        found = fleet_environment(group) if where == "fleet" else local_environment(group, uid)
-        engine = (load(directory / "unit.json").get("result") or {}).get("engine_version")
-        found["engine"] = {str(engine)} if engine else set()
+        fields = {**producer.get("environment", {}), "engine": producer.get("engine")}
         for key, values in sets[where].items():
-            values |= found[key] or {"unknown"}
+            values.add(str(fields.get(key) or "unknown"))
     out = {where: {k: sorted(v) for k, v in d.items()} for where, d in sets.items()}
     out["graded"] = graded
+    out["producers"] = {f"{g}/{uid}": p for (g, uid), p in sorted(GRADED.items())}
     out["replay"] = replay_tool()
     return out
 
@@ -424,38 +385,29 @@ def provenance_lines(s: dict) -> list[str]:
     if graded["fleet"]:
         lines.append(f"- Graded batch fleet units ({len(graded['fleet'])}): ngspice {joined(fleet['engine'])} on "
                      f"{joined(fleet['instances'])}; worker klt {joined(fleet['worker_klt'])}; client klt "
-                     f"{joined(fleet['client_klt'])}; PDK {joined(fleet['pdk'])} (stamps from each group's last batch report).")
+                     f"{joined(fleet['client_klt'])}; PDK {joined(fleet['pdk'])}.")
     if graded["local"]:
         lines.append(f"- Graded dispatch host units ({len(graded['local'])}: {', '.join(graded['local'])}): ngspice "
                      f"{joined(local['engine'])}; klt {joined(local['klt'])}; PDK {joined(local['pdk'])}.")
+    unresolved = [name for name, p in s.get("producers", {}).items() if "verified_candidates" in p]
+    if unresolved:
+        lines.append(f"- The staging manifest identifies the backend and waveform for {', '.join(unresolved)}. "
+                     "Their producing receipts are unknown. The JSON lists any surviving verified matches.")
     return lines + [f"- The replay into the RTL ran under {s['replay']}."]
-
-
-def pinned(group: str, uid: str, directory: Path) -> bool | None:
-    """Whether the deck this unit ran sets one ngspice thread; None if the deck
-    text is no longer at hand."""
-    ran = (load(directory / "unit.json").get("key") or {}).get("deck_sha256")
-    staged = c.BUILD / "stage" / group / f"{uid}.spice"
-    texts = [staged.read_text()] if staged.is_file() else []
-    if group == "line" and uid in c.line_decks():
-        texts.append(c.line_decks()[uid][0])
-    for text in texts:
-        if hashlib.sha256(text.encode()).hexdigest() == ran:
-            return "set num_threads=1" in text.splitlines()
-    return None
 
 
 def thread_description() -> str:
     """The thread pin, as found in the decks behind the graded units."""
     parts = []
     for label, groups in (("DUT-side (`mc`, `pins`, `dut`)", ("mc", "pins", "dut")), ("`line` stimulus", ("line",))):
-        found = [pinned(g, u, d) for (g, u), d in sorted(GRADED.items()) if g in groups and backend(d) != "linear"]
-        if not found:
-            continue
-        text = f"{found.count(True)} of {len(found)} graded {label} decks pin ngspice to one thread (`set num_threads=1`)"
-        if None in found:
-            text += f", {found.count(None)} with deck text not available to check"
-        parts.append(text)
+        found = [producer.get("thread_pin") for (group, _), producer in GRADED.items() if group in groups]
+        unknown = found.count(None)
+        checked = len(found) - unknown
+        if checked:
+            parts.append(f"{found.count(True)} of {checked} graded {label} decks checked "
+                         "pin ngspice to one thread (`set num_threads=1`)")
+        if unknown:
+            parts.append(f"thread setting unknown for {unknown} graded {label} deck(s)")
     return "- " + ("; ".join(parts) or "No graded deck to check for a thread pin") + "."
 
 

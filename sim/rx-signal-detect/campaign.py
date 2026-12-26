@@ -48,7 +48,6 @@ import json
 import math
 import os
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -57,6 +56,7 @@ SIM = HERE.parent
 REPO = SIM.parent
 sys.path.insert(0, str(SIM))
 
+import run_evidence
 from harness.batch import unit_verdict
 from harness.corners import CORNERS, default_pvt_grid  # noqa: E402
 from measure import rx_pattern as pat  # noqa: E402
@@ -170,19 +170,22 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def verified_unit(record: Path, deck_sha: str, inputs: dict[str, str], trace: str | None = None,
+def verified_unit(record: Path, deck: str, inputs: dict[str, str], trace: str | None = None,
                   stop_ns: float | None = None) -> dict | None:
-    """``unit.json`` at ``record``, if it ran the deck and input files named
+    """The producer at ``record``, if it ran the deck and input files named
     here and the files beside it are still the ones that run wrote. ``trace``
     is a declared output that has to reach ``stop_ns``: ngspice can end a
     transient early and still exit 0 after ``echo DONE``."""
     try:
-        unit = json.loads(record.read_text())
-        if unit_verdict(unit["result"])[0] != "ok":
+        raw = record.read_bytes()
+        unit = json.loads(raw)
+        if unit["result"]["id"] != record.parent.name or unit_verdict(unit["result"])[0] != "ok":
             return None
         key = unit["key"]
         ran = {**(key.get("includes") or {}), **key["inputs"]}
-        if key["deck_sha256"] != deck_sha or any(ran.get(name) != digest for name, digest in inputs.items()):
+        if key["deck_sha256"] != hashlib.sha256(deck.encode()).hexdigest():
+            return None
+        if any(ran.get(name) != digest for name, digest in inputs.items()):
             return None
         outputs = unit.get("output_sha256") or {}
         if any(sha(record.parent / name) != digest for name, digest in outputs.items()):
@@ -201,7 +204,10 @@ def verified_unit(record: Path, deck_sha: str, inputs: dict[str, str], trace: st
             last = (record.parent / trace).read_bytes().splitlines()[-1]
             if not math.isclose(float(last.split()[0]) * 1e9, stop_ns, abs_tol=1e-3):
                 return None
-        return unit
+        producer = run_evidence.producer(record, raw, unit, build=BUILD, deck=deck)
+        if trace:
+            producer["trace_sha256"] = outputs[trace]
+        return producer
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
         return None
 
@@ -215,31 +221,43 @@ def linear_inputs() -> dict[str, str]:
     return out
 
 
-def line_input(uid: str) -> tuple[list[tuple[float, float]], dict]:
-    """Select one complete waveform and describe the same bytes used by the deck."""
+def line_units(uid: str, sources: tuple[str, ...]):
+    """Only receipts eligible to supply this line waveform at DUT staging."""
     stop_ns = line_stimuli()[uid][2]
     deck, models, _ = line_decks()[uid]
-    deck_sha = hashlib.sha256(deck.encode()).hexdigest()
     inputs = {name: sha(SIM / "models" / name) for name in models}
-    candidates = [(where, record.parent) for where in ("fleet", "local")
-                  for record in sorted((BUILD / where / "line").rglob(f"{uid}/unit.json"))
-                  if verified_unit(record, deck_sha, inputs, "pin.txt", stop_ns)]
+    for source in sources:
+        for record in sorted((BUILD / source / "line").rglob(f"{uid}/unit.json")):
+            producer = verified_unit(record, deck, inputs, "pin.txt", stop_ns)
+            if producer:
+                yield record.parent, producer
+
+
+def line_input(uid: str) -> tuple[list[tuple[float, float]], dict]:
+    """Select one complete waveform and freeze the producer of the bytes staged."""
+    stop_ns = line_stimuli()[uid][2]
+    candidates = [(directory, {"source": producer["source"], "producer": producer})
+                  for directory, producer in line_units(uid, ("fleet", "local"))]
     if uid == "idle100":
-        candidates.append(("linear", BUILD / "linear"))
-    for source, directory in candidates:
-        info = {"source": source}
+        candidates.append((BUILD / "linear", {"source": "linear"}))
+    for directory, info in candidates:
         path = directory / "pin.txt"
-        if source == "linear":
+        try:
+            data = path.read_bytes()
+        except OSError:
+            continue
+        digest = hashlib.sha256(data).hexdigest()
+        if info["source"] == "linear":
             try:
                 made = json.loads((directory / "manifest.json").read_text())
-                if made["inputs"] != linear_inputs() or made["pin_sha256"] != sha(path):
+                if made["inputs"] != linear_inputs() or made["pin_sha256"] != digest:
                     continue
                 info["pulse_check"] = made["pulse_check"]
                 info["pulse_reference_sha256"] = made["pulse_reference_sha256"]
             except (OSError, ValueError, KeyError):
                 continue
-        data = path.read_bytes()
-        digest = hashlib.sha256(data).hexdigest()
+        elif digest != info["producer"]["trace_sha256"]:
+            continue
         points = pin_samples(data)
         if not points or points[0][0] != 0 or not math.isclose(points[-1][0], stop_ns):
             continue
@@ -440,12 +458,12 @@ def submit(group: str, resume: bool) -> int:
     cfg = GROUPS[group]
     cmd = ["klt", "sim", str(BUILD / "stage" / group / "request.json"), "--backend", "batch",
            "--wait-for-capacity", "600", "--max-units-per-job", str(cfg["per_job"]),
-           "--max-concurrent-jobs", str(cfg["jobs"]), "--format", "json", "-o", str(BUILD / "fleet" / group),
+           "--max-concurrent-jobs", str(cfg["jobs"]), "--format", "json",
            "--report-out", str(BUILD / f"{group}-report.json")]
     if resume:
         cmd.append("--resume")
     with open(BUILD / f"{group}-transcript.log", "a") as fh:
-        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
+        done = run_evidence.run(cmd, BUILD / "fleet" / group, cwd=REPO, stderr=fh)
     (BUILD / f"{group}-stdout.json").write_text(done.stdout)
     print(f"{group}: klt sim exit {done.returncode}")
     return done.returncode
@@ -461,14 +479,9 @@ def local(group: str, uid: str) -> int:
     one = directory / f"local-{uid}.json"
     one.write_text(json.dumps(request))
     env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", OMP_THREAD_LIMIT="1", PDK_ROOT=str(PDK_ROOT))
-    # The PDK this run sees, for the record: `collect` may run elsewhere or later.
-    root = PDK_ROOT / PDK
-    sources = root / "SOURCES"
-    stamp = sources.read_text().splitlines()[0] if sources.is_file() else "no SOURCES file"
-    (directory / f"local-{uid}-pdk.txt").write_text(f"{PDK}, {stamp} at `{root}`\n")
-    return subprocess.run(["klt", "sim", str(one), "--backend", "local", "--format", "json", "-o",
-                           str(BUILD / "local" / group), "--report-out", str(directory / f"local-{uid}-report.json")],
-                          cwd=REPO, env=env, stdout=subprocess.DEVNULL, check=False).returncode
+    cmd = ["klt", "sim", str(one), "--backend", "local", "--format", "json",
+           "--report-out", str(directory / f"local-{uid}-report.json")]
+    return run_evidence.run(cmd, BUILD / "local" / group, cwd=REPO, pdk=PDK_ROOT / PDK, env=env).returncode
 
 
 def main() -> int:

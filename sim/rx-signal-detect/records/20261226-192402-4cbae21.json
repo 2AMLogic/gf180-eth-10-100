@@ -3718,6 +3718,6 @@
    ]
   },
   "replay": "Icarus Verilog version 13.0 (stable) (v13_0)",
-  "attribution": "Union over every result on disk and the batch reports present at collection, not only graded units. Line inputs: fleet (line_inputs). Graded copy of idle_tt_27c_3p30v and pulse_tt_27c_3p30v: unknown. Dispatch host PDK: not captured at run time."
+  "attribution": "Union over every result on disk and the batch reports present at collection, not only graded units. Per-unit fleet job, shard, instance, klt versions and PDK: unknown. Line inputs: fleet (line_inputs). Graded copy of idle_tt_27c_3p30v and pulse_tt_27c_3p30v: unknown. Dispatch host PDK: not captured at run time."
  }
 }
