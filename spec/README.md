@@ -10,6 +10,9 @@
   [`DR-0002-clock-multiplier-oscillator.md`](decision-records/DR-0002-clock-multiplier-oscillator.md)
   records the clock multiplier's architecture, phase count, loop bandwidth
   range and jitter split, with its open-loop oscillator evidence.
+  [`DR-0003-100basetx-cdr.md`](decision-records/DR-0003-100basetx-cdr.md)
+  selects eight sampling phases for 100BASE-TX clock and data recovery
+  and records the digital loop, phase wraps and timing reserve.
 
 A decision record is required whenever a value or approach in the target
 table is set, changed or scoped. A ratified record is never rewritten or
