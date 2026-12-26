@@ -1,7 +1,8 @@
 """Hermetic checks of the 10BASE-T squelch bench (issue #66): the committed
-benches are what the generator writes, and the stimuli are the cases the
-issue asks for, the grader's data check is the look-up it sweeps, and a refused
-fleet launch is named in the record. No PDK, no simulator."""
+benches are what the generator writes, the stimuli are the cases the
+issue asks for, the grader's data check is the look-up it sweeps, a refused
+fleet launch is named in the record, and a local debug unit goes through the
+harness's shared runner (issue #95). No PDK, no simulator."""
 
 from __future__ import annotations
 
@@ -109,6 +110,7 @@ def test_data_check_is_the_look_up_at_every_latency():
 
 
 UNIT = "mc_tt_27c_3.30v"
+TRAN = "tran_tt_27c_3.30v"
 JOB_A, JOB_B = "klt-sim-0000000000aa", "klt-sim-0000000000bb"
 
 
@@ -126,9 +128,11 @@ def staged(tmp_path, monkeypatch):
     (campaign.STAGE / "samples.csv").write_text("1,2,3\n")
     (campaign.STAGE / "point.spice").write_text(".include eth_rx_squelch.spice\n")
     request = tmp_path / "all.request.json"
-    request.write_text(json.dumps({"decks": [{"id": UNIT, "deck": "stage/point.spice",
-                                               "inputs": ["stage/samples.csv"]}],
-                                   "options": {"max_workers": 8}}))
+    request.write_text(json.dumps({"backend": "batch",
+                                   "decks": [{"id": UNIT, "deck": "stage/point.spice", "inputs": ["stage/samples.csv"]},
+                                             {"id": TRAN, "deck": "stage/point.spice"}],
+                                   "options": {"threads_per_worker": 1, "max_workers": 8, "require_pdk_match": True},
+                                   "batch": {"job_timeout_s": 3500}}))
     return request
 
 
@@ -288,3 +292,61 @@ def test_the_launch_error_is_read_from_either_stream():
     assert campaign.error_envelope(envelope, "") == error
     assert campaign.error_envelope("", "klt sim: waiting for capacity: refused\n" + envelope + "\n") == error
     assert campaign.error_envelope("", "klt: batch job klt-sim-0123456789ab submitting to s3://b/jobs/x\n") == {}
+
+
+def stub_local_klt(monkeypatch, uid, code=0):
+    """Answer ``campaign.py local``'s ``klt sim``; what the child was given."""
+    seen = {}
+
+    def run(cmd, **kwargs):
+        seen.update(command=cmd, **kwargs)
+        unit = {"id": uid, "status": "pass" if code == 0 else "fail", "exit_code": code, "duration_s": 1.5,
+                "diagnostics": [], "missing_outputs": []}
+        return campaign.subprocess.CompletedProcess(cmd, code, stdout=json.dumps({"units": [unit]}), stderr="")
+
+    monkeypatch.setattr(campaign.subprocess, "run", run)
+    return seen
+
+
+@pytest.fixture
+def pinned_pdk(monkeypatch):
+    """The campaign names the PDK install for the shared runner."""
+    pdk = campaign.pdk_mod.Pdk(name="gf180", path=Path("/pinned/pdk/gf180mcuD"), variant="gf180mcuD",
+                               source="test", model_lib_rel="m.lib")
+    monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda sim: pdk)
+    return pdk
+
+
+@pytest.mark.parametrize("uid", [TRAN, UNIT])
+def test_local_runs_one_staged_unit_through_the_shared_runner(staged, pinned_pdk, monkeypatch, capsys, uid):
+    """``local <unit-id>`` is ``harness.batch.run_local`` on the staged request:
+    its one deck on the local backend without the fleet-only options, one worker
+    and one OpenMP thread, reported where ``collect --local`` reads; the staged
+    request is as it was and KLT's exit code is the command's."""
+    entry = [d for d in json.loads(staged.read_text())["decks"] if d["id"] == uid]
+    original = staged.read_bytes()
+    seen = stub_local_klt(monkeypatch, uid)
+    assert campaign.main(["local", uid]) == 0
+    out = campaign.BUILD / f"local-{uid}"
+    assert seen["command"] == ["klt", "sim", str(campaign.BUILD / f"local-{uid}.request.json"), "--backend", "local",
+                               "--format", "json", "-o", str(out), "--report-out", str(out / "report.json")]
+    assert seen["cwd"] == campaign.REPO
+    assert seen["env"]["KLT_SIM_MAX_WORKERS"] == "1" and seen["env"]["OMP_NUM_THREADS"] == "1"
+    assert seen["env"]["PDK_ROOT"] == str(pinned_pdk.path.parent)
+    assert json.loads((campaign.BUILD / f"local-{uid}.request.json").read_text()) == {
+        "backend": "local", "decks": entry, "options": {"threads_per_worker": 1, "max_workers": 8}}
+    assert staged.read_bytes() == original
+    assert capsys.readouterr().out == f"klt sim exit 0\n{uid} pass 0 1.5 [] []\n"
+
+    stub_local_klt(monkeypatch, uid, code=3)
+    assert campaign.main(["local", uid]) == 3
+
+
+def test_local_refuses_a_unit_that_was_not_staged(staged, pinned_pdk, monkeypatch):
+    def no_run(*args, **kwargs):
+        raise AssertionError("klt must not run for a unit that was never staged")
+
+    monkeypatch.setattr(campaign.subprocess, "run", no_run)
+    with pytest.raises(SystemExit, match="no unit 'zzz'"):
+        campaign.main(["local", "zzz"])
+    assert not list(campaign.BUILD.glob("local-*"))

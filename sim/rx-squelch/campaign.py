@@ -210,27 +210,8 @@ def attach() -> int:
 
 def local(uid: str) -> int:
     """One unit on this host (a debug probe, never a grid)."""
-    group = uid.split("_")[0]
-    request = json.loads((BUILD / REQUEST).read_text())
-    request["decks"] = [d for d in request["decks"] if d["id"] == uid]
-    request["backend"] = "local"
-    request.pop("batch")
-    request["options"].pop("require_pdk_match")
-    path = BUILD / f"local-{uid}.request.json"
-    path.write_text(json.dumps(request))
-    out = BUILD / f"local-{uid}"
-    env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", OMP_NUM_THREADS="1",
-               PDK_ROOT=str(pdk_mod.find_pdk(SIM).path.parent))
-    done = subprocess.run(["klt", "sim", str(path), "--backend", "local", "--format", "json", "-o", str(out),
-                           "--report-out", str(out / "report.json")], capture_output=True, text=True,
-                          cwd=REPO, env=env, check=False)
-    print(f"klt sim exit {done.returncode}")
-    if not done.stdout.strip():
-        print(done.stderr[-2000:])
-        return done.returncode
-    for unit in json.loads(done.stdout).get("units", []):
-        print(unit["id"], unit["status"], unit.get("exit_code"), unit.get("duration_s"), unit.get("diagnostics"))
-    return done.returncode
+    return batch.run_local(BUILD / REQUEST, uid, cwd=REPO, pdk_root=pdk_mod.find_pdk(SIM).path.parent,
+                           drop_pdk_match=True, omp_threads=1)
 
 
 def main(argv: list[str]) -> int:

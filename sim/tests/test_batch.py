@@ -194,6 +194,27 @@ def test_run_local_prints_klts_stderr_when_it_printed_no_report(tmp_path, monkey
     assert capsys.readouterr().out == "klt sim exit 1\n" + "e" * 2000 + "\n"
 
 
+def test_run_local_drops_the_pdk_match_option_and_pins_omp_threads_only_when_asked(tmp_path, monkeypatch):
+    """``require_pdk_match`` is a fleet option and ``OMP_NUM_THREADS`` is the
+    caller's; both are left alone unless the campaign asks (issue #95)."""
+    path, request = _staged_request(tmp_path)
+    request["options"]["require_pdk_match"] = True
+    path.write_text(json.dumps(request))
+    monkeypatch.setenv("OMP_NUM_THREADS", "4")
+    seen = {}
+    monkeypatch.setattr(batch.subprocess, "run",
+                        lambda command, **kwargs: seen.update(kwargs) or SimpleNamespace(returncode=0, stdout="{}", stderr=""))
+
+    assert batch.run_local(path, "a", pdk_root=Path("/pinned/pdk")) == 0
+    assert seen["env"]["OMP_NUM_THREADS"] == "4"
+    assert json.loads((tmp_path / "local-a.request.json").read_text())["options"]["require_pdk_match"] is True
+
+    assert batch.run_local(path, "a", pdk_root=Path("/pinned/pdk"), drop_pdk_match=True, omp_threads=1) == 0
+    assert seen["env"]["OMP_NUM_THREADS"] == "1" and seen["env"]["KLT_SIM_MAX_WORKERS"] == "1"
+    assert "require_pdk_match" not in json.loads((tmp_path / "local-a.request.json").read_text())["options"]
+    assert json.loads(path.read_text()) == request
+
+
 def test_fleet_summary_keeps_the_portable_part_of_a_report():
     assert batch.fleet_summary(None) is None and batch.fleet_summary({}) is None
     launch_failed = {"job_id": "klt-sim-5ed2f9c0c950", "state": "failed", "error": "launch timed out after 900.0s"}
