@@ -1003,6 +1003,7 @@ RMII_SHIFTED_EPOCHS = "test_ideal_cdr_delivers_all_symbols_at_shifted_epochs"
 RMII_TOGGLE = "test_crs_dv_toggles_after_carrier_loss_at_both_speeds"
 RMII_FIFO_WRAP = "test_fifo_full_after_wrap_preserves_unread_entries"
 RMII_OVERFLOW = "test_single_receive_overflow_crosses_to_ref_clk_at_both_speeds"
+RMII_SHORT_10 = "test_short_10_mbps_frame_bridges_squelch_loss_before_playout"
 RMII_CARRIER_ONLY = "test_carrier_without_decoded_data_at_both_speeds"
 RMII_BAD_ESD = "test_malformed_esd_corrupts_a_frame_with_valid_fcs"
 RMII_RX_ER = "test_rx_er_reports_coding_errors_at_both_speeds"
@@ -1019,6 +1020,7 @@ RMII_TESTCASES = [
     RMII_TOGGLE,
     RMII_FIFO_WRAP,
     RMII_OVERFLOW,
+    RMII_SHORT_10,
     RMII_CARRIER_ONLY,
     RMII_BAD_ESD,
     RMII_RX_ER,

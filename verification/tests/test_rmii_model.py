@@ -98,6 +98,15 @@ def test_a_10_mbps_error_finishes_on_a_nibble_boundary(bits, data):
         assert model.rx_dibits_10(bits) == abandoned
 
 
+def test_10_mbps_error_extends_in_whole_nibbles_until_carrier_drops():
+    aborted = model.rx_dibits_10([], error=True)
+    for active in (36, 37):
+        observed = model.with_carrier(aborted, active, hold_error=True)
+        assert len(observed) == 38
+        assert observed[32:36] == [model.ERROR] * 4
+        assert observed[36:] == [(0, int(active == 37), 1), model.ERROR]
+
+
 def test_streams_and_idle():
     stream = model.rx_stream_100([([0, 0], False), ([0, 0, 0], False)])
     assert stream == model.rx_dibits_100([0, 0]) + model.rx_dibits_100([0, 0, 0])

@@ -696,7 +696,7 @@ async def test_single_receive_overflow_crosses_to_ref_clk_at_both_speeds(dut):
         assert int(dut.fault.value) == 0
 
 
-def manchester_changes(bits, violate_at=None, start_ns=0.0):
+def manchester_changes(bits, violate_at=None, start_ns=0.0, idle_half_bits=None):
     """``(time in ns, level)`` changes of ``bits`` in IEEE 802.3 order on
     the 10BASE-T line, half bits of 50 ns from ``start_ns``, with the cell
     of bit ``violate_at`` left without a mid-bit transition (both halves
@@ -708,8 +708,8 @@ def manchester_changes(bits, violate_at=None, start_ns=0.0):
             half_bits += [0, 0]
         else:
             half_bits += [0, 1] if bit else [1, 0]
-    # The start-of-idle: five half bits high, as the 10BASE-T block sends them.
-    half_bits += [1] * (ten_model.eop_high_half_bits())
+    # By default use the far transmitter's start-of-idle high time.
+    half_bits += [1] * (ten_model.eop_high_half_bits() if idle_half_bits is None else idle_half_bits)
     changes = [(start_ns, half_bits[0])]
     previous = half_bits[0]
     for index, level in enumerate(half_bits):
@@ -729,6 +729,26 @@ async def drive_line_10(dut, changes):
         dut.rx10_driven.value = 1
         dut.rx10_from_bench.value = level
     dut.rx10_driven.value = 0
+
+
+@cocotb.test()
+async def test_short_10_mbps_frame_bridges_squelch_loss_before_playout(dut):
+    b = Rmii(dut)
+    bits = [1, 0]
+    gaps = []
+    for phase in range(0, CELL_EDGES * REF_NS, REF_NS):
+        await b.start(watch=("rx",), rx10_select=1)
+        # A 150 ns end pulse terminates this runt before the reader's next
+        # di-bit boundary at some phases of the 200 ns RMII slot.
+        start = get_sim_time(unit="ns") + 1_000 + phase
+        changes = manchester_changes(ten_model.preamble_sfd_bits() + bits, start_ns=start, idle_half_bits=3)
+        await drive_line_10(dut, changes)
+        await b.wait(12_000)
+        check_rx(b, [model.rx_dibits_10(bits)], "two-bit frame across squelch loss", hold=CELL_EDGES)
+        first_data = next(i for i, (rxd, _, _) in enumerate(b.rx_log) if rxd)
+        gaps.append(b.rx_times[first_data] - b.carrier_ends[0])
+        check_no_fault(dut, "two-bit frame across squelch loss")
+    assert max(gaps) >= 4 * REF_NS, "no phase lost carrier ahead of FIFO playout and its CDC latency"
 
 
 @cocotb.test()

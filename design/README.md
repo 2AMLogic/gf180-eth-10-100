@@ -338,7 +338,7 @@ clock): time.
 |---|---|---|
 | `rx_data` | `eth_10baset.rx_in` | with carrier, the delayed `dat`; without, the delayed, width-filtered `pos` (link pulses); rests low |
 | `link_pulse` | `eth_autoneg.rx_pulse` | the delayed, width-filtered `pos`; forced low while carrier gates the data |
-| `rx_carrier_sense` | no port yet | the gate itself: it selects `rx_data`'s source and blanks `link_pulse` |
+| `rx_carrier_sense` | `eth_rmii.rx_bit_carrier` | reports squelch-qualified medium activity and gates the decoder and link-pulse inputs |
 
 The integration into a PCS top level is not done. A swapped pair is not
 corrected: `rx_data` is then the complement, which `eth_10baset` does not
