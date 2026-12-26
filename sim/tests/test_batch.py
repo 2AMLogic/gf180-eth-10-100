@@ -119,6 +119,86 @@ def test_klt_is_shown_the_harness_pdk_install_as_pdk_root(tmp_path, monkeypatch)
     assert seen["env"] is None
 
 
+def _staged_request(tmp_path):
+    """A two-unit deck-list request, as a campaign's ``stage`` writes it."""
+    request = {"backend": "batch", "models": {"pdk": "gf180mcuD"},
+               "decks": [{"id": "a", "deck": "stage/a.spice", "outputs": [], "timeout_s": 200},
+                         {"id": "b", "deck": "stage/b.spice", "outputs": ["mdi.txt"], "timeout_s": 200}],
+               "options": {"timeout_s": 200, "threads_per_worker": 1}, "batch": {"job_timeout_s": 3600}}
+    path = tmp_path / "tx.request.json"
+    path.write_text(json.dumps(request))
+    return path, request
+
+
+def test_run_local_runs_one_staged_unit_on_this_host_alone(tmp_path, monkeypatch, capsys):
+    """``local <unit-id>``: the request is cut to that one deck with no batch
+    section, ``klt`` runs it on the local backend with one worker, and the
+    staged request is left as it was."""
+    path, request = _staged_request(tmp_path)
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(command=command, **kwargs)
+        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({"units": [
+            {"id": "b", "status": "pass", "exit_code": 0, "duration_s": 12.5, "diagnostics": [], "missing_outputs": []}]}))
+
+    monkeypatch.setattr(batch.subprocess, "run", fake_run)
+    assert batch.run_local(tmp_path, path, "b", Path("/pinned/pdk"), cwd=Path("/repo")) == 0
+    assert seen["command"] == ["klt", "sim", str(tmp_path / "local-b.request.json"), "--backend", "local", "--format", "json",
+                               "-o", str(tmp_path / "local-b"), "--report-out", str(tmp_path / "local-b" / "report.json")]
+    assert seen["cwd"] == Path("/repo")
+    assert seen["env"]["KLT_SIM_MAX_WORKERS"] == "1" and seen["env"]["PDK_ROOT"] == "/pinned/pdk"
+    assert seen["env"]["PATH"] == os.environ["PATH"]
+    assert json.loads((tmp_path / "local-b.request.json").read_text()) == {
+        "backend": "local", "models": {"pdk": "gf180mcuD"}, "decks": [request["decks"][1]], "options": request["options"]}
+    assert json.loads(path.read_text()) == request
+    assert capsys.readouterr().out == "klt sim exit 0\nb pass 0 12.5 [] []\n"
+
+
+def test_run_local_refuses_a_unit_the_request_does_not_name(tmp_path, monkeypatch):
+    path, _ = _staged_request(tmp_path)
+
+    def no_run(*args, **kwargs):
+        raise AssertionError("klt must not run for a unit that was never staged")
+
+    monkeypatch.setattr(batch.subprocess, "run", no_run)
+    with pytest.raises(SystemExit) as refused:
+        batch.run_local(tmp_path, path, "zzz", Path("/pinned/pdk"))
+    assert str(refused.value) == "no unit 'zzz'"
+    assert not list(tmp_path.glob("local-*"))
+
+
+def test_run_local_prints_klts_stderr_when_it_printed_no_report(tmp_path, monkeypatch, capsys):
+    path, _ = _staged_request(tmp_path)
+    monkeypatch.setattr(batch.subprocess, "run",
+                        lambda *args, **kwargs: SimpleNamespace(returncode=1, stdout="", stderr="e" * 3000))
+    assert batch.run_local(tmp_path, path, "a", Path("/pinned/pdk")) == 1
+    assert capsys.readouterr().out == "klt sim exit 1\n" + "e" * 2000 + "\n"
+
+
+def test_fleet_summary_keeps_the_portable_part_of_a_report():
+    assert batch.fleet_summary(None) is None and batch.fleet_summary({}) is None
+    launch_failed = {"job_id": "klt-sim-5ed2f9c0c950", "state": "failed", "error": "launch timed out after 900.0s"}
+    refused = {"job_id": "klt-sim-3ddeef50cda4", "state": "failed",
+               "remote": {"error": "shared vCPU budget exceeded", "instance_type": "c7i.4xlarge"}}
+    done = {"job_id": "klt-sim-58b2460bbe94", "state": "done", "remote": {"instance_type": "c7i.4xlarge"}}
+    fleet = {"status": "error", "mode": "decks", "unit_count": 95, "passed": 79, "errored": 16, "timed_out": 0,
+             "units": [{"id": "r0m_tt"}], "environment": {"remote": {"shards": [launch_failed, refused, done]}}}
+    assert batch.fleet_summary(fleet) == {
+        "status": "error", "submitted": 95, "passed": 79, "errored": 16, "timed_out": 0, "mode": "decks",
+        "shards": [{"job_id": "klt-sim-5ed2f9c0c950", "state": "failed", "error": "launch timed out after 900.0s",
+                    "instance_type": None},
+                   {"job_id": "klt-sim-3ddeef50cda4", "state": "failed", "error": "shared vCPU budget exceeded",
+                    "instance_type": "c7i.4xlarge"},
+                   {"job_id": "klt-sim-58b2460bbe94", "state": "done", "error": None, "instance_type": "c7i.4xlarge"}]}
+
+
+def test_a_report_without_a_shard_list_is_its_own_shard():
+    fleet = {"status": "pass", "unit_count": 1, "passed": 1, "environment": {"remote": {"job_id": "klt-sim-1", "error": "x"}}}
+    assert batch.fleet_summary(fleet)["shards"] == [
+        {"job_id": "klt-sim-1", "state": None, "error": "x", "instance_type": None}]
+
+
 def test_batch_request_keeps_the_stamp_checked_before_the_active_pdk_changes(tmp_path, monkeypatch):
     active = tmp_path / "gf180mcuD"
     for install, revision in [("A", "abc123"), ("B", "def456")]:

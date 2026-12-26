@@ -24,6 +24,11 @@ and swaps only the executor:
 5. :func:`fleet_environment` derives the record's engine, models and
    toolchain verdict from what the *worker* reported, never from this host.
 
+The campaign scripts (``sim/*/campaign.py``), which stage their own deck-list
+requests, share two more helpers here: :func:`run_local` runs one debug unit
+of a staged request on this host, and :func:`fleet_summary` is the portable
+part of a ``klt sim`` report.
+
 Nothing here grades the electrical result: the deck ships byte-for-byte and
 the harness's own checks evaluate the measurements.
 """
@@ -198,6 +203,46 @@ def submit(
     return report
 
 
+def run_local(
+    build: Path, request_path: Path, uid: str, pdk_root: Path, cwd: Path | None = None
+) -> int:
+    """Run one unit of a staged campaign request on this host; ``klt sim``'s exit code.
+
+    A campaign's ``local <unit-id>``: the one run a shared host allows, a debug
+    point and never a grid. The request is cut down to the deck ``uid`` (an id
+    it does not name is refused), its ``batch`` section is dropped and its
+    backend forced to ``local``. The one-unit request is saved as
+    ``<build>/local-<uid>.request.json`` and the unit's tree lands in
+    ``<build>/local-<uid>/``. ``KLT_SIM_MAX_WORKERS=1`` holds ``klt`` to one
+    worker; ``pdk_root`` goes to it as ``$PDK_ROOT`` and ``cwd`` is where it
+    runs. Each unit's line of ``klt``'s report is printed, or its stderr when
+    it printed no report.
+    """
+    request = json.loads(request_path.read_text())
+    request["decks"] = [d for d in request["decks"] if d["id"] == uid]
+    if not request["decks"]:
+        raise SystemExit(f"no unit {uid!r}")
+    request["backend"] = "local"
+    request.pop("batch", None)
+    one = absolute_path(build / f"local-{uid}.request.json")
+    one.write_text(json.dumps(request))
+    out = absolute_path(build / f"local-{uid}")
+    command = [KLT, "sim", str(one), "--backend", "local", "--format", "json", "-o", str(out),
+               "--report-out", str(out / "report.json")]
+    env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", PDK_ROOT=str(pdk_root))
+    proc = subprocess.run(command, capture_output=True, text=True, cwd=cwd, env=env, check=False)
+    print(f"klt sim exit {proc.returncode}")
+    try:
+        report = json.loads(proc.stdout)
+    except ValueError:
+        print(proc.stderr[-2000:])
+    else:
+        for unit in report.get("units") or []:
+            print(unit["id"], unit["status"], unit.get("exit_code"), unit.get("duration_s"), unit.get("diagnostics"),
+                  unit.get("missing_outputs"))
+    return proc.returncode
+
+
 def _diagnostics(entry: dict) -> str:
     return "; ".join(
         f"{d.get('code')}: {d.get('message')}" for d in entry.get("diagnostics") or []
@@ -325,3 +370,18 @@ def fleet_environment(
         ),
     })
     return results, ngspice, worker_pdk, toolchain_mod.summary(drifts, pins, allowed=allow_drift)
+
+
+def fleet_summary(fleet: dict | None) -> dict | None:
+    """The portable part of a ``klt sim`` report: the unit counts, the mode and
+    one entry per shard (job id, state, error, instance type). ``None`` when
+    nothing was submitted from this tree. A report without a shard list stands
+    as its own single shard."""
+    if not fleet:
+        return None
+    remote = (fleet.get("environment") or {}).get("remote") or {}
+    shards = remote.get("shards") or [remote]
+    return {"status": fleet.get("status"), "submitted": fleet.get("unit_count"), "passed": fleet.get("passed"),
+            "errored": fleet.get("errored"), "timed_out": fleet.get("timed_out"), "mode": fleet.get("mode"),
+            "shards": [{"job_id": sh.get("job_id"), "state": sh.get("state"), "error": (sh.get("remote") or sh).get("error"),
+                        "instance_type": (sh.get("remote") or sh).get("instance_type")} for sh in shards if sh]}

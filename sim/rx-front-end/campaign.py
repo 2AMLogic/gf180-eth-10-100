@@ -287,25 +287,10 @@ def submit(group: str, resume: bool = False) -> int:
 
 def run_local(uid: str) -> int:
     """One debug point locally (allowed: a single unit, never a grid)."""
-    meta = json.loads((BUILD / "units.json").read_text())[uid]
-    request = json.loads((BUILD / f"{meta['group']}.request.json").read_text())
-    request["decks"] = [d for d in request["decks"] if d["id"] == uid]
-    request["backend"] = "local"
-    request.pop("batch", None)
-    one = BUILD / f"local-{uid}.request.json"
-    one.write_text(json.dumps(request))
-    out = BUILD / f"local-{uid}"
-    env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", PDK_ROOT=str(pdk_mod.find_pdk(SIM).path.parent))
-    done = subprocess.run(["klt", "sim", str(one), "--backend", "local", "--format", "json", "-o", str(out),
-                           "--report-out", str(out / "report.json")], capture_output=True, text=True, cwd=REPO, env=env, check=False)
-    print(f"klt sim exit {done.returncode}")
-    try:
-        rep = json.loads(done.stdout)
-        for u in rep.get("units", []):
-            print(u["id"], u["status"], u.get("exit_code"), u.get("duration_s"), u.get("diagnostics"), u.get("missing_outputs"))
-    except ValueError:
-        print(done.stderr[-2000:])
-    return done.returncode
+    meta = json.loads((BUILD / "units.json").read_text())
+    if uid not in meta:
+        raise SystemExit(f"no unit {uid!r}")
+    return batch.run_local(BUILD, BUILD / f"{meta[uid]['group']}.request.json", uid, pdk_mod.find_pdk(SIM).path.parent, cwd=REPO)
 
 
 # ---------------------------------------------------------------------------
@@ -330,16 +315,7 @@ def errors_cell(s: dict) -> str:
     return f"{s['errors']} (p {by_level['1']}, z {by_level['0']}, n {by_level['-1']})"
 
 
-def fleet_summary(fleet: dict | None) -> dict | None:
-    """The portable part of a fleet report: unit counts and the distinct shard
-    errors. ``None`` when the group was not submitted from this tree."""
-    if not fleet:
-        return None
-    shards = fleet.get("environment", {}).get("remote", {}).get("shards", []) or [fleet.get("environment", {}).get("remote", {})]
-    return {"status": fleet.get("status"), "submitted": fleet.get("unit_count"), "passed": fleet.get("passed"),
-            "errored": fleet.get("errored"), "timed_out": fleet.get("timed_out"), "mode": fleet.get("mode"),
-            "shards": [{"job_id": sh.get("job_id"), "state": sh.get("state"), "error": (sh.get("remote") or sh).get("error"),
-                        "instance_type": (sh.get("remote") or sh).get("instance_type")} for sh in shards if sh]}
+fleet_summary = batch.fleet_summary
 
 
 def refusal(*paths: Path) -> dict | None:

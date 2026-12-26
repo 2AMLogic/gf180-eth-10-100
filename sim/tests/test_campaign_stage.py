@@ -1,5 +1,6 @@
-"""The campaigns' ``stage`` (``sim/tx-line-driver/campaign.py`` and
-``sim/rx-front-end/campaign.py``) on a synthetic PDK: no fleet, no ngspice.
+"""The campaigns' ``stage`` and ``local`` (``sim/tx-line-driver/campaign.py``,
+``sim/rx-front-end/campaign.py`` and ``sim/bias-gen/campaign.py``) on a
+synthetic PDK: no fleet, no ngspice.
 
 ``stage`` is where a composed deck is made fit for the fleet, through
 ``harness.batch.relocate`` (issue #61). The decks it writes are checked the
@@ -7,6 +8,10 @@ way the fleet sees them: every include is under ``$PDK_ROOT/<variant>`` or is
 a file staged beside the deck, nothing absolute is left, and the request names
 the variant the decks were rewritten for. A PDK of another variant, or a deck
 naming a file that is neither, stops ``stage`` with a one-line refusal.
+
+``local <unit-id>`` is the one run a shared host allows. Each campaign names
+the request its unit was staged in and ``harness.batch.run_local`` (issue #81)
+cuts that request to the one deck and runs it.
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ import importlib.util
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -36,7 +42,7 @@ def _campaign(campaign_name: str, monkeypatch, tmp_path, variant: str | None = N
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     for attr, tail in (("BUILD", ""), ("STAGE", "stage"), ("OUT", "fleet")):
-        monkeypatch.setattr(module, attr, tmp_path / "build" / tail)
+        monkeypatch.setattr(module, attr, tmp_path / "build" / tail, raising=False)
     return module
 
 
@@ -94,3 +100,75 @@ def test_a_deck_naming_an_unstaged_file_stops_stage(campaign_name, monkeypatch, 
         _stage(module, campaign_name)
     assert re.fullmatch(r"[\w.-]+: [^\n]*/elsewhere/extra\.spice[^\n]*", str(refused.value))
     assert not list(module.BUILD.glob("*.request.json"))
+
+
+#: campaign -> (a unit id, the request it was staged in, another of its requests).
+#: bias-gen and rx-front-end stage one request per group and name the unit's
+#: group in ``units.json``; tx-line-driver stages one request for every unit.
+LOCAL_CAMPAIGNS = (("bias-gen", "bias-gen-op_tt", "bias", "trim"),
+                   ("rx-front-end", "ac_tt", "ac", "term"),
+                   ("tx-line-driver", "mlt3_tt", "tx-line-driver", None))
+
+
+def _staged_unit(module, uid: str, own: str, other: str | None) -> tuple[dict, dict]:
+    """``own``'s request holding ``uid`` beside a decoy deck and, where the
+    campaign has more than one request, ``other``'s holding the decoy alone.
+    Returns ``own``'s request and ``uid``'s deck entry."""
+    deck = {"id": uid, "deck": f"stage/{uid}.spice", "outputs": ["mdi.txt"], "timeout_s": 200}
+    decoy = {"id": "decoy", "deck": "stage/decoy.spice", "outputs": [], "timeout_s": 200}
+    request = {"backend": "batch", "models": {"pdk": "gf180mcuD"}, "decks": [decoy, deck],
+               "options": {"timeout_s": 200, "threads_per_worker": 1}, "batch": {"job_timeout_s": 3600}}
+    (module.BUILD / f"{own}.request.json").write_text(json.dumps(request))
+    if other:
+        (module.BUILD / f"{other}.request.json").write_text(json.dumps({**request, "decks": [decoy]}))
+        (module.BUILD / "units.json").write_text(json.dumps({uid: {"group": own}}))
+    return request, deck
+
+
+@pytest.mark.parametrize("campaign_name, uid, own, other", LOCAL_CAMPAIGNS)
+def test_local_runs_one_staged_unit_from_its_own_request(campaign_name, uid, own, other, monkeypatch, tmp_path):
+    module = _campaign(campaign_name, monkeypatch, tmp_path)
+    module.BUILD.mkdir(parents=True)
+    request, deck = _staged_unit(module, uid, own, other)
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(command=command, **kwargs)
+        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({"units": [{"id": uid, "status": "pass"}]}))
+
+    monkeypatch.setattr(module.batch.subprocess, "run", fake_run)
+    assert module.run_local(uid) == 0
+    assert seen["command"][:4] == ["klt", "sim", str(module.BUILD / f"local-{uid}.request.json"), "--backend"]
+    assert seen["command"][4:6] == ["local", "--format"] and seen["cwd"] == module.REPO
+    assert seen["env"]["KLT_SIM_MAX_WORKERS"] == "1" and Path(seen["env"]["PDK_ROOT"]) == tmp_path / "pdk"
+    assert json.loads((module.BUILD / f"local-{uid}.request.json").read_text()) == {
+        "backend": "local", "models": {"pdk": "gf180mcuD"}, "options": request["options"], "decks": [deck]}
+    assert json.loads((module.BUILD / f"{own}.request.json").read_text()) == request
+
+
+@pytest.mark.parametrize("campaign_name, own", [(campaign, own) for campaign, _, own, _ in LOCAL_CAMPAIGNS])
+def test_local_refuses_a_unit_that_was_not_staged(campaign_name, own, monkeypatch, tmp_path):
+    module = _campaign(campaign_name, monkeypatch, tmp_path)
+    module.BUILD.mkdir(parents=True)
+    (module.BUILD / f"{own}.request.json").write_text(json.dumps({"decks": []}))
+    (module.BUILD / "units.json").write_text("{}")
+
+    def no_run(*args, **kwargs):
+        raise AssertionError("klt must not run for a unit that was never staged")
+
+    monkeypatch.setattr(module.batch.subprocess, "run", no_run)
+    with pytest.raises(SystemExit) as refused:
+        module.run_local("zzz")
+    assert str(refused.value) == "no unit 'zzz'"
+
+
+def test_the_tx_record_reads_the_shared_fleet_summary(monkeypatch, tmp_path):
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    report = {"status": "error", "mode": "decks", "unit_count": 45, "passed": 40, "errored": 5, "timed_out": 0,
+              "environment": {"remote": {"shards": [{"job_id": "klt-sim-1", "state": "done"},
+                                                    {"job_id": "klt-sim-2", "state": "failed",
+                                                     "remote": {"error": "shared vCPU budget exceeded"}}]}}}
+    assert module.grid_lines(module.fleet_summary(report), {}) == [
+        "- **Fleet grid**: error: 45 submitted / 40 passed / 5 errored / 0 timed out; "
+        "1 of 2 shards reported an error, 1 of them the shared vCPU budget",
+        "- **Units tabulated below**: 0, of which 0 are single local debug points"]
