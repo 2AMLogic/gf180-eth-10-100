@@ -8,7 +8,7 @@
 //                       |          far_count / far_levels --------> u_rx_far (eth_100basetx_rx) <-------------+--> u_dut --> rxd, crs_dv, rx_er
 //                       |
 //                       +--------> u_ten (eth_10baset, transmit) --> tx_level_10 --> u_ten_far.rx_in
-//   far_tx_bit, far_tx_valid --> u_ten_far (eth_10baset, on ten_clk_far) --> tx_level_far --> u_ten.rx_in
+//   far_tx_bit, far_tx_valid --> u_ten_far (eth_10baset, on ten_clk_far) --> tx_level_far --> u_squelch --> u_ten.rx_in
 //
 // The bench's request names this module as its hdl_toplevel because the
 // standalone runner (verification/run_cocotb.py) takes no parameter
@@ -16,7 +16,7 @@
 // this file with a cut depth is the negative control. The far-end 10BASE-T
 // block has its own clock and reset, so the bench sets its rate offset and
 // knows its cell grid. rx10_select lets the bench drive the local
-// receiver's line directly (rx10_from_bench) for a code violation no
+// receiver through the same squelch (rx10_driven, rx10_from_bench) for a code violation no
 // conforming transmitter produces.
 `default_nettype none
 
@@ -63,6 +63,7 @@ module rmii_tb #(
     output wire       far_rx_error,
     input  wire       rx10_select,
     input  wire       rx10_from_bench,
+    input  wire       rx10_driven, // differential signal present (neither polarity at idle)
 
     output wire [4:0] fault
 );
@@ -86,8 +87,20 @@ module rmii_tb #(
 
   wire bit_to_line, bit_valid_to_line;
   wire bit_from_line, bit_valid_from_line, bit_eop_from_line, bit_error_from_line;
-  wire bit_carrier_from_line;
+  wire loop_group, far_group;
+  wire [1:0] loop_skip, far_skip;
+  wire squelch_carrier, squelch_data, tx_en_far;
   wire tx_level_far;
+
+  // Ideal comparator outputs. The undriven line is below both thresholds.
+  wire ten_active = rx10_select ? rx10_driven : tx_en_far;
+  wire ten_level = rx10_select ? rx10_from_bench : tx_level_far;
+  eth_10baset_squelch u_squelch (
+      .clk(ten_clk), .rst_n(rst_n),
+      .pos(ten_active && ten_level), .neg(ten_active && !ten_level),
+      .dat(ten_level), .rx_data(squelch_data),
+      .rx_carrier_sense(squelch_carrier), .link_pulse()
+  );
 
   eth_rmii #(
       .RX100_DEPTH(RX100_DEPTH), .RX100_START(RX100_START),
@@ -114,6 +127,8 @@ module rmii_tb #(
       .rx_in_frame(rx_in_frame),
       .rx_carrier(rx_carrier),
       .rx_false_carrier(rx_false_carrier),
+      .rx_group_valid(rx100_select ? loop_group : far_group),
+      .rx_end_skip(rx100_select ? loop_skip : far_skip),
       .ten_clk(ten_clk),
       .tx_bit(bit_to_line),
       .tx_bit_valid(bit_valid_to_line),
@@ -121,7 +136,7 @@ module rmii_tb #(
       .rx_bit_valid(bit_valid_from_line),
       .rx_bit_eop(bit_eop_from_line),
       .rx_bit_error(bit_error_from_line),
-      .rx_bit_carrier(bit_carrier_from_line),
+      .rx_bit_carrier(squelch_carrier),
       .fault(fault)
   );
 
@@ -143,7 +158,8 @@ module rmii_tb #(
       .rx_locked(loop_locked),
       .rx_in_frame(loop_in_frame),
       .rx_carrier(loop_carrier),
-      .rx_false_carrier(loop_false_carrier)
+      .rx_false_carrier(loop_false_carrier),
+      .rx_group_valid(loop_group), .rx_end_skip(loop_skip)
   );
 
   eth_100basetx_rx u_rx_far (
@@ -158,7 +174,8 @@ module rmii_tb #(
       .rx_locked(far_locked),
       .rx_in_frame(far_in_frame),
       .rx_carrier(far_carrier),
-      .rx_false_carrier(far_false_carrier)
+      .rx_false_carrier(far_false_carrier),
+      .rx_group_valid(far_group), .rx_end_skip(far_skip)
   );
 
   eth_10baset u_ten (
@@ -168,12 +185,12 @@ module rmii_tb #(
       .tx_valid(bit_valid_to_line),
       .tx_level(tx_level_10),
       .tx_en(tx_en_10),
-      .rx_in(rx10_select ? rx10_from_bench : tx_level_far),
+      .rx_in(squelch_data),
       .rx_bit(bit_from_line),
       .rx_valid(bit_valid_from_line),
       .rx_eop(bit_eop_from_line),
       .rx_error(bit_error_from_line),
-      .rx_carrier(bit_carrier_from_line),
+      .rx_carrier(),
       .link_up(),
       .jabber()
   );
@@ -184,7 +201,7 @@ module rmii_tb #(
       .tx_bit(far_tx_bit),
       .tx_valid(far_tx_valid),
       .tx_level(tx_level_far),
-      .tx_en(),
+      .tx_en(tx_en_far),
       .rx_in(tx_level_10),
       .rx_bit(far_rx_bit),
       .rx_valid(far_rx_valid),

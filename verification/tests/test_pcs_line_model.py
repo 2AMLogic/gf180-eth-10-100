@@ -113,7 +113,7 @@ def test_control_groups_inside_a_frame_are_rejected():
         assert [(error.reason, error.group) for error in parsed.errors] == [(f"/{name}/ inside a frame", code.CONTROL_CODES[name])]
         index = error_index(parsed)
         assert parsed.events[index].error and not parsed.events[index].valid
-        assert parsed.events[index].in_frame == (name != "I")
+        assert parsed.events[index].in_frame
     for group in code.invalid_codes():
         transmitter = model.Transmitter()
         transmitter.send_idle(model.MIN_IPG_GROUPS)
@@ -136,10 +136,25 @@ def test_a_broken_end_delimiter_reports_error_without_eop():
     transmitter.send_frame([0x9])
     parsed = model.parse_stream([step.scrambled for step in transmitter.drain()])
     assert parsed.frames == ((0x9,),)
-    assert [error.reason for error in parsed.errors] == ["end delimiter is not /T/ /R/"]
-    index = error_index(parsed)
-    assert not any(event.eop for event in parsed.events[:index + 1])
-    assert not parsed.events[index].in_frame and not parsed.events[index].valid
+    assert [error.reason for error in parsed.errors] == [
+        "end delimiter is not /T/ /R/", "/I/ inside a frame", "IDLE without a complete end delimiter"
+    ]
+    first, _, last = (error.index for error in parsed.errors)
+    assert parsed.events[first].in_frame and parsed.events[first].valid
+    assert last == first + 10
+    assert not any(event.eop for event in parsed.events[:last + 1])
+    assert not parsed.events[last].in_frame
+
+
+def test_false_carrier_ignores_embedded_ssd_until_qualified_idle():
+    transmitter = model.Transmitter()
+    transmitter.send_idle(24)
+    transmitter.send_symbols(["J", model.Group(0), 3, *model.frame_symbols([1, 2, 3])])
+    transmitter.send_idle(2)
+    transmitter.send_frame([4])
+    parsed = model.parse_stream([step.scrambled for step in transmitter.drain()])
+    assert parsed.frames == ((4,),)
+    assert [event.nibble for event in parsed.events if event.valid] == [4]
 
 
 def test_mlt3_never_steps_between_plus_one_and_minus_one():

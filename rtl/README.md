@@ -35,6 +35,7 @@ Verilog sources.
 - `eth_10baset_squelch.v` -- the digital qualification of the 10BASE-T squelch
   comparator (`design/eth_rx_squelch.sch`, issue #66): pulse width, alternation
   and a fixed delay, ahead of `eth_10baset.rx_in` and `eth_autoneg.rx_pulse`.
+  Its `rx_carrier_sense` output supplies `eth_rmii.rx_bit_carrier`.
   The rules and the analog/digital split are in `design/README.md`; its bench
   is `verification/test_10baset_squelch.py`
   (`request-squelch.json`). No spec row is claimed as met by it.
@@ -167,7 +168,8 @@ Verilog sources.
   a bad 100 Mb/s SSD. When carrier ends, `crs_dv` toggles as buffered
   di-bits drain. A 100 Mb/s coding error substitutes `01` di-bits through
   the end of the frame. A malformed end delimiter invalidates the FCS.
-  A 10 Mb/s violation ends with an `rx_er` slot. Four asynchronous FIFOs with
+  At 10 Mb/s an error after SFD completes any partial nibble and asserts
+  `rx_er` for whole nibbles through carrier loss. Four asynchronous FIFOs with
   gray-coded pointers cross `ref_clk` with `line_clk` and `ten_clk` (the list is in the header,
   with every synchronizer); the receive buffers empty between frames, so
   the rate difference of row 21 is absorbed in the interframe gap, and the

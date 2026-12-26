@@ -404,7 +404,7 @@ async def test_external_rx_flags_a_corrupt_code_group(dut):
     steps = transmitter.drain()
     parsed = model.parse_stream([step.scrambled for step in steps])
     assert parsed.frames == ((0x9, 0xA), (0xB, 0xC))
-    assert len(parsed.errors) == 3
+    assert len(parsed.errors) == 5
     line = Line(dut, levels=[step.level_code for step in steps], loopback=False)
     await line.start()
     recovered, faults = [], []

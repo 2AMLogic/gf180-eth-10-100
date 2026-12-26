@@ -50,7 +50,8 @@ than editing it.
     measured against the 88-bit window). Literal wire vectors check transmit
     and external receive bit order and lock recovery after starting in
     payload. A corrupt in-frame group pulses `rx_error` while the receiver
-    keeps its alignment. A bad /R/ ends the frame with `rx_error` and
+    keeps its alignment through isolated /I/ and /T/ groups. Two aligned
+  IDLE groups close a frame missing its delimiter with `rx_error`, and
     `rx_eop` is reserved for a complete /T/ /R/. Reset clears the receive
     state and the chain starts over.
   - `request-pcs-line.json` -- the request for that bench, separate from the
@@ -350,16 +351,20 @@ RMII and Ethernet rules with no structure shared with the RTL.
   `tests/test_run_cocotb.py`).
 - The bench observes line-side carrier onset and loss independently and
   checks early `crs_dv`, toggling as ordinary frames drain, and the final
-  di-bit padding of a six-bit 10 Mb/s frame. A short 10 Mb/s preamble
-  without SFD reports carrier with zero data. A bad 100 Mb/s SSD reports
-  false carrier on RXD.
+  di-bit padding of a six-bit 10 Mb/s frame. The real 10BASE-T squelch
+  provides the timing reference for a 32-bit preamble without SFD. Frames
+  with a single 100 Mb/s nibble or two 10 Mb/s bits keep carrier continuous
+  through the FIFO handoff. Isolated zeros in 100 Mb/s IDLE stay quiet.
+  A bad SSD reports false carrier until IDLE, including over an embedded SSD.
 - A fill–drain–refill sequence checks that a full FIFO rejects a write
   after pointer wrap and preserves the unread data. Both receive FIFOs
   report a single dropped write that falls between REF_CLK edges.
 - An invalid 100 Mb/s code group replaces the rest of the frame with
   `01` di-bits. A bad /R/ corrupts a valid FCS and asserts `rx_er`.
-  A Manchester violation terminates with an error slot. In each case
-  a clean subsequent frame is accepted.
+  Single-bit substitutions of /I/ and /T/ for data have the same error
+  extent. Manchester violations after zero, one, 200 and 202 payload bits
+  end on complete error nibbles with ordinary drain timing. Both receivers
+  accept the following clean frame.
 - The ideal CDR hands off each source symbol once at shifted simulation
   start times. Reset clears the RMII outputs.
 

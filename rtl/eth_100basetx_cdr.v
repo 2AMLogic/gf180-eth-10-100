@@ -18,7 +18,9 @@ module eth_100basetx_cdr (
     output wire        rx_locked,
     output wire        rx_in_frame,
     output wire        rx_carrier,
-    output wire        rx_false_carrier
+    output wire        rx_false_carrier,
+    output wire        rx_group_valid,
+    output wire [1:0]  rx_end_skip
 );
   // Last transition wins, including a transition into phase 0. The two
   // samples bracketing edge k put the crossing at k - 1/2 ns.
@@ -76,7 +78,8 @@ module eth_100basetx_cdr (
       .clk(clk), .rst_n(rst_n), .count(count), .levels(levels),
       .rx_nibble(rx_nibble), .rx_valid(rx_valid), .rx_eop(rx_eop),
       .rx_error(rx_error), .rx_locked(rx_locked), .rx_in_frame(rx_in_frame),
-      .rx_carrier(rx_carrier), .rx_false_carrier(rx_false_carrier)
+      .rx_carrier(rx_carrier), .rx_false_carrier(rx_false_carrier),
+      .rx_group_valid(rx_group_valid), .rx_end_skip(rx_end_skip)
   );
 endmodule
 

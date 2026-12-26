@@ -117,7 +117,7 @@ class Rmii:
         for name, value in (("txd", 0), ("tx_en", 0), ("speed_100", speed_100), ("loopback_en", loopback_en),
                             ("rx100_select", rx100_select), ("far_count", 0), ("far_levels", 0),
                             ("far_tx_bit", 0), ("far_tx_valid", 0), ("rx10_select", rx10_select),
-                            ("rx10_from_bench", 0)):
+                            ("rx10_from_bench", 0), ("rx10_driven", 0)):
             getattr(dut, name).value = value
         dut.rst_n.value = 0
         dut.far_rst_n.value = 0
@@ -172,7 +172,7 @@ class Rmii:
             self.rx_times.append(get_sim_time(unit="ns"))
 
     async def _carrier_monitor(self, speed_100):
-        carrier = self.dut.rx_carrier if speed_100 else self.dut.bit_carrier_from_line
+        carrier = self.dut.rx_carrier if speed_100 else self.dut.squelch_carrier
         while True:
             await RisingEdge(carrier)
             self.carrier_starts.append(get_sim_time(unit="ns"))
@@ -344,38 +344,27 @@ def check_rx(bench, expected_frames, what, hold=1):
         assert start is not None and start > onset, f"{what}: missing the carrier-only interval before data"
         assert all(cycle == (0, 1, 0) for cycle in log[onset:start]), (
             f"{what}: RMII did not hold carrier with RXD=00 before the preamble")
-        span = len(expected) * hold
-        seen = log[start:start + span]
-        assert len(seen) == span, (
-            f"{what}: frame {index}: {len(seen)} cycles of carrier sense, the model has {span}")
-        slots = [seen[slot * hold:(slot + 1) * hold] for slot in range(len(expected))]
-        for slot, cycles in enumerate(slots):
-            assert all(cycle == cycles[0] for cycle in cycles), (
-                f"{what}: frame {index}: RMII cycle {start + slot * hold} to {start + (slot + 1) * hold - 1} "
-                f"changed within a di-bit: {cycles}")
-        samples = [slot[0] for slot in slots]
-        data = [(rxd, rx_er) for rxd, _, rx_er in samples]
-        expected_data = [(rxd, rx_er) for rxd, _, rx_er in expected]
-        where = first_difference(data, expected_data)
-        assert where is None, (
-            f"{what}: frame {index}: slot {where} (rxd, rx_er) = {data[where]}, expected {expected_data[where]}")
-
-        # Allow for the phase of the two clocks, the two-stage synchronizer
-        # and registered outputs. At 10 Mb/s, buffered data is updated only
-        # at a di-bit boundary.
-        times = bench.rx_times[start:start + span:hold]
-        earliest = bisect_left(times, carrier_end + 3 * REF_NS)
-        latest = bisect_left(times, carrier_end + 5 * REF_NS)
-        assert any(samples == model.with_carrier(expected, active, ten_mbps=hold > 1)
-                   for active in range(earliest, latest + 1)), (
-            f"{what}: frame {index}: CRS_DV did not encode carrier loss at {carrier_end:g} ns "
-            f"(expected drain starting at slots {earliest}..{latest}); "
-            f"first low slot was {next((i for i, (_, crs, _) in enumerate(samples) if not crs), None)}")
-        end = start + span
-        quiet = log[onset - hold:onset] + log[end:end + hold]
-        assert all(cycle == model.IDLE for cycle in quiet), (
-            f"{what}: frame {index}: carrier sense did not stay low for a whole di-bit time "
-            f"before and after the frame: {quiet}")
+        assert all(cycle == model.IDLE for cycle in log[max(0, onset - hold):onset])
+        # Two synchronizer stages and registered outputs, plus clock phase.
+        # The 10 Mb/s reader can change its output only at a slot boundary.
+        edges = [bisect_left(bench.rx_times, carrier_end + n * REF_NS, lo=start) for n in (3, 5)]
+        earliest, latest = ((edge - start + hold - 1) // hold for edge in edges)
+        for active in range(earliest, latest + 1):
+            wanted = model.with_carrier(expected, active, hold_error=hold > 1)
+            end = start + len(wanted) * hold
+            samples = log[start:end:hold]
+            if samples == wanted and log[end:end + hold] == [model.IDLE] * hold:
+                break
+        else:
+            where = first_difference(samples, wanted)
+            mismatch = f"slot {where}: {samples[where]} vs {wanted[where]}" if where is not None else "frame length or gap"
+            raise AssertionError(f"{what}: frame {index}: {mismatch}; carrier loss at {carrier_end:g} ns, "
+                                 f"drain expected at slots {earliest}..{latest}")
+        if hold > 1:
+            for slot, sample in enumerate(samples):
+                offset = start + slot * hold
+                assert log[offset:offset + hold] == [sample] * hold, (
+                    f"{what}: frame {index}: pins changed within slot {slot}")
         position = end + hold
     extra = model.frame_start(log, position)
     assert extra is None, f"{what}: unexpected RMII activity at cycle {extra}: {log[extra]}"
@@ -600,9 +589,10 @@ async def test_crs_dv_toggles_after_carrier_loss_at_both_speeds(dut):
     frame = [0xFF] * 64
     await b.start(watch=("rx",), speed_100=1)
     nibbles = model.tx_nibbles_100(frame)
-    await b.far_stream_100(far_levels_100([nibbles]), 0)
+    # The single nibble cannot reach RX100_START before the delimiter.
+    await b.far_stream_100(far_levels_100([[5], nibbles]), 0)
     await b.wait(3_000)
-    check_rx(b, [model.rx_dibits_100(nibbles)], "carrier loss at 100 Mb/s")
+    check_rx(b, [model.rx_dibits_100([5]), model.rx_dibits_100(nibbles)], "carrier loss at 100 Mb/s")
     assert (3, 0, 0) in b.rx_log, "100 Mb/s payload never drained with carrier low"
     check_no_fault(dut, "carrier loss at 100 Mb/s")
 
@@ -611,9 +601,10 @@ async def test_crs_dv_toggles_after_carrier_loss_at_both_speeds(dut):
     partial = [0, 0, 0, 0, 1, 1]
     await b.far_send_10(bits)
     await b.far_send_10(partial)
+    await b.far_send_10([1, 0])
     await b.wait(50_000)
     assert (3, 0, 0) in b.rx_log, "10 Mb/s payload never drained with carrier low"
-    check_rx(b, [model.rx_dibits_10(bits), model.rx_dibits_10(partial)], "carrier loss at 10 Mb/s", hold=CELL_EDGES)
+    check_rx(b, [model.rx_dibits_10(x) for x in (bits, partial, [1, 0])], "carrier loss at 10 Mb/s", hold=CELL_EDGES)
     check_no_fault(dut, "carrier loss at 10 Mb/s")
 
 
@@ -719,8 +710,8 @@ def manchester_changes(bits, violate_at=None, start_ns=0.0):
             half_bits += [0, 1] if bit else [1, 0]
     # The start-of-idle: five half bits high, as the 10BASE-T block sends them.
     half_bits += [1] * (ten_model.eop_high_half_bits())
-    changes = []
-    previous = 0
+    changes = [(start_ns, half_bits[0])]
+    previous = half_bits[0]
     for index, level in enumerate(half_bits):
         if level != previous:
             changes.append((start_ns + index * ten_model.HALF_BIT_NS, level))
@@ -735,15 +726,24 @@ async def drive_line_10(dut, changes):
         now = get_sim_time(unit="ns")
         if time > now:
             await Timer(round(time - now, 3), unit="ns")
+        dut.rx10_driven.value = 1
         dut.rx10_from_bench.value = level
+    dut.rx10_driven.value = 0
 
 
 @cocotb.test()
 async def test_carrier_without_decoded_data_at_both_speeds(dut):
     b = Rmii(dut)
     await b.start(watch=("rx",), speed_100=1)
-    malformed = ["J", line_model.Group(0), *([0xF] * 40)]
-    await b.far_stream_100(far_levels_100_symbols([malformed]), 0)
+    # Neither an isolated zero nor just two adjacent zeros qualify. Once
+    # false carrier has qualified, an embedded /J/K/ cannot start a frame.
+    noise = [
+        [line_model.Group(0b11011)], [line_model.Group(0b11001)],
+        # The two zeros span eleven bits, one beyond the carrier window.
+        [line_model.Group(0b01111), "I", line_model.Group(0b01111)],
+    ]
+    malformed = ["J", line_model.Group(0), 3, *line_model.frame_symbols([1, 2, 3]), *([0xF] * 40)]
+    await b.far_stream_100(far_levels_100_symbols([*noise, malformed]), 0)
     await b.wait(500)
     active = [sample for sample in b.rx_log if sample != model.IDLE]
     assert active and active[0] == (0, 1, 0)
@@ -751,11 +751,20 @@ async def test_carrier_without_decoded_data_at_both_speeds(dut):
     assert active.count((2, 1, 0)) >= 60, "bad SSD did not report false carrier through the remaining groups"
     check_carrier_only(b, [(0, 1, 0), (2, 1, 0)])
 
-    await b.start(watch=("rx",), rx10_select=1)
-    preamble = ten_model.preamble_sfd_bits()[:62]
-    await drive_line_10(dut, manchester_changes(preamble, start_ns=get_sim_time(unit="ns") + 1_000))
+    await b.start(watch=("rx",), speed_100=1)
+    # Zeros at the two ends of a ten-bit window just qualify.
+    edge = [line_model.Group(0b01111), line_model.Group(0b11110)]
+    await b.far_stream_100(far_levels_100_symbols([edge]), 0)
     await b.wait(500)
+    check_carrier_only(b, [(2, 1, 0)])
+    assert b.carrier_ends[0] - b.carrier_starts[0] == 10 * LINE_NS
+
+    await b.start(watch=("rx",), rx10_select=1)
+    preamble = ten_model.preamble_sfd_bits()[:32]
+    await drive_line_10(dut, manchester_changes(preamble, start_ns=get_sim_time(unit="ns") + 1_000))
+    await b.wait(2_000)
     check_carrier_only(b, [(0, 1, 0)])
+    assert b.carrier_ends[0] - b.carrier_starts[0] >= 32 * 100
     check_no_fault(dut, "carrier without decoded data")
 
 
@@ -779,10 +788,14 @@ async def test_malformed_esd_corrupts_a_frame_with_valid_fcs(dut):
     nibbles = model.tx_nibbles_100(list(payload + fcs.to_bytes(4, "little")))
     sound = line_model.frame_symbols(nibbles)
     broken = [*sound[:-1], line_model.Group(0)]
-    await b.far_stream_100(far_levels_100_symbols([sound, broken, sound]), 0)
+    data_in_esd = [*sound[:-1], 2]
+    empty_bad = [*line_model.SSD, "T", line_model.Group(0)]
+    await b.far_stream_100(far_levels_100_symbols([sound, broken, data_in_esd, empty_bad, sound]), 0)
     await b.wait(3_000)
     clean = model.rx_dibits_100(nibbles)
-    check_rx(b, [clean, model.rx_dibits_100(nibbles, bad_end=True), clean], "clean and malformed delimiters")
+    bad_fcs = model.rx_dibits_100(nibbles, bad_end=True)
+    check_rx(b, [clean, bad_fcs, bad_fcs, model.rx_dibits_100([], bad_end=True), clean],
+             "clean and malformed delimiters")
     # Recover the actual bytes on RXD without using RX_ER to reject them.
     # The error indication locates the last nibble of the malformed frame.
     first_error = next(i for i, (_, _, er) in enumerate(b.rx_log) if er)
@@ -794,38 +807,48 @@ async def test_malformed_esd_corrupts_a_frame_with_valid_fcs(dut):
 
 @cocotb.test()
 async def test_rx_er_reports_coding_errors_at_both_speeds(dut):
-    """100 Mb/s replaces the rest of the data. 10 Mb/s terminates on the
-    error slot. Both paths receive the next frame whole."""
-    # Put at least 64 valid groups on the wire after the corrupted group.
+    """100 Mb/s replaces the damaged suffix. At 10 Mb/s even an error just
+    after SFD reaches the MAC on a complete nibble. Check frame recovery."""
     b = Rmii(dut)
     await b.start(watch=("rx",), speed_100=1)
     rng = random.Random(SEED)
-    damaged, whole = [model.tx_nibbles_100(frame) for frame in frames_of(rng, (64, 64))]
-    error_at = 64
-    broken = [*line_model.SSD, *damaged[:error_at], line_model.Group(0), *damaged[error_at + 1:], *line_model.ESD]
-    sound = [*line_model.SSD, *whole, *line_model.ESD]
-    await b.far_stream_100(far_levels_100_symbols([broken, sound]), 0)
+    payload = bytearray(frames_of(rng, (60,))[0])
+    frames, expected = [], []
+    error_at = 64  # 14 post-SSD preamble/SFD nibbles + 50 payload nibbles
+    for nibble, replacement in ((7, "I"), (15, "T"), (0, line_model.Group(0))):
+        payload[25] = (payload[25] & 0xf0) | nibble
+        fcs = crc32(payload).to_bytes(4, "little")
+        data = model.tx_nibbles_100(list(payload + fcs))
+        assert data[error_at] == nibble
+        if isinstance(replacement, str):
+            assert sum(a != b for a, b in zip(line_model.symbol_bits(nibble),
+                                               line_model.symbol_bits(replacement))) == 1
+        frames.append([*line_model.SSD, *data[:error_at], replacement, *data[error_at + 1:], *line_model.ESD])
+        expected.append(model.rx_dibits_100(data, error_at=error_at))
+        frames.append(line_model.frame_symbols(data))
+        expected.append(model.rx_dibits_100(data))
+    await b.far_stream_100(far_levels_100_symbols(frames), 0)
     await b.wait(3_000)
-    expected = [model.rx_dibits_100(damaged, error_at=error_at), model.rx_dibits_100(whole)]
-    check_rx(b, expected, "a coding error at 100 Mb/s")
+    check_rx(b, expected, "in-frame control or invalid code followed by a clean frame")
     check_no_fault(dut, "a coding error at 100 Mb/s")
 
-    # 10 Mb/s: a cell without its mid-bit transition 200 bits into a frame.
     await b.start(watch=("rx",), rx10_select=1)
-    payload = frames_of(rng, (64,))[0]
-    bits = model.lsb_bits(payload)
-    delivered = bits[:200]
-    start_ns = get_sim_time(unit="ns") + 1_000
-    violated = manchester_changes(ten_model.preamble_sfd_bits() + bits, violate_at=PREAMBLE_SFD_BITS + 200, start_ns=start_ns)
-    await drive_line_10(dut, violated)
-    await b.wait(10_000)
-    # A whole frame after it, at a 10BASE-T block's start-of-idle spacing.
+    bits = model.lsb_bits(frames_of(rng, (64,))[0])
+    expected = []
+    # Abort before any complete pair, after both di-bit parities, and
+    # while carrier persists well past the decoder error.
+    for delivered, continued in ((0, 2), (1, 2), (200, 2), (202, 2), (200, 300)):
+        start_ns = get_sim_time(unit="ns") + 1_000
+        waveform = ten_model.preamble_sfd_bits() + bits[:delivered + 1 + continued]
+        violated = manchester_changes(waveform, violate_at=PREAMBLE_SFD_BITS + delivered, start_ns=start_ns)
+        await drive_line_10(dut, violated)
+        await b.wait(12_000)
+        expected.append(model.rx_dibits_10(bits[:delivered], error=True))
     start_ns = get_sim_time(unit="ns") + 1_000
     clean = manchester_changes(ten_model.preamble_sfd_bits() + bits, start_ns=start_ns)
     await drive_line_10(dut, clean)
-    await b.wait(10_000)
-    expected = [model.rx_dibits_10(delivered, error=True), model.rx_dibits_10(bits)]
-    assert model.ERROR in expected[0] and model.ERROR not in expected[1]
+    await b.wait(12_000)
+    expected.append(model.rx_dibits_10(bits))
     check_rx(b, expected, "an abandoned frame at 10 Mb/s", hold=CELL_EDGES)
     check_no_fault(dut, "an abandoned frame at 10 Mb/s")
 

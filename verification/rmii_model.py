@@ -40,8 +40,9 @@ Conventions, fixed here so a di-bit-exact comparison is reproducible:
   CRS_DV given the number of slots before carrier loss.
 * **RX_ER.** At 100 Mb/s, a coding error replaces the remaining di-bits
   with 01. A malformed ESD corrupts the last nibble to invalidate the FCS.
-  At 10 Mb/s a coding error or dangling bit ends the frame with one slot
-  of ``rxd`` 00, ``crs_dv`` 1 and ``rx_er`` 1.
+  At 10 Mb/s a coding error or dangling bit completes any partial nibble
+  with a zero di-bit, then sends complete error nibbles with ``rxd`` 00
+  and ``rx_er`` 1 through carrier loss, including an error just after SFD.
 
 Elasticity is timing, not content: whatever the rate difference between
 the far-end source and REF_CLK, every frame appears on RMII as this model
@@ -63,7 +64,7 @@ ROW_21_FRAME_BYTES = 1526
 
 #: an RMII cycle with nothing on it
 IDLE = (0, 0, 0)
-#: the cycle that ends an abandoned frame
+#: one di-bit of a 10 Mb/s error nibble before encoding carrier loss
 ERROR = (0, 1, 1)
 
 
@@ -137,23 +138,14 @@ def tx_bits_10(frame: list[int]) -> list[int]:
     return lsb_bits(mac_frame(frame)[PREAMBLE_SFD_BYTES:])
 
 
-def _data_cycles(dibits_, error: bool) -> list[tuple[int, int, int]]:
-    """The data slots, including a final error cycle or nibble padding."""
-    cycles = [(dibit, 1, 0) for dibit in dibits_]
-    if not cycles:
-        # Nothing was delivered: no frame is presented at all.
-        return []
-    if error:
-        return cycles + [ERROR]
-    if len(cycles) % 2:
-        cycles.append((0, 1, 0))
-    return cycles
-
-
-def with_carrier(cycles, carrier_slots: int, *, ten_mbps=False) -> list[tuple[int, int, int]]:
-    """Encode carrier loss during a frame, including its remaining data."""
+def with_carrier(cycles, carrier_slots: int, *, hold_error=False) -> list[tuple[int, int, int]]:
+    """Encode carrier loss on nibble boundaries throughout the drain."""
+    if hold_error and cycles and cycles[-1][2]:
+        # Complete the first error nibble whose second slot sees carrier low.
+        end = max(len(cycles), 2 * (carrier_slots // 2 + 1))
+        cycles = cycles + [ERROR] * (end - len(cycles))
     return [
-        (dibit, int(index == 0 or index < carrier_slots or index % 2 or (ten_mbps and rx_er)), rx_er)
+        (dibit, int(index == 0 or index < carrier_slots or index % 2), rx_er)
         for index, (dibit, _, rx_er) in enumerate(cycles)
     ]
 
@@ -164,9 +156,9 @@ def rx_dibits_100(nibbles, *, error_at: int | None = None, bad_end=False) -> lis
     preamble regenerated, then the nibbles as di-bits. ``error_at`` is
     the index of the first invalid group; ``bad_end`` marks a broken ESD."""
     nibbles = check_nibbles(nibbles)
-    if not nibbles:
-        return []
     data = [(dibit, 1, 0) for dibit in byte_dibits(PREAMBLE_BYTE)]
+    if not nibbles:
+        return data + [(1, 1, 1)] * 2 if bad_end else []
     for index, nibble in enumerate(nibbles):
         if error_at is not None and index >= error_at:
             data.extend([(1, 1, 1)] * 2)
@@ -190,7 +182,11 @@ def rx_dibits_10(bits, error: bool = False) -> list[tuple[int, int, int]]:
     the SFD) are ``bits``: the whole preamble and SFD regenerated, then the
     bits in di-bits. A dangling last bit, or ``error``, abandons the frame."""
     dibits_, dangling = pairs(bits)
-    data = _data_cycles(dibits_, error or dangling is not None)
+    data = [(dibit, 1, 0) for dibit in dibits_]
+    if len(data) % 2:
+        data.append((0, 1, 0))
+    if error or dangling is not None:
+        data.extend([ERROR, ERROR])
     if not data:
         return []
     preamble = [(dibit, 1, 0) for dibit in preamble_sfd_dibits()]

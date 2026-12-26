@@ -1062,8 +1062,7 @@ def write_rmii_request(tmp_path: Path, rtl: Path, wrapper: Path, testcase=None) 
     for name in ("test_rmii.py", "rmii_model.py", "pcs_line_model.py", "pcs_code_groups.py", "eth_10baset_model.py"):
         shutil.copy(VERIFICATION / name, directory / name)
     doc = json.loads(RMII_REQUEST.read_text())
-    doc["sources"] = [str(rtl), str(REPO_ROOT / "rtl" / "eth_100basetx_line.v"),
-                      str(REPO_ROOT / "rtl" / "eth_10baset.v"), str(wrapper)]
+    doc["sources"] = [str(rtl), *(str((VERIFICATION / src).resolve()) for src in doc["sources"][1:-1]), str(wrapper)]
     doc["testbench"]["testcase"] = testcase
     path = directory / "request.json"
     path.write_text(json.dumps(doc))

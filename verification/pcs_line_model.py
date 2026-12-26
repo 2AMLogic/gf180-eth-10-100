@@ -381,12 +381,14 @@ def parse_stream(bits, initial_state: int = 0) -> ParseResult:
     nibbles: list[int] = []
     group: list[int] = []
     in_frame = False
-    after_t = False
+    previous = None
+    false_carrier = False
+    expect_k_at = None
     corrupt = False
     lock = None
     for index, bit in enumerate(bits):
         was_locked = descrambler.locked
-        descrambled, locked = descrambler.feed(bit, hunting=not in_frame)
+        descrambled, locked = descrambler.feed(bit, hunting=not in_frame and expect_k_at is None)
         if locked and lock is None:
             lock = index
         if was_locked and locked:
@@ -396,35 +398,50 @@ def parse_stream(bits, initial_state: int = 0) -> ParseResult:
         valid = eop = error = 0
         decoded = 0
         if not in_frame:
-            if locked and list(window) == SSD_BITS:
-                in_frame, after_t, nibbles, group = True, False, [], []
-                corrupt = False
+            if not locked:
+                false_carrier, expect_k_at = False, None
+            elif false_carrier:
+                if list(window) == [1] * 10:
+                    false_carrier = False
+            elif expect_k_at == index:
+                in_frame = list(window) == SSD_BITS
+                false_carrier = not in_frame
+                expect_k_at = None
+                nibbles, group, previous, corrupt = [], [], None, False
+            elif expect_k_at is None and window and window[-1] == 0 and 0 in list(window)[:-2]:
+                # First pair of non-adjacent zeros in the last ten bits.
+                # A legal /J/ ends exactly here. Otherwise ignore any SSD
+                # embedded in this carrier event until ten idle bits.
+                if list(window)[-5:] == symbol_bits("J"):
+                    expect_k_at = index + GROUP_BITS
+                else:
+                    false_carrier = True
         else:
             group.append(descrambled)
             if len(group) == GROUP_BITS:
                 code_group = int("".join(map(str, group)), 2)
                 kind, value = code.decode(code_group)
                 group = []
-                if after_t:
-                    if kind == "control" and value == "R":
-                        eop = 1
-                        if not corrupt:
-                            frames.append(tuple(nibbles))
-                    else:
-                        errors.append(StreamError(index, code_group, "end delimiter is not /T/ /R/"))
-                        error = 1
-                    in_frame = False
-                elif kind == "data":
-                    nibbles.append(value)
-                    valid, decoded = 1, value
-                elif kind == "control" and value == "T":
-                    after_t = True
+                if (previous, value) == ESD:
+                    eop, in_frame = 1, False
+                    if not corrupt:
+                        frames.append(tuple(nibbles))
+                    window.clear()
+                elif previous == value == "I":
+                    errors.append(StreamError(index, code_group, "IDLE without a complete end delimiter"))
+                    error, in_frame = 1, False
                 else:
-                    what = f"/{value}/" if kind == "control" else f"{code_group:05b}"
-                    errors.append(StreamError(index, code_group, f"{what} inside a frame"))
-                    error, corrupt = 1, True
-                    if kind == "control" and value == "I":
-                        in_frame = False
+                    if kind == "data":
+                        nibbles.append(value)
+                        valid, decoded = 1, value
+                    if previous == "T":
+                        errors.append(StreamError(index, code_group, "end delimiter is not /T/ /R/"))
+                        error, corrupt = 1, True
+                    elif kind != "data" and value != "T":
+                        what = f"/{value}/" if kind == "control" else f"{code_group:05b}"
+                        errors.append(StreamError(index, code_group, f"{what} inside a frame"))
+                        error, corrupt = 1, True
+                previous = value
         events.append(BitEvent(valid, decoded, eop, error, int(in_frame), int(locked)))
     return ParseResult(tuple(frames), tuple(errors), lock, tuple(events))
 

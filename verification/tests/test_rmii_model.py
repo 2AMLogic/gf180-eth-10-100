@@ -87,11 +87,15 @@ def test_bad_esd_corrupts_the_last_nibble_at_100_mbps():
     assert model.rx_dibits_100([0, 15], bad_end=True) == cycles([1] * 4 + [0] * 2) + cycles([2, 3], er=1)
 
 
-def test_an_abandoned_10_mbps_frame_ends_with_the_error_cycle():
-    assert model.rx_dibits_10([1, 0, 1], error=False) == cycles([1] * 31 + [3, 1]) + [model.ERROR]
-    assert model.rx_dibits_10([1, 0, 1, 1], error=True) == cycles([1] * 31 + [3, 1, 3]) + [model.ERROR]
-    abandoned = model.rx_dibits_10([1, 0, 1], error=True)
-    assert model.with_carrier(abandoned, 4, ten_mbps=True)[-1] == model.ERROR
+@pytest.mark.parametrize("bits,data", [
+    ([], []), ([1], []), ([1, 0], [1, 0]), ([1, 0, 1], [1, 0]), ([1, 0, 1, 1], [1, 3]),
+])
+def test_a_10_mbps_error_finishes_on_a_nibble_boundary(bits, data):
+    abandoned = model.rx_dibits_10(bits, error=True)
+    assert abandoned == cycles([1] * 31 + [3] + data) + [model.ERROR] * 2
+    assert model.with_carrier(abandoned, 4)[-2:] == [(0, 0, 1), (0, 1, 1)]
+    if len(bits) % 2:
+        assert model.rx_dibits_10(bits) == abandoned
 
 
 def test_streams_and_idle():
