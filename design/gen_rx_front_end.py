@@ -36,6 +36,28 @@ pair's transconductance; its corner by ``C (RS + RZ)``. With a 1 pF-class
 MIM capacitor the corners would sit near 100 MHz (the unit error of the
 first cut), so the branches use 4 pF of MIM (45 um x 45 um) each.
 
+Each output has a bleed to vss, ``RBLP`` / ``RBLN`` (``ppolyf_u_3k``, 3 kohm
+per square: 0.8 um x 200 um, 750 kohm at tt / 27 C; issue #64). The spec
+section 6.6 RX fixture at 3.63 V overdrives the pair: with ``MEP`` cut off
+its drain rests at AVDD, and the pair's gate-drain overlap (4 to 5 fF)
+couples the follower's 2.4 V step in 10 ns into the 13.6 kohm load, about
+1 uA: without the bleed the cut-off output rose up to 17 mV above AVDD
+(ss, -40 C), past the DR-0001 D10 drain-to-body screen of 3.63 V, for
+about 4 ns per edge. The bleed holds the cut-off output
+AVDD x R_L / (R_L + R_BL) = 65 mV below the rail (55 mV at ss / -40 C, where
+the 3 kohm sheet runs 25 % high and another 12 % high at -40 C), more than
+the feedthrough can lift it: over the 15 MOS x temperature points of the
+terminal grid no equalizer drain came closer to AVDD than 37 mV below it
+(ss, -40 C; 45 to 75 mV below at the others) on the 2.80 V launch, or 57 mV
+on the 1.05 V one. A diode clamp, a smaller load with more tail current, a
+cascode or a slower first stage only scale the excursion (a cascode passes
+the displacement current on to the output unchanged); the bleed removes it.
+It costs about 2.5 uA per output at the common mode (4.7 uA at the rail),
+33 mV of output common mode (29 to 51 mV over the grid) and 0.15 dB of gain
+at 1 MHz (0.23 dB at 62.5 MHz, with the resistor's own parasitic
+capacitance); the boost over the flat code and the slicers' switching point
+do not move.
+
 Each slicer is a signal pair and a reference pair sharing two drains with a
 ``pfet_03v3`` mirror load, then an inverter. The reference pair carries the
 same tail current as the signal pair, so the output changes when
@@ -84,6 +106,7 @@ NMOS6 = tx.NMOS6
 NMOS3 = tx.NMOS3
 PMOS3 = tx.PMOS3
 RES = "symbols/ppolyf_u.sym"
+RES_3K = "symbols/ppolyf_u_3k.sym"
 CAP = "symbols/cap_mim_2f0fF.sym"
 MIM = "cap_mim_2f0_m3m4_noshield"
 
@@ -93,6 +116,12 @@ FOL_W, FOL_L, M_FOL = "20u", "0.7u", 2
 EQ_W, EQ_L, M_EQ = "40u", "0.5u", 4
 RL_W, RL_L = "1u", "36.6u"
 RS_W, RS_L = "1u", "13.8u"
+#: Output bleeds (issue #64): ppolyf_u_3k, 3 kohm per square, so 250 squares
+#: is 750 kohm against the 36.6 um load (see the module docstring). 0.8 um is
+#: the Poly2 resistor's minimum width; the narrower the strip, the less of its
+#: field-oxide parasitic (0.09 fF per square um, half of it at the output end)
+#: lands on the output.
+RBL_W, RBL_L = "0.8u", "200u"
 #: Boost branches: the weak one (b0) and the strong one (b1), and their
 #: switches. ppolyf_u measures about 370 ohm per drawn um of length at 1 um width
 #: (the 36.6 um load is 13.6 kohm at the recorded operating point).
@@ -132,10 +161,10 @@ def pmos(name: str, x: int, y: int, nets: dict[str, str], **attrs) -> list[str]:
     return tx.mos(PMOS3, name, x, y, {"G": nets["G"], "D": nets["S"], "S": nets["D"], "B": nets["B"]}, **attrs)
 
 
-def res(name: str, x: int, y: int, nets: dict[str, str], **attrs) -> list[str]:
-    """One ppolyf_u resistor. Pins: P at (x, y-30), M at (x, y+30), B at (x-20, y)."""
+def res(name: str, x: int, y: int, nets: dict[str, str], symbol: str = RES, model: str = "ppolyf_u", **attrs) -> list[str]:
+    """One ppolyf_u resistor (or ``symbol`` / ``model``, another sheet variant). Pins: P at (x, y-30), M at (x, y+30), B at (x-20, y)."""
     body = "\n".join(f"{k}={v}" for k, v in attrs.items())
-    out = [f"C {{{RES}}} {x} {y} 0 0 {{name={name}\nmodel=ppolyf_u\nspiceprefix=X\n{body}\n}}"]
+    out = [f"C {{{symbol}}} {x} {y} 0 0 {{name={name}\nmodel={model}\nspiceprefix=X\n{body}\n}}"]
     for pin, (px, py) in (("P", (x, y - 30)), ("M", (x, y + 30)), ("B", (x - 20, y))):
         dx, dy = {"P": (0, -30), "M": (0, 30), "B": (-30, 0)}[pin]
         lx, ly = px + dx, py + dy
@@ -214,7 +243,9 @@ def top_sheet() -> str:
            tx.text("while v(eqp) - v(eqn) < -(v(vrefp) - v(vrefn)), sn while v(eqp) - v(eqn) > +(v(vrefp) - v(vrefn)).", 0, -120),
            tx.text("ibias takes 50 uA from the bias generator into MBN; MTFP, MTFN, MTEQ and the slicer tails mirror it;", 0, -105),
            tx.text("MTEQ by 41/40 um: its 0.29 V node costs a 4:1 copy 2.4 % to channel-length modulation, and the 100 m eye", 0, -90),
-           tx.text("follows the tail current (195 uA: no code decodes it; 200 uA: code 10 does). vrefp / vrefn arrive as ideal voltages.", 0, -75)]
+           tx.text("follows the tail current (195 uA: no code decodes it; 200 uA: code 10 does). vrefp / vrefn arrive as ideal voltages.", 0, -75),
+           tx.text("RBLP / RBLN (750 kohm to vss, issue #64) bleed about 2.5 uA from each output at the common mode: a cut-off output rests 65 mV below AVDD", 0, -60),
+           tx.text("instead of at the rail, which the gate-drain feedthrough of a 2.4 V gate step lifted 17 mV past the D10 screen.", 0, -45)]
     for i, n in enumerate(ports):
         out += tx.pin(n, 0, 40 * i, "iopin" if n in ("rxp", "rxn", "eqp", "eqn", "avdd", "vss", "ibias") else "ipin" if n in ("vrefp", "vrefn", "b0", "b1") else "opin")
     fol = dict(L=FOL_L, W=FOL_W, nf=1, m=1, model="nfet_06v0", spiceprefix="X")
@@ -227,6 +258,8 @@ def top_sheet() -> str:
     out += tx.mos(NMOS3, "MEN", 1160, 40, {"G": "fn", "D": "eqn", "S": "esn", "B": "vss"}, **eq)
     out += res("RLP", 1060, 260, {"P": "avdd", "M": "eqp", "B": "avdd"}, W=RL_W, L=RL_L, m=1)
     out += res("RLN", 1260, 260, {"P": "avdd", "M": "eqn", "B": "avdd"}, W=RL_W, L=RL_L, m=1)
+    out += res("RBLP", 1060, 420, {"P": "eqp", "M": "vss", "B": "avdd"}, symbol=RES_3K, model="ppolyf_u_3k", W=RBL_W, L=RBL_L, m=1)
+    out += res("RBLN", 1260, 420, {"P": "eqn", "M": "vss", "B": "avdd"}, symbol=RES_3K, model="ppolyf_u_3k", W=RBL_W, L=RBL_L, m=1)
     out += res("RSA", 1460, 260, {"P": "esp", "M": "st", "B": "avdd"}, W=RS_W, L=RS_L, m=1)
     out += res("RSB", 1660, 260, {"P": "esn", "M": "st", "B": "avdd"}, W=RS_W, L=RS_L, m=1)
     sw = dict(L=SW_L, W=SW_W, nf=1, m=1, model="nfet_03v3", spiceprefix="X")

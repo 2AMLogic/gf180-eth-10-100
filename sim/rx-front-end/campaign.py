@@ -1040,7 +1040,15 @@ def term_row(m: dict[str, float], checks: dict) -> dict:
                         for tag in ("mfp", "mfn", "mep", "men")},
             "pin_p_v": [m.get("vpin_p_min"), m.get("vpin_p_max")], "pin_n_v": [m.get("vpin_n_min"), m.get("vpin_n_max")],
             "mdi_v": [m.get("mdi_min"), m.get("mdi_max")],
-            "i_max_a": {k: m.get(f"i_{k}_max") for k in ("mfp", "mfn", "mep", "men")}}
+            "i_max_a": {k: m.get(f"i_{k}_max") for k in ("mfp", "mfn", "mep", "men")},
+            # Row 26's excursion record of the equalizer pair (issue #64): each drain's
+            # largest rise above AVDD, the time it spends above at all and past the
+            # generator's floor, and its drain-body and source-body diode currents.
+            "excursion": {tag: {"over_v": m.get(f"over_{tag}_max_v"), "over_ns": m.get(f"over_{tag}_ns"),
+                                "stress_ns": m.get(f"over_{tag}_stress_ns"),
+                                "ijbd_a": [m.get(f"ijbd_{tag}_min_a"), m.get(f"ijbd_{tag}_max_a")],
+                                "ijbs_a": [m.get(f"ijbs_{tag}_min_a"), m.get(f"ijbs_{tag}_max_a")]}
+                          for tag in ("mep", "men")}}
 
 
 def collect(note: str | None = None) -> int:
@@ -1176,7 +1184,8 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
               "- No 200-draw mismatch Monte Carlo, no noise, no BER estimate (spec section 6.1), no CDR and no recovered phase: the sampling phase is a genie-aided best phase.",
               "- Interim evidence only: one 2047-UI period per pattern (section 6.2 asks for at least 2^14 UI), scrambled IDLE only, no frames.",
               "- Ideal bias currents and an ideal tracking threshold reference stand in for the bias and threshold generators; the magnetics and termination are nominal.",
-              "- Row 26: the TX fixture, fault and reset cases, the NLP / FLP templates, the magnetics / termination sweeps and junction currents are not in this record.", ""]
+              "- Row 26: the TX fixture, fault and reset cases, the NLP / FLP templates and the magnetics / termination sweeps are not in this record, "
+              "and the junction currents recorded are the equalizer pair's (issue #64), not the followers' or the TX driver's.", ""]
     if sha256_file(REPO / DUT) != dut_sha256:
         raise SystemExit("DUT changed during collection; retry with a stable checkout")
     RECORDS.mkdir(parents=True, exist_ok=True)
@@ -1597,6 +1606,40 @@ def terminal_section(results: dict[str, dict]) -> list[str]:
                            f"{pair('vgs')} | {pair('vgd')} | {pair('vgb')} | {pair('vds')} | {fmt(d['vbs'][0], 4)} | {fmt(d['vbd'][0], 4)} | {fmt(min(margins), 3)} | "
                            f"{'yes' if not fails else 'NO: ' + '; '.join(fails)} |")
         out.append("")
+    out += excursion_section(results)
+    return out
+
+
+def excursion_section(results: dict[str, dict]) -> list[str]:
+    """Row 26's excursion duration and junction current of the equalizer pair
+    (issue #64), per launch and point: how far each drain rose above AVDD (the
+    D10 screen at this supply), for how long over the launch, and the extrema
+    of its drain-body and source-body diode currents. The diode currents are
+    ngspice's ``ibd`` / ``ibs``: the reverse leakage, not the displacement
+    current that charges the junction capacitance during an edge."""
+    out = ["### Excursions above AVDD and junction currents of the equalizer pair (row 26)", "",
+           "The bleeds of issue #64 (750 kohm from each output to vss) hold the cut-off output below the rail; before them the superseded netlist's output "
+           "rose up to 17 mV above AVDD at ss / -40 C on the 2.80 V launch. A drain above AVDD is past the D10 screen at this supply; the stress time "
+           f"counts only rises past {gen.EXCURSION_FLOOR_V * 1e3:g} mV, the transient's own tolerance of the rail (reltol 1e-3 on 3.63 V), while the time at all "
+           "counts any rise. The junction currents are the diode currents ngspice reports (negative in reverse bias): the picoamperes of leakage, "
+           "not the displacement current through the junction capacitance that carries the feedthrough.", ""]
+    rows = []
+    for mode, launch in ((0, "1.05 V peak MLT-3"), (1, "2.80 V peak Manchester")):
+        for uid, r in by_group(results, "term"):
+            t = r.get("terminal") or {}
+            if r.get("mode10") != mode or "excursion" not in t:
+                continue
+            for tag, label in (("mep", "MEP"), ("men", "MEN")):
+                e = t["excursion"][tag]
+                amps = lambda pair: "n/a" if pair[0] is None else f"{fmt(pair[0] * 1e12, 3)} / {fmt(pair[1] * 1e12, 3)}"  # noqa: E731
+                over = "n/a" if e["over_v"] is None else f"{e['over_v'] * 1e3:.1f}"
+                rows.append(f"| {launch} | {pvt(r['point'])} | {label} | {over} | "
+                            f"{fmt(e['over_ns'], 2)} | {fmt(e['stress_ns'], 2)} | {amps(e['ijbd_a'])} | {amps(e['ijbs_a'])} |")
+    if rows:
+        out += ["| launch | corner | T | VDD | device | drain above AVDD, peak (mV) | time above AVDD (ns) | stress time past 4 mV (ns) | drain-body diode current min / max (pA) | source-body diode current min / max (pA) |",
+                "|---|---|---|---|---|---|---|---|---|---|", *rows, ""]
+    else:
+        out += ["No terminal point ran.", ""]
     return out
 
 

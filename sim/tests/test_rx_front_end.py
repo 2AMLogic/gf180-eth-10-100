@@ -110,8 +110,16 @@ def test_only_the_pin_followers_touch_the_pins_and_the_dut_has_no_ideal_element(
     assert not ideal, sorted(ideal)
     caps = [words for words in top.values() if "cap_mim_2f0_m3m4_noshield" in words]
     assert len(caps) == 4 and all("c_width=45u" in w and "c_length=45u" in w for w in caps)
-    resistors = [words for words in top.values() if "ppolyf_u" in words]
+    resistors = [words for words in top.values() if "ppolyf_u " in " ".join(words) + " "]
     assert len(resistors) == 8
+    # The output bleeds of issue #64: one ppolyf_u_3k resistor from each output to
+    # vss, 250 squares of the 3 kohm sheet against the 36.6 um load's 13.6 kohm, so
+    # the cut-off output rests below AVDD by more than the gate-drain feedthrough.
+    bleeds = {name: words for name, words in top.items() if "ppolyf_u_3k" in words}
+    assert set(bleeds) == {"XRBLP", "XRBLN"}
+    assert bleeds["XRBLP"][:3] == ["vss", "eqp", "avdd"] and bleeds["XRBLN"][:3] == ["vss", "eqn", "avdd"]
+    for words in bleeds.values():
+        assert "r_width=0.8u" in words and "r_length=200u" in words and "m=1" in words
     assert all(name[0] == "X" for name in netlist_instances("rx_inv"))
     assert all(name[0] == "X" for name in netlist_instances("rx_slicer"))
     # every tail is a mirror of the one diode on ibias (issue #65)

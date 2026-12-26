@@ -104,6 +104,16 @@ def test_the_terminal_bench_checks_the_d10_limits_of_both_stages():
     assert tb.checks["vbd_mep_min"]["min"] == -3.63 and tb.checks["vbs_mfp_min"]["min"] == -6.6
     for name in tb.checks:
         assert name in tb.measure, name
+    # Row 26's excursion record (issue #64): each equalizer drain's rise above AVDD,
+    # its two durations, and the pair's diode currents.
+    for tag in ("mep", "men"):
+        assert tb.measure[f"over_{tag}_max_v"] == f"vecmax(v(eqp)-v(avdd))".replace("eqp", {"mep": "eqp", "men": "eqn"}[tag])
+        assert tb.measure[f"over_{tag}_ns"] == f"vecmax(integ(v({ {'mep': 'eqp', 'men': 'eqn'}[tag] }) > v(avdd)))*1e9"
+        assert tb.measure[f"over_{tag}_stress_ns"].startswith(f"vecmax(integ(v({ {'mep': 'eqp', 'men': 'eqn'}[tag] })-v(avdd) > ")
+        for term, param in (("ijbd", "ibd"), ("ijbs", "ibs")):
+            assert tb.measure[f"{term}_{tag}_min_a"] == f"vecmin(@m.xd00.xm{tag[1:]}.m0[{param}])", term
+            assert tb.measure[f"{term}_{tag}_max_a"] == f"vecmax(@m.xd00.xm{tag[1:]}.m0[{param}])", term
+    assert tb.evidence.extra["excursions"].startswith("row 26's duration and junction current")
     text = tb.captured_netlist().decode()
     assert "Bin in 0 V='(1-mode10)*v(n100)+mode10*v(n10)'" in text and "ap10={2.8}" in text and "ap100={1.05}" in text
 
@@ -256,6 +266,10 @@ def test_the_terminal_bench_at_one_point_keeps_both_stages_inside_the_d10_limits
         assert abs(m[f"{term}_mep_max"]) <= 3.63 and abs(m[f"{term}_mep_min"]) <= 3.63
     outside = [name for name, spec in tb.checks.items()
                if ("max" in spec and m[name] > spec["max"]) or ("min" in spec and m[name] < spec["min"])]
-    # The equalizer output overshoots AVDD by about 2 mV at 3.63 V; the record
-    # reports that, so this test only refuses a new limit violation.
-    assert outside in ([], ["vbd_mep_min", "vbd_men_min"]), outside
+    assert outside == [], outside
+    # The bleeds of issue #64 hold the cut-off output below the rail, so neither
+    # equalizer drain rises above AVDD at all: the row 26 excursion is empty and
+    # its junction currents are the reverse leakage of picoamperes.
+    for tag in ("mep", "men"):
+        assert m[f"over_{tag}_max_v"] < -0.02 and m[f"over_{tag}_ns"] == 0 and m[f"over_{tag}_stress_ns"] == 0, tag
+        assert m[f"ijbd_{tag}_max_a"] <= 0 < 1e-9 and m[f"ijbs_{tag}_max_a"] <= 0 < 1e-9, tag

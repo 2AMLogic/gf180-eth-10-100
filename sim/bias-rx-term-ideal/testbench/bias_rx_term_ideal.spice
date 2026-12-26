@@ -11,6 +11,9 @@
 * short lossless 100 ohm link -- a direct connection -- into the DUT's RX transformer and 49.9 ohm pair.
 * mode10 = 0: 1.05 V peak MLT-3, one 2047-bit scrambler period of scrambled IDLE, 5 ns linear edges.
 * mode10 = 1: 2.80 V peak Manchester (FF 00 55 01, twice: both polarities), 10 ns linear edges.
+* Row 26's excursion record (issue #64): each equalizer drain's largest rise above AVDD (here the D10
+* screen), the time it spends there and the pair's drain-body and source-body diode currents are
+* measured beside the terminal extrema.
 Vavdd avdd 0 {vdd_val}
 Vvss vss 0 0
 .param ap100={1.05} an100={-1.05} ap10={2.8} an10={-2.8}

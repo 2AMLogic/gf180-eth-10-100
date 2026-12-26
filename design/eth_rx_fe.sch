@@ -19,6 +19,8 @@ T {while v(eqp) - v(eqn) < -(v(vrefp) - v(vrefn)), sn while v(eqp) - v(eqn) > +(
 T {ibias takes 50 uA from the bias generator into MBN; MTFP, MTFN, MTEQ and the slicer tails mirror it;} 0 -105 0 0 0.3 0.3 {layer=15}
 T {MTEQ by 41/40 um: its 0.29 V node costs a 4:1 copy 2.4 % to channel-length modulation, and the 100 m eye} 0 -90 0 0 0.3 0.3 {layer=15}
 T {follows the tail current (195 uA: no code decodes it; 200 uA: code 10 does). vrefp / vrefn arrive as ideal voltages.} 0 -75 0 0 0.3 0.3 {layer=15}
+T {RBLP / RBLN (750 kohm to vss, issue #64) bleed about 2.5 uA from each output at the common mode: a cut-off output rests 65 mV below AVDD} 0 -60 0 0 0.3 0.3 {layer=15}
+T {instead of at the rail, which the gate-drain feedthrough of a 2.4 V gate step lifted 17 mV past the D10 screen.} 0 -45 0 0 0.3 0.3 {layer=15}
 C {devices/iopin.sym} 0 0 0 0 {name=p_rxp lab=rxp}
 C {devices/iopin.sym} 0 40 0 0 {name=p_rxn lab=rxn}
 C {devices/iopin.sym} 0 80 0 0 {name=p_avdd lab=avdd}
@@ -184,6 +186,38 @@ C {devices/lab_pin.sym} 1260 320 0 0 {name=p_M sig_type=std_logic lab=eqn}
 N 1240 260 1210 260 {
 lab=avdd}
 C {devices/lab_pin.sym} 1210 260 0 0 {name=p_B sig_type=std_logic lab=avdd}
+C {symbols/ppolyf_u_3k.sym} 1060 420 0 0 {name=RBLP
+model=ppolyf_u_3k
+spiceprefix=X
+W=0.8u
+L=200u
+m=1
+}
+N 1060 390 1060 360 {
+lab=eqp}
+C {devices/lab_pin.sym} 1060 360 0 0 {name=p_P sig_type=std_logic lab=eqp}
+N 1060 450 1060 480 {
+lab=vss}
+C {devices/lab_pin.sym} 1060 480 0 0 {name=p_M sig_type=std_logic lab=vss}
+N 1040 420 1010 420 {
+lab=avdd}
+C {devices/lab_pin.sym} 1010 420 0 0 {name=p_B sig_type=std_logic lab=avdd}
+C {symbols/ppolyf_u_3k.sym} 1260 420 0 0 {name=RBLN
+model=ppolyf_u_3k
+spiceprefix=X
+W=0.8u
+L=200u
+m=1
+}
+N 1260 390 1260 360 {
+lab=eqn}
+C {devices/lab_pin.sym} 1260 360 0 0 {name=p_P sig_type=std_logic lab=eqn}
+N 1260 450 1260 480 {
+lab=vss}
+C {devices/lab_pin.sym} 1260 480 0 0 {name=p_M sig_type=std_logic lab=vss}
+N 1240 420 1210 420 {
+lab=avdd}
+C {devices/lab_pin.sym} 1210 420 0 0 {name=p_B sig_type=std_logic lab=avdd}
 C {symbols/ppolyf_u.sym} 1460 260 0 0 {name=RSA
 model=ppolyf_u
 spiceprefix=X

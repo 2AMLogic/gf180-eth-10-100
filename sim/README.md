@@ -215,6 +215,19 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   positive slicing margin. [20261226-190606-b2af775](rx-front-end/records/20261226-190606-b2af775.md)
   is the same campaign one shard short (159 of 175), collected while the
   fleet still held the last 16 decks.
+  [20261226-212532-68728da](rx-front-end/records/20261226-212532-68728da.md)
+  supersedes the terminal-voltage section of that record on the netlist with
+  the output bleeds of issue #64 (`RBLP` / `RBLN`, 750 kohm from each
+  equalizer output to vss, so that a cut-off output no longer rests at AVDD
+  where the pair's gate-drain feedthrough lifted it 17 mV past the D10
+  screen): the terminal grid (30 decks) and the AC grid (45) ran on the
+  fleet, the seven tt / 27 C / 3.30 V replay decks ran in one fleet job and
+  the line benches were attached from the earlier record; 85 of 175 units,
+  the other 88 replay decks and the two full decks staying graded on the
+  superseded netlist. Both launches are inside the D10 limits at 15 of 15
+  points, the closest equalizer drain 37 mV below AVDD. The terminal bench
+  now also records row 26's excursion duration and the pair's junction
+  currents in the same decks.
 - `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
   row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
   fleet (`submit`; `local` for one unit) and `collect.py` replays each
