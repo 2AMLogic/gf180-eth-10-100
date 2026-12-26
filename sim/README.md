@@ -183,6 +183,9 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   100 m (223 mV, 42 mV over 0.5 ns, 1 ns); the full decks agree to 7 mV of
   eye height on those two codes (12.2 mV at most over all codes), and at 50 m codes 01 and 10 make 0 errors. One fixed code does
   not cover the three lengths.
+  [20261226-140241-5816e7c](rx-front-end/records/20261226-140241-5816e7c.md)
+  re-renders it from the same graded units, with no new simulation, to
+  qualify its full-versus-replay wording.
 - `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
   row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
   fleet (`submit`; `local` for one unit) and `collect.py` replays each

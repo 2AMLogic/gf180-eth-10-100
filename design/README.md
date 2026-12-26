@@ -193,7 +193,7 @@ over 3 ns of timing margin. The current is still the weak point: at
 205 uA the zero level comes within 4 mV of a threshold, so over PVT the
 100 m result will move with the mirror's current. The campaign record on
 this netlist is
-[20261226-125531-423c07e](../sim/rx-front-end/records/20261226-125531-423c07e.md)
+[20261226-140241-5816e7c](../sim/rx-front-end/records/20261226-140241-5816e7c.md)
 (incomplete, 112 of 175 units: the line benches, the full decks, the AC and
 terminal grids and 31 replay decks from the fleet; the fleet refused the
 other 63 replay decks). At tt / 27 C / 3.30 V with a 1.00 V peak launch the
