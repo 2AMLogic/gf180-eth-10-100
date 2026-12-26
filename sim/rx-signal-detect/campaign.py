@@ -21,6 +21,12 @@ Groups, each one ``klt sim`` deck list on the batch fleet:
   dut   per M45 point, from the `line` waveforms: (idle) the 100 m case and
         (pulse) link pulses, both polarities, with and without the channel.
 
+Every deck pins ngspice to one thread (``set num_threads=1``): the worker
+pool runs several decks side by side on one instance, and an OpenMP ngspice
+left at its default takes a thread per vCPU for each of them. The request's
+``threads_per_worker`` is not enough on its own: a fleet runner that does not
+apply it reports the option as null and runs the decks oversubscribed.
+
 ``collect`` (collect.py) turns each transient's comparator outputs into hit
 intervals, replays them into rtl/eth_signal_detect.v with Icarus (cosim_tb.v;
 the RTL's sd picks the select state's comparator pair) and writes the record.
@@ -53,6 +59,7 @@ MODELS = ("transformer_ct.spice", "ref_network.spice", "thevenin_launch.spice", 
 DUT = REPO / "design" / "netlist" / "eth_sig_det.spice"
 RTL = REPO / "rtl" / "eth_signal_detect.v"
 PDK = "gf180mcuD"
+PDK_ROOT = Path.home() / ".ciel"
 
 #: Threshold levels below AVDD, V (differential peak at the pins), and the
 #: forced-low level of the negative control.
@@ -136,7 +143,7 @@ def code_tail(tags: list[str], tran: str, half: float) -> list[str]:
     expr = " + ".join(f"{4 ** i}*(v(dp{t}) lt {half:g}) + {2 * 4 ** i}*(v(dn{t}) lt {half:g})"
                       for i, t in enumerate(tags))
     saves = " ".join(f"v(dp{t}) v(dn{t})" for t in tags)
-    return [".control", "set wr_singlescale", "set numdgt=9", f"save {saves}", tran, f"let code = {expr}",
+    return [".control", "set num_threads=1", "set wr_singlescale", "set numdgt=9", f"save {saves}", tran, f"let code = {expr}",
             "wrdata code.txt code", "echo DONE", ".endc", ".end", ""]
 
 
@@ -314,7 +321,7 @@ def mc_decks() -> dict[str, tuple[str, list[str], list[str]]]:
             deck += references() + ["Vcm cm 0 {vdd}", "Vd vd 0 0", "Ep p cm vd 0 0.5", "En n cm vd 0 -0.5",
                                     "Vsel sel 0 0", instance("0", "p", "n", "vron", "vroff", "sel")]
             # The loop counter lives in `const`, which survives `destroy all`.
-            deck += [".control", "set numdgt=8", "let const.k = 1", f"while const.k <= {draws}",
+            deck += [".control", "set num_threads=1", "set numdgt=8", "let const.k = 1", f"while const.k <= {draws}",
                      "  set s = $&const.k", "  set rndseed = $s", "  reset"]
             deck += [f"  set {name} = nan" for name in ("th_on_p", "th_on_n", "th_off_p", "th_off_n")]
             for state, level in (("on", 0.0), ("off", vdd)):
@@ -374,7 +381,7 @@ def transient_decks(line: dict | None = None) -> dict[str, tuple[str, list[str],
                       pat.trapezoid(pat.manchester_levels(1), 50.0, pat.EDGE10_NS, pat.T0_10_NS)]
             deck = base(f"term_{pid}") + references() + pins("a", square)
             deck += [instance("0", "pa", "na", "vron", "vroff", "0"),
-                     ".control", f"tran 0.5n {square[-1][0] + 200:g}n 0 0.5n"]
+                     ".control", "set num_threads=1", f"tran 0.5n {square[-1][0] + 200:g}n 0 0.5n"]
             for tag, g, d, s in TERMINALS:
                 for term, expr in (("vgs", f"v({g})-v({s})"), ("vgd", f"v({g})-v({d})"), ("vgb", f"v({g})"),
                                    ("vds", f"v({d})-v({s})"), ("vbs", f"0-v({s})"), ("vbd", f"0-v({d})")):
@@ -445,7 +452,7 @@ def local(group: str, uid: str) -> int:
     del request["batch"]
     one = directory / f"local-{uid}.json"
     one.write_text(json.dumps(request))
-    env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", OMP_THREAD_LIMIT="1", PDK_ROOT=str(Path.home() / ".ciel"))
+    env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", OMP_THREAD_LIMIT="1", PDK_ROOT=str(PDK_ROOT))
     return subprocess.run(["klt", "sim", str(one), "--backend", "local", "--format", "json", "-o",
                            str(BUILD / "local" / group), "--report-out", str(directory / f"local-{uid}-report.json")],
                           cwd=REPO, env=env, stdout=subprocess.DEVNULL, check=False).returncode

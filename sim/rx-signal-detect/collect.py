@@ -329,6 +329,69 @@ def span(values, f=us) -> str:
     return f"{f(min(vals))} to {f(max(vals))}" if vals else "pending"
 
 
+def sources() -> dict:
+    """What the units ran on, read from the klt reports and the unit records:
+    per backend the engine version, the PDK stamp and the klt versions."""
+    sets = {"fleet": {k: set() for k in ("engine", "pdk", "worker_klt", "client_klt", "instances")},
+            "local": {k: set() for k in ("engine", "klt", "pdk")}}
+    for group in ("line", "mc", "pins", "dut"):
+        try:
+            report = json.loads((c.BUILD / f"{group}-report.json").read_text())
+        except (OSError, ValueError):
+            continue
+        env = report.get("environment") or {}
+        remote = env.get("remote") or {}
+        fleet = sets["fleet"]
+        for shard in [remote, *(remote.get("shards") or [])]:
+            inner = shard if shard is remote else (shard.get("remote") or {})
+            inner = inner if isinstance(inner, dict) else {}
+            if inner.get("client_klt_version"):
+                fleet["client_klt"].add(inner["client_klt_version"])
+            pdk = (shard.get("worker_pdk") or (shard.get("worker_environment") or {}).get("pdk")
+                   or (inner.get("worker_environment") or {}).get("pdk"))
+            if not pdk:
+                continue
+            fleet["pdk"].add(f"{pdk.get('variant') or c.PDK}, {pdk.get('stamp_text')}")
+            fleet["instances"].add(shard.get("instance_type") or inner.get("instance_type") or "unknown instance")
+            fleet["worker_klt"].add(shard.get("runner_klt_version") or inner.get("runner_klt_version")
+                                    or "version not reported")
+        for record in sorted((c.BUILD / "stage" / group).glob("local-*-report.json")):
+            try:
+                local = json.loads(record.read_text()).get("environment") or {}
+            except (OSError, ValueError, AttributeError):
+                continue
+            sets["local"]["klt"].add(local.get("klt_version") or "version not reported")
+    for where in ("fleet", "local"):
+        for record in sorted((c.BUILD / where).rglob("unit.json")):
+            try:
+                sets[where]["engine"].add(str(json.loads(record.read_text())["result"]["engine_version"]))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+    root = c.PDK_ROOT / c.PDK
+    stamp = root / "SOURCES"
+    if sets["local"]["engine"]:
+        sets["local"]["pdk"].add(f"{c.PDK}, {stamp.read_text().splitlines()[0]}" if stamp.is_file()
+                                 else f"{c.PDK} (no SOURCES file)")
+        out_local_root = str(root)
+    else:
+        out_local_root = None
+    out = {where: {k: sorted(v) for k, v in d.items()} for where, d in sets.items()}
+    out["local"]["pdk_root"] = out_local_root
+    out["replay"] = subprocess.run(["iverilog", "-V"], capture_output=True, text=True, check=True).stdout.splitlines()[0]
+    return out
+
+
+def provenance_lines(s: dict) -> list[str]:
+    joined = lambda values: ", ".join(values) or "none"  # noqa: E731
+    fleet, local = s["fleet"], s["local"]
+    lines = [f"- Batch fleet units: ngspice {joined(fleet['engine'])} on {joined(fleet['instances'])}; worker klt "
+             f"{joined(fleet['worker_klt'])}; client klt {joined(fleet['client_klt'])}; PDK {joined(fleet['pdk'])}.",
+             f"- Dispatch host units: ngspice {joined(local['engine'])}; klt {joined(local['klt'])}; "
+             f"PDK {joined(local['pdk'])} at `{local['pdk_root']}`."]
+    lines = [line for line, ran in zip(lines, (fleet["engine"], local["engine"])) if ran]
+    return lines + [f"- The replay into the RTL ran under {s['replay']}."]
+
+
 def line_description(inputs: dict) -> str:
     if not inputs:
         return "No line-input provenance was recorded at DUT staging."
@@ -395,6 +458,8 @@ def collect(note: str) -> int:
            "- Passive corners are not run: the detector and its load hold no on-chip resistor or MIM capacitor, and the threshold is not a resistor ratio "
            "(the levels are ideal), so M45 is the whole matrix and no ratio-mismatch envelope applies. An on-chip reference would reopen both.",
            "- Sense point: the RX pins.",
+            "- Every deck pins ngspice to one thread (`set num_threads=1`): the fleet worker runs several decks side by side on one "
+            "instance, and an unpinned ngspice takes a thread per vCPU for each of them.",
            "- The pin waveforms come from the section 4 launch, channel and magnetics at nominal values with 100 fF per pin standing in for the DUT's gates "
            "(linear, no PVT dependence). " + line_description(line_inputs),
            f"- The direct-pin IDLE cases set the differential pin voltage with an ideal source across the 49.9 ohm pair (spec section 4.4, direct-pin stimulus), {c.pat.EDGE_NS:g} ns edges.",
@@ -446,6 +511,8 @@ def collect(note: str) -> int:
         if len([q for q in pts if pulse[q] or mc[q]["mc"]]) > 3:
             md += ["", "Further points are in the JSON beside this file."]
             break
+    env = sources()
+    md += ["", "## Provenance", ""] + provenance_lines(env)
     md += ["", "## Runs", ""]
     for where, how in (("fleet", "batch fleet"), ("local", "dispatch host, one unit at a time")):
         done = sorted(f"{d.parent.name}" for g in ("line", "mc", "pins", "dut") for d in (c.BUILD / where / g).rglob("unit.json"))
@@ -461,7 +528,7 @@ def collect(note: str) -> int:
     base.with_suffix(".json").write_text(json.dumps(
         {"issue": 67, "status": "schematic-level interim evidence; no spec row scored", "dut_sha256": sha(c.DUT),
          "rtl_sha256": sha(c.RTL), "note": note, "line_inputs": line_inputs, "idle100": idle, "step": step,
-         "negative": neg, "pulse": pulse, "threshold": mc, "terminals": term}, indent=1) + "\n")
+         "negative": neg, "pulse": pulse, "threshold": mc, "terminals": term, "environment": env}, indent=1) + "\n")
     print("\n".join(md[:30]))
     print(base.with_suffix(".md"))
     return 0

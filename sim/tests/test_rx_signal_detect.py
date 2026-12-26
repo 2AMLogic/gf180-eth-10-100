@@ -261,3 +261,33 @@ def test_the_fft_run_writes_what_staging_accepts(build, monkeypatch):
     assert info["source"] == "linear" and info["arrival_ns"] == pytest.approx(500)
     assert info["pulse_check"] == ["12.00", "2.8000", "12", "2.8000"]
     assert set(info["pulse_reference_sha256"]) == {"pulse_direct", "pulse_100m"}
+
+
+def test_every_detector_deck_pins_ngspice_to_one_thread(build, monkeypatch):
+    """The fleet worker runs several decks side by side; unpinned, each takes a
+    thread per vCPU and a shard of minute-long units runs past the job bound."""
+    monkeypatch.setattr(campaign, "points", lambda: [("tt", "tt", 27.0, 3.30), ("tt63", "tt", 27.0, 3.63)])
+    campaign.stage("mc")
+    campaign.stage("pins")
+    _line_unit(build, "pulse_direct", "fleet", 20_000)
+    _line_unit(build, "pulse_100m", "local", 8_000)
+    _line_unit(build, "idle100", "fleet", 26_000)
+    campaign.stage("dut")
+    decks = sorted(p for p in (build / "stage").glob("*/*.spice") if p.name not in (campaign.DUT.name, *campaign.MODELS))
+    assert len(decks) == 4 + 5 + 4
+    for deck in decks:
+        lines = deck.read_text().splitlines()
+        assert lines.count(".control") == 1 and lines[lines.index(".control") + 1] == "set num_threads=1", deck
+
+
+def test_the_provenance_names_the_backends_that_ran():
+    empty = {"engine": [], "pdk": [], "worker_klt": [], "client_klt": [], "instances": []}
+    local = {"engine": ["47"], "klt": ["0.10.13"], "pdk": ["gf180mcuD, open_pdks 1234"], "pdk_root": "/pdk/gf180mcuD"}
+    lines = collect.provenance_lines({"fleet": empty, "local": local, "replay": "Icarus Verilog version 13.0"})
+    assert lines[0] == ("- Dispatch host units: ngspice 47; klt 0.10.13; PDK gf180mcuD, open_pdks 1234 at `/pdk/gf180mcuD`.")
+    assert lines[1] == "- The replay into the RTL ran under Icarus Verilog version 13.0."
+    lines = collect.provenance_lines({"fleet": {**empty, "engine": ["47"], "pdk": ["gf180mcuD, open_pdks 1234"]},
+                                       "local": local, "replay": "Icarus Verilog version 13.0"})
+    assert lines[0].startswith("- Batch fleet units: ngspice 47 on none; worker klt none; client klt none; "
+                               "PDK gf180mcuD, open_pdks 1234.")
+    assert len(lines) == 3
