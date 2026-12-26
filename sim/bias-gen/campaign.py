@@ -146,18 +146,11 @@ def submit(group: str, resume: bool) -> int:
 
 
 def run_local(uid: str) -> int:
-    meta = json.loads((BUILD / "units.json").read_text())[uid]
-    request = json.loads((BUILD / f"{meta['group']}.request.json").read_text())
-    request["decks"] = [d for d in request["decks"] if d["id"] == uid]
-    request["backend"] = "local"
-    one = BUILD / f"local-{uid}.request.json"
-    one.write_text(json.dumps(request))
-    out = BUILD / f"local-{uid}"
-    env = dict(os.environ, KLT_SIM_MAX_WORKERS="1", PDK_ROOT=str(pdk_mod.find_pdk(SIM).path.parent))
-    done = subprocess.run(["klt", "sim", str(one), "--backend", "local", "--format", "json", "-o", str(out),
-                           "--report-out", str(out / "report.json")], capture_output=True, text=True, cwd=REPO, env=env, check=False)
-    print(f"klt sim exit {done.returncode}")
-    return done.returncode
+    """One debug point locally (allowed: a single unit, never a grid)."""
+    meta = json.loads((BUILD / "units.json").read_text())
+    if uid not in meta:
+        raise SystemExit(f"no unit {uid!r}")
+    return batch.run_local(BUILD / f"{meta[uid]['group']}.request.json", uid, cwd=REPO)
 
 
 # ---------------------------------------------------------------------------

@@ -81,12 +81,13 @@ netlisted with the same `klt netlist` commands on `eth_rx_fe.sch`, output
   slicer.
 - `netlist/eth_rx_fe.spice` -- the exported block netlist the bench includes.
 
-Tail currents are `nfet_03v3` mirrors (W 40 um, L 1 um per 50 uA unit) of one
-50 uA input on `ibias`, into the diode `MBN`: followers 2 units, equalizer
-tail 4, each slicer pair 2. The threshold reference still arrives as two ideal
-voltages from the bench. Records up to issue #55 were taken with ideal current
-sources inside the cell (100 / 200 / 100 uA); the benches as generated now
-drive `ibias` from an ideal 50 uA source.
+Tail currents are `nfet_03v3` mirrors (W 40 um, L 1 um per 50 uA unit; the
+equalizer tail's unit 41 um, see below) of one 50 uA input on `ibias`, into
+the diode `MBN`: followers 2 units, equalizer 4, each slicer pair 2. The
+threshold reference still arrives as two ideal voltages from the bench.
+Records up to issue #55 were taken with ideal current sources inside the
+cell (100 / 200 / 100 uA); the benches as generated now drive `ibias` from
+an ideal 50 uA source.
 
 What the #49 single-corner record shows, on that issue's netlist (W 20 um
 slicer pairs, 120 mV reference; tt / 27 C / 3.30 V, ideal tail sources and
@@ -170,6 +171,31 @@ The 100 m replay counts below are for a 1.00 V peak launch.
 
 At ss / 27 C / 3.30 V, code 01 decodes all 2047 UIs correctly with 1 ns of
 timing margin. Its analog slicing margin is −44.9 mV.
+
+**The cause is the equalizer's tail current, and its mirror is now 41/40.**
+The regression above is not the mirror's output resistance or capacitance:
+on the 100 m replay at tt / 27 C / 3.30 V, 1.00 V peak, a 20 pF bypass on
+the equalizer tail node `st` leaves code 10 at 13 errors behind a 155 mV
+eye, an ideal 200 uA tail with a 60 kohm output resistance gives 0 errors
+and 226 mV, and an ideal 195.3 uA tail -- what `MTEQ` delivered, 2.4 %
+short of a 4:1 copy because its drain sits at 0.29 V against the diode's
+0.78 V -- reproduces the failure at 6 errors and 159 mV. The 100 m eye
+follows that current because the edges of an isolated symbol steer the
+boosted pair to one side, where the tail current sets how far the output
+goes: between 195.3 and 205 uA the smallest outer level moves from 507 to
+691 mV while the zero level's excursion grows from ±348 to ±446 mV, and
+the eye is the smaller difference of the two. `MTEQ` is 41 um wide per unit
+(the other mirrors keep 40 um, all at L 1 um so their thresholds match the
+diode's), which restores 200 uA at tt: locally, code 10 decodes the nominal
+100 m replay with 0 errors, a 223 mV eye, 42 mV of slicing margin and 1 ns
+of timing margin, and at 0 m code 00 makes 0 errors with a 1363 mV eye
+over 3 ns of timing margin. The current is still the weak point: at
+205 uA the zero level comes within 4 mV of a threshold, so over PVT the
+100 m result will move with the mirror's current. The campaign record on
+this netlist is
+[20261226-052205-29bb988](../sim/rx-front-end/records/20261226-052205-29bb988.md)
+(incomplete: the fleet refused the full decks, the terminal grid and 46 of
+the 94 staged replay decks).
 
 ## Bias generator (issue #65)
 

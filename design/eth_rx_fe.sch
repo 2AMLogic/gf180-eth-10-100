@@ -17,7 +17,8 @@ T {Slicers: XSLP puts eqp on inp (sp high above the positive threshold), XSLN pu
 T {below the negative one); both take vrefn on refp and vrefp on refn. At the equalizer output (inverted from the pins) sp is high} 0 -135 0 0 0.3 0.3 {layer=15}
 T {while v(eqp) - v(eqn) < -(v(vrefp) - v(vrefn)), sn while v(eqp) - v(eqn) > +(v(vrefp) - v(vrefn)).} 0 -120 0 0 0.3 0.3 {layer=15}
 T {ibias takes 50 uA from the bias generator into MBN; MTFP, MTFN, MTEQ and the slicer tails mirror it;} 0 -105 0 0 0.3 0.3 {layer=15}
-T {vrefp / vrefn arrive as ideal voltages from the bench.} 0 -90 0 0 0.3 0.3 {layer=15}
+T {MTEQ by 41/40 um: its 0.29 V node costs a 4:1 copy 2.4 % to channel-length modulation, and the 100 m eye} 0 -90 0 0 0.3 0.3 {layer=15}
+T {follows the tail current (195 uA: no code decodes it; 200 uA: code 10 does). vrefp / vrefn arrive as ideal voltages.} 0 -75 0 0 0.3 0.3 {layer=15}
 C {devices/iopin.sym} 0 0 0 0 {name=p_rxp lab=rxp}
 C {devices/iopin.sym} 0 40 0 0 {name=p_rxn lab=rxn}
 C {devices/iopin.sym} 0 80 0 0 {name=p_avdd lab=avdd}
@@ -413,7 +414,7 @@ lab=vss}
 C {devices/lab_pin.sym} 2690 700 0 0 {name=p3 sig_type=std_logic lab=vss}
 C {symbols/nfet_03v3.sym} 1760 700 0 0 {name=MTEQ
 L=1u
-W=40u
+W=41u
 nf=1
 m=4
 model=nfet_03v3
