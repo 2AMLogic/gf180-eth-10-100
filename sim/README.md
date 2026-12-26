@@ -62,9 +62,11 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
 - `rx-squelch/` — the 10BASE-T receive comparator with squelch (issue #66):
   `stimuli.py` defines the direct-pin cases, `gen_benches.py` authors
   `rx-squelch-tran/` and `rx-squelch-mc/`, `campaign.py` stages them over
-  M45 plus the resistor corners, launches the request on the batch fleet
-  (`submit`), reads the job back (`status`, `attach`), `grade.py` replays the
-  comparator outputs through the qualification RTL and `eth_10baset` in Icarus
+  M45 plus the resistor corners. Each `submit` saves its request, inputs and
+  KLT logs under `_build/submit-*/`. After admission, `status` and `attach`
+  use that job's receipt and saved request. Run `collect` after `attach`
+  returns the job's report and unit files. `grade.py` replays the comparator
+  outputs through the qualification RTL and `eth_10baset` in Icarus
   (`squelch_tb.v`) at ten clock phases, and `record.py` writes the record.
 - `bias-gen/` — the bias generator (issue #65): `gen_benches.py` authors the
   generator benches `bias-gen-{op,startup,dead,eq}/` (currents and loop gain,

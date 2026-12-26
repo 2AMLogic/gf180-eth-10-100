@@ -10,6 +10,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[2]
 SIM = REPO / "sim"
 BENCH = SIM / "rx-squelch"
@@ -98,27 +100,177 @@ def test_data_check_is_the_look_up_at_every_latency():
     assert grading.data_mismatches([], 1) == (ones, grading.LATENCY_NS[len(grading.LATENCY_NS) // 2])
 
 
-def fleet() -> dict:
-    return {"status": "pass", "unit_count": 126, "passed": 126, "errored": 0, "timed_out": 0,
-            "environment": {"remote": {"job_id": "klt-sim-0000000000cc"}}}
+UNIT = "mc_tt_27c_3.30v"
+JOB_A, JOB_B = "klt-sim-0000000000aa", "klt-sim-0000000000bb"
 
 
-def test_a_launch_the_fleet_refused_is_named_after_the_run(tmp_path, monkeypatch):
-    monkeypatch.setattr(campaign, "BUILD", tmp_path)
-    assert "Earlier launches" not in record.fleet_line(fleet())
-    (tmp_path / "refused").mkdir()
-    for job, at in (("klt-sim-0000000000bb", "2026-12-26T08:20:00+00:00"),
-                    ("klt-sim-0000000000aa", "2026-12-26T07:47:01+00:00")):
-        (tmp_path / "refused" / f"{job}.json").write_text(json.dumps({
-            "job_id": job, "refused_at": at, "code": "batch_no_capacity", "limit": "shared_vcpu_budget",
-            "message": "no room (capacity wait budget of 1800s exhausted after 8 launch attempt(s))"}))
-    assert [r["job_id"] for r in campaign.refused_launches()] == ["klt-sim-0000000000aa", "klt-sim-0000000000bb"]
-    line = record.fleet_line(fleet())
-    assert "jobs klt-sim-0000000000cc" in line
-    assert line.endswith("klt-sim-0000000000aa at 2026-12-26T07:47:01+00:00 (batch_no_capacity, shared_vcpu_budget; "
-                         "capacity wait budget of 1800s exhausted after 8 launch attempt(s); "
-                         "klt-sim-0000000000bb at 2026-12-26T08:20:00+00:00 (batch_no_capacity, shared_vcpu_budget; "
-                         "capacity wait budget of 1800s exhausted after 8 launch attempt(s)")
+@pytest.fixture
+def staged(tmp_path, monkeypatch):
+    for attr, path in (("BUILD", tmp_path), ("STAGE", tmp_path / "stage"),
+                       ("OUT", tmp_path / "fleet"), ("RECORDS", tmp_path / "records")):
+        monkeypatch.setattr(campaign, attr, path)
+    monkeypatch.setitem(sys.modules, "record", record)
+    monkeypatch.setattr(grading, "build", lambda tmp: tmp / "unused.vvp")
+    campaign.STAGE.mkdir()
+    (campaign.STAGE / "eth_rx_squelch.spice").write_text('.include "models/threshold pins.inc"\n')
+    (campaign.STAGE / "models").mkdir()
+    (campaign.STAGE / "models/threshold pins.inc").write_text("* thresholds\n")
+    (campaign.STAGE / "samples.csv").write_text("1,2,3\n")
+    (campaign.STAGE / "point.spice").write_text(".include eth_rx_squelch.spice\n")
+    request = tmp_path / "all.request.json"
+    request.write_text(json.dumps({"decks": [{"id": UNIT, "deck": "stage/point.spice",
+                                               "inputs": ["stage/samples.csv"]}],
+                                   "options": {"max_workers": 8}}))
+    return request
+
+
+def run_with_klt(monkeypatch, args, respond):
+    """Use the campaign entry point and run its normal stdout/stderr handling."""
+    def run(cmd, *, stdout, stderr, **kwargs):
+        assert cmd[:2] == ["klt", "sim"]
+        code, payload, log = respond(cmd)
+        stdout.write(json.dumps(payload))
+        stderr.write(log)
+        return campaign.subprocess.CompletedProcess(cmd, code)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(campaign.subprocess, "run", run)
+        return campaign.main(args)
+
+
+def submit_job(monkeypatch, job, error=None):
+    def respond(cmd):
+        assert "--submit-only" in cmd and Path(cmd[2]).name == "all.request.json"
+        log = f"klt sim: batch job {job} submitting to storage\n"
+        if error is not None:
+            return 1, {"error": error}, log
+        return 0, {"status": "submitted", "job_id": job}, log
+
+    return run_with_klt(monkeypatch, ["submit", "0"], respond)
+
+
+def attach_job(monkeypatch, job, *, marker=1, code=0, state="done", report_job=None):
+    def respond(cmd):
+        assert cmd[cmd.index("--attach") + 1] == job
+        dest = Path(cmd[cmd.index("-o") + 1])
+        unit_dir = dest / UNIT
+        unit_dir.mkdir()
+        if marker is not None:
+            (unit_dir / "stdout.bin").write_text(f"m_marker = {marker}\n")
+        payload = {"outdir": str(dest), "status": "error" if code else "pass", "unit_count": 1,
+                   "passed": 1, "timed_out": 0, "errored": 0,
+                   "environment": {"remote": {"job_id": report_job or job, "state": state}},
+                   "units": [{"id": UNIT, "status": "pass", "exit_code": 0, "stdout": f"{UNIT}/stdout.bin"}]}
+        Path(cmd[cmd.index("--report-out") + 1]).write_text(json.dumps(payload))
+        return code, payload, ""
+
+    return run_with_klt(monkeypatch, ["attach"], respond)
+
+
+def test_collect_uses_only_the_selected_job_and_completed_attach(staged, monkeypatch):
+    assert submit_job(monkeypatch, JOB_A) == 0
+    assert attach_job(monkeypatch, JOB_A) == 0
+    first, _ = record.load_report(False)
+    (campaign.BUILD / "report.json").write_text(json.dumps(first))  # old shared report
+    assert submit_job(monkeypatch, JOB_B) == 0
+    with pytest.raises(SystemExit, match=JOB_B):
+        campaign.main(["collect"])
+
+    # A transport error left both a report and unit files, but neither is collectable.
+    assert attach_job(monkeypatch, JOB_B, code=1) == 1
+    with pytest.raises(SystemExit, match=JOB_B):
+        campaign.main(["collect"])
+    with pytest.raises(SystemExit, match="does not belong"):
+        attach_job(monkeypatch, JOB_B, report_job=JOB_A)
+
+    assert attach_job(monkeypatch, JOB_B, marker=None) == 0
+    with pytest.raises(SystemExit, match="Missing collected artifact"):
+        campaign.main(["collect"])
+    assert not campaign.RECORDS.exists()
+
+    assert attach_job(monkeypatch, JOB_B, marker=2) == 0
+    assert campaign.main(["collect"]) == 1  # one synthetic stream, no complete grid
+    data = json.loads(next(campaign.RECORDS.glob("*.json")).read_text())
+    assert data["fleet_job_id"] == JOB_B and data["units"][UNIT]["measurements"]["marker"] == 2
+    md = next(campaign.RECORDS.glob("*.md")).read_text()
+    assert JOB_B in md and JOB_A not in md
+
+    published = campaign.OUT / JOB_B / "report.json"
+    other = json.loads(published.read_text())
+    other["outdir"] = first["outdir"]
+    published.write_text(json.dumps(other))
+    with pytest.raises(SystemExit, match="does not belong"):
+        campaign.main(["collect"])
+
+
+def test_older_submit_receipt_can_reattach(staged, monkeypatch):
+    receipt = {"schema_version": 1, "status": "submitted", "job_id": JOB_A}
+    (campaign.BUILD / "submit.json").write_text(json.dumps(receipt))
+    assert campaign.request_for(receipt) == staged
+    with pytest.raises(SystemExit, match=JOB_A):
+        campaign.main(["collect"])
+    assert attach_job(monkeypatch, JOB_A) == 0
+    fleet, _ = record.load_report(False)
+    assert fleet["environment"]["remote"]["job_id"] == JOB_A
+    assert fleet["refused_launches"] == []
+
+
+def test_error_verdicts_are_collectable_only_after_the_job_finishes(staged, monkeypatch):
+    assert submit_job(monkeypatch, JOB_A) == 0
+    assert attach_job(monkeypatch, JOB_A, code=4, state="failed") == 4
+    assert record.load_report(False)[0]["status"] == "error"
+    assert attach_job(monkeypatch, JOB_A, code=4, state="running") == 4
+    with pytest.raises(SystemExit, match=JOB_A):
+        campaign.main(["collect"])
+
+
+def test_failed_submit_preserves_the_admitted_job_and_its_request(staged, monkeypatch):
+    assert submit_job(monkeypatch, JOB_A) == 0
+    original = staged.read_bytes()
+    staged.write_text(staged.read_text().replace('"max_workers": 8', '"max_workers": 4'))
+    (campaign.STAGE / "eth_rx_squelch.spice").write_text("* DUT B\n")
+    error = {"message": "upload failed before provisioner was called"}
+    assert submit_job(monkeypatch, JOB_B, error) == 1
+    assert not (campaign.BUILD / "refused").exists()
+    assert any(error["message"] in p.read_text() for p in campaign.BUILD.glob("submit-*/submit.json"))
+
+    def status_response(cmd):
+        request = Path(cmd[2])
+        assert cmd[3:] == ["--job-status", JOB_A, "--format", "json"]
+        assert request.name == "all.request.json" and request.read_bytes() == original
+        assert (request.parent / "stage/eth_rx_squelch.spice").read_text() == '.include "models/threshold pins.inc"\n'
+        return 0, {"job_id": JOB_A, "state": "running"}, ""
+
+    assert run_with_klt(monkeypatch, ["status"], status_response) == 0
+    assert attach_job(monkeypatch, JOB_A) == 0
+
+
+@pytest.mark.parametrize("changed", ["all.request.json", "stage/point.spice", "stage/eth_rx_squelch.spice",
+                                     "stage/models/threshold pins.inc", "stage/samples.csv"])
+def test_only_earlier_refusals_of_identical_inputs_are_named(staged, monkeypatch, changed):
+    error = {"code": "batch_no_capacity", "limit": "shared_vcpu_budget",
+             "message": "no room (capacity wait budget of 1800s exhausted after 8 launch attempt(s))"}
+    assert submit_job(monkeypatch, JOB_A, error) == 1
+    path = campaign.BUILD / changed
+    if path == staged:
+        path.write_text(path.read_text().replace('"max_workers": 8', '"max_workers": 4'))
+    else:
+        path.write_text(path.read_text() + "* revised\n")
+    assert submit_job(monkeypatch, JOB_B, error) == 1
+    other = "klt-sim-033"
+    assert submit_job(monkeypatch, other, {"code": "batch_concurrency_cap"}) == 1
+    # Historical entries had no staged-input digest. Their request is unknown.
+    (campaign.BUILD / "refused/klt-sim-00.json").write_text(json.dumps({"job_id": "klt-sim-00", **error}))
+    (campaign.STAGE / "unused.spice").write_text("* outside the submitted deck closure\n")
+    selected = "klt-sim-0000000000cc"
+    assert submit_job(monkeypatch, selected) == 0
+    assert attach_job(monkeypatch, selected) == 0
+    assert submit_job(monkeypatch, "klt-sim-dd", error) == 1
+    line = record.fleet_line(record.load_report(False)[0])
+    assert f"jobs {selected}" in line and JOB_B in line and JOB_A not in line
+    assert line.index(JOB_B) < line.index(other) and "(batch_concurrency_cap)" in line
+    assert "klt-sim-00 at" not in line and "klt-sim-dd" not in line
+    assert "shared_vcpu_budget" in line and "8 launch attempt(s)" in line
 
 
 def test_the_launch_error_is_read_from_either_stream():

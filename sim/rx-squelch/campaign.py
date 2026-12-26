@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 os.environ.setdefault("GF180_PDK_PATH", str(Path.home() / ".ciel" / "gf180mcuD"))
@@ -42,6 +43,9 @@ BUILD = HERE / "_build"
 STAGE = BUILD / "stage"
 OUT = BUILD / "fleet"
 RECORDS = HERE / "records"
+REQUEST = "all.request.json"
+JOB_ID = r"klt-sim-[0-9a-f]+"
+CAPACITY_REFUSALS = {"batch_no_capacity", "batch_concurrency_cap"}
 PDK = "gf180mcuD"
 #: Seconds klt sim keeps retrying a capacity refusal (the fleet is shared).
 CAPACITY_WAIT_S = "1800"
@@ -79,16 +83,14 @@ def stage() -> None:
     request = {"backend": "batch", "models": {"pdk": PDK}, "decks": decks,
                "options": {"threads_per_worker": 1, "max_workers": WORKERS, "require_pdk_match": True},
                "batch": {"job_timeout_s": 3500}}
-    (BUILD / "all.request.json").write_text(json.dumps(request, indent=1) + "\n")
+    (BUILD / REQUEST).write_text(json.dumps(request, indent=1) + "\n")
 
 
-def klt(cmd: list[str], stem: str) -> int:
-    """Run one ``klt sim`` client call; its stdout and stderr stay under BUILD."""
-    BUILD.mkdir(exist_ok=True)
-    with open(BUILD / f"{stem}.log", "w") as fh:
-        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
-    (BUILD / f"{stem}.json").write_text(done.stdout)
-    print(f"klt sim exit {done.returncode}", flush=True)
+def klt(cmd: list[str], stem: Path) -> int:
+    """Keep both streams, including diagnostics from an interrupted client."""
+    with stem.with_suffix(".log").open("w") as err, stem.with_suffix(".json").open("w") as out:
+        done = subprocess.run(cmd, stdout=out, stderr=err, cwd=REPO, check=False)
+    print(f"klt sim exit {done.returncode} (see {stem}.log and {stem}.json)", flush=True)
     return done.returncode
 
 
@@ -106,58 +108,112 @@ def error_envelope(stdout: str, stderr: str) -> dict:
     return {}
 
 
-def submit(wait_s: str = CAPACITY_WAIT_S) -> int:
-    """Upload and launch the request and return (``--submit-only``): with the
-    capacity wait and the job window the job outlives one client call, so
-    ``attach`` reads it back. A launch the fleet did not admit is written
-    to ``refused/`` so the record can say so."""
-    cmd = ["klt", "sim", str(BUILD / "all.request.json"), "--backend", "batch", "--submit-only",
-           "--wait-for-capacity", wait_s, "--format", "json", "-o", str(OUT)]
-    code = klt(cmd, "submit")
-    if code:
-        log = (BUILD / "submit.log").read_text()
-        job = re.search(r"batch job (klt-sim-[0-9a-f]+)", log)
-        if job:
-            error = error_envelope((BUILD / "submit.json").read_text(), log)
-            (BUILD / "refused").mkdir(exist_ok=True)
-            (BUILD / "refused" / f"{job[1]}.json").write_text(json.dumps({
-                "job_id": job[1], "refused_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
-                "code": error.get("code"), "limit": error.get("limit"), "message": error.get("message")},
-                indent=1) + "\n")
-    return code
-
-
-def refused_launches() -> list[dict]:
-    """Every launch of this campaign the fleet did not admit, oldest first."""
+def refused_launches(staged_sha256: str) -> list[dict]:
+    """Confirmed earlier refusals with the same request, decks and inputs."""
     found = [json.loads(p.read_text()) for p in (BUILD / "refused").glob("klt-sim-*.json")]
-    return sorted(found, key=lambda r: r["refused_at"])
+    return sorted((r for r in found if r.get("staged_sha256") == staged_sha256
+                   and r.get("code") in CAPACITY_REFUSALS), key=lambda r: r["refused_at"])
 
 
-def job_id() -> str:
-    """The job ``submit`` launched, from its receipt."""
+def submit(wait_s: str = CAPACITY_WAIT_S) -> int:
+    """Only a successful submit replaces the selected job. Every attempt keeps its own logs."""
+    if not (BUILD / REQUEST).is_file():
+        raise SystemExit("Run stage before submit.")
+    attempt = Path(tempfile.mkdtemp(prefix="submit-", dir=BUILD))
+    request = attempt / REQUEST
+    shutil.copyfile(BUILD / REQUEST, request)
+    shutil.copytree(STAGE, attempt / "stage")
+    digest = batch.request_identity(request)
+    previous = refused_launches(digest)
+    cmd = ["klt", "sim", str(request), "--backend", "batch", "--submit-only",
+           "--wait-for-capacity", wait_s, "--format", "json", "-o", str(attempt)]
+    code = klt(cmd, attempt / "submit")
+    if code:
+        stdout = (attempt / "submit.json").read_text()
+        log = (attempt / "submit.log").read_text()
+        error = error_envelope(stdout, log)
+        job = re.search(rf"batch job ({JOB_ID})\b", log)
+        if job and error.get("code") in CAPACITY_REFUSALS:
+            refused = BUILD / "refused"
+            refused.mkdir(exist_ok=True)
+            entry = {"job_id": job[1], "staged_sha256": digest, "code": error["code"],
+                     "limit": error.get("limit"), "message": error.get("message"),
+                     "refused_at": dt.datetime.now(dt.timezone.utc).isoformat()}
+            path = attempt / "refusal.json"
+            path.write_text(json.dumps(entry, indent=1) + "\n")
+            path.replace(refused / f"{job[1]}.json")
+        return code
+
+    receipt = read_receipt(attempt / "submit.json")
+    receipt.update(attempt=attempt.name, staged_sha256=digest, refused_launches=previous)
+    path = attempt / "selected.json"
+    path.write_text(json.dumps(receipt, indent=1) + "\n")
+    path.replace(BUILD / "submit.json")
+    return 0
+
+
+def read_receipt(path: Path) -> dict:
     try:
-        return json.loads((BUILD / "submit.json").read_text())["job_id"]
-    except (OSError, ValueError, KeyError):
-        log = BUILD / "submit.log"
-        tail = log.read_text()[-1200:] if log.is_file() else ""
-        raise SystemExit(f"submit.json names no job: the fleet admitted no launch.\n{tail}") from None
+        receipt = json.loads(path.read_text())
+    except (OSError, ValueError):
+        receipt = None
+    if (not isinstance(receipt, dict) or receipt.get("status") != "submitted"
+            or not re.fullmatch(JOB_ID, str(receipt.get("job_id")))):
+        raise SystemExit(f"No admitted job receipt in {path}. Inspect the submit logs.")
+    return receipt
+
+
+def request_for(receipt: dict) -> Path:
+    # Receipts written before request snapshots used the original staging directory.
+    return BUILD / receipt.get("attempt", "") / REQUEST
 
 
 def status() -> int:
-    return klt(["klt", "sim", "--job-status", job_id(), "--format", "json"], "status")
+    receipt = read_receipt(BUILD / "submit.json")
+    return klt(["klt", "sim", str(request_for(receipt)), "--job-status", receipt["job_id"],
+                "--format", "json"], BUILD / "status")
+
+
+def read_job_report(path: Path, job: str) -> dict:
+    try:
+        report = json.loads(path.read_text())
+        report_job = report["environment"]["remote"]["job_id"]
+        artifacts = Path(report["outdir"]).resolve()
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise SystemExit(f"No usable collected report for {job} ({exc}). Run attach.") from None
+    if report_job != job or artifacts.parent != OUT / job:
+        raise SystemExit(f"Report or artifact directory does not belong to {job}")
+    return report
 
 
 def attach() -> int:
-    """Wait for the launched job, then collect its units and report."""
-    cmd = ["klt", "sim", str(BUILD / "all.request.json"), "--backend", "batch", "--attach", job_id(),
-           "--format", "json", "-o", str(OUT), "--report-out", str(BUILD / "report.json")]
-    return klt(cmd, "stdout")
+    """Publish a report only after KLT collects into a fresh directory for this job."""
+    receipt = read_receipt(BUILD / "submit.json")
+    job = receipt["job_id"]
+    root = OUT / job
+    root.mkdir(parents=True, exist_ok=True)
+    published = root / "report.json"
+    published.unlink(missing_ok=True)
+    dest = Path(tempfile.mkdtemp(prefix="attach-", dir=root))
+    path = dest / "report.json"
+    cmd = ["klt", "sim", str(request_for(receipt)), "--backend", "batch", "--attach", job,
+           "--format", "json", "-o", str(dest), "--report-out", str(path)]
+    code = klt(cmd, dest / "attach")
+    # KLT exits 4 for a returned deck report with errored units. A terminal
+    # report still supplies partial coverage; a poll or transport failure doesn't.
+    if code in (0, 4):
+        report = read_job_report(path, job)
+        if report["outdir"] != str(dest):
+            raise SystemExit(f"Report for {job} names a different attach directory")
+        if code == 0 or report["environment"]["remote"].get("state") in ("done", "failed", "timeout"):
+            path.replace(published)
+    return code
 
 
 def local(uid: str) -> int:
     """One unit on this host (a debug probe, never a grid)."""
     group = uid.split("_")[0]
-    request = json.loads((BUILD / "all.request.json").read_text())
+    request = json.loads((BUILD / REQUEST).read_text())
     request["decks"] = [d for d in request["decks"] if d["id"] == uid]
     request["backend"] = "local"
     request.pop("batch")
@@ -177,12 +233,6 @@ def local(uid: str) -> int:
     for unit in json.loads(done.stdout).get("units", []):
         print(unit["id"], unit["status"], unit.get("exit_code"), unit.get("duration_s"), unit.get("diagnostics"))
     return done.returncode
-
-
-def find_unit(uid: str, name: str, local: bool = False) -> Path | None:
-    root = BUILD / f"local-{uid}" if local else OUT
-    found = sorted(root.rglob(f"{uid}/{name}"))
-    return found[-1] if found else None
 
 
 def main(argv: list[str]) -> int:
