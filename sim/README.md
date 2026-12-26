@@ -44,7 +44,13 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   conventions, and is marked `proposed` because that spec is proposed, not
   ratified. The status travels with every verdict as `limits_status`, and
   every failure line names the row it violates. The limits grade; no row is
-  claimed met, since no line driver exists yet.
+  claimed met, since no line driver exists yet. `tx_grade.py` grades one
+  unit's outputs with it -- the MDI trace of an MLT-3 or 10BASE-TX traffic
+  unit (rows 9, 11, 12 and 14) and the 64-code trim sweep of a trim unit (row
+  10, with the 0.4 provisioning guard band) -- and is the one grader both TX
+  campaigns import, `tx-line-driver/campaign.py` and `bias-gen/campaign.py`,
+  so a unit on the real bias generator and its ideal-bias twin are graded
+  alike.
 - `tx-line-driver/` — the TX line driver benches (issue #48):
   `gen_benches.py` authors the three experiment directories
   `tx-driver-mlt3/` (100BASE-TX MLT-3 traffic: rows 9, 11, 12 and the row 26
@@ -55,7 +61,8 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   the harness, ships them to the batch fleet as a `klt sim` deck list
   (`stage`, `submit`) and grades what comes back into an append-only record
   under `records/` (`collect`). The waveforms come home as `mdi.txt` outputs
-  and are graded by `measure/tx_waveform.py`; `limits/tx_10baset.json` (row
+  and are graded by `measure/tx_grade.py` (which measures with
+  `measure/tx_waveform.py`); `limits/tx_10baset.json` (row
   14: half-bit and link-pulse sampling) and `limits/tx_trim.json` (row 10:
   monotonicity, range, step) hold those thresholds. Every record says that
   the reference currents are ideal and the evidence is schematic.
@@ -76,7 +83,9 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   and against the frozen ideal-source netlist (`bias-rx-*/`). `campaign.py`
   (`stage`, `submit bias|trim|typ`, `collect`, `local`) runs them over M81 (the
   `m81` corner set) on the batch fleet and writes the record under
-  `bias-gen/records/`.
+  `bias-gen/records/`. Its TX trim and traffic units are graded by
+  `measure/tx_grade.py`, the TX line driver campaign's grader, imported as a
+  module; the bias campaign does not load that campaign's script.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the

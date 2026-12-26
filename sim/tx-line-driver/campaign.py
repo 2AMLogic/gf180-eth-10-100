@@ -12,9 +12,10 @@ this script only adds what the fleet needs and what the benches grade:
            staged by basename.
   submit   `klt sim <request> --backend batch --wait-for-capacity 600` (the
            batch fleet; never a local ngspice grid on a dispatch host).
-  collect  parse each unit's measurements, grade the waveforms with
-           sim/measure/tx_waveform.py and write the append-only record under
-           sim/tx-line-driver/records/.
+  collect  parse each unit's measurements, grade them with
+           sim/measure/tx_grade.py (the grader sim/bias-gen/campaign.py
+           shares; it measures with sim/measure/tx_waveform.py) and write the
+           append-only record under sim/tx-line-driver/records/.
 
   python3 sim/tx-line-driver/campaign.py stage [--codes codes.json]
   python3 sim/tx-line-driver/campaign.py submit
@@ -61,7 +62,7 @@ from harness import batch  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import report, runner, testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid  # noqa: E402
-from measure import tx_waveform as tw  # noqa: E402
+from measure.tx_grade import GUARD_FRAC, grade_trim, grade_unit  # noqa: E402
 
 BENCHES = {"mlt3": "tx-driver-mlt3", "10baset": "tx-driver-10baset", "trim": "tx-driver-trim"}
 BUILD = HERE / "_build"
@@ -72,9 +73,6 @@ CAPACITY_WAIT_S = 600
 UNIT_TIMEOUT_S = 200
 #: Decks per fleet job: 17 x 200 s + 120 s fits the fleet's 3600 s whole-job ceiling.
 DECKS_PER_JOB = 17
-#: Provisioning guard band (spec section 6.3): the fraction of each half-window
-#: reserved for voltage and temperature drift when the code is chosen.
-GUARD_FRAC = 0.4
 PDK_REL = "gf180mcuD"
 #: Threshold voltage of the 6 V NMOS unit (W=50u L=2u) at tt / 27 C, from the
 #: model's operating-point `vth`: the sinks' saturation margin is reported
@@ -209,68 +207,8 @@ def run_local(uid: str) -> int:
 
 
 # ---------------------------------------------------------------------------
-# grading
+# record
 # ---------------------------------------------------------------------------
-
-def load_wave(unit_dir: Path) -> tuple[list[float], list[float]]:
-    return tw.load_wrdata(unit_dir / "mdi.txt", 1)
-
-
-def grade_unit(bench: str, unit_dir: Path, measurements: dict[str, float]) -> dict:
-    """One unit's graded result: scalars, the row verdicts, first emission."""
-    result: dict = {"measurements": measurements}
-    if bench == "mlt3":
-        limits = tw.Limits.load()
-        t, v = load_wave(unit_dir)
-        metrics = tw.measure(t, v, levels=limits.levels, band=limits.band, low_pct=limits.low_pct,
-                             high_pct=limits.high_pct, ui=limits.ui_s, hold_uis=limits.hold_uis)
-        verdict = tw.grade(metrics, limits)
-        first = metrics.holds[0] if metrics.holds else None
-        result.update({
-            "row9": {"passed": not [f for f in verdict.failures if f.startswith(f"row {limits.row('peak')}")],
-                     "failures": [f for f in verdict.failures if f.startswith(f"row {limits.row('peak')}")],
-                     "peak_pos": metrics.peak_pos, "peak_neg": metrics.peak_neg,
-                     "holds": [{"t": h.t_sample, "v": h.value} for h in metrics.holds]},
-            "row11": {"passed": not [f for f in verdict.failures if f.startswith(f"row {limits.row('symmetry')}")],
-                      "failures": [f for f in verdict.failures if f.startswith(f"row {limits.row('symmetry')}")],
-                      "symmetry_pct": metrics.symmetry_pct},
-            "row12": {"passed": not [f for f in verdict.failures if f.startswith(f"row {limits.row('rise_fall')}")],
-                      "failures": [f for f in verdict.failures if f.startswith(f"row {limits.row('rise_fall')}")],
-                      "rise_min": min(metrics.rises, default=None), "rise_max": max(metrics.rises, default=None),
-                      "fall_min": min(metrics.falls, default=None), "fall_max": max(metrics.falls, default=None),
-                      "mismatch": metrics.edge_mismatch},
-            "first_emission": None if first is None else {"t": first.t_sample, "peak": abs(first.value),
-                                                          "in_window": limits.peak_min_v <= abs(first.value) <= limits.peak_max_v},
-            "limits_status": verdict.limits_status,
-        })
-    elif bench == "10baset":
-        limits = tw.Limits10.load()
-        t, v = load_wave(unit_dir)
-        verdict = tw.grade_waveform_10baset(t, v, limits)
-        m = verdict.metrics
-        first = m.all_samples[0] if m.all_samples else None
-        result.update({
-            "row14": {"passed": verdict.passed, "failures": verdict.failures, "peak_pos": m.peak_pos,
-                      "peak_neg": m.peak_neg, "n_halfbits": len(m.halfbits), "n_pulses": len(m.pulses),
-                      "pulse": "none scored" if not m.pulses else ", ".join(f"{h.value:.4g} V" for h in m.pulses),
-                      "pulse_samples": [{"t": h.t_sample, "v": h.value, "width": h.duration} for h in m.pulses],
-                      "worst": m.worst},
-            "first_emission": None if first is None else {"t": first.t_sample, "peak": abs(first.value),
-                                                          "in_window": limits.peak_min_v <= abs(first.value) <= limits.peak_max_v},
-            "limits_status": verdict.limits_status,
-        })
-    return result
-
-
-def grade_trim(measurements: dict[str, float]) -> dict[str, tw.VerdictTrim]:
-    limits = tw.LimitsTrim.load()
-    out = {}
-    for mode in ("100", "10"):
-        sweep = tw.TrimSweep(mode, [measurements[f"c{mode}_{c}_pos"] for c in range(64)],
-                             [measurements[f"c{mode}_{c}_neg"] for c in range(64)])
-        out[mode] = tw.grade_trim(sweep, limits, guard_frac=GUARD_FRAC)
-    return out
-
 
 def fmt(x, digits: int = 4) -> str:
     return "n/a" if x is None else f"{x:.{digits}g}"
