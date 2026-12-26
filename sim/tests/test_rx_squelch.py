@@ -476,6 +476,33 @@ def mc_stream(thresholds, without=()):
     return "\n".join(lines) + "\n"
 
 
+def test_mc_record_uses_the_deck_output_crossing_at_high_supply(staged, monkeypatch):
+    pdk = campaign.pdk_mod.Pdk(name="gf180", variant="gf180mcuD", path=staged.parent / "gf180mcuD",
+                               source="test", model_lib_rel="model.spice")
+    monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda _: pdk)
+    campaign.stage()
+    uid = "mc_ff_-40c_3.63v"
+    deck = campaign.STAGE / f"{uid}.spice"
+    measures = [line.strip() for line in deck.read_text().splitlines() if line.strip().startswith("meas dc")]
+    assert measures == [
+        "meas dc tpos when v(pos0)=1.485 rise=1",
+        "meas dc tneg when v(neg0)=1.485 fall=1",
+        "meas dc tdat when v(dat0)=1.485 rise=1",
+    ]
+
+    assert submit_job(monkeypatch, JOB_A) == 0
+    stream = declared("rx-squelch-mc") + mc_stream([(0.42, -0.42, 0.06)] * 200)
+    assert attach_units(monkeypatch, JOB_A, {uid: (stream, None)},
+                        deck_sha256={uid: hashlib.sha256(deck.read_bytes()).hexdigest()}) == 0
+    assert campaign.main(["collect"]) == 1  # one MC unit
+    (path,) = campaign.RECORDS.glob("*.json")
+    data = json.loads(path.read_text())
+    assert data["units"][uid]["deck_bound"] and data["units"][uid]["point"]["vdd"] == 3.63
+    assert data["mc_output_crossing_v"] == 1.485
+    method = next(line for line in path.with_suffix(".md").read_text().splitlines() if line.startswith("- MC:"))
+    assert "fixed 1.485 V comparator-output crossing" in method
+
+
 def test_parse_draws_reads_each_draw_and_leaves_one_without_a_crossing_empty():
     thresholds = [(0.42, -0.43, 0.06), (0.44, -0.45, 0.07), (0.46, -0.41, 0.06)]
     text = mc_stream(thresholds, without={(1, "tneg"), (2, "tpos")})

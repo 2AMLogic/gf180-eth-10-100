@@ -300,7 +300,9 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
                "- **Polarity**: for the inverted frames rx_data is the exact complement of the launched bits; eth_10baset does not decode a swapped pair (polarity correction is not part of this block), so its bit comparison is applied to the non-inverted frames only. The inverted ones are compared half bit by half bit at rx_data.",
                "- **Delay**: the outputs leave the RTL through a 48-cycle delay line, so carrier is decided before the frame's first half bit comes out; 'carrier on' and 'carrier off' are the edges of that gate.", ""]
 
+    crossing = f"fixed {st.MC_OUTPUT_CROSSING_V:g} V comparator-output crossing"
     stats = ["## Squelch threshold under mismatch (200 local-mismatch draws per point, DC, differential volts)", "",
+             f"The sweep measures the RX differential at the {crossing}. Negative squelch thresholds are tabulated as magnitudes. "
              "Mean, sigma and the extrema are taken over the draws whose measurement found a crossing in the +/-0.8 V sweep. "
              "A draw with none has no threshold inside it, and its point is graded outside 300 to 585 mV whatever the other draws say.", "",
              "| point | positive mean / sigma | 3 sigma range | negative mean / sigma | 3 sigma range | sample extrema (both signs) | draws with no crossing (pos / neg / data) | inside 300 to 585 mV | data threshold mean +/- 3 sigma |",
@@ -379,8 +381,8 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
     loading = ["## Loading", "",
                "Added at each RX pin: the gates of three nfet_06v0 devices (W 8 um, L 1 um each, 24 um^2 of gate in all), beside the receive front end's followers. Row 16 return loss is not measured here (issue #68).", ""]
 
-    overall = [f"| mismatch MC, 3 sigma inside 300 to 585 mV | {len(mc) - len(outside)} of {len(mc)} | {min(lows) * 1000:.0f} to {max(highs) * 1000:.0f} mV over the draws with a crossing; "
-               + ("see the table for the points outside" if outside else "no draw without a crossing") + " |" if mc else "| mismatch MC | 0 | not graded |",
+    overall = [f"| mismatch MC, 3 sigma inside 300 to 585 mV | {len(mc) - len(outside)} of {len(mc)} | {min(lows) * 1000:.0f} to {max(highs) * 1000:.0f} mV over draws reaching the {crossing}. "
+               + ("See the table for the points outside." if outside else "Both squelch outputs crossed in every draw.") + " |" if mc else "| mismatch MC | 0 | not graded |",
                f"| negative control fails as it must | {'yes' if control_ok else 'NO'} | |",
                f"| terminal voltages | {n_term} of {len(tran)} | |", ""]
     summary += overall
@@ -402,13 +404,15 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
               f"- Transient: ngspice, KLU, Gear, abstol 1e-10, 1 ns output grid, {len(st.CASES)} instances of the DUT per deck (sim/rx-squelch/stimuli.py defines every waveform). Frame: 64 preamble/SFD bits and 32 payload bits at 10 Mb/s, then a 250 ns start-of-idle high. Edge times are 0-100 %: 5 ns, and 31.25 ns (25 ns 10-90 %, row 15's limit) for the slow cases.",
               "- Grading: each comparator output is thresholded at AVDD/2 on the 1 ns grid and replayed through rtl/eth_10baset_squelch.v and rtl/eth_10baset.v in Icarus at a 10 ns clock, once for each of the ten 1 ns clock phases. A case passes only if it passes at all ten. The raw comparator outputs are kept beside this record (run-length form).",
               "- Data check: rx_data sampled at the middle of every half bit, at one constant latency per run, against the launched level.",
-              "- MC: DC sweep of the pin differential (2 mV step, interpolated), sw_stat_mismatch=1, sw_stat_global=0, setseed 1, 200 draws. The threshold of a draw is where the comparator output crosses AVDD/2; mean, sigma and extrema are over the draws that have one.",
+              "- MC: DC sweep of the pin differential (2 mV step, interpolated), sw_stat_mismatch=1, sw_stat_global=0, setseed 1, 200 draws. "
+              f"The input threshold is interpolated at the {crossing}. Half the minimum AVDD (2.97 V) gives one absolute output level for comparing DC transfer curves across supplies.",
               "- Reproduce: `python3 sim/rx-squelch/gen_benches.py`, then `campaign.py stage`, `submit`, `attach`, `collect` (or `local <unit>` and `collect --local`).", ""]
 
     for r in results.values():
         if "draws" in r:
             r["draws"] = {k: [None if x is None else round(x, 5) for x in v] for k, v in r["draws"].items()}
-    data = {"record_id": rid, "git": git, "dut_sha256_16": dut, "replay_sha256_16": replay, "units": results}
+    data = {"record_id": rid, "git": git, "dut_sha256_16": dut, "replay_sha256_16": replay,
+            "mc_output_crossing_v": st.MC_OUTPUT_CROSSING_V, "units": results}
     if not fleet.get("local"):
         data["fleet_job_id"] = fleet["environment"]["remote"]["job_id"]
         data["staged_sha256"] = fleet["staged_sha256"]

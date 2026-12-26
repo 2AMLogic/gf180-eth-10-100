@@ -1,6 +1,6 @@
 {
   "name": "rx_squelch_mc",
-  "description": "10BASE-T squelch and data thresholds under local mismatch, 200 draws per PVT point with one seed stream (issue #66).",
+  "description": "10BASE-T squelch and data thresholds at a fixed 1.485 V comparator-output crossing (half the minimum AVDD), 200 local-mismatch draws per PVT point with one seed stream (issue #66).",
   "claim": "None. Schematic-level interim evidence on design/netlist/eth_rx_squelch.spice; scores no spec row (spec section 2.3).",
   "netlist": "rx_squelch_mc.spice",
   "subckts": [

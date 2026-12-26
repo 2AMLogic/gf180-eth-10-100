@@ -1,13 +1,16 @@
-"""Direct-pin stimuli of the 10BASE-T squelch bench (spec rows 19, section 4.4):
-one definition of every case, shared by the deck generator and the grader.
+"""Direct-pin stimuli and measurement levels for the 10BASE-T squelch bench
+(spec row 19, section 4.4), shared by the deck generator and the grader.
 
-Levels are differential peak volts, v(rxp) - v(rxn), applied at the RX pins
+Stimulus levels are differential peak volts, v(rxp) - v(rxn), applied at the RX pins
 with the channel and magnetics bypassed. Edge times are 0-100 % of a linear
 ramp centred on the nominal transition, so EDGE_SLOW (31.25 ns) is the 25 ns
 10-90 % limit of spec row 15.
 """
 
 from __future__ import annotations
+
+# Half the minimum AVDD (2.97 V). Read every DC transfer curve at the same output voltage.
+MC_OUTPUT_CROSSING_V = 1.485
 
 EDGE_SHARP, EDGE_FAST, EDGE_SLOW = 1.0, 5.0, 31.25
 HALF_BIT_NS = 50.0
