@@ -199,7 +199,9 @@ def test_rx_replay_decks_are_staged_from_line_trees_that_ran_the_staged_benches(
         includes = {target: hashlib.sha256((module.STAGE / target).read_bytes()).hexdigest()
                     for target in INCLUDE.findall(deck) if not target.startswith("$PDK_ROOT")}
         key = {"deck": f"{uid}.spice", "deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "inputs": {}, "includes": includes}
-        (tree / "unit.json").write_text(json.dumps({"record_version": 1, "key": key}))
+        result = {"id": uid, "status": "pass", "exit_code": 0}
+        recorded = {"pin.txt": hashlib.sha256((tree / "pin.txt").read_bytes()).hexdigest()}
+        (tree / "unit.json").write_text(json.dumps({"record_version": 1, "key": key, "result": result, "output_sha256": recorded}))
 
     line_tree(0)
     line_tree(100, ran="* a deck of another staging\n")

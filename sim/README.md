@@ -161,8 +161,9 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   that refusal as the latest launch; before, such a refusal graded every
   unit of the group as missing although their trees were there.
   `collect` now grades a unit's tree only when klt's `unit.json` in it
-  names, by SHA-256, the deck and the includes staged now (the DUT among
-  them): a `_build/` left on a host by an earlier netlist grades nothing, its
+  names that unit and, by SHA-256, the deck and the includes staged now (the
+  DUT among them), those still equal their checked-out sources, the run
+  succeeded and its outputs match the recorded digests: a `_build/` left on a host by an earlier netlist grades nothing, its
   launch is reported NOT GRADED with its own summary kept, and its units are
   listed apart from those never run. `stage` composes the replay decks last,
   from line trees that ran the staged line decks; the full-versus-replay
@@ -180,7 +181,7 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   3.30 V and 1.00 V peak: code 00 decodes all 2047 UIs at 0 m (1363 mV eye,
   417 mV of slicing margin, 3 ns of timing margin) and code 10 all 2047 at
   100 m (223 mV, 42 mV over 0.5 ns, 1 ns); the full decks agree to 7 mV of
-  eye height, and at 50 m codes 01 and 10 make 0 errors. One fixed code does
+  eye height on those two codes (12.2 mV at most over all codes), and at 50 m codes 01 and 10 make 0 errors. One fixed code does
   not cover the three lengths.
 - `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
   row 18): `campaign.py` writes the decks (`stage`), runs them on the batch

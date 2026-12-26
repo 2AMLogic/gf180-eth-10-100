@@ -260,14 +260,64 @@ def test_the_ac_table_states_both_pin_thresholds_in_millivolts(campaign):
     assert "A positive margin smaller than the difference in magnitudes (6.3 mV)" in summary
 
 
-def test_a_unit_is_graded_only_from_the_launch_whose_status_it_carries(campaign):
+def graded_tree(campaign, uid: str, group: str) -> Path | None:
+    """The tree :func:`select_tree` picks for a unit no launch reports on."""
+    return campaign.select_tree(uid, {"group": group, "outputs": []}, {})[0]
+
+
+def report_unit(uid: str, status: str = "pass") -> dict:
+    return {"id": uid, "status": status, "exit_code": 0 if status == "pass" else 1}
+
+
+@pytest.mark.parametrize("grid_is_current", [False, True])
+def test_the_complete_candidate_is_graded_whatever_the_other_launch_says(campaign, grid_is_current):
+    """A stale tree the grid's report passed does not hide the nominal launch's
+    current pass, nor does a current grid tree that failed."""
     staged(campaign, "u")
-    for launch_name in ("replay", "nominal"):
-        tree(campaign, campaign.OUT / launch_name / "u", "u")
-    assert campaign.unit_dir("u", "replay", "nominal") == campaign.OUT / "nominal" / "u"
-    assert campaign.unit_dir("u", "replay", "replay") == campaign.OUT / "replay" / "u"
-    (campaign.OUT / "nominal" / "u" / "stdout.bin").unlink()
-    assert campaign.unit_dir("u", "replay", "nominal") is None
+    home = tree(campaign, campaign.OUT / "nominal" / "u", "u")
+    tree(campaign, campaign.OUT / "replay" / "u", "u", netlist="r1 a b 1" if grid_is_current else "r1 a b 9")
+    reports = {"replay": {"u": report_unit("u", "error" if grid_is_current else "pass")}, "nominal": {"u": report_unit("u")}}
+    assert campaign.select_tree("u", {"group": "replay", "outputs": []}, reports) == (home, reports["nominal"]["u"], True)
+
+
+def test_a_local_error_is_not_completed_by_a_stale_fleet_pass(campaign):
+    staged(campaign, "u")
+    tree(campaign, campaign.OUT / "ac" / "u", "u", netlist="r1 a b 9")
+    home = tree(campaign, campaign.BUILD / "local-u" / "u", "u")
+    (home.parent / "report.json").write_text(json.dumps({"units": [report_unit("u", "error")]}))
+    picked, run, complete = campaign.select_tree("u", {"group": "ac", "outputs": []}, {"ac": {"u": report_unit("u")}})
+    assert (picked, run["status"], complete) == (home, "error", False)
+
+
+def test_another_unit_s_tree_is_not_graded(campaign):
+    staged(campaign, "ac_tt")
+    staged(campaign, "ac_ss")
+    tree(campaign, campaign.OUT / "ac" / "ac_ss", "ac_tt")
+    assert graded_tree(campaign, "ac_ss", "ac") is None
+
+
+def test_a_source_changed_after_staging_ungrades_an_intact_build(campaign):
+    """The record hashes the checked-out netlist, so a tree of the staged copy
+    counts only while that copy is still what is checked out."""
+    staged(campaign, "ac_tt")
+    home = tree(campaign, campaign.OUT / "ac" / "ac_tt", "ac_tt")
+    assert graded_tree(campaign, "ac_tt", "ac") == home
+    (campaign.BUILD / "src" / "dut.spice").write_text("r1 a b 2")
+    assert graded_tree(campaign, "ac_tt", "ac") is None and campaign.stale_tree("ac_tt", "ac")
+
+
+@pytest.mark.parametrize("fault", ["failed", "short waveform"])
+def test_a_line_waveform_is_lent_only_by_a_successful_run_as_recorded(campaign, fault):
+    staged(campaign, "line0")
+    home = tree(campaign, campaign.OUT / "line" / "line0", "line0", outputs={"pin.txt": b"0e-09 0.0\n1e-09 0.1\n"})
+    assert len(campaign.line_waveform(0)) == 2
+    if fault == "failed":
+        record = json.loads((home / "unit.json").read_text())
+        record["result"] |= {"status": "error", "exit_code": 1}
+        (home / "unit.json").write_text(json.dumps(record))
+    else:
+        (home / "pin.txt").write_bytes(b"0e-09 0.0\n")
+    assert campaign.line_waveform(0) is None
 
 
 def test_a_rerender_supersedes_without_touching_the_older_record(campaign, monkeypatch, tmp_path):
@@ -290,48 +340,57 @@ def test_a_rerender_supersedes_without_touching_the_older_record(campaign, monke
 
 
 def staged(campaign, uid: str, netlist: str = "r1 a b 1") -> None:
-    """A staged deck for ``uid`` that includes ``dut.spice``."""
-    campaign.STAGE.mkdir(parents=True, exist_ok=True)
-    (campaign.STAGE / "dut.spice").write_text(netlist)
+    """A staged deck for ``uid`` that includes ``dut.spice``, copied from a
+    source file of the same text."""
+    source = campaign.BUILD / "src" / "dut.spice"
+    for path in (source, campaign.STAGE / "dut.spice"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(netlist)
+    (campaign.STAGE / campaign.SOURCES).write_text(json.dumps({"dut.spice": str(source)}))
     (campaign.STAGE / f"{uid}.spice").write_text(f".include dut.spice\n* {uid}\n")
 
 
-def tree(campaign, where: Path, uid: str, netlist: str = "r1 a b 1", record: bool = True) -> Path:
-    """A unit tree with a stream and klt's ``unit.json`` of a run of exactly
-    the staged deck and ``dut.spice`` as ``netlist``."""
+def tree(campaign, where: Path, uid: str, netlist: str = "r1 a b 1", record: bool = True,
+         outputs: dict[str, bytes] | None = None) -> Path:
+    """A unit tree with a stream and klt's ``unit.json`` of a successful run of
+    exactly the staged deck of ``uid`` and ``dut.spice`` as ``netlist``."""
     where.mkdir(parents=True)
     (where / "stdout.bin").write_bytes(b"m = 1\n")
+    for name, data in (outputs or {}).items():
+        (where / name).write_bytes(data)
     if record:
         key = {"deck": f"{uid}.spice", "deck_sha256": campaign.sha256_file(campaign.STAGE / f"{uid}.spice"),
                "inputs": {}, "includes": {"dut.spice": hashlib.sha256(netlist.encode()).hexdigest()}}
-        (where / "unit.json").write_text(json.dumps({"record_version": 1, "key": key, "result": {"status": "pass", "exit_code": 0}}))
+        (where / "unit.json").write_text(json.dumps({
+            "record_version": 1, "key": key, "result": {"id": uid, "status": "pass", "exit_code": 0},
+            "output_sha256": {name: hashlib.sha256(data).hexdigest() for name, data in (outputs or {}).items()}}))
     return where
 
 
 def test_a_tree_is_graded_only_when_it_ran_the_staged_deck(campaign):
     staged(campaign, "ac_tt")
     home = tree(campaign, campaign.OUT / "ac" / "ac_tt", "ac_tt")
-    assert campaign.unit_dir("ac_tt", "ac") == home and not campaign.stale_tree("ac_tt", "ac")
+    assert graded_tree(campaign, "ac_tt", "ac") == home and not campaign.stale_tree("ac_tt", "ac")
     # Staging adds a deck beside it: the completed unit stays graded.
     staged(campaign, "ac_ss")
-    assert campaign.unit_dir("ac_tt", "ac") == home and campaign.unit_dir("ac_ss", "ac") is None and not campaign.stale_tree("ac_ss", "ac")
+    assert graded_tree(campaign, "ac_tt", "ac") == home and graded_tree(campaign, "ac_ss", "ac") is None and not campaign.stale_tree("ac_ss", "ac")
     # The netlist changes: the tree on disk ran other inputs.
     staged(campaign, "ac_ss", "r1 a b 2")
-    assert campaign.unit_dir("ac_tt", "ac") is None and campaign.stale_tree("ac_tt", "ac")
+    assert graded_tree(campaign, "ac_tt", "ac") is None and campaign.stale_tree("ac_tt", "ac")
 
 
 def test_a_tree_without_klt_s_record_is_not_graded(campaign):
     staged(campaign, "ac_tt")
     tree(campaign, campaign.OUT / "ac" / "ac_tt", "ac_tt", record=False)
-    assert campaign.unit_dir("ac_tt", "ac") is None and campaign.stale_tree("ac_tt", "ac")
+    assert graded_tree(campaign, "ac_tt", "ac") is None and campaign.stale_tree("ac_tt", "ac")
 
 
 def test_a_local_tree_is_graded_only_when_it_ran_the_staged_deck(campaign):
     staged(campaign, "ac_tt")
     home = tree(campaign, campaign.BUILD / "local-ac_tt" / "ac_tt", "ac_tt")
-    assert campaign.unit_dir("ac_tt", "ac") == home
+    assert graded_tree(campaign, "ac_tt", "ac") == home
     (campaign.STAGE / "ac_tt.spice").write_text(".include dut.spice\n* a changed bench\n")
-    assert campaign.unit_dir("ac_tt", "ac") is None and campaign.stale_tree("ac_tt", "ac")
+    assert graded_tree(campaign, "ac_tt", "ac") is None and campaign.stale_tree("ac_tt", "ac")
 
 
 def test_collect_leaves_the_units_of_another_staging_missing(campaign, monkeypatch, tmp_path):
