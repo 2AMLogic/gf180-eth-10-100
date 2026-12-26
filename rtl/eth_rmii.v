@@ -68,12 +68,15 @@
 //            bit completes any partial nibble with a zero di-bit, followed
 //            by a complete error nibble (rxd 00, rx_er 1). Error nibbles
 //            continue through carrier loss with ordinary CRS_DV timing.
+//            After a decoder abort, discard any new SFD and data until
+//            the squelch gate closes and a new carrier event can begin.
 //   CRS_DV.  The registered port follows synchronized line-side activity,
 //            with rxd 00 until the decoder has buffered data or rxd 10
 //            for false carrier at 100 Mb/s. When carrier is lost, CRS_DV
 //            is low for the first di-bit of a nibble and high for the
 //            second while valid data drains, then
-//            stays low. At 10 Mb/s each level lasts ten REF_CLK cycles.
+//            stays low. A new carrier cannot restore carrier to the frame
+//            being drained. At 10 Mb/s each level lasts ten REF_CLK cycles.
 //            If a 10 Mb/s frame ends halfway through a nibble, its last
 //            di-bit stays in order and the second slot is zero padded.
 //   Elasticity.  The receive buffers are emptied between frames, so a rate
@@ -172,9 +175,13 @@ module eth_rmii #(
 
   // ---------------------------------------------------------------- speed
   wire mode100 = speed_100;
+  // Allow one octet of delimiter and carrier qualification time in the
+  // nominal 96-bit gap when deciding whether to report carrier early.
+  localparam [5:0] QUIET_DIBITS = (96 - 8) / 2;
+  reg [5:0] quiet_slots;
+  wire early_carrier = (quiet_slots == QUIET_DIBITS);
 
-  // The interframe gap exceeds the receive buffering delay. These levels
-  // announce carrier loss while the still-valid data is in the FIFOs.
+  // Carrier can fall and rise again while the previous frame is draining.
   reg [1:0] rx100_carrier_s, rx100_false_s, rx10_carrier_s;
   // The squelch gate is decoded from the hold and drain registers.
   reg rx10_carrier_q;
@@ -417,15 +424,18 @@ module eth_rmii #(
   reg       r100_pair;       // the next cycle carries its high pair
   reg [1:0] rxd100;
   reg       crs100, er100, rx100_uf;
+  reg       r100_carrier;
+  wire      r100_live = r100_carrier && rx100_carrier_s[1];
 
   wire r100_start_ok = (rx100_count >= RX100_START) || rx100_tail[5];
-  wire r100_starting = (r100_state == R_IDLE) && r100_start_ok;
-  wire r100_switch   = (r100_state == R_DATA) && r100_pair && !r100_cur[5];
+  wire r100_starting = (r100_state == R_IDLE) && !rx100_empty && r100_start_ok;
+  wire r100_switch   = (r100_state == R_DATA) && !rx100_empty && r100_pair && !r100_cur[5];
 
-  assign rx100_pop = !rx100_empty && (r100_starting || r100_switch);
+  assign rx100_pop = r100_starting || r100_switch;
 
   // Extend carrier-only presentation through the writer and pointer CDC.
-  // Raw carrier still determines the nibble-aligned toggle during playout.
+  // Once carrier falls, keep it low for this frame even if the next SSD
+  // arrives before the last buffered nibble.
   reg rx100_pending;
   reg [1:0] rx100_pending_s;
   always @(posedge line_clk)
@@ -441,17 +451,21 @@ module eth_rmii #(
       r100_pair  <= 1'b0;
       rxd100     <= 2'b00;
       crs100     <= 1'b0;
+      r100_carrier <= 1'b0;
       er100      <= 1'b0;
       rx100_uf   <= 1'b0;
     end else begin
+      if (r100_starting || !rx100_carrier_s[1])
+        r100_carrier <= rx100_carrier_s[1];
       if (rx100_pop)
         r100_cur <= rx100_head;
       case (r100_state)
         R_IDLE: begin
           rxd100 <= (rx100_carrier_s[1] && rx100_false_s[1]) ? 2'b10 : 2'b00;
-          crs100 <= rx100_carrier_s[1] || rx100_pending_s[1] || !rx100_empty;
+          crs100 <= rx100_false_s[1] || r100_starting ||
+                    (early_carrier && (rx100_carrier_s[1] || rx100_pending_s[1] || !rx100_empty));
           er100  <= 1'b0;
-          if (rx100_pop) begin
+          if (r100_starting) begin
             r100_state <= R_PRE;
             r100_pre   <= 3'd4;
             r100_pair  <= 1'b0;
@@ -459,14 +473,14 @@ module eth_rmii #(
         end
         R_PRE: begin
           rxd100   <= 2'b01;
-          crs100   <= rx100_carrier_s[1] || (r100_pre == 3'd4) || r100_pre[0];
+          crs100   <= r100_live || (r100_pre == 3'd4) || r100_pre[0];
           er100    <= 1'b0;
           r100_pre <= r100_pre - 3'd1;
           if (r100_pre == 3'd1) r100_state <= R_DATA;
         end
         default: begin  // R_DATA
           rxd100 <= r100_pair ? r100_cur[3:2] : r100_cur[1:0];
-          crs100 <= rx100_carrier_s[1] || r100_pair;
+          crs100 <= r100_live || r100_pair;
           er100  <= r100_cur[4];
           r100_pair <= ~r100_pair;
           if (r100_pair && (r100_cur[5] || rx100_empty)) begin
@@ -576,7 +590,7 @@ module eth_rmii #(
   // ---------------------------------------------------------------- RX 10 Mb/s writer (ten_clk)
   reg rx10_odd;     // the first bit of a pair is held in rx10_bit
   // rx_bit_error is emitted only after SFD, even with no payload bit.
-  reg rx10_open;
+  reg rx10_open, rx10_aborted;
   reg rx10_bit;
   reg rx10_push;
   reg [3:0] rx10_din;
@@ -586,11 +600,16 @@ module eth_rmii #(
       rx10_odd  <= 1'b0;
       rx10_bit  <= 1'b0;
       rx10_open <= 1'b0;
+      rx10_aborted <= 1'b0;
       rx10_push <= 1'b0;
       rx10_din  <= 4'd0;
     end else begin
       rx10_push <= 1'b0;
-      if (rx_bit_valid) begin
+      // The Manchester decoder returns to its hunt on an error. A second
+      // SFD under the same squelch gate belongs to the aborted event.
+      if (rx10_aborted) begin
+        if (!rx_bit_carrier) rx10_aborted <= 1'b0;
+      end else if (rx_bit_valid) begin
         rx10_open <= 1'b1;
         if (!rx10_odd) begin
           rx10_odd <= 1'b1;
@@ -604,6 +623,7 @@ module eth_rmii #(
         rx10_push <= 1'b1;
         // A dangling bit cannot be presented: the frame is an error one.
         rx10_din  <= (rx_bit_error || rx10_odd) ? {K_ERR, 2'b00} : {K_END, 2'b00};
+        rx10_aborted <= rx_bit_carrier && (rx_bit_error || rx10_odd);
         rx10_open <= 1'b0;
         rx10_odd  <= 1'b0;
       end
@@ -631,7 +651,7 @@ module eth_rmii #(
 
   reg [1:0] r10_state;
   reg [5:0] r10_pre;
-  reg       r10_second, r10_presenting;
+  reg       r10_second, r10_presenting, r10_carrier;
   reg [1:0] rxd10;
   reg       crs10, er10, rx10_uf;
 
@@ -645,9 +665,22 @@ module eth_rmii #(
   reg rx10_pending;
   reg [1:0] rx10_pending_s;
   always @(posedge ten_clk)
-    rx10_pending <= rst_n && (rx10_open || rx_bit_error || rx10_push);
+    rx10_pending <= rst_n && (rx10_open || (rx_bit_error && !rx10_aborted) || rx10_push);
   always @(posedge ref_clk)
     rx10_pending_s <= rst_n ? {rx10_pending_s[0], rx10_pending} : 2'b00;
+
+  // A new carrier can already be high when the previous frame ends.
+  // Only the FIFO handoff can associate that carrier with a new frame.
+  wire r10_live = r10_carrier && rx10_carrier_s[1];
+  wire r10_starting = slot_end && (r10_state == T_IDLE) && !rx10_empty;
+  wire r10_carrier_only = (r10_state == T_PRE) ||
+                          (early_carrier && (rx10_carrier_s[1] || rx10_pending_s[1] || !rx10_empty));
+  always @(posedge ref_clk) begin
+    if (!rst_n || !rx10_carrier_s[1])
+      r10_carrier <= 0;
+    else if (r10_starting)
+      r10_carrier <= 1;
+  end
 
   always @(posedge ref_clk) begin
     if (!rst_n) begin
@@ -666,19 +699,19 @@ module eth_rmii #(
       slot_cnt <= 0;
       r10_presenting <= (r10_state != T_IDLE);
       rxd10 <= 2'b00;
-      crs10 <= rx10_carrier_s[1] || r10_second;
+      crs10 <= r10_live || r10_second;
       er10 <= 1'b0;
       case (r10_state)
         T_IDLE: begin
           r10_second <= 0;
-          if (!rx10_empty) begin
+          if (r10_starting) begin
             r10_state <= T_PRE;
             r10_pre <= 6'd32;
           end
         end
         T_PRE: begin
           rxd10 <= (r10_pre == 1) ? 2'b11 : 2'b01;
-          crs10 <= rx10_carrier_s[1] || (r10_pre == 32) || r10_pre[0];
+          crs10 <= r10_live || (r10_pre == 32) || r10_pre[0];
           r10_pre <= r10_pre - 1'b1;
           if (r10_pre == 1) r10_state <= T_DATA;
         end
@@ -703,13 +736,29 @@ module eth_rmii #(
           er10 <= 1;
           r10_second <= !r10_second;
           // A decoder can abort while the medium is still active.
-          if (r10_second && !rx10_carrier_s[1]) r10_state <= T_IDLE;
+          if (r10_second && !r10_live) r10_state <= T_IDLE;
         end
       endcase
     end
   end
 
   // ---------------------------------------------------------------- outputs and faults (ref_clk)
+  // A short gap may put the next carrier in the previous frame's drain.
+  // After normal interpacket quiet, announce carrier immediately.
+  // Otherwise wait for the FIFO handoff to keep the carrier-only prefix
+  // of the next frame separate from the previous RX_DV interval.
+  wire line_carrier = mode100 ? rx100_carrier_s[1] : rx10_carrier_s[1];
+  wire starting = mode100 ? r100_starting : r10_starting;
+  wire active_carrier = mode100 ? r100_live : r10_live;
+  always @(posedge ref_clk) begin
+    if (!rst_n)
+      quiet_slots <= QUIET_DIBITS;
+    else if (starting || active_carrier)
+      quiet_slots <= 0;
+    else if (!early_carrier && !line_carrier && (mode100 || slot_end))
+      quiet_slots <= quiet_slots + 1'b1;
+  end
+
   reg [1:0] rx100_overflow_s, rx10_overflow_s, tx100_uf_s;
 
   always @(posedge ref_clk) begin
@@ -723,8 +772,7 @@ module eth_rmii #(
       fault        <= 5'd0;
     end else begin
       rxd    <= mode100 ? rxd100 : rxd10;
-      crs_dv <= mode100 ? crs100 : (r10_presenting ? crs10 :
-                    (rx10_carrier_s[1] || rx10_pending_s[1] || !rx10_empty));
+      crs_dv <= mode100 ? crs100 : (r10_presenting ? crs10 : r10_carrier_only);
       rx_er  <= mode100 ? er100  : er10;
 
       rx100_overflow_s <= {rx100_overflow_s[0], rx100_overflow};

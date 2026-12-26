@@ -70,4 +70,4 @@ jobs:
       - name: Every committed cocotb request (a skip is a failure)
         run: python3 tools/run_cocotb_ci.py
       - name: Negative control (a broken RTL copy fails the RMII bench)
-        run: python3 tools/run_cocotb_ci.py --negative-control
+        run: python3 tools/run_cocotb_ci.py --negative-control --request verification/request-rmii.json

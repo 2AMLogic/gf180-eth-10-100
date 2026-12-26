@@ -41,8 +41,9 @@
 //           register from the last 11 bits received, inverted, and locks
 //           after 22 consecutive bits that descramble to 1; 11 + 22 bits,
 //           well inside the 88-bit window the target spec's row 22 cites.
-//           While hunting for /J/ /K/, a fresh run of scrambled IDLE in a
-//           different scrambler phase drops rx_locked and restarts acquisition.
+//           While hunting for /J/ /K/ or after an in-frame coding error, a
+//           fresh run of scrambled IDLE in a different scrambler phase
+//           drops rx_locked and restarts acquisition.
 //           Two non-adjacent zeros in ten locked bits assert carrier. A bad SSD
 //           is false carrier until IDLE returns. Inside a frame, an
 //           unexpected group pulses rx_error. /T/ /R/ together produce
@@ -299,6 +300,7 @@ module eth_100basetx_rx (
   reg [1:0] state_q, state;
   reg [2:0] recent_t_q, recent_t;
   reg previous_i_q, previous_i;
+  reg damaged_q, damaged;
   reg group_valid;
   reg [1:0] end_skip;
   reg [2:0] index_q, bit_index;
@@ -342,7 +344,11 @@ module eth_100basetx_rx (
       // Inverting both taps of the received history preserves their XOR.
       idle_bit = (history == 11) && (changed ^ hist[10] ^ hist[8]);
       idle_run = idle_bit && (run >= LOCK_RUN - 1'b1);
-      lose_lock = locked && ((state == RX_HUNT) || (state == RX_FALSE))
+      // A missing symbol can make both /T/R/ and aligned /I/ undecodable.
+      // Require a coding error before using independent IDLE inside DATA:
+      // valid payload alone can satisfy the recurrence for a short run.
+      lose_lock = locked && ((state == RX_HUNT) || (state == RX_FALSE)
+                  || ((state == RX_DATA) && damaged))
                   && idle_run && (lfsr != ~hist);
       aligned = locked && !lose_lock;
 
@@ -359,7 +365,11 @@ module eth_100basetx_rx (
       if (!aligned) observed = 0;
       else if (observed < 5) observed = observed + 1'b1;
 
-      case (state)
+      if (lose_lock && (state == RX_DATA)) begin
+        // Close the damaged frame even if lock was lost mid-group.
+        error = 1'b1;
+        state = RX_HUNT;
+      end else case (state)
         RX_HUNT: begin
           // Detect the second zero only if another zero is at least two
           // positions back in this ten-bit window. For a valid SSD this
@@ -382,6 +392,7 @@ module eth_100basetx_rx (
                 state = (group_bits == CODE_K) ? RX_DATA : RX_FALSE;
                 recent_t = 0;
                 previous_i = 0;
+                damaged = 0;
               end
               RX_DATA: begin
                 group_valid = 1'b1;
@@ -400,6 +411,7 @@ module eth_100basetx_rx (
                 end else begin
                   {valid, nibble} = decode_4b5b(group_bits);
                   error = recent_t[0] || (!valid && (group_bits != CODE_T));
+                  damaged = damaged || error;
                 end
                 recent_t = {recent_t[1:0], (group_bits == CODE_T)};
                 previous_i = (group_bits == CODE_I);
@@ -425,6 +437,7 @@ module eth_100basetx_rx (
     state = state_q;
     recent_t = recent_t_q;
     previous_i = previous_i_q;
+    damaged = damaged_q;
     group_valid = 0;
     end_skip = 0;
     bit_index = index_q;
@@ -453,6 +466,7 @@ module eth_100basetx_rx (
       observed_q  <= 0;
       recent_t_q  <= 0;
       previous_i_q <= 0;
+      damaged_q   <= 0;
       rx_group_valid <= 0;
       rx_end_skip <= 0;
       state_q     <= RX_HUNT;
@@ -476,6 +490,7 @@ module eth_100basetx_rx (
       observed_q  <= observed;
       recent_t_q  <= recent_t;
       previous_i_q <= previous_i;
+      damaged_q   <= damaged;
       rx_group_valid <= group_valid;
       rx_end_skip <= end_skip;
       state_q     <= state;

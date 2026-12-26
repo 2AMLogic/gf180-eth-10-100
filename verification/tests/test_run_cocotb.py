@@ -57,6 +57,7 @@ LINE_TESTCASES = [
     "test_external_rx_acquires_from_independent_scrambler_phases",
     "test_external_rx_decodes_clause_24_wire_order",
     "test_external_rx_reacquires_after_locking_on_payload",
+    "test_external_rx_recovers_after_a_lost_symbol",
     "test_external_rx_flags_a_corrupt_code_group",
     "test_reset_clears_every_register_and_restarts_the_chain",
 ]
@@ -1000,6 +1001,8 @@ RMII_ELASTICITY_100_MINUS = "test_rx_elasticity_100_at_minus_100_ppm"
 RMII_ELASTICITY_10_PLUS = "test_rx_elasticity_10_at_plus_100_ppm"
 RMII_ELASTICITY_10_MINUS = "test_rx_elasticity_10_at_minus_100_ppm"
 RMII_SHIFTED_EPOCHS = "test_ideal_cdr_delivers_all_symbols_at_shifted_epochs"
+RMII_IPG = "test_receive_interpacket_spacing_at_both_speeds"
+RMII_EMBEDDED_SFD = "test_manchester_error_ignores_embedded_preamble_until_carrier_loss"
 RMII_TOGGLE = "test_crs_dv_toggles_after_carrier_loss_at_both_speeds"
 RMII_FIFO_WRAP = "test_fifo_full_after_wrap_preserves_unread_entries"
 RMII_OVERFLOW = "test_single_receive_overflow_crosses_to_ref_clk_at_both_speeds"
@@ -1017,12 +1020,14 @@ RMII_TESTCASES = [
     RMII_ELASTICITY_100_MINUS,
     RMII_ELASTICITY_10_PLUS,
     RMII_ELASTICITY_10_MINUS,
+    RMII_IPG,
     RMII_TOGGLE,
     RMII_FIFO_WRAP,
     RMII_OVERFLOW,
     RMII_SHORT_10,
     RMII_CARRIER_ONLY,
     RMII_BAD_ESD,
+    RMII_EMBEDDED_SFD,
     RMII_RX_ER,
     RMII_RESET,
 ]
@@ -1030,11 +1035,12 @@ RMII_TESTCASES = [
 #: 100 Mb/s buffer fails them all, the rate-offset tests with the rest
 RMII_RECEIVE_100 = [
     RMII_TX_100, RMII_ELASTICITY_100_PLUS, RMII_ELASTICITY_100_MINUS,
-    RMII_SHIFTED_EPOCHS, RMII_TOGGLE, RMII_BAD_ESD, RMII_RX_ER,
+    RMII_SHIFTED_EPOCHS, RMII_IPG, RMII_TOGGLE, RMII_BAD_ESD, RMII_RX_ER,
 ]
 #: every test that compares 10 Mb/s receive data with the model: a 16-entry
 #: 10 Mb/s buffer cannot hold the 32 pairs the regenerated preamble lets arrive
-RMII_RECEIVE_10 = [RMII_ELASTICITY_10_PLUS, RMII_ELASTICITY_10_MINUS, RMII_TOGGLE, RMII_RX_ER]
+RMII_RECEIVE_10 = [RMII_ELASTICITY_10_PLUS, RMII_ELASTICITY_10_MINUS, RMII_IPG, RMII_TOGGLE,
+                   RMII_EMBEDDED_SFD, RMII_RX_ER]
 #: (fault, file, text to replace, planted fault, tests that fail)
 RMII_PLANTED_FAULTS = [
     ("rxd bits swapped on the 100 Mb/s receive path", RMII_RTL,

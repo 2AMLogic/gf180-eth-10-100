@@ -36,8 +36,9 @@ Conventions, fixed here so a bit-exact comparison is reproducible:
   lengths -- declare lock, after which the register free-runs. That takes
   11 + 22 bits, well inside the 88-bit window the target spec cites for
   row 22. While hunting for /J/ /K/, a fresh run of scrambled IDLE in a
-  different phase drops lock and restarts acquisition. Only /T/ /R/
-  completes the stream successfully. Bad groups raise an error without
+  different phase drops lock and restarts acquisition. After a coding error,
+  the same evidence ends the damaged frame even if the group grid slipped.
+  Only /T/ /R/ completes the stream successfully. Bad groups raise an error without
   losing alignment; IDLE without an end delimiter terminates with an error.
 """
 
@@ -281,8 +282,8 @@ class Descrambler:
     (a scrambled /I/ bit always is), and ``LOCK_RUN_BITS`` of those in a row
     declare lock. The register it locks on is formed from the 11 bits ending
     with the one that declared lock. It free-runs during frames. During the
-    delimiter hunt, another idle-consistent run that implies a different
-    phase drops lock and starts a fresh acquisition.
+    delimiter hunt or after a coding error, another idle-consistent run that
+    implies a different phase drops lock and starts a fresh acquisition.
     """
 
     def __init__(self, initial_state: int = 0):
@@ -337,18 +338,18 @@ def lock_index(bits, initial_state: int = 0) -> int | None:
 
 @dataclass(frozen=True)
 class StreamError:
-    """A code group the receiver rejects inside a frame."""
+    """A rejected group or a loss of alignment inside a frame."""
 
-    index: int   #: the bit index at which the offending code group completed
-    group: int   #: the code group, as a 5-bit integer
+    index: int   #: the bit index at which the error was detected
+    group: int | None   #: the 5-bit group, or None on loss of alignment
     reason: str
 
 
 @dataclass(frozen=True)
 class BitEvent:
     """The receiver's output registers at one bit index: the three pulses are
-    zero except where a code group completes; ``in_frame`` is the receiver's
-    frame status after the bit."""
+    zero except where a code group completes or a loss of lock ends a frame;
+    ``in_frame`` is the receiver's frame status after the bit."""
 
     valid: int = 0
     nibble: int = 0
@@ -363,7 +364,7 @@ class ParseResult:
     """What :func:`parse_stream` makes of a received bit stream."""
 
     frames: tuple[tuple[int, ...], ...]      #: data nibbles of intact frames
-    errors: tuple[StreamError, ...]          #: rejected code groups, in order
+    errors: tuple[StreamError, ...]          #: receive errors, in order
     lock_index: int | None                   #: bit index of the first descrambler lock
     events: tuple[BitEvent, ...]             #: receiver outputs, one per bit index
 
@@ -388,7 +389,8 @@ def parse_stream(bits, initial_state: int = 0) -> ParseResult:
     lock = None
     for index, bit in enumerate(bits):
         was_locked = descrambler.locked
-        descrambled, locked = descrambler.feed(bit, hunting=not in_frame and expect_k_at is None)
+        can_reacquire = corrupt if in_frame else expect_k_at is None
+        descrambled, locked = descrambler.feed(bit, hunting=can_reacquire)
         if locked and lock is None:
             lock = index
         if was_locked and locked:
@@ -397,7 +399,10 @@ def parse_stream(bits, initial_state: int = 0) -> ParseResult:
             window.clear()
         valid = eop = error = 0
         decoded = 0
-        if not in_frame:
+        if in_frame and not locked:
+            errors.append(StreamError(index, None, "scrambled IDLE in a different phase"))
+            error, in_frame = 1, False
+        elif not in_frame:
             if not locked:
                 false_carrier, expect_k_at = False, None
             elif false_carrier:

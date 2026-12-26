@@ -37,7 +37,8 @@ Conventions, fixed here so a di-bit-exact comparison is reproducible:
   first di-bit of each nibble and high for the second. A 10 Mb/s frame
   that ends on the first di-bit of a nibble is zero padded in the second
   slot. The frame functions list valid slots, and ``with_carrier`` models
-  CRS_DV given the number of slots before carrier loss.
+  CRS_DV given the number of slots before carrier loss. That loss applies
+  through the last di-bit of the frame even if a new carrier has arrived.
 * **RX_ER.** At 100 Mb/s, a coding error replaces the remaining di-bits
   with 01. A malformed ESD corrupts the last nibble to invalidate the FCS.
   At 10 Mb/s a coding error or dangling bit completes any partial nibble

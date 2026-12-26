@@ -14,8 +14,8 @@ leave the job green; ``2`` when the requests could not be listed.
 
 ``--negative-control`` runs the same requests over a broken copy of the
 tree (``rtl/eth_rmii.v`` with the rxd bits of the 100 Mb/s receive path
-swapped) and expects exactly the RMII request to fail and the rest to
-pass: the job shows on every run that it can fail. Exit ``0`` when it does,
+swapped) and expects the RMII loopback comparison to reject the swapped
+preamble di-bit and the other requests to pass. Exit ``0`` when it does,
 ``1`` otherwise. Standard library only; the interpreter running this script
 needs ``cocotb`` and the simulator on PATH.
 """
@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,7 +61,9 @@ def committed_requests(root: Path = ROOT) -> list[Path]:
 def run_request(request: Path, build_root: Path) -> int:
     """Run ``request`` through the runner in its own directory; its exit code."""
     work = build_root / request.stem
-    shutil.rmtree(work, ignore_errors=True)
+    # A failed build must never leave the previous run's results available.
+    if work.exists():
+        shutil.rmtree(work)
     proc = subprocess.run(
         [sys.executable, str(RUNNER), "--request", str(request),
          "--build-dir", str(work), "--test-dir", str(work)],
@@ -90,7 +93,24 @@ def broken_tree(destination: Path) -> Path:
     return destination
 
 
-def summarize(verdicts: dict[str, int], expecting_failure: str | None) -> int:
+def detected_swap(results: Path) -> bool:
+    """Require the loopback's RXD comparison, not just a nonzero runner exit."""
+    try:
+        root = ET.parse(results).getroot()
+    except (OSError, ET.ParseError):
+        return False
+    if root.find(".//error") is not None or root.find(".//skipped") is not None:
+        return False
+    case = root.find(".//testcase[@classname='test_rmii']"
+                     "[@name='test_tx_100_matches_the_golden_model_through_the_line_loopback']")
+    if case is None:
+        return False
+    failure = case.find("failure[@type='AssertionError']")
+    # Swapping the first 01 of the regenerated preamble produces 10.
+    return failure is not None and "RXD mismatch at slot 0: 2 vs 1" in failure.get("message", "")
+
+
+def summarize(verdicts: dict[str, int], expecting_failure: str | None, build_root: Path = BUILD_ROOT) -> int:
     """Print one line per request and the job's verdict. ``expecting_failure``
     names the one request that must fail; None when every one must pass."""
     bad = 0
@@ -99,8 +119,9 @@ def summarize(verdicts: dict[str, int], expecting_failure: str | None) -> int:
         bad += 1
     for name, code in verdicts.items():
         if expecting_failure == name:
-            verdict = "fails as it must" if code == 1 else "DID NOT FAIL"
-            bad += code != 1
+            detected = code == 1 and detected_swap(build_root / Path(name).stem / "results.xml")
+            verdict = "detected swapped RXD" if detected else "MISSING expected RXD comparison failure"
+            bad += not detected
         else:
             verdict = {0: "pass"}.get(code, "FAIL" if code != SKIP_EXIT else "SKIPPED (a skip is a failure in CI)")
             bad += code != 0
@@ -117,23 +138,29 @@ def main(argv: list[str] | None = None) -> int:
                         help="run over a broken copy of the tree and expect the RMII request to fail")
     args = parser.parse_args(argv)
 
+    requests = args.request or committed_requests()
+    if not requests:
+        return 2
     if args.negative_control:
+        if any(request.resolve().parent != ROOT / "verification" or not request.is_file()
+               for request in requests):
+            print("error: negative control requires requests under verification/", file=sys.stderr)
+            return 2
         with tempfile.TemporaryDirectory(prefix="gf180-eth-broken-") as scratch:
             try:
                 tree = broken_tree(Path(scratch))
             except (OSError, RuntimeError) as exc:
                 print(f"error: {exc}", file=sys.stderr)
                 return 1
-            requests = sorted((tree / "verification").glob("request-*.json"))
-            verdicts = {request.name: run_request(request, BUILD_ROOT) for request in requests}
+            # Always use the copied requests so their sources resolve to
+            # the mutated tree, even when CI selects just the RMII bench.
+            verdicts = {request.name: run_request(tree / "verification" / request.name, BUILD_ROOT)
+                        for request in requests}
         expecting = BROKEN_REQUEST
     else:
-        requests = args.request or committed_requests()
-        if not requests:
-            return 2
         verdicts = {request.name: run_request(request, BUILD_ROOT) for request in requests}
         expecting = None
-    return summarize(verdicts, expecting)
+    return summarize(verdicts, expecting, BUILD_ROOT)
 
 
 if __name__ == "__main__":

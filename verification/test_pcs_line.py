@@ -37,6 +37,7 @@ a pytest module.
 import random
 from collections import deque
 from typing import NamedTuple
+from zlib import crc32
 
 import cocotb
 from cocotb.clock import Clock
@@ -381,6 +382,33 @@ async def test_external_rx_reacquires_after_locking_on_payload(dut):
         assert [(index, sample.nibble) for index, sample in enumerate(samples) if sample.valid] == [(start + 14, 1)]
         assert [index for index, sample in enumerate(samples) if sample.eop] == [start + 24]
         assert not any(sample.error for sample in samples)
+
+
+@cocotb.test()
+async def test_external_rx_recovers_after_a_lost_symbol(dut):
+    """A missed MLT-3 level shifts the free-running scrambler by one UI.
+    Neither a well-aligned /T/R/ nor a decoded /I/ pair can be assumed."""
+    payload = bytes(range(60))
+    frame_bytes = b"\x55" * 6 + b"\xd5" + payload + crc32(payload).to_bytes(4, "little")
+    nibbles = model.byte_nibbles(frame_bytes)
+    steps = expected_steps([idle(23), frame(nibbles), idle(24), frame(nibbles), idle(24)])
+    levels = [step.level for step in steps]
+    second_start = 120 + (len(nibbles) + 4) * 5 + 120
+    for missing in (200, 500, 700):
+        damaged = levels[:missing] + levels[missing + 1:]
+        line = Line(dut, levels=[model.level_code(level) for level in damaged], loopback=False)
+        await line.start()
+        samples = [await line.ui() for _ in damaged]
+        decoded = model.parse_stream(model.line_decode(damaged))
+        assert decoded.frames == (tuple(nibbles),)
+        for index, (sample, event) in enumerate(zip(samples, decoded.events)):
+            check_rx(index, sample, event)
+        following = samples[second_start - 1:]
+        assert [s.nibble for s in following if s.valid] == list(nibbles), f"lost symbol {missing}"
+        assert [i for i, s in enumerate(following) if s.eop] == [(len(nibbles) + 4) * 5 - 1]
+        assert not any(s.error for s in following)
+        assert not samples[second_start - 2].in_frame
+        assert samples[second_start - 2].locked
 
 
 @cocotb.test()

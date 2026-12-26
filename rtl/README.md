@@ -166,10 +166,15 @@ Verilog sources.
   and streams the data on `ref_clk`. Line activity drives `crs_dv` before
   the preamble is ready, with `rxd` zero while decoding starts or `10` for
   a bad 100 Mb/s SSD. When carrier ends, `crs_dv` toggles as buffered
-  di-bits drain. A 100 Mb/s coding error substitutes `01` di-bits through
-  the end of the frame. A malformed end delimiter invalidates the FCS.
+  di-bits drain. A new carrier cannot cancel the previous frame's drain.
+  With less than 44 quiet di-bit times between carriers, the reader waits
+  for the next frame's FIFO handoff before presenting its carrier prefix.
+  A 100 Mb/s coding error substitutes
+  `01` di-bits through the end of the frame. A malformed end delimiter
+  invalidates the FCS.
   At 10 Mb/s an error after SFD completes any partial nibble and asserts
-  `rx_er` for whole nibbles through carrier loss. Four asynchronous FIFOs with
+  `rx_er` for whole nibbles through carrier loss. The writer ignores any
+  embedded SFD after the error until squelch closes. Four asynchronous FIFOs with
   gray-coded pointers cross `ref_clk` with `line_clk` and `ten_clk` (the list is in the header,
   with every synchronizer); the receive buffers empty between frames, so
   the rate difference of row 21 is absorbed in the interframe gap, and the

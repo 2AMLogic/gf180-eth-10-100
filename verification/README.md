@@ -51,9 +51,10 @@ than editing it.
     and external receive bit order and lock recovery after starting in
     payload. A corrupt in-frame group pulses `rx_error` while the receiver
     keeps its alignment through isolated /I/ and /T/ groups. Two aligned
-  IDLE groups close a frame missing its delimiter with `rx_error`, and
-    `rx_eop` is reserved for a complete /T/ /R/. Reset clears the receive
-    state and the chain starts over.
+    IDLE groups close a frame missing its delimiter with `rx_error`, and
+    `rx_eop` is reserved for a complete /T/ /R/. After a lost MLT-3 symbol,
+    the bench checks that independent scrambled IDLE restores lock and
+    the next frame arrives intact. Reset clears the receive state.
   - `request-pcs-line.json` -- the request for that bench, separate from the
     smoke request so the two simulations stay reproducible apart.
 - [`request-cdr.json`](request-cdr.json) exercises `eth_100basetx_cdr` and
@@ -349,6 +350,11 @@ RMII and Ethernet rules with no structure shared with the RTL.
   RMII cycle as the model lists it and no `fault` bit set; a buffer cut
   below what the path needs fails these tests (the negative control in
   `tests/test_run_cocotb.py`).
+- At both speeds the bench decodes MAC RX_DV from pairs of CRS_DV samples
+  for two valid-FCS frames with 36-, 60- and 96-bit gaps. It checks two
+  distinct receive intervals, every di-bit and the spacing between
+  preambles. At 100 Mb/s the two /T/R/ groups add eight bit times to
+  the specified IDLE interval.
 - The bench observes line-side carrier onset and loss independently and
   checks early `crs_dv`, toggling as ordinary frames drain, and the final
   di-bit padding of a six-bit 10 Mb/s frame. The real 10BASE-T squelch
@@ -364,7 +370,9 @@ RMII and Ethernet rules with no structure shared with the RTL.
   Single-bit substitutions of /I/ and /T/ for data have the same error
   extent. Manchester violations after zero, one, 200 and 202 payload bits
   end on complete error nibbles with ordinary drain timing. Both receivers
-  accept the following clean frame.
+  accept the following clean frame. A second preamble and SFD within
+  the same 10 Mb/s carrier event after an error must leave the FIFO free
+  of stale data for the next event.
 - The ideal CDR hands off each source symbol once at shifted simulation
   start times. Reset clears the RMII outputs.
 
@@ -392,8 +400,12 @@ klt functional-verification verification/request-rmii.json --format json
 pytest verification/tests -m "not simulator"
 pytest verification/tests
 python3 tools/run_cocotb_ci.py            # every committed request; a skip (exit 77) is a failure
-python3 tools/run_cocotb_ci.py --negative-control   # a broken RTL copy must fail the RMII bench
+python3 tools/run_cocotb_ci.py --negative-control --request verification/request-rmii.json
 ```
+
+CI runs all committed requests, then repeats RMII with the receive bits
+swapped on a scratch copy. The negative control checks `results.xml` for
+the 100 Mb/s loopback's RXD mismatch on the first preamble di-bit.
 
 `run_cocotb.py` writes its build and test directories under
 `verification/_build/` (git-ignored); pass `--build-dir` / `--test-dir` to

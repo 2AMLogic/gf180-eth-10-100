@@ -70,8 +70,8 @@ IPG_100_CYCLES = 96
 IPG_10_DIBITS = 48
 #: idle code groups between far-end frames on the 100 Mb/s line: the minimum gap.
 IDLE_GROUPS = 24
-#: idle bit cells between far-end frames on the 10 Mb/s line.
-GAP_CELLS = 150
+#: The minimum interpacket gap in far-end 10BASE-T bit cells.
+GAP_CELLS = 2 * IPG_10_DIBITS
 #: pseudorandom frame lengths, in bytes from destination address to FCS.
 LENGTHS = (64, 1518, 65, 300)
 #: row 21's frame: 1526 bytes of preamble, SFD and frame.
@@ -357,7 +357,12 @@ def check_rx(bench, expected_frames, what, hold=1):
                 break
         else:
             where = first_difference(samples, wanted)
-            mismatch = f"slot {where}: {samples[where]} vs {wanted[where]}" if where is not None else "frame length or gap"
+            if where is None:
+                mismatch = "frame length or gap"
+            elif samples[where][0] != wanted[where][0]:
+                mismatch = f"RXD mismatch at slot {where}: {samples[where][0]} vs {wanted[where][0]}"
+            else:
+                mismatch = f"slot {where}: {samples[where]} vs {wanted[where]}"
             raise AssertionError(f"{what}: frame {index}: {mismatch}; carrier loss at {carrier_end:g} ns, "
                                  f"drain expected at slots {earliest}..{latest}")
         if hold > 1:
@@ -418,14 +423,14 @@ def check_no_fault(dut, what):
         f"dropped an entry ([1], [3]) or the transmit buffer ran dry ([4])")
 
 
-def far_levels_100(nibble_lists, tail_groups=200):
+def far_levels_100(nibble_lists, tail_groups=200, gap_groups=IDLE_GROUPS):
     """The model's MLT-3 levels of ``nibble_lists`` sent as frames between
-    the minimum gap of idle, after idle for the receiver to lock."""
+    gaps of idle, after idle for the receiver to lock."""
     transmitter = line_model.Transmitter()
     transmitter.send_idle(IDLE_GROUPS)
     for nibbles in nibble_lists:
         transmitter.send_frame(nibbles)
-        transmitter.send_idle(IDLE_GROUPS)
+        transmitter.send_idle(gap_groups)
     transmitter.send_idle(tail_groups)
     return [step.level_code for step in transmitter.drain()]
 
@@ -580,6 +585,60 @@ async def test_rx_elasticity_10_at_minus_100_ppm(dut):
     REF_CLK: two 1526-byte frames and a short one, every RMII cycle as the
     model lists it (proposed row 21)."""
     await elasticity_10(dut, -100)
+
+
+@cocotb.test()
+async def test_receive_interpacket_spacing_at_both_speeds(dut):
+    """A MAC recovers RX_DV by ORing the two CRS_DV samples of each
+    nibble. Check frame boundaries independently of the PHY's own state."""
+    b = Rmii(dut)
+    payload = bytes(range(60))
+    frame = list(payload + crc32(payload).to_bytes(4, "little"))
+    expected = model.dibits(model.mac_frame(frame))
+    for speed in (10, 100):
+        hold = CELL_EDGES if speed == 10 else 1
+        for gap in (36, 60, 96):
+            await b.start(watch=("rx",), speed_100=int(speed == 100))
+            if speed == 10:
+                for _ in range(2):
+                    await b.far_send_10(model.tx_bits_10(frame), gap_cells=gap)
+                await b.wait(12_000)
+            else:
+                levels = far_levels_100([model.tx_nibbles_100(frame)] * 2, gap_groups=gap // 4)
+                await b.far_stream_100(levels, 0)
+                await b.wait(1_000)
+
+            what = f"{speed} Mb/s, {gap}-bit gap"
+            check_no_fault(dut, what)
+            assert not any(er for _, _, er in b.rx_log), what
+            first = next(i for i, (data, _, _) in enumerate(b.rx_log) if data)
+            samples = b.rx_log[first::hold]
+            starts, received = [], []
+            active = False
+            for slot in range(0, len(samples) - 1, 2):
+                low, high = samples[slot:slot + 2]
+                valid = low[1] or high[1]
+                if valid and not active:
+                    starts.append(slot)
+                    received.append([])
+                if valid:
+                    received[-1].extend([low[0], high[0]])
+                active = valid
+            assert len(received) == 2, f"{what}: MAC saw {len(received)} RX_DV intervals"
+            # Carrier can precede the first preamble di-bit of a frame.
+            idle = starts[1] - len(received[0])
+            for i, data in enumerate(received):
+                leading = len(data) - len(expected)
+                assert leading >= 0 and not any(data[:leading]) and data[leading:] == expected, f"{what}: frame {i}"
+                starts[i] += leading
+            # /T/R/ occupies two more nibble times ahead of the IDLE
+            # groups. /J/K/ replaces, rather than adds to, the preamble.
+            spacing = gap + (8 if speed == 100 else 0)
+            assert 2 * (starts[1] - starts[0] - len(expected)) == spacing, what
+            # A full gap allows early carrier with zero RXD. With a
+            # compressed gap allow only one leading carrier-only nibble.
+            minimum_idle = gap - 4 if gap < 96 else 4
+            assert 2 * idle >= minimum_idle, f"{what}: only {2 * idle} idle bits"
 
 
 @cocotb.test()
@@ -823,6 +882,24 @@ async def test_malformed_esd_corrupts_a_frame_with_valid_fcs(dut):
     frame = bytes(sum(dibits[i + bit] << (2 * bit) for bit in range(4)) for i in range(0, len(dibits), 4))
     assert frame[:-4] == payload and int.from_bytes(frame[-4:], "little") != crc32(frame[:-4])
     check_no_fault(dut, "malformed ESD")
+
+
+@cocotb.test()
+async def test_manchester_error_ignores_embedded_preamble_until_carrier_loss(dut):
+    """The line decoder can find a second SFD without a new carrier event."""
+    b = Rmii(dut)
+    await b.start(watch=("rx",), rx10_select=1)
+    payload = bytes(range(60))
+    bits = model.tx_bits_10(list(payload + crc32(payload).to_bytes(4, "little")))
+    preamble = ten_model.preamble_sfd_bits()
+    damaged = preamble + bits[:200] + [0] + preamble + bits
+    start = get_sim_time(unit="ns") + 1_000
+    await drive_line_10(dut, manchester_changes(damaged, violate_at=len(preamble) + 200, start_ns=start))
+    await drive_line_10(dut, manchester_changes(preamble + bits, start_ns=start + (len(damaged) + 96) * 100))
+    await b.wait(12_000)
+    check_no_fault(dut, "embedded SFD after a Manchester error")
+    check_rx(b, [model.rx_dibits_10(bits[:200], error=True), model.rx_dibits_10(bits)],
+             "embedded SFD after a Manchester error", hold=CELL_EDGES)
 
 
 @cocotb.test()
