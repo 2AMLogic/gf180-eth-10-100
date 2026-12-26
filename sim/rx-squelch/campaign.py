@@ -45,8 +45,9 @@ STAGE = BUILD / "stage"
 OUT = BUILD / "fleet"
 RECORDS = HERE / "records"
 REQUEST = "all.request.json"
-#: Where ``attach`` collects a job's unit trees, under ``fleet/<job id>/``.
-ARTIFACTS = "artifacts"
+#: Attachment directories under ``fleet/<job id>/``.
+ATTACH_PREFIX = "attach-"
+LEGACY_ARTIFACTS = "artifacts"
 JOB_ID = r"klt-sim-[0-9a-f]+"
 CAPACITY_REFUSALS = {"batch_no_capacity", "batch_concurrency_cap"}
 PDK = "gf180mcuD"
@@ -195,32 +196,29 @@ def artifact_dir(report: dict, fallback: Path) -> Path:
     return Path(outdir).resolve()
 
 
-def read_job_report(path: Path, job: str, artifacts: Path) -> dict:
+def read_job_report(path: Path, job: str, attempt: Path | None = None) -> dict:
+    root = (OUT / job).resolve()
     try:
         report = json.loads(path.read_text())
         report_job = report["environment"]["remote"]["job_id"]
-        artifacts = artifacts.resolve()
-        outdir = artifact_dir(report, artifacts)
+        outdir = artifact_dir(report, attempt or root / LEGACY_ARTIFACTS)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise SystemExit(f"No usable collected report for {job} ({exc}). Run attach.") from None
-    if report_job != job or outdir != artifacts:
+    valid_dir = outdir.name == LEGACY_ARTIFACTS or outdir.name.startswith(ATTACH_PREFIX)
+    if (report_job != job or outdir.parent != root or not valid_dir
+            or (attempt is not None and outdir != attempt.resolve())):
         raise SystemExit(f"Report or artifact directory does not belong to {job}")
     report["outdir"] = str(outdir)
     return report
 
 
 def attach() -> int:
-    """Publish a report only after KLT collects into a fresh directory for this job."""
+    """Publish the completed attempt and retain the files of earlier attempts."""
     receipt = read_receipt(BUILD / "submit.json")
     job = receipt["job_id"]
     root = OUT / job
     root.mkdir(parents=True, exist_ok=True)
-    published = root / "report.json"
-    published.unlink(missing_ok=True)
-    dest = root / ARTIFACTS
-    if dest.exists():
-        shutil.rmtree(dest)
-    dest.mkdir()
+    dest = Path(tempfile.mkdtemp(prefix=ATTACH_PREFIX, dir=root))
     path = dest / "report.json"
     cmd = ["klt", "sim", str(request_for(receipt)), "--backend", "batch", "--attach", job,
            "--format", "json", "-o", str(dest), "--report-out", str(path)]
@@ -230,7 +228,10 @@ def attach() -> int:
     if code in (0, 4):
         report = read_job_report(path, job, dest)
         if code == 0 or report["environment"]["remote"].get("state") in ("done", "failed", "timeout"):
-            path.replace(published)
+            # The normalized report points to this attempt even if KLT omitted the path.
+            selected = dest / "selected.json"
+            selected.write_text(json.dumps(report, indent=1) + "\n")
+            selected.replace(root / "report.json")
     return code
 
 

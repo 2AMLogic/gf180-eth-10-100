@@ -6,6 +6,7 @@ harness's shared runner (issue #95). No PDK, no simulator."""
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import importlib.util
 import json
@@ -162,7 +163,7 @@ def submit_job(monkeypatch, job, error=None):
     return run_with_klt(monkeypatch, ["submit", "0"], respond)
 
 
-def attach_job(monkeypatch, job, *, marker=1, code=0, state="done", report_job=None):
+def attach_job(monkeypatch, job, *, marker=1, code=0, state="done", report_job=None, after_download=None):
     def respond(cmd):
         assert cmd[cmd.index("--attach") + 1] == job
         dest = Path(cmd[cmd.index("-o") + 1])
@@ -175,6 +176,8 @@ def attach_job(monkeypatch, job, *, marker=1, code=0, state="done", report_job=N
                    "environment": {"remote": {"job_id": report_job or job, "state": state}},
                    "units": [{"id": UNIT, "status": "pass", "exit_code": 0, "stdout": f"{UNIT}/stdout.bin"}]}
         Path(cmd[cmd.index("--report-out") + 1]).write_text(json.dumps(payload))
+        if after_download is not None:
+            after_download()
         return code, payload, ""
 
     return run_with_klt(monkeypatch, ["attach"], respond)
@@ -222,19 +225,48 @@ def test_older_submit_receipt_can_reattach(staged, monkeypatch):
     assert campaign.request_for(receipt) == staged
     with pytest.raises(SystemExit, match=JOB_A):
         campaign.main(["collect"])
-    assert attach_job(monkeypatch, JOB_A) == 0
+    text = declared("rx-squelch-mc") + mc_stream([(0.42, -0.42, 0.06)] * 200)
+    deck_hash = hashlib.sha256((campaign.STAGE / "point.spice").read_bytes()).hexdigest()
+    assert attach_units(monkeypatch, JOB_A, {UNIT: (text, None)}, deck_sha256={UNIT: deck_hash}) == 0
     fleet, _ = record.load_report(False)
     assert fleet["environment"]["remote"]["job_id"] == JOB_A
     assert fleet["refused_launches"] == []
+    assert campaign.main(["collect"]) == 1
+    (path,) = campaign.RECORDS.glob("*.json")
+    unit = json.loads(path.read_text())["units"][UNIT]
+    assert unit["status"] == "ok" and unit["deck_bound"] is False
+    assert unit["thresholds"]["tp"]["mean"] == pytest.approx(0.42)
+    assert "Deck provenance is unavailable for 1." in path.with_suffix(".md").read_text()
+
+
+def test_overlapping_attaches_preserve_the_successful_artifacts(staged, monkeypatch):
+    assert submit_job(monkeypatch, JOB_A) == 0
+
+    def overlap_with_failed_download():
+        assert attach_job(monkeypatch, JOB_A, marker=2, code=1) == 1
+
+    assert attach_job(monkeypatch, JOB_A, marker=1, after_download=overlap_with_failed_download) == 0
+    first, _ = record.load_report(False)
+    stream = Path(first["outdir"]) / UNIT / "stdout.bin"
+    assert stream.read_text() == "m_marker = 1\n"
+
+    assert attach_job(monkeypatch, JOB_A, marker=3) == 0
+    second, _ = record.load_report(False)
+    assert second["outdir"] != first["outdir"]
+    assert (Path(second["outdir"]) / UNIT / "stdout.bin").read_text() == "m_marker = 3\n"
+    assert stream.read_text() == "m_marker = 1\n"
 
 
 def test_error_verdicts_are_collectable_only_after_the_job_finishes(staged, monkeypatch):
     assert submit_job(monkeypatch, JOB_A) == 0
-    assert attach_job(monkeypatch, JOB_A, code=4, state="failed") == 4
-    assert record.load_report(False)[0]["status"] == "error"
     assert attach_job(monkeypatch, JOB_A, code=4, state="running") == 4
     with pytest.raises(SystemExit, match=JOB_A):
         campaign.main(["collect"])
+    assert attach_job(monkeypatch, JOB_A, code=4, state="failed") == 4
+    completed, _ = record.load_report(False)
+    assert completed["status"] == "error"
+    assert attach_job(monkeypatch, JOB_A, code=4, state="running") == 4
+    assert record.load_report(False)[0] == completed
 
 
 def test_failed_submit_preserves_the_admitted_job_and_its_request(staged, monkeypatch):
@@ -346,8 +378,26 @@ def test_the_artifacts_are_the_campaign_s_directory_when_the_report_names_none(s
     assert submit_job(monkeypatch, JOB_A) == 0
     assert attach_units(monkeypatch, JOB_A, {UNIT: ("m_marker = 2\n", None)}, outdir=outdir) == 0
     fleet, _ = record.load_report(False)
-    assert fleet["outdir"] == str((campaign.OUT / JOB_A / campaign.ARTIFACTS).resolve())
+    directory = Path(fleet["outdir"])
+    assert directory.parent == campaign.OUT / JOB_A and directory.name.startswith("attach-")
     assert campaign.main(["collect"]) == 1
+
+
+@pytest.mark.parametrize("directory", ["attach-legacy", "artifacts"])
+def test_collect_reads_older_attachment_layouts(staged, monkeypatch, directory):
+    assert submit_job(monkeypatch, JOB_A) == 0
+    assert attach_job(monkeypatch, JOB_A, marker=3) == 0
+    root = campaign.OUT / JOB_A
+    published = root / "report.json"
+    fleet = json.loads(published.read_text())
+    legacy = root / directory
+    if Path(fleet["outdir"]) != legacy:
+        Path(fleet["outdir"]).rename(legacy)
+    fleet["outdir"] = str(legacy) if directory == "attach-legacy" else {"path": None, "scope": "external"}
+    published.write_text(json.dumps(fleet))
+    assert campaign.main(["collect"]) == 1
+    (path,) = campaign.RECORDS.glob("*.json")
+    assert json.loads(path.read_text())["units"][UNIT]["measurements"]["marker"] == 3
 
 
 def test_a_report_of_another_artifact_directory_is_refused(staged, monkeypatch):
@@ -368,13 +418,42 @@ def test_a_unit_that_ran_another_deck_is_not_graded(staged, monkeypatch):
     (first,) = campaign.RECORDS.glob("*.json")
     unit = json.loads(first.read_text())["units"][UNIT]
     assert unit["measurements"] == {"marker": 2} and unit["deck_bound"] is True
-    # Record ids have one-second resolution: the next collect may or may not reuse this name.
-    first.unlink()
     assert attach_units(monkeypatch, JOB_A, one, deck_sha256={UNIT: "0" * 64}) == 0
     assert campaign.main(["collect"]) == 1
-    unit = json.loads(next(campaign.RECORDS.glob("*.json")).read_text())["units"][UNIT]
+    (second,) = set(campaign.RECORDS.glob("*.json")) - {first}
+    unit = json.loads(second.read_text())["units"][UNIT]
     assert unit["status"] == "failed" and unit["message"] == "ran a deck other than the staged one"
     assert "measurements" not in unit
+
+
+def test_same_second_collects_preserve_each_record(staged, monkeypatch):
+    class FixedDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 26, 22, 18, 17, tzinfo=tz)
+
+    monkeypatch.setattr(dt, "datetime", FixedDateTime)
+    git = record.report.git_provenance(campaign.REPO)
+    legacy_id = record.report.format_record_id(git["short"], dt.datetime.now(dt.timezone.utc))
+    campaign.RECORDS.mkdir()
+    orphan = campaign.RECORDS / f"{legacy_id}.codes.json.gz"
+    orphan.write_bytes(b"interrupted older collect")
+
+    assert submit_job(monkeypatch, JOB_A) == 0
+    assert attach_job(monkeypatch, JOB_A, marker=1) == 0
+    assert campaign.main(["collect"]) == 1
+    first = {path: path.read_bytes() for path in campaign.RECORDS.iterdir()}
+    assert attach_job(monkeypatch, JOB_A, marker=2) == 0
+    assert campaign.main(["collect"]) == 1
+
+    assert {path: path.read_bytes() for path in first} == first
+    records = [json.loads(path.read_text()) for path in campaign.RECORDS.glob("*.json")]
+    assert sorted(data["units"][UNIT]["measurements"]["marker"] for data in records) == [1, 2]
+    complete_names = {
+        f"{data['record_id']}{suffix}" for data in records for suffix in (".md", ".json", ".codes.json.gz")
+    }
+    assert orphan.name not in complete_names
+    assert {path.name for path in campaign.RECORDS.iterdir()} == complete_names | {orphan.name}
 
 
 def declared(experiment):
@@ -424,7 +503,8 @@ def test_a_draw_whose_measurement_found_no_crossing_has_no_threshold(staged, mon
     assert abs(unit["thresholds"]["tp"]["mean"] - 0.42) < 1e-9
     assert not [k for k in unit["measurements"] if k.startswith(("tp_", "tn_", "td_"))]
     md = next(campaign.RECORDS.glob("*.md")).read_text()
-    assert "0 of 1 graded units report a deck_sha256" in md and "1 report none" in md
+    assert "0 of 1 graded units match the submitted deck hash." in md
+    assert "Deck provenance is unavailable for 1." in md
     assert "NO: positive: 1 of 200 draws with no crossing in the sweep" in md
     assert "1.9100000000e+02" not in md and "-1" not in md.split("Sample extrema")[1].split(".")[0]
     assert "| mismatch MC, 3 sigma inside 300 to 585 mV | 0 of 1 |" in md

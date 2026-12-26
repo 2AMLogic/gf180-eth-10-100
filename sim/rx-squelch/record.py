@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import gzip
 import hashlib
 import json
@@ -27,6 +26,7 @@ LOW_MV, HIGH_MV = 0.300, 0.585
 #: each draw measures: positive and negative squelch, and the data polarity.
 DRAWS = 200
 THRESHOLDS = ("tp", "tn", "td")
+RECORD_COMPANIONS = (".json", ".codes.json.gz")
 CASE_GROUPS = {"sub-threshold 300 mV": "sub", "valid Manchester": "data", "25 ns noise": "noise",
                "link pulses": "nlp", "control (squelch disabled)": "control"}
 
@@ -37,11 +37,12 @@ def load_report(local: bool) -> tuple[dict, dict]:
     if not local:
         receipt = c.read_receipt(c.BUILD / "submit.json")
         job = receipt["job_id"]
-        fleet = c.read_job_report(c.OUT / job / "report.json", job, c.OUT / job / c.ARTIFACTS)
+        fleet = c.read_job_report(c.OUT / job / "report.json", job)
         fleet["refused_launches"] = receipt.get("refused_launches", [])
         fleet["capacity_refusals"] = receipt.get("capacity_refusals", 0)
         fleet["submit_s"] = receipt.get("submit_s")
         fleet["staged_sha256"] = receipt.get("staged_sha256")
+        fleet["staged_deck"] = {}
         if "attempt" in receipt:
             request = c.request_for(receipt)
             fleet["staged_deck"] = {d["id"]: str(request.parent / d["deck"]) for d in json.loads(request.read_text())["decks"]}
@@ -146,6 +147,7 @@ def collect(local: bool = False) -> int:
     declared = {group: tb_mod.load(c.SIM / experiment / "testbench").measure
                 for group, (experiment, _, _) in c.GROUPS.items()}
     fleet, by_id = load_report(local)
+    staged_decks = fleet.get("staged_deck", {})
     with tempfile.TemporaryDirectory() as tmp:
         vvp = grading.build(Path(tmp))
         for group in c.GROUPS:
@@ -163,13 +165,15 @@ def collect(local: bool = False) -> int:
                     raise SystemExit(f"Report names an unexpected stdout for {uid}")
                 if not stream.is_file():
                     raise SystemExit(f"Missing collected artifact: {stream}")
-                # A report without the hash (an older klt) is graded, and counted as unbound.
-                ran = by_id[uid].get("deck_sha256")
-                if not local and ran is not None:
-                    if ran != hashlib.sha256(Path(fleet["staged_deck"][uid]).read_bytes()).hexdigest():
+                if not local:
+                    ran = by_id[uid].get("deck_sha256")
+                    staged_deck = staged_decks.get(uid)
+                    # Older reports may lack the hash and older receipts lack the snapshot.
+                    can_verify = ran is not None and staged_deck is not None
+                    if can_verify and ran != hashlib.sha256(Path(staged_deck).read_bytes()).hexdigest():
                         entry["status"], entry["message"] = "failed", "ran a deck other than the staged one"
                         continue
-                    entry["deck_bound"] = True
+                    entry["deck_bound"] = can_verify
                 text = stream.read_text(errors="replace")
                 entry["measurements"] = runner.parse_measurements(text)
                 absent = sorted(set(declared[group]) - set(entry["measurements"]))
@@ -227,7 +231,8 @@ def span(values) -> str:
 
 def write(fleet: dict, results: dict, codes_all: dict) -> int:
     git = report.git_provenance(c.REPO)
-    rid = report.format_record_id(git["short"], dt.datetime.now(dt.timezone.utc))
+    rid, bundle = report.reserve_record_id(c.REPO, c.RECORDS.parent, git=git,
+                                           companion_suffixes=RECORD_COMPANIONS)
     netlist = c.REPO / "design/netlist/eth_rx_squelch.spice"
     dut = fleet.get("dut_sha256_16") or hashlib.sha256(netlist.read_bytes()).hexdigest()[:16]
     tran = {u: r for u, r in results.items() if r["group"] == "tran" and r["status"] == "ok"}
@@ -240,8 +245,8 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
     graded = [*tran.values(), *mc.values()]
     bound = sum(r.get("deck_bound", False) for r in graded)
     binding = ("not checked (local debug units)" if fleet.get("local") else
-               f"{bound} of {len(graded)} graded units report a deck_sha256 equal to their staged deck's; "
-               f"{len(graded) - bound} report none and are graded unbound")
+               f"{bound} of {len(graded)} graded units match the submitted deck hash. "
+               f"Deck provenance is unavailable for {len(graded) - bound}.")
 
     head = [f"# 10BASE-T receive comparator with squelch -- schematic-level interim evidence ({rid})", "",
             "- **Evidence class**: schematic (pre-layout), interim -- **no spec row is scored** (spec section 2.3). The spec is `proposed`.",
@@ -400,9 +405,6 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
               "- MC: DC sweep of the pin differential (2 mV step, interpolated), sw_stat_mismatch=1, sw_stat_global=0, setseed 1, 200 draws. The threshold of a draw is where the comparator output crosses AVDD/2; mean, sigma and extrema are over the draws that have one.",
               "- Reproduce: `python3 sim/rx-squelch/gen_benches.py`, then `campaign.py stage`, `submit`, `attach`, `collect` (or `local <unit>` and `collect --local`).", ""]
 
-    c.RECORDS.mkdir(exist_ok=True)
-    md = c.RECORDS / f"{rid}.md"
-    md.write_text("\n".join(head + summary + detail + stats + terms + loading + method + table) + "\n")
     for r in results.values():
         if "draws" in r:
             r["draws"] = {k: [None if x is None else round(x, 5) for x in v] for k, v in r["draws"].items()}
@@ -411,10 +413,21 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
         data["fleet_job_id"] = fleet["environment"]["remote"]["job_id"]
         data["staged_sha256"] = fleet["staged_sha256"]
         data["capacity_refusals"] = fleet.get("capacity_refusals", 0)
-    (c.RECORDS / f"{rid}.json").write_text(json.dumps(data, separators=(",", ":")) + "\n")
-    with open(c.RECORDS / f"{rid}.codes.json.gz", "wb") as fh:
-        fh.write(gzip.compress(json.dumps(codes_all, separators=(",", ":")).encode(), mtime=0))
-    print(md)
+    payloads = {
+        f"{rid}.codes.json.gz": gzip.compress(json.dumps(codes_all, separators=(",", ":")).encode(), mtime=0),
+        f"{rid}.json": (json.dumps(data, separators=(",", ":")) + "\n").encode(),
+        f"{rid}.md": ("\n".join(head + summary + detail + stats + terms + loading + method + table) + "\n").encode(),
+    }
+    c.RECORDS.mkdir(exist_ok=True)
+    for name, payload in payloads.items():
+        (bundle / name).write_bytes(payload)
+    # Publish complete files exclusively, with Markdown last as the finished record.
+    for name in payloads:
+        draft = bundle / name
+        (c.RECORDS / name).hardlink_to(draft)
+        draft.unlink()
+    report.finalize_bundle(bundle)
+    print(c.RECORDS / f"{rid}.md")
     print(mc_line)
     print(term_line, "control ok" if control_ok else "CONTROL DID NOT FAIL")
     return 0 if len(tran) == total and len(mc) == total else 1

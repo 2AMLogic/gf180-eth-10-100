@@ -131,8 +131,9 @@ def record_exists(experiment_dir: Path, record_id: str) -> bool:
     return (experiment_dir / RECORDS_DIR / f"{record_id}.md").is_file()
 
 
-def _id_taken(experiment_dir: Path, record_id: str) -> bool:
-    return (experiment_dir / RECORDS_DIR / f"{record_id}.md").exists() or (
+def _id_taken(experiment_dir: Path, record_id: str, companion_suffixes: tuple[str, ...]) -> bool:
+    records_dir = experiment_dir / RECORDS_DIR
+    return any((records_dir / f"{record_id}{suffix}").exists() for suffix in (".md", *companion_suffixes)) or (
         experiment_dir / SNAPSHOT_DIR / f"{record_id}.spice"
     ).exists()
 
@@ -142,6 +143,8 @@ def reserve_record_id(
     experiment_dir: Path,
     when: _dt.datetime | None = None,
     git: dict | None = None,
+    *,
+    companion_suffixes: tuple[str, ...] = (),
 ) -> tuple[str, Path]:
     """Exclusively reserve a fresh ``<record-id>`` and its evidence bundle.
 
@@ -155,6 +158,9 @@ def reserve_record_id(
     removed by :func:`finalize_bundle` once the record has been written, so
     an interrupted or failed run leaves its diagnostics in place, explicitly
     marked as not a finished record. Returns ``(record_id, bundle_dir)``.
+
+    A caller with companion files in ``records/`` can supply their suffixes
+    to skip IDs left by older, incomplete multi-file writes.
     """
     when = when or _dt.datetime.now(_dt.timezone.utc)
     short_sha = (git or git_provenance(repo_root))["short"]
@@ -163,7 +169,7 @@ def reserve_record_id(
     while True:
         record_id = format_record_id(short_sha, when)
         when += _dt.timedelta(seconds=1)
-        if _id_taken(experiment_dir, record_id):
+        if _id_taken(experiment_dir, record_id, companion_suffixes):
             continue
         bundle = evidence_root / record_id
         try:
