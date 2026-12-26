@@ -365,7 +365,11 @@ def test_a_unit_that_ran_another_deck_is_not_graded(staged, monkeypatch):
     one = {UNIT: ("m_marker = 2\n", None)}
     assert attach_units(monkeypatch, JOB_A, one, deck_sha256={UNIT: staged}) == 0
     assert campaign.main(["collect"]) == 1
-    assert json.loads(next(campaign.RECORDS.glob("*.json")).read_text())["units"][UNIT]["measurements"] == {"marker": 2}
+    (first,) = campaign.RECORDS.glob("*.json")
+    unit = json.loads(first.read_text())["units"][UNIT]
+    assert unit["measurements"] == {"marker": 2} and unit["deck_bound"] is True
+    # Record ids have one-second resolution: the next collect may or may not reuse this name.
+    first.unlink()
     assert attach_units(monkeypatch, JOB_A, one, deck_sha256={UNIT: "0" * 64}) == 0
     assert campaign.main(["collect"]) == 1
     unit = json.loads(next(campaign.RECORDS.glob("*.json")).read_text())["units"][UNIT]
@@ -399,6 +403,12 @@ def test_parse_draws_reads_each_draw_and_leaves_one_without_a_crossing_empty():
     assert record.parse_draws(text) == {"tp": [0.42, 0.44, None], "tn": [0.43, None, 0.41], "td": [0.06, 0.07, 0.06]}
 
 
+def test_correlation_is_undefined_without_two_shared_varying_draws():
+    assert record.corr([1.0, None, 3.0], [None, 2.0, 3.0]) is None
+    assert record.corr([1.0, 1.0], [2.0, 3.0]) is None
+    assert record.corr([1.0, 2.0], [2.0, 4.0]) == pytest.approx(1.0)
+
+
 def test_a_draw_whose_measurement_found_no_crossing_has_no_threshold(staged, monkeypatch):
     """ngspice finds no crossing for a draw and its table slot then holds the
     draw's index (191, 191 V). That draw has no threshold, the statistics are
@@ -412,7 +422,9 @@ def test_a_draw_whose_measurement_found_no_crossing_has_no_threshold(staged, mon
     assert unit["status"] == "ok" and unit["no_crossing"] == {"tp": [191]}
     assert unit["draws"]["tp"][191] is None and unit["thresholds"]["tp"]["n"] == 199
     assert abs(unit["thresholds"]["tp"]["mean"] - 0.42) < 1e-9
+    assert not [k for k in unit["measurements"] if k.startswith(("tp_", "tn_", "td_"))]
     md = next(campaign.RECORDS.glob("*.md")).read_text()
+    assert "0 of 1 graded units report a deck_sha256" in md and "1 report none" in md
     assert "NO: positive: 1 of 200 draws with no crossing in the sweep" in md
     assert "1.9100000000e+02" not in md and "-1" not in md.split("Sample extrema")[1].split(".")[0]
     assert "| mismatch MC, 3 sigma inside 300 to 585 mV | 0 of 1 |" in md

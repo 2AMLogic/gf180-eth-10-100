@@ -58,7 +58,7 @@ def load_report(local: bool) -> tuple[dict, dict]:
 
 def parse_draws(text: str) -> dict[str, list[float | None]]:
     """The threshold each draw's ``meas dc`` found, in draw order: ``tp``, ``tn``
-    (a positive magnitude, as the deck negates ``tneg``) and ``td``.
+    (``tneg`` negated here, to a positive magnitude) and ``td``.
 
     A measurement that found no crossing prints no line for its draw (ngspice:
     ``out of interval``), so that draw is ``None``. The ``print tp`` tables
@@ -88,12 +88,15 @@ def draw_stats(values: list[float | None]) -> dict:
             "min": min(valid), "max": max(valid)}
 
 
-def corr(a: list[float | None], b: list[float | None]) -> float:
-    """Correlation over the draws both points found."""
+def corr(a: list[float | None], b: list[float | None]) -> float | None:
+    """Correlation over the draws both points found; ``None`` if they share
+    fewer than two, or either does not vary over them."""
     pairs = [(x, y) for x, y in zip(a, b) if x is not None and y is not None]
+    if len(pairs) < 2:
+        return None
     ma, mb = (statistics.mean([p[i] for p in pairs]) for i in range(2))
     den = (sum((x - ma) ** 2 for x, _ in pairs) * sum((y - mb) ** 2 for _, y in pairs)) ** 0.5
-    return sum((x - ma) * (y - mb) for x, y in pairs) / den
+    return sum((x - ma) * (y - mb) for x, y in pairs) / den if den else None
 
 
 def terminal_extrema(m: dict) -> dict:
@@ -160,11 +163,13 @@ def collect(local: bool = False) -> int:
                     raise SystemExit(f"Report names an unexpected stdout for {uid}")
                 if not stream.is_file():
                     raise SystemExit(f"Missing collected artifact: {stream}")
+                # A report without the hash (an older klt) is graded, and counted as unbound.
                 ran = by_id[uid].get("deck_sha256")
-                if not local and ran is not None and ran != hashlib.sha256(
-                        Path(fleet["staged_deck"][uid]).read_bytes()).hexdigest():
-                    entry["status"], entry["message"] = "failed", "ran a deck other than the staged one"
-                    continue
+                if not local and ran is not None:
+                    if ran != hashlib.sha256(Path(fleet["staged_deck"][uid]).read_bytes()).hexdigest():
+                        entry["status"], entry["message"] = "failed", "ran a deck other than the staged one"
+                        continue
+                    entry["deck_bound"] = True
                 text = stream.read_text(errors="replace")
                 entry["measurements"] = runner.parse_measurements(text)
                 absent = sorted(set(declared[group]) - set(entry["measurements"]))
@@ -185,6 +190,9 @@ def collect(local: bool = False) -> int:
                         entry["status"], entry["message"] = "failed", f"a threshold found in fewer than 2 of {DRAWS} draws ({', '.join(thin)})"
                         continue
                     entry["thresholds"] = {k: draw_stats(v) for k, v in entry["draws"].items()}
+                    # The deck's own table statistics include the placeholders (see parse_draws).
+                    entry["measurements"] = {k: v for k, v in entry["measurements"].items()
+                                             if not k.startswith(("tp_", "tn_", "td_"))}
                 else:
                     code = unit_dir / "code.txt"
                     if not local and "code.txt" not in by_id[uid].get("outputs", []):
@@ -229,6 +237,12 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
     replay = {str(path.relative_to(c.REPO)): hashlib.sha256(path.read_bytes()).hexdigest()[:16]
               for path in grading.SOURCES}
 
+    graded = [*tran.values(), *mc.values()]
+    bound = sum(r.get("deck_bound", False) for r in graded)
+    binding = ("not checked (local debug units)" if fleet.get("local") else
+               f"{bound} of {len(graded)} graded units report a deck_sha256 equal to their staged deck's; "
+               f"{len(graded) - bound} report none and are graded unbound")
+
     head = [f"# 10BASE-T receive comparator with squelch -- schematic-level interim evidence ({rid})", "",
             "- **Evidence class**: schematic (pre-layout), interim -- **no spec row is scored** (spec section 2.3). The spec is `proposed`.",
             f"- **DUT**: design/netlist/eth_rx_squelch.spice (klt netlist --block export of design/eth_rx_squelch.sch), sha256 {dut}; rtl/eth_10baset_squelch.v",
@@ -239,6 +253,7 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
             f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
             f"- **Engine**: ngspice {env.get('engine_version')} on the batch fleet" if not fleet.get("local") else f"- **Engine**: ngspice {env.get('engine_version')}, local single units",
             f"- **Fleet** (one request, both groups): {fleet_line(fleet)}",
+            f"- **Deck binding**: {binding}",
             f"- **Units graded**: transient {len(tran)} of {total}, MC {len(mc)} of {total}", ""]
 
     summary = ["## Verdicts (this schematic evidence only)", "",
@@ -335,6 +350,7 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
     common = ""
     if ref in mc:
         rs = [] if len(mc) < 2 else [corr(mc[ref]["draws"]["tp"], r["draws"]["tp"]) for u, r in mc.items() if u != ref]
+        rs = [x for x in rs if x is not None]
         common = "" if not rs else (f"One seed per deck, so a draw is the same simulated unit at every point: the correlation of the positive "
                   f"threshold's draws with tt 27 C 3.30 V is {min(rs):.2f} to {max(rs):.2f} over the other points.")
     stats += ["", mc_line, "", common,
