@@ -168,8 +168,13 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   IDLE, link pulses). Schematic evidence with ideal bias and threshold levels;
   scores no row. `linear.py` (`campaign.py linear`) makes the 100 m IDLE pin
   waveform by `.ac` response and FFT, checked against the pulse transients.
-  The first record holds tt / 27 C / 3.30 V only: the fleet refused the grid
-  jobs for capacity.
+  The [first record](rx-signal-detect/records/20261225-154406-098d525.md)
+  holds tt / 27 °C data before the slicer rename. The
+  [ss / 125 °C / 3.63 V record](rx-signal-detect/records/20261226-030210-ce4ad01.md)
+  covers one M45 point, including 200 mismatch draws and the terminal check,
+  on the renamed netlist. The remaining points require a host runtime with
+  the batch submit profile. Stage `dut` after the line waveforms are ready.
+  The staged decks retain their input hashes, simulation methods and IDLE arrival time.
 - `mdi-return-loss/` — differential return loss at the MDI (spec row 16,
   issue #68). `gen_tb.py` writes `testbench/tb.json` and the netlist fragment
   (never edit them by hand). One AC deck per PVT point holds two copies of the

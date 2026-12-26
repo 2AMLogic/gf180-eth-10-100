@@ -71,27 +71,74 @@ def test_an_earlier_launch_is_kept_under_one_attempt_number(campaign):
     assert campaign.earlier_launches("line") == []
 
 
-def test_a_refused_resume_leaves_the_units_under_the_launch_it_meant_to_complete(campaign):
-    """A `--resume` launch the fleet refuses outright writes no report; the
-    record then grades the units from the newest launch that has one, names
-    the refusal as the latest launch and keeps only older launches as earlier."""
-    report = json.loads(launch("error", 2, 1, [{"job_id": "klt-sim-a", "state": "done"}])) | {
-        "units": [{"id": "line0", "status": "pass", "exit_code": 0}]}
-    (campaign.BUILD / "line-report.attempt1.json").write_text(json.dumps(report))
-    (campaign.BUILD / "line-report.attempt2.json").write_text(json.dumps(report))
-    (campaign.BUILD / "line-stdout.json").write_text("")
-    (campaign.BUILD / "line-transcript.log").write_text(
-        "klt sim: waiting for capacity\n" + json.dumps({"error": {"code": "batch_no_capacity", "limit": "shared_vcpu_budget",
-                                                                    "message": "refused (capacity wait budget of 600s exhausted after 6 launch attempt(s))"}}))
-    fleet, by_id, attempt = campaign.load_fleet("line")
-    assert attempt == 2 and fleet["passed"] == 2 and by_id["line0"]["status"] == "pass"
-    assert campaign.earlier_launches("line", 2) == [campaign.fleet_summary(report)]
-    assert len(campaign.earlier_launches("line")) == 2
-    refusal = campaign.refusal(campaign.BUILD / "line-stdout.json", campaign.BUILD / "line-transcript.log")
-    assert refusal["code"] == "batch_no_capacity" and refusal["launch_attempts"] == 1
-    (campaign.BUILD / "line-report.json").write_text(json.dumps(report))
-    assert campaign.load_fleet("line")[2] is None
-    assert campaign.load_fleet("full") == ({}, {}, None)
+REPORT = json.loads(launch("error", 2, 1, [{"job_id": "klt-sim-a", "state": "done"}]))
+NO_CAPACITY = {"error": {"code": "batch_no_capacity", "limit": "shared_vcpu_budget",
+                         "message": "refused (capacity wait budget of 600s exhausted after 6 launch attempt(s))"}}
+BAD_REQUEST = {"error": {"code": "invalid_request", "message": "bad"}}
+
+
+def fleet_stub(campaign, monkeypatch, group: str, outcome, resume: bool) -> None:
+    """``submit`` with ``klt sim`` replaced: ``outcome`` is the list of unit ids
+    of the report it writes, or the error envelope it exits 1 with."""
+    def run(cmd, **kwargs):
+        if isinstance(outcome, list):
+            units = [{"id": uid, "status": "pass", "exit_code": 0} for uid in outcome]
+            Path(cmd[cmd.index("--report-out") + 1]).write_text(json.dumps(REPORT | {"units": units}))
+            return campaign.subprocess.CompletedProcess(cmd, 0, "{}")
+        kwargs["stderr"].write("klt sim: waiting for capacity\n")
+        return campaign.subprocess.CompletedProcess(cmd, 1, json.dumps(outcome))
+
+    monkeypatch.setattr(campaign.subprocess, "run", run)
+    campaign.submit(group, resume)
+
+
+def write_request(campaign, group: str, netlist: str = "r1 a b 1") -> None:
+    campaign.STAGE.mkdir(parents=True, exist_ok=True)
+    (campaign.STAGE / "dut.spice").write_text(netlist)
+    (campaign.STAGE / f"{group}0.spice").write_text(".include dut.spice\n")
+    (campaign.BUILD / f"{group}.request.json").write_text(json.dumps({"decks": [{"id": f"{group}0", "deck": f"stage/{group}0.spice"}]}))
+
+
+@pytest.mark.parametrize("launches, attempt, units", [
+    ([(["line0"], False), (NO_CAPACITY, True)], 1, {"line0"}),
+    ([(["line0"], False), (NO_CAPACITY, True), (["line0", "line100"], True), (NO_CAPACITY, True)], 3, {"line0", "line100"}),
+    ([(NO_CAPACITY, False), (["line0"], True), (NO_CAPACITY, True), (NO_CAPACITY, True)], 2, {"line0"}),
+])
+def test_a_refused_resume_leaves_the_units_under_the_newest_report(campaign, monkeypatch, launches, attempt, units):
+    write_request(campaign, "line")
+    for outcome, resume in launches:
+        fleet_stub(campaign, monkeypatch, "line", outcome, resume)
+    _, by_id, graded = campaign.load_fleet("line")
+    assert graded == attempt and set(by_id) == units
+    since = campaign.later_refusals("line", graded)
+    assert len(since) == len(launches) - attempt and {r["code"] for r in since} == {"batch_no_capacity"}
+    assert len(campaign.earlier_launches("line", graded)) == attempt - 1
+
+
+@pytest.mark.parametrize("outcome, resume, netlist", [
+    (BAD_REQUEST, False, "r1 a b 1"),
+    (NO_CAPACITY, False, "r1 a b 1"),
+    (BAD_REQUEST, True, "r1 a b 1"),
+    (NO_CAPACITY, True, "r1 a b 2"),
+])
+def test_only_a_capacity_refused_resume_of_the_same_request_inherits(campaign, monkeypatch, outcome, resume, netlist):
+    write_request(campaign, "ac")
+    fleet_stub(campaign, monkeypatch, "ac", ["ac0"], False)
+    write_request(campaign, "ac", netlist)
+    fleet_stub(campaign, monkeypatch, "ac", outcome, resume)
+    assert campaign.load_fleet("ac") == ({}, {}, None)
+    # A later capacity-refused resume cannot reach back past that launch either.
+    fleet_stub(campaign, monkeypatch, "ac", NO_CAPACITY, True)
+    assert campaign.load_fleet("ac") == ({}, {}, None)
+    assert len(campaign.earlier_launches("ac")) == 2
+
+
+def test_staging_another_group_keeps_the_request_identity(campaign):
+    write_request(campaign, "line")
+    request = campaign.BUILD / "line.request.json"
+    before = campaign.request_identity(request)
+    (campaign.STAGE / "replay-only.spice").write_text("added later")
+    assert campaign.request_identity(request) == before
 
 
 def test_the_record_names_a_capacity_refused_shard_and_a_refused_launch(campaign):
@@ -228,7 +275,8 @@ def test_a_rerender_supersedes_without_touching_the_older_record(campaign, monke
     dut = campaign.sha256_file(campaign.REPO / "design/netlist/eth_rx_fe.spice")[:16]
     old = {"git": {"commit": "a" * 40}, "note": "first.", "dut_sha256_16": dut, "fleets": {}, "units": {}}
     (campaign.RECORDS / "old.json").write_text(json.dumps(old))
-    fleet = "- **Fleet grid (line benches)**: pass.\n  - earlier launch 1: refused."
+    fleet = ("- **Fleet grid (line benches)**: pass.\n  - later launch, a resume: refused.\n"
+             "  - latest launch, a resume: refused.\n  - earlier launch 1: refused.")
     (campaign.RECORDS / "old.md").write_text(fleet + "\n")
     assert campaign.rerender("old", "why.") == 0
     new, = (p for p in campaign.RECORDS.glob("*.md") if p.name != "old.md")
