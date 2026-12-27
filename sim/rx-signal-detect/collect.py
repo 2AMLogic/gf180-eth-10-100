@@ -54,15 +54,10 @@ def unit_dir(group: str, uid: str, expected_deck: str | None = None) -> Path | N
     # A deck that writes a trace owes all of it, up to its own tran stop time.
     trace = "code.txt" if "wrdata code.txt" in text else None
     stop_ns = float(re.search(r"^tran \S+ (\S+)n\b", text, re.M)[1]) if trace else None
+    inputs = {c.DUT.name: sha(c.DUT)}
     for where in ("fleet", "local"):
         for record in sorted((c.BUILD / where / group).rglob(f"{uid}/unit.json")):
-            try:
-                names = json.loads(record.read_text())["key"]["inputs"]
-                inputs = {name: sha(deck.parent / name) for name in names}
-            except (OSError, ValueError, KeyError, TypeError):
-                continue
-            inputs[c.DUT.name] = sha(c.DUT)
-            producer = c.verified_unit(record, text, inputs, trace, stop_ns)
+            producer = c.verified_unit(record, text, inputs, trace, stop_ns, stage=deck.parent)
             if producer:
                 GRADED[group, uid] = producer
                 return record.parent

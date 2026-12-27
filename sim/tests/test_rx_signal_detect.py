@@ -236,6 +236,45 @@ def test_a_bad_detector_trace_falls_through_to_a_valid_copy(build, fault):
     assert collect.unit_dir("dut", "idle_tt") == local
 
 
+@pytest.mark.parametrize("matches", [True, False])
+def test_a_replaced_receipt_is_verified_by_the_inputs_it_declares(build, monkeypatch, matches):
+    """klt replaces a unit directory on retry. A replacement that lands between
+    the collector's read of the receipt and the verifier's, and declares an
+    input the first copy did not, is verified by the inputs it declares against
+    the staging, and only its own bytes are attributed."""
+    _line_unit(build, "pulse_direct", "local", 20_000)
+    _line_unit(build, "pulse_100m", "local", 8_000)
+    _line_unit(build, "idle100", "local", 26_000)
+    campaign.stage("dut")
+    stop = _idle_stop(build)
+    local = _detector_unit(build, "local", "idle_tt", stop)
+    fleet = _detector_unit(build, "fleet", "idle_tt", stop)
+    path = fleet / "unit.json"
+    first = json.loads(path.read_text())
+    network = first["key"]["inputs"].pop(campaign.MODELS[1])
+    first["result"]["engine_version"] = "46"
+    path.write_text(json.dumps(first))
+    # The retry's receipt names the reference network it ran, as an ``.include``.
+    later = json.loads(json.dumps(first))
+    later["key"]["includes"] = {campaign.MODELS[1]: network if matches else "0" * 64}
+    verify = campaign.verified_unit
+
+    def retry_lands(record, *args, **kwargs):
+        path.write_text(json.dumps(later))
+        return verify(record, *args, **kwargs)
+
+    monkeypatch.setattr(campaign, "verified_unit", retry_lands)
+    unit = collect.unit_dir("dut", "idle_tt")
+    env = collect.sources()
+    if matches:
+        assert unit == fleet
+        assert env["graded"] == {"fleet": ["idle_tt"], "local": []} and env["fleet"]["engine"] == ["46"]
+        assert env["producers"]["dut/idle_tt"]["receipt_sha256"] == campaign.sha(path)
+    else:
+        assert unit == local
+        assert env["graded"] == {"fleet": [], "local": ["idle_tt"]} and env["fleet"]["engine"] == []
+
+
 def test_a_deck_without_a_manifest_is_timed_from_its_own_pwl(build):
     _line_unit(build, "pulse_direct", "local", 20_000)
     _line_unit(build, "pulse_100m", "local", 8_000)

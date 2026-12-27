@@ -171,11 +171,14 @@ def sha(path: Path) -> str:
 
 
 def verified_unit(record: Path, deck: str, inputs: dict[str, str], trace: str | None = None,
-                  stop_ns: float | None = None) -> dict | None:
+                  stop_ns: float | None = None, *, stage: Path | None = None) -> dict | None:
     """The producer at ``record``, if it ran the deck and input files named
     here and the files beside it are still the ones that run wrote. ``trace``
     is a declared output that has to reach ``stop_ns``: ngspice can end a
-    transient early and still exit 0 after ``echo DONE``."""
+    transient early and still exit 0 after ``echo DONE``. With a ``stage``
+    directory, every input the receipt declares is read from there and checked
+    against the digests of that same parsed receipt; ``inputs`` then holds only
+    what has to match regardless of the receipt, the detector."""
     try:
         raw = record.read_bytes()
         unit = json.loads(raw)
@@ -185,6 +188,10 @@ def verified_unit(record: Path, deck: str, inputs: dict[str, str], trace: str | 
         ran = {**(key.get("includes") or {}), **key["inputs"]}
         if key["deck_sha256"] != hashlib.sha256(deck.encode()).hexdigest():
             return None
+        if stage is not None:
+            # klt replaces a unit directory on retry: an input named by another
+            # copy of the receipt than these digests would go unchecked.
+            inputs = {name: sha(stage / name) for name in ran} | inputs
         if any(ran.get(name) != digest for name, digest in inputs.items()):
             return None
         outputs = unit.get("output_sha256") or {}
