@@ -348,7 +348,7 @@ def mc_decks() -> dict[str, tuple[str, list[str], list[str]]]:
                                     "Vsel sel 0 0", instance("0", "p", "n", "vron", "vroff", "sel")]
             # The loop counter lives in `const`, which survives `destroy all`.
             deck += [".control", "set num_threads=1", "set numdgt=8", "let const.k = 1", f"while const.k <= {draws}",
-                     "  set s = $&const.k", "  set rndseed = $s", "  reset"]
+                     "  set s = $&const.k", "  setseed $s", "  reset"]
             deck += [f"  set {name} = nan" for name in ("th_on_p", "th_on_n", "th_off_p", "th_off_n")]
             for state, level in (("on", 0.0), ("off", vdd)):
                 deck.append(f"  alter Vsel dc = {level:g}")

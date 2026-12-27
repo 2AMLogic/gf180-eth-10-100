@@ -7,8 +7,10 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 from pathlib import Path
@@ -423,6 +425,82 @@ def test_failed_or_cached_local_retry_preserves_the_measured_pdk(build, monkeypa
     receipt.write_text(json.dumps(other))
     env = _collect_record(build, monkeypatch)[0]["environment"]
     assert env["local"] == {"engine": ["47"], "klt": ["unknown"], "pdk": ["unknown"]}
+
+
+def test_mismatch_record_preserves_each_seed_and_missing_crossing(build, monkeypatch):
+    monkeypatch.setattr(campaign, "MC_DRAWS", 3)
+    campaign.stage("mc")
+    deck = build / "stage" / "mc" / "mc_tt.spice"
+    unit = build / "fleet" / "mc" / "mc_tt"
+    _unit(unit, "mc_tt", campaign.sha(deck), {campaign.DUT.name: campaign.sha(campaign.DUT)}, {})
+    stdout = unit / "stdout.bin"
+    stdout.write_text("TH 2 0.175 nan 0.145 -0.14\nTH 1 0.18 -0.17 0.15 -0.14\n"
+                      "TH 3 0.17 -0.16 0.14 -0.14\nDONE\n")
+    receipt = unit / "unit.json"
+    doc = json.loads(receipt.read_text())
+    doc["result"]["stdout_sha256"] = campaign.sha(stdout)
+    receipt.write_text(json.dumps(doc))
+    result = _collect_record(build, monkeypatch)[0]["threshold"]["tt"]["mc"]
+    assert result["draws"] == 3 and result["unmeasured"] == 1 and not result["pass"]
+    samples = result["samples"]
+    assert [row["seed"] for row in samples] == [1, 2, 3]
+    assert samples[1] == {"seed": 2, "on_p": 0.175, "on_n": None, "off_p": 0.145, "off_n": 0.14}
+    for name in collect.THRESHOLDS:
+        values = [r[name] for r in samples if r[name] is not None]
+        stats = result["stats"][name]
+        assert stats["n"] == len(values)
+        assert stats["lo3"] == pytest.approx(statistics.mean(values) - 3 * statistics.stdev(values))
+        assert stats["hi3"] == pytest.approx(statistics.mean(values) + 3 * statistics.stdev(values))
+    assert result["lo3"] == min(stats["lo3"] for stats in result["stats"].values())
+    assert result["hi3"] == max(stats["hi3"] for stats in result["stats"].values())
+
+    # Old receipts can match their own staging perfectly while using the wrong seed command.
+    deck.write_text(deck.read_text().replace("setseed $s", "set rndseed = $s"))
+    doc["key"]["deck_sha256"] = campaign.sha(deck)
+    receipt.write_text(json.dumps(doc))
+    legacy = _collect_record(build, monkeypatch)[0]
+    assert legacy["threshold"]["tt"]["mc"] is None
+    assert "mc/mc_tt" not in legacy["environment"]["producers"]
+
+
+@pytest.mark.parametrize("observed", [[1, 1], [1, 3], [1]])
+def test_duplicate_out_of_range_or_absent_seeds_cannot_pass(tmp_path, monkeypatch, observed):
+    (tmp_path / "stdout.bin").write_text("".join(f"TH {seed} 0.18 -0.18 0.15 -0.15\n" for seed in observed))
+    monkeypatch.setattr(collect, "unit_dir", lambda *args: tmp_path)
+    with pytest.raises(ValueError, match="mc_tt"):
+        collect.th_rows("mc_tt", 2)
+
+
+@pytest.mark.simulator
+def test_seeded_thresholds_repeat_in_independent_ngspice_runs(tmp_path, monkeypatch):
+    from harness import pdk, runner, toolchain
+    if not shutil.which(runner.NGSPICE):
+        pytest.skip("ngspice is unavailable")
+    try:
+        found = pdk.find_pdk()
+    except (pdk.PdkNotFound, pdk.PdkConfigError) as exc:
+        pytest.skip(str(exc))
+    drifts = toolchain.check(found.version, runner.ngspice_version(), sys.version.split()[0])
+    if drifts:
+        pytest.skip(str(drifts))
+    monkeypatch.setattr(campaign, "MC_DRAWS", 3)
+    deck = campaign.mc_decks()["mc_tt_27c_3p30v"][0]
+    # Resolve the fleet placeholder in this isolated local run.
+    deck = deck.replace(f"$PDK_ROOT/{campaign.PDK}", str(found.path))
+    shutil.copy(campaign.DUT, tmp_path)
+
+    def run(initial_seed):
+        (tmp_path / "mc.spice").write_text(deck.replace(".control\n", f".control\nsetseed {initial_seed}\n"))
+        proc = subprocess.run([runner.NGSPICE, "-b", "mc.spice"], cwd=tmp_path, capture_output=True, text=True,
+                              env={**os.environ, "OMP_THREAD_LIMIT": "1"})
+        assert "DONE" in proc.stdout.splitlines(), proc.stderr
+        return [line.split()[1:] for line in proc.stdout.splitlines() if line.startswith("TH ")]
+
+    first = run(7001)
+    assert [int(row[0]) for row in first] == [1, 2, 3]
+    assert all(len(row) == 5 and all(0 < abs(float(x)) < 0.3 for x in row[1:]) for row in first)
+    assert len({tuple(row[1:]) for row in first}) == 3
+    assert first == run(8001)
 
 
 @pytest.mark.parametrize("split", [False, True])
