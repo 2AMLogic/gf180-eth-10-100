@@ -215,6 +215,62 @@ def test_run_local_drops_the_pdk_match_option_and_pins_omp_threads_only_when_ask
     assert json.loads(path.read_text()) == request
 
 
+def _no_run(*args, **kwargs):
+    raise AssertionError("klt must not run for a unit that was never staged")
+
+
+def test_run_grouped_local_runs_the_unit_from_its_groups_request(tmp_path, monkeypatch):
+    """A campaign that stages one request per group indexes each unit's group
+    in ``units.json``; each unit is cut and run from its own group's request,
+    which differs from the other group's copy of the same deck."""
+    build = tmp_path / "build"
+    build.mkdir()
+    path, request = _staged_request(build)
+    other = {"backend": "batch", "models": {"pdk": "gf180mcuD"},
+             "decks": [{**request["decks"][0], "outputs": ["pin.txt"], "timeout_s": 300}]}
+    (build / "trim.request.json").write_text(json.dumps(other))
+    (build / "units.json").write_text(json.dumps({"a": {"group": "trim"}, "b": {"group": "tx"}}))
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(command=command, **kwargs)
+        return SimpleNamespace(returncode=0, stderr="", stdout=json.dumps({"units": [{"id": "b", "status": "pass"}]}))
+
+    monkeypatch.setattr(batch.subprocess, "run", fake_run)
+    monkeypatch.setattr(batch, "find_pdk", lambda: _pdk(tmp_path))
+    for uid, deck in (("b", request["decks"][1]), ("a", other["decks"][0])):
+        seen.clear()
+        assert batch.run_grouped_local(build, uid, cwd=Path("/repo")) == 0
+        assert seen["command"][:4] == ["klt", "sim", str(build / f"local-{uid}.request.json"), "--backend"]
+        assert seen["cwd"] == Path("/repo") and Path(seen["env"]["PDK_ROOT"]) == tmp_path
+        assert json.loads((build / f"local-{uid}.request.json").read_text())["decks"] == [deck]
+    assert json.loads(path.read_text()) == request and json.loads((build / "trim.request.json").read_text()) == other
+
+
+def test_run_grouped_local_refuses_an_id_the_index_does_not_name(tmp_path, monkeypatch):
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "units.json").write_text(json.dumps({"b": {"group": "tx"}}))
+    monkeypatch.setattr(batch.subprocess, "run", _no_run)
+    with pytest.raises(SystemExit) as refused:
+        batch.run_grouped_local(build, "zzz")
+    assert str(refused.value) == "no unit 'zzz'"
+    assert not list(build.glob("local-*"))
+
+
+def test_run_grouped_local_leaves_an_unstaged_groups_request_to_run_local(tmp_path, monkeypatch):
+    """A campaign may index a unit before it has composed that unit's deck:
+    the index names it, and its group's absent request is what refuses it."""
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "units.json").write_text(json.dumps({"r0": {"group": "replay"}}))
+    monkeypatch.setattr(batch.subprocess, "run", _no_run)
+    with pytest.raises(SystemExit) as refused:
+        batch.run_grouped_local(build, "r0")
+    assert str(refused.value) == "no unit 'r0': replay.request.json has not been staged"
+    assert not list(build.glob("local-*"))
+
+
 def test_fleet_summary_keeps_the_portable_part_of_a_report():
     assert batch.fleet_summary(None) is None and batch.fleet_summary({}) is None
     launch_failed = {"job_id": "klt-sim-5ed2f9c0c950", "state": "failed", "error": "launch timed out after 900.0s"}
