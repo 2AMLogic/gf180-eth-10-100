@@ -268,10 +268,6 @@ def line_input(uid: str) -> tuple[list[tuple[float, float]], dict]:
     raise FileNotFoundError(f"{uid}: no complete pin waveform ending at {stop_ns:g} ns")
 
 
-def load_pin(uid: str) -> list[tuple[float, float]]:
-    return line_input(uid)[0]
-
-
 def simplify(pts: list[tuple[float, float]], tol: float = 1e-3) -> list[tuple[float, float]]:
     """Douglas-Peucker on the vertical error: drop points within ``tol`` volts."""
     keep = {0, len(pts) - 1}
