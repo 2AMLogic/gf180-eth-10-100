@@ -10,8 +10,44 @@ _None yet._
 
 ## Entries
 
+### 2026-12-27
+
+- **PR #129**: Record the 45-point oscillator tuning grid on the batch fleet and cite it in DR-0002 (issue #50)
+- **PR #128**: Integrate the digital top: RMII, 100BASE-TX with its CDR, 10BASE-TX, auto-negotiation, MDIO and the trim gate (issue #51)
+- **PR #127**: Verify each detector receipt by the inputs it declares (issue #125)
+- **PR #126**: Record the seeded 200-draw mismatch thresholds at all 45 M45 points on the fleet (issue #67)
+- **PR #123**: Select each signal-detect pulse reference once and name the compared digests in the FFT manifest
+- **PR #121**: Record M45 signal-detect transients and reproducible nominal-point mismatch draws
+- **PR #119**: sim(rx-squelch): record the fleet campaign over M45 and the resistor corners (issue #66)
+- **PR #120**: refactor(sim): share the staged unit lookup for bias and RX front-end local debugging (issue #117)
+- **Issue #50** (closed): Start the 125 MHz clock multiplier: architecture record, multiphase oscillator and tuning range over corners
+- **Issue #51** (closed): Build the digital top level and synthesize it at the 3.3 V corners in place of the smoke stub
+- **Issue #125** (closed): Read each detector receipt once during collection
+- **Issue #67** (closed): Run the 100BASE-TX signal-detect bench over M45 with mismatch Monte Carlo (row 18)
+- **Issue #122** (closed): Reuse the compared pulse references in the signal-detect FFT manifest
+- **Issue #117** (closed): Share staged unit lookup for bias and RX front-end local debugging
+
 ### 2026-12-26
 
+- **PR #118**: RX front end: output bleeds hold the cut-off equalizer output below AVDD (issue #64)
+- **PR #116**: refactor(verification): reuse the shared request writer for the RMII regression mutations (issue #113)
+- **PR #112**: Run the 100BASE-TX signal-detect bench over M45 (issue #67)
+- **PR #114**: Complete the RX front end record: the last replay shard ran on the fleet (issue #55)
+- **PR #110**: refactor(sim): import the shared TX grader without loading the line-driver campaign (issue #102)
+- **PR #109**: Attach the fleet's finished RX campaign jobs; complete record of 175 units on the 41 um tail mirror (issue #55)
+- **PR #106**: refactor(sim): share the RX pin and MDI extrema definitions and compute each full bench window once (issue #105)
+- **PR #108**: refactor(sim): remove the unused extra_subckts injection hook from the harness (issue #71)
+- **PR #107**: refactor(sim): remove the single-point rx-fe-dc-ac bench, which duplicates rx-fe-ac-grid
+- **PR #103**: refactor(verification): share RMII far-end MLT-3 stimulus generation
+- **Issue #111** (closed): Use the shared single-unit runner for 100BASE-TX signal-detect debugging
+- **Issue #64** (closed): RX front end: the 2.80 V 10BASE-TX launch pushes the equalizer output up to 17 mV past the D10 VBD screen
+- **Issue #113** (closed): Reuse the shared request writer for RMII regression mutations
+- **Issue #102** (closed): Import shared TX grading without loading the line-driver campaign
+- **Issue #55** (closed): Verify the 100BASE-TX receive front end through the 100 m channel: eye, sequence, grid and terminal voltages
+- **Issue #105** (closed): Share RX pin and MDI extrema definitions and compute each full bench window once
+- **Issue #71** (closed): Remove the unused extra_subckts injection hook from the sim harness
+- **Issue #79** (closed): Remove the single-point rx-fe-dc-ac bench, which duplicates rx-fe-ac-grid
+- **Issue #98** (closed): Share RMII far-end MLT-3 stimulus generation for frames and malformed symbols
 - **PR #97**: Re-run the RX front end campaign on the fleet and grade only trees that ran the staged decks (issue #55)
 - **PR #100**: perf(sim): load each bias-generator testbench once per stage (issue #99)
 - **PR #101**: refactor(sim): run the squelch campaign's debug unit through harness.batch.run_local
