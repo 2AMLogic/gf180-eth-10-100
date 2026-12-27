@@ -20,12 +20,22 @@ Verilog sources.
   bit time at both ends of the MDC range, through the test-only top
   `verification/mdio_tb.v` that gives it its fixture identity (the
   `hdl_toplevel` of `verification/request-mdio.json`), for proposed spec
-  rows 6 and 22 and section 6.4. No spec row is claimed as met by it. Yosys
-  synthesizes it with only its standing tri-state notice for the `mdio`
-  inout, which is the pad's tristate. Its port list is provisional until the
-  spec is ratified (issue #1); integration into a top level and the pad are
-  not modelled. `eth_autoneg.v` drives its status inputs in that block's
-  bench only.
+  rows 6 and 22 and section 6.4. No spec row is claimed as met by it. Its
+  port list is provisional until the spec is ratified (issue #1).
+  `eth_autoneg.v` drives its status inputs in that block's bench only.
+  Two additions the integrated top needed (issue #51). The register
+  extension: addresses 7 to 31 read `ext_rd_data`, selected by
+  `ext_rd_addr` in the MDC domain, and an accepted write to them reaches
+  `clk` as one `ext_we` pulse with `ext_addr` and `ext_data`, through the
+  same toggle as the register block; with `ext_rd_data` at 0 they read 0 and
+  ignore writes, as before, which is how both benches tie them. The pad:
+  with `TRISTATE_PAD` at 1 (the default) the slave drives the `mdio` inout
+  itself, as its bench does; at 0 the pad cell's tristate is outside and
+  the slave hands it `mdio_o`, `mdio_oe` and `mdio_i`. Synthesis needs the
+  0: Yosys has "only limited support for tri-state logic" and resolves the
+  internal form into the read-data flop driving the line unconditionally
+  (`flow/records/`, issue #51), which is why `eth_10_100_top.v` has no
+  `inout` and gives the pad its three signals.
 - `eth_signal_detect.v` -- the digital half of the 100BASE-TX signal detect
   (issue #67; analog half `design/eth_sig_det.sch`): captures the
   comparators' narrow hit pulses and asserts `sd` after 16 consecutive active
@@ -91,10 +101,13 @@ Verilog sources.
   proposed spec rows 7 and 22 and section 6.4. No spec row is claimed as met
   by it. Yosys synthesizes it without a finding (about 1050 cells, 213 of
   them flip-flops). Its port list and timers are provisional until the spec
-  is ratified (issue #1); remote fault handling, Auto-MDIX, a 10BASE-T link
-  monitor that tells fast link pulses from normal ones, the link pulse
-  detector and the connection to the 10BASE-T and 100BASE-TX blocks in a
-  top level are not modelled.
+  is ratified (issue #1); remote fault handling, Auto-MDIX and a 10BASE-T
+  link monitor that tells fast link pulses from normal ones are not
+  modelled. `tx_enable` (issue #51) holds the burst generator while the
+  line driver is not provisioned, as the arbitration's own transmit-disable
+  state does: a burst under way stops at once and the next starts whole,
+  and COMPLETE_ACKNOWLEDGE, which counts bursts sent, waits. The bench tops
+  tie it to 1; `eth_10_100_top.v` drives it from the trim commit.
 - [`eth_100basetx_cdr.v`](eth_100basetx_cdr.v) recovers 100BASE-TX data
   from eight retimed slicer samples per 125 MHz clock. It tracks the
   transition phase, selects the eye center and passes zero, one or two
@@ -117,7 +130,10 @@ Verilog sources.
   until the spec is ratified (issue #1); the RMII/MII timing, 10BASE-T,
   auto-negotiation, the elasticity buffer and the analog pin contract
   are not modelled. This top uses the shared receiver at a fixed one
-  symbol per clock, bypassing the CDR.
+  symbol per clock, bypassing the CDR. `TX_ONLY` (issue #51, default 0)
+  leaves the receive half out with every `rx_` output at rest, for a top
+  that takes its symbols from `eth_100basetx_cdr.v`, which has its own copy
+  of the receiver; `eth_10_100_top.v` instantiates it that way.
 - `eth_10baset.v` -- the 10BASE-T digital line side of IEEE 802.3 Clause 14:
   Manchester coding in the IEEE 802.3 order (a 1 low then high; issue #45
   found it reversed) with the preamble and SFD and the start-of-idle on the
@@ -196,9 +212,55 @@ Verilog sources.
 - `constraints/rmii.sdc` -- row 5's RMII timing (setup 4 ns, hold 2 ns,
   output delay 2 to 14 ns against 50 MHz REF_CLK) as SDC constraints for
   the setup and hold STA of section 6.4; not claimed met.
+- `eth_tx_trim.v` -- the transmit amplitude trim provisioning of proposed
+  row 10 and section 6.3 (issue #51): two vendor shadow registers for the
+  6-bit codes of each mode, their commit, and the committed pair the line
+  driver uses. The vendor registers are the extension of `eth_mdio.v`:
+  16 (0x10) `TRIM_100` [5:0], 17 (0x11) `TRIM_10` [5:0], 18 (0x12) `TRIM`
+  (write 0xA5C1 to commit, 0xA5C0 to disable; read [0] committed, [1]
+  reference ready, [2] TX enabled, [3] a commit was rejected since reset,
+  [4] both codes written since reset) and 19 (0x13) `STATUS`, read-only,
+  the top fills it with `eth_rmii.v`'s fault bits. A commit is taken only
+  while nothing is committed and only once both codes were written since
+  reset; anything else is rejected and sets the sticky [3]; a wrong key is
+  an ignored write. The codes in use change at a commit and nowhere else,
+  so changing either code requires disabling TX before another commit.
+  Reset, `rst_n` or the register block's `phy_reset`, clears everything.
+  The registers live on REF_CLK where the gate is; the read side is the
+  MDC domain through two stages. Bench: `verification/test_top.py`.
+  No spec row is claimed as met by it.
+- `eth_10_100_top.v` -- the digital top level (issue #51): the RMII
+  interface, the 100BASE-TX line coding and CDR, the 10BASE-T line side,
+  Clause 28 auto-negotiation, the Clause 22 slave with its trim extension
+  and the glue between them, in the place of the smoke stub as the
+  toplevel of `flow/`. Its digital ports are spec section 5's (`ref_clk`,
+  `rst_n`, `mdc`, `txd`, `tx_en`, `rxd`, `crs_dv`, `rx_er`); `mdio` is the
+  pad cell's, given as `mdio_i`, `mdio_o` and `mdio_oe`. Everything else is
+  provisional until the spec is ratified and the pin contract exists:
+  the derived clocks `line_clk` (125 MHz), `ten_clk` (100 MHz, which
+  DR-0001 D6 does not derive and no record gives a source) and
+  `ref_ready`; the driver's `tx_100_level`/`tx_100_en`, `tx_10_level`/
+  `tx_10_en`, `tx_pulse` and the committed `tx_trim_100`/`tx_trim_10`;
+  the receiver's `rx_samples` (DR-0003's eight phases), the squelch
+  comparators `rx_sq_pos`/`rx_sq_neg`/`rx_sq_dat` and the signal detect's
+  `sd_dp`/`sd_dn`; and the resolved `link_up`, `speed_100`,
+  `full_duplex`. The transmit gate is the trim pair committed and the
+  reference ready: while it is 0 the fast link pulse generator is held,
+  the 100BASE-TX symbol is 0 with the enable low and the 10BASE-T enable
+  is low, so TX is disabled after reset until it is provisioned. The
+  resolved mode selects the RMII speed, which driver may go on the line
+  (neither while no mode is resolved) and which receiver is active (the
+  squelch comparators are gated off in 100BASE-TX, the CDR is held in
+  reset in 10BASE-TX). `link_up` as register 1 sees it is the
+  arbitration's link and the gate. `PHY_ADDR` and `PHY_ID` have no
+  default, as the slave's. Bench: `verification/test_top.py` through
+  `verification/eth_top_tb.v` (two tops back to back);
+  `flow/request-synth.json` synthesizes it. No spec row is claimed as met
+  by it.
 - `eth_10_100_pcs.v` -- the minimal PCS smoke stub the digital harness
   bootstraps against: 4B/5B encode, a loopback mux, and a decoder that flags
   invalid code groups. It is the `hdl_toplevel` of
-  `verification/request-pcs-loopback.json` and of the place-and-route starter
-  `flow/request-par.json`. Not the 10/100BASE-TX PCS design: its port list is
-  provisional until the spec is ratified (issue #1).
+  `verification/request-pcs-loopback.json`, the runner's default request,
+  and no longer of `flow/`, whose requests name `eth_10_100_top` (issue
+  #51). Not the 10/100BASE-TX PCS design: its port list is provisional
+  until the spec is ratified (issue #1).

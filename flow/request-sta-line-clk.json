@@ -1,0 +1,13 @@
+{
+  "schema": "klt.sta.request/1",
+  "verilog": ".klt/synthesize/eth_10_100_top/eth_10_100_top_synth.v",
+  "hdl_toplevel": "eth_10_100_top",
+  "pdk": {
+    "cell_library": "gf180mcu_fd_sc_mcu9t5v0",
+    "corner": "ss_125C_3v00"
+  },
+  "constraints": {
+    "clock_port": "line_clk",
+    "clock_period_ns": 8.0
+  }
+}

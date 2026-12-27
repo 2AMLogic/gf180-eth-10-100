@@ -14,10 +14,12 @@ leave the job green; ``2`` when the requests could not be listed.
 
 ``--negative-control`` runs the same requests over a broken copy of the
 tree (``rtl/eth_rmii.v`` with the rxd bits of the 100 Mb/s receive path
-swapped) and expects the RMII loopback comparison to reject the swapped
-preamble di-bit and the other requests to pass. Exit ``0`` when it does,
-``1`` otherwise. Standard library only; the interpreter running this script
-needs ``cocotb`` and the simulator on PATH.
+swapped) and expects the two benches that compare 100 Mb/s RMII receive
+data to refuse the swapped di-bit -- the RMII loopback comparison
+(``request-rmii.json``) and the integrated top's 100 Mb/s link
+(``request-top.json``, issue #51) -- and the other requests to pass. Exit
+``0`` when they do, ``1`` otherwise. Standard library only; the interpreter
+running this script needs ``cocotb`` and the simulator on PATH.
 """
 
 from __future__ import annotations
@@ -41,6 +43,22 @@ BROKEN = ("rtl/eth_rmii.v",
           "      rxd    <= mode100 ? rxd100 : rxd10;",
           "      rxd    <= mode100 ? {rxd100[0], rxd100[1]} : rxd10;")
 BROKEN_REQUEST = "request-rmii.json"
+#: The top bench's comparison the same fault must refuse (issue #51): its
+#: 100 Mb/s link test, on the mismatch marker test_top.py puts in every
+#: frame decode failure, while its TX-disabled tests, which look at the
+#: transmit side only, keep passing. Its 10BASE-TX link test may fail too:
+#: the swap turns the false-carrier indication (RXD 10) into a preamble
+#: di-bit, which that test's quiet check refuses.
+TOP_REQUEST = "request-top.json"
+TOP_TESTCASE = ("test_top", "test_100_link_passes_frames_both_ways_over_rmii")
+TOP_MISMATCH = "RMII frame mismatch"
+TOP_QUIET_TESTS = (
+    "test_tx_stays_disabled_until_the_trim_codes_are_committed",
+    "test_the_first_10base_t_emission_is_a_whole_link_pulse",
+    "test_the_first_fast_link_pulse_burst_is_whole",
+    "test_interrupted_provisioning_and_reset_clear_the_committed_state",
+    "test_reference_startup_gates_the_transmitter",
+)
 
 
 def committed_requests(root: Path = ROOT) -> list[Path]:
@@ -110,16 +128,51 @@ def detected_swap(results: Path) -> bool:
     return failure is not None and "RXD mismatch at slot 0: 2 vs 1" in failure.get("message", "")
 
 
-def summarize(verdicts: dict[str, int], expecting_failure: str | None, build_root: Path = BUILD_ROOT) -> int:
-    """Print one line per request and the job's verdict. ``expecting_failure``
-    names the one request that must fail; None when every one must pass."""
+def detected_top_swap(results: Path) -> bool:
+    """Require the top bench's 100 Mb/s link comparison, not just a nonzero
+    runner exit: the 100 Mb/s receive path is what the fault swaps, so its
+    link test fails on the frame mismatch marker while the TX-disabled
+    tests, on the transmit side, still pass."""
+    try:
+        root = ET.parse(results).getroot()
+    except (OSError, ET.ParseError):
+        return False
+    if root.find(".//error") is not None or root.find(".//skipped") is not None:
+        return False
+    module, name = TOP_TESTCASE
+    cases = root.findall(f".//testcase[@classname='{module}']")
+    failed = {case.get("name") for case in cases if case.find("failure") is not None}
+    if not set(TOP_QUIET_TESTS) <= {case.get("name") for case in cases} or failed & set(TOP_QUIET_TESTS):
+        return False
+    case = next((case for case in cases if case.get("name") == name), None)
+    failure = case.find("failure[@type='AssertionError']") if case is not None else None
+    return failure is not None and TOP_MISMATCH in failure.get("message", "")
+
+
+#: The requests a broken copy of the tree must make fail, each with the
+#: check that its own bench refused the fault. Only those present in the
+#: run are expected.
+EXPECTED_FAILURES = {BROKEN_REQUEST: detected_swap, TOP_REQUEST: detected_top_swap}
+
+
+def summarize(verdicts: dict[str, int], expecting_failure, build_root: Path = BUILD_ROOT) -> int:
+    """Print one line per request and the job's verdict.
+    ``expecting_failure`` names the request(s) that must fail -- None when
+    every one must pass -- and each is held to its own detection."""
+    if expecting_failure is None:
+        expecting = {}
+    elif isinstance(expecting_failure, str):
+        expecting = {expecting_failure: EXPECTED_FAILURES.get(expecting_failure, detected_swap)}
+    else:
+        expecting = {name: EXPECTED_FAILURES.get(name, detected_swap) for name in expecting_failure}
     bad = 0
-    if expecting_failure is not None and expecting_failure not in verdicts:
-        print(f"{expecting_failure}: MISSING (negative control did not run)")
-        bad += 1
+    for name, detect in expecting.items():
+        if name not in verdicts:
+            print(f"{name}: MISSING (negative control did not run)")
+            bad += 1
     for name, code in verdicts.items():
-        if expecting_failure == name:
-            detected = code == 1 and detected_swap(build_root / Path(name).stem / "results.xml")
+        if name in expecting:
+            detected = code == 1 and expecting[name](build_root / Path(name).stem / "results.xml")
             verdict = "detected swapped RXD" if detected else "MISSING expected RXD comparison failure"
             bad += not detected
         else:
@@ -156,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
             # the mutated tree, even when CI selects just the RMII bench.
             verdicts = {request.name: run_request(tree / "verification" / request.name, BUILD_ROOT)
                         for request in requests}
-        expecting = BROKEN_REQUEST
+        expecting = [name for name in EXPECTED_FAILURES if name in verdicts]
     else:
         verdicts = {request.name: run_request(request, BUILD_ROOT) for request in requests}
         expecting = None

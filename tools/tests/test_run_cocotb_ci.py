@@ -1,8 +1,10 @@
 """Verdicts for the CI runner's negative control."""
 
+from pathlib import Path
+
 import pytest
 
-from tools.run_cocotb_ci import BROKEN_REQUEST, SKIP_EXIT, summarize
+from tools.run_cocotb_ci import BROKEN_REQUEST, SKIP_EXIT, TOP_MISMATCH, TOP_QUIET_TESTS, TOP_REQUEST, TOP_TESTCASE, summarize
 
 
 @pytest.mark.parametrize(
@@ -34,3 +36,71 @@ def test_negative_control_checks_the_loopback_comparison(tmp_path, failure, expe
         f'{failure}</testcase></testsuite></testsuites>'
     )
     assert summarize({BROKEN_REQUEST: 1}, BROKEN_REQUEST, tmp_path) == expected_status
+
+
+@pytest.mark.parametrize("failure, expected_status", [
+    ('<failure type="AssertionError" message="the 100BASE-TX link: A to B: RMII frame mismatch at frame 0, byte 8: '
+     'got 72 bytes, the model 72"/>', 0),
+    ('<failure type="AssertionError" message="the 100BASE-TX link: not within 3000 us"/>', 1),
+    ('<error message="test initialization failed"/>', 1),
+    ('<skipped/>', 1),
+])
+def test_negative_control_checks_the_top_bench_link_comparison(tmp_path, failure, expected_status):
+    """The integrated top's 100 Mb/s link test must refuse the swapped
+    di-bit on the frame mismatch marker, and that test alone."""
+    work = tmp_path / "request-top"
+    work.mkdir()
+    (work / "results.xml").write_text(top_results({TOP_TESTCASE[1]: failure}))
+    assert summarize({TOP_REQUEST: 1}, [TOP_REQUEST], tmp_path) == expected_status
+
+
+def top_results(failures: dict[str, str], *failing_quiet: str) -> str:
+    """A top-bench results.xml: the 100 Mb/s link test and the 10BASE-TX
+    link test as ``failures`` gives them (a failure element, or empty for a
+    pass), the TX-disabled tests passing except those named."""
+    def case(name: str) -> str:
+        failure = failures.get(name, "")
+        for quiet in failing_quiet:
+            if name == quiet:
+                failure = '<failure type="AssertionError" message="the 100BASE-TX driver is on"/>'
+        return f'<testcase classname="test_top" name="{name}">{failure}</testcase>'
+    body = case(TOP_TESTCASE[1]) + case("test_10_link_passes_frames_both_ways_over_rmii")
+    body += "".join(case(name) for name in TOP_QUIET_TESTS)
+    return f'<testsuites><testsuite>{body}</testsuite></testsuites>'
+
+
+def test_the_10base_t_link_test_may_fail_with_the_swap_but_not_the_tx_disabled_tests(tmp_path):
+    """The swapped false-carrier indication reads as a preamble di-bit, so
+    the 10BASE-TX link test's quiet check fails too: that is allowed. A
+    TX-disabled test failing is not the expected detection."""
+    work = tmp_path / "request-top"
+    work.mkdir()
+    mismatch = '<failure type="AssertionError" message="x RMII frame mismatch y"/>'
+    (work / "results.xml").write_text(top_results(
+        {TOP_TESTCASE[1]: mismatch, "test_10_link_passes_frames_both_ways_over_rmii": '<failure type="AssertionError" message="z"/>'}))
+    assert summarize({TOP_REQUEST: 1}, [TOP_REQUEST], tmp_path) == 0
+    (work / "results.xml").write_text(top_results({TOP_TESTCASE[1]: mismatch}, TOP_QUIET_TESTS[0]))
+    assert summarize({TOP_REQUEST: 1}, [TOP_REQUEST], tmp_path) == 1
+
+
+def test_both_comparisons_are_expected_over_the_whole_tree(tmp_path, capsys):
+    """Over every request, the broken tree must fail the RMII bench and the
+    top bench, each on its own detection, and nothing else; a run that
+    selects only one of them expects only that one."""
+    work = tmp_path / Path(BROKEN_REQUEST).stem
+    work.mkdir()
+    (work / "results.xml").write_text(
+        '<testsuites><testsuite>'
+        '<testcase classname="test_rmii" name="test_tx_100_matches_the_golden_model_through_the_line_loopback">'
+        '<failure type="AssertionError" message="RXD mismatch at slot 0: 2 vs 1"/></testcase></testsuite></testsuites>'
+    )
+    work = tmp_path / Path(TOP_REQUEST).stem
+    work.mkdir()
+    (work / "results.xml").write_text(top_results(
+        {TOP_TESTCASE[1]: f'<failure type="AssertionError" message="{TOP_MISMATCH} at frame 0"/>'}))
+    verdicts = {"request-pcs-line.json": 0, BROKEN_REQUEST: 1, TOP_REQUEST: 1}
+    assert summarize(verdicts, [BROKEN_REQUEST, TOP_REQUEST], tmp_path) == 0
+    out = capsys.readouterr().out
+    assert out.count("detected swapped RXD") == 2 and "cocotb benches: OK" in out
+    assert summarize(verdicts, [BROKEN_REQUEST], tmp_path) == 1      # the top bench fails where it should pass
+    assert summarize({BROKEN_REQUEST: 1, TOP_REQUEST: 0}, [BROKEN_REQUEST], tmp_path) == 0

@@ -54,10 +54,17 @@
 // RMII/MII interface, the 10BASE-T and auto-negotiation modes, the CDR, the
 // elasticity buffer, timing closure and the digital-to-analog pin contract
 // (spec section 5) are not modelled here.
+//
+// TX_ONLY (default 0). At 1 the receive half is left out and every rx_
+// output is at rest: the integrated top takes its received symbols from
+// eth_100basetx_cdr, which has its own copy of the shared receiver, so its
+// instance of this block transmits only.
 
 `default_nettype none
 
-module eth_100basetx_line (
+module eth_100basetx_line #(
+    parameter TX_ONLY = 0
+) (
     input  wire       clk,
     input  wire       rst_n,
 
@@ -247,15 +254,30 @@ module eth_100basetx_line (
 
   // ---------------------------------------------------------------- RX
 
-  wire [1:0] rx_level = loopback_en ? tx_level : rx_level_in;
+  generate
+    if (TX_ONLY) begin : g_no_rx
+      assign rx_nibble        = 4'd0;
+      assign rx_valid         = 1'b0;
+      assign rx_eop           = 1'b0;
+      assign rx_error         = 1'b0;
+      assign rx_locked        = 1'b0;
+      assign rx_in_frame      = 1'b0;
+      assign rx_carrier       = 1'b0;
+      assign rx_false_carrier = 1'b0;
+      assign rx_group_valid   = 1'b0;
+      assign rx_end_skip      = 2'd0;
+    end else begin : g_rx
+      wire [1:0] rx_level = loopback_en ? tx_level : rx_level_in;
 
-  eth_100basetx_rx receiver (
-      .clk(clk), .rst_n(rst_n), .count(2'd1), .levels({2'b00, rx_level}),
-      .rx_nibble(rx_nibble), .rx_valid(rx_valid), .rx_eop(rx_eop),
-      .rx_error(rx_error), .rx_locked(rx_locked), .rx_in_frame(rx_in_frame),
-      .rx_carrier(rx_carrier), .rx_false_carrier(rx_false_carrier),
-      .rx_group_valid(rx_group_valid), .rx_end_skip(rx_end_skip)
-  );
+      eth_100basetx_rx receiver (
+          .clk(clk), .rst_n(rst_n), .count(2'd1), .levels({2'b00, rx_level}),
+          .rx_nibble(rx_nibble), .rx_valid(rx_valid), .rx_eop(rx_eop),
+          .rx_error(rx_error), .rx_locked(rx_locked), .rx_in_frame(rx_in_frame),
+          .rx_carrier(rx_carrier), .rx_false_carrier(rx_false_carrier),
+          .rx_group_valid(rx_group_valid), .rx_end_skip(rx_end_skip)
+      );
+    end
+  endgenerate
 endmodule
 
 // Common line receiver. The fixed-rate link above supplies one level per

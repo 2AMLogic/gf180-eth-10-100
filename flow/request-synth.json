@@ -1,0 +1,22 @@
+{
+  "schema": "klt.synthesize.request/1",
+  "engine": "yosys",
+  "sv_frontend": "sv2v",
+  "sources": [
+    "../rtl/eth_10_100_top.v",
+    "../rtl/eth_tx_trim.v",
+    "../rtl/eth_mdio.v",
+    "../rtl/eth_autoneg.v",
+    "../rtl/eth_rmii.v",
+    "../rtl/eth_100basetx_line.v",
+    "../rtl/eth_100basetx_cdr.v",
+    "../rtl/eth_10baset.v",
+    "../rtl/eth_10baset_squelch.v",
+    "../rtl/eth_signal_detect.v"
+  ],
+  "hdl_toplevel": "eth_10_100_top",
+  "parameters": { "PHY_ADDR": 3, "PHY_ID": 195936478 },
+  "pdk": { "cell_library": "gf180mcu_fd_sc_mcu9t5v0", "corner": "tt_025C_3v30" },
+  "constraints": { "clock_period_ns": 8.0 },
+  "outputs": { "dir": ".klt/synthesize/eth_10_100_top" }
+}

@@ -2,8 +2,12 @@
 valid ``klt.place_and_route.request/1`` document.
 
 Hermetic: ``flow/validate_request.py`` (standard library only) accepts the
-committed request and rejects a planted fault in every field it checks, and
-the request's top-level module is one the committed RTL defines.
+committed request and rejects a planted fault in every field it checks, the
+request's top-level module is one the committed RTL defines, and its
+netlist is the one ``flow/request-synth.json`` writes for that module
+(issue #51: the starter names the integrated top, not the smoke stub, and
+every clock the top takes). The corner it names is ``flow/tests/
+test_corners.py``'s business.
 
 With ``klt`` installed: klt's own request loader (the code ``klt
 place-and-route`` runs before any engine work) accepts the committed request
@@ -73,19 +77,43 @@ def test_the_request_matches_the_committed_rtl_and_the_flow_readme():
     doc = committed()
     assert doc["schema"] == "klt.place_and_route.request/1"
     assert doc["engine"] == "openroad"
-    assert doc["hdl_toplevel"] == "eth_10_100_pcs"
-    assert Path(doc["netlist"]).name.startswith("eth_10_100_pcs_")
-    rtl = (REPO_ROOT / "rtl" / "eth_10_100_pcs.v").read_text()
-    assert re.search(rf"^module {doc['hdl_toplevel']} \(", rtl, re.M)
-    assert doc["pdk"] == {"cell_library": "gf180mcu_fd_sc_mcu9t5v0", "corner": "tt_025C_1v80"}
-    assert doc["constraints"] == {"clock_port": "clk", "clock_period_ns": 20}
+    assert doc["hdl_toplevel"] == "eth_10_100_top"
+    assert Path(doc["netlist"]).name.startswith("eth_10_100_top_")
+    rtl = (REPO_ROOT / "rtl" / "eth_10_100_top.v").read_text()
+    assert re.search(rf"^module {doc['hdl_toplevel']} #?\(", rtl, re.M)
+    assert doc["pdk"] == {"cell_library": "gf180mcu_fd_sc_mcu9t5v0", "corner": "tt_025C_3v30"}
+    # Every clock the top takes, at its period, each asynchronous to the
+    # others (rtl/eth_10_100_top.v's header); the MDC at its fastest.
+    assert doc["constraints"] == {
+        "clocks": [{"port": "ref_clk", "period_ns": 20.0}, {"port": "line_clk", "period_ns": 8.0},
+                   {"port": "ten_clk", "period_ns": 10.0}, {"port": "mdc", "period_ns": 50.0}],
+        "clock_groups": [["ref_clk"], ["line_clk"], ["ten_clk"], ["mdc"]],
+    }
     assert doc["target_stage"] == "route" and doc["seed"] == 1
+    # The clocks are ports of the committed top.
+    for clock in doc["constraints"]["clocks"]:
+        assert re.search(rf"^\s*input\s+wire\s+{clock['port']}\s*,?\s*$", rtl, re.M), clock["port"]
     assert set(doc) <= vr.ALLOWED_KEYS and set(vr.REQUIRED_KEYS) <= set(doc)
     power = doc["power"]
     assert power["power_net"] == "VDD" and power["ground_net"] == "VSS"
     assert len(power["straps"]) == 3 and [strap["layer"] for strap in power["straps"]] == ["Metal1", "Metal4", "Metal5"]
     readme = (FLOW / "README.md").read_text()
     assert "`request-par.json` in this directory is a starter request" in readme
+
+
+def test_the_netlist_is_the_one_the_synthesis_request_writes():
+    """The pair is wired through a stable ``outputs.dir``: the netlist the
+    starter names is the synthesis request's toplevel netlist in that
+    directory, and both name the same top."""
+    starter, synthesis = committed(), json.loads((FLOW / "request-synth.json").read_text())
+    assert synthesis["schema"] == "klt.synthesize.request/1"
+    assert synthesis["hdl_toplevel"] == starter["hdl_toplevel"]
+    directory = synthesis["outputs"]["dir"]
+    assert directory.startswith(".klt/synthesize/") and ".." not in directory
+    assert starter["netlist"] == f"{directory}/{starter['hdl_toplevel']}_synth.v"
+    assert synthesis["pdk"] == starter["pdk"]
+    assert all((FLOW / source).is_file() for source in synthesis["sources"]), "a synthesis source is missing"
+    assert (FLOW / synthesis["sources"][0]).name == f"{starter['hdl_toplevel']}.v"
 
 
 def planted(**changes):
@@ -107,7 +135,16 @@ def planted(**changes):
         ({"seed": True}, "request.seed must be a non-negative integer, got True"),
         ({"pdk": "gf180"}, "request.pdk must be an object, got str"),
         ({"hdl_toplevel": " "}, "request.hdl_toplevel must be a non-blank string, got ' '"),
-        ({"hdl_toplevel": "other_top"}, "request.netlist '.klt/synthesize/eth_10_100_pcs_synth_tied.v' does not name the top-level module 'other_top'"),
+        ({"hdl_toplevel": "other_top"}, "request.netlist '.klt/synthesize/eth_10_100_top/eth_10_100_top_synth.v' does not name the top-level module 'other_top'"),
+        ({"pdk": {"cell_library": "gf180mcu_fd_sc_mcu9t5v0", "corner": "tt_025C_1v80"}},
+         "request.pdk: gf180mcu_fd_sc_mcu9t5v0 has no 3.3 V timing model at corner 'tt_025C_1v80'; DR-0001 D10 names tt_025C_3v30 or ff_n40C_3v60"),
+        ({"constraints": {"clock_port": " "}}, "request.constraints.clock_port must be a non-blank string, got ' '"),
+        ({"constraints": {"clock_port": "clk", "clocks": [{"port": "clk", "period_ns": 20}]}}, "request.constraints: give clock_port or clocks, not both"),
+        ({"constraints": {"clocks": []}}, "request.constraints.clocks must be a non-empty array, got []"),
+        ({"constraints": {"clocks": [{"port": "clk", "period_ns": 0}]}}, "request.constraints.clocks[0].period_ns must be > 0 and <= inf, got 0"),
+        ({"constraints": {"clocks": [{"port": "clk", "period_ns": 20}, {"port": "clk", "period_ns": 10}]}}, "request.constraints.clocks names a port twice"),
+        ({"constraints": {"clocks": [{"port": "a", "period_ns": 20}], "clock_groups": [["a"], ["b"]]}}, "request.constraints.clock_groups names undeclared clock(s) 'b'"),
+        ({"constraints": {"clocks": [{"port": "a", "period_ns": 20}], "clock_groups": [["a"]]}}, "request.constraints.clock_groups must be at least two non-empty arrays"),
         ({"floorplan": {"method": "utilization", "utilization_pct": 0}}, "request.floorplan.utilization_pct must be > 0 and <= 100, got 0"),
         ({"floorplan": {"method": "utilization", "utilization_pct": 101}}, "request.floorplan.utilization_pct must be > 0 and <= 100, got 101"),
         ({"constraints": {"clock_port": "clk", "clock_period_ns": 0}}, "request.constraints.clock_period_ns must be > 0 and <= inf, got 0"),
