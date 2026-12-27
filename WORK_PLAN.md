@@ -7,7 +7,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-26T16:56:36Z (snapshot; compare against live labels)_
+_Generated: 2026-12-27T18:37:10Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -24,16 +24,13 @@ _None._
 
 `loom:important`; taken before unlabelled work.
 
-- **#50**: Start the 125 MHz clock multiplier: architecture record, multiphase oscillator and tuning range over corners *(held)*
-- **#51**: Build the digital top level and synthesize it at the 3.3 V corners in place of the smoke stub
-- **#55**: Verify the 100BASE-TX receive front end through the 100 m channel: eye, sequence, grid and terminal voltages
+_None._
 
 ## Ready
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
-- **#66**: Design the 10BASE-T receive comparator with squelch and bench it against the row 19 thresholds
-- **#67**: Run the 100BASE-TX signal-detect bench over M45 with mismatch Monte Carlo (row 18)
+_None._
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -45,8 +42,7 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#55**: Verify the 100BASE-TX receive front end through the 100 m channel: eye, sequence, grid and terminal voltages
-- **#98**: Share RMII far-end MLT-3 stimulus generation for frames and malformed symbols
+_None._
 
 ## PRs Awaiting Review
 
@@ -56,25 +52,20 @@ _None._
 
 ## Approved (Awaiting Merge)
 
-PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
+PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides), and PRs marked `*(draft: not queued)*` are drafts the Champion queue skips.
 
-- **#103**: refactor(verification): share RMII far-end MLT-3 stimulus generation — closes #98
+_None._
 
 ## Proposed
 
 Issues carrying `loom:curated`.
 
-- **#50**: Start the 125 MHz clock multiplier: architecture record, multiphase oscillator and tuning range over corners *(curated)* *(held)*
-- **#51**: Build the digital top level and synthesize it at the 3.3 V corners in place of the smoke stub *(curated)*
-- **#55**: Verify the 100BASE-TX receive front end through the 100 m channel: eye, sequence, grid and terminal voltages *(curated)*
-- **#66**: Design the 10BASE-T receive comparator with squelch and bench it against the row 19 thresholds *(curated)*
-- **#67**: Run the 100BASE-TX signal-detect bench over M45 with mismatch Monte Carlo (row 18) *(curated)*
+- **#66**: Design the 10BASE-T receive comparator with squelch and bench it against the row 19 thresholds *(curated)* *(held)*
 
 ## Proposed (Architect / Hermit)
 
-- **#71**: Remove the unused extra_subckts injection hook from the sim harness *(hermit)*
-- **#79**: Remove the single-point rx-fe-dc-ac bench, which duplicates rx-fe-ac-grid *(hermit)*
-- **#102**: Import shared TX grading without loading the line-driver campaign *(hermit)*
+- **#115**: Drop the unused testbench manifest allowlist override *(hermit)* *(held)*
+- **#124**: Return only the rewritten SPICE deck from batch.relocate *(hermit)* *(held)*
 
 ## Epics
 
@@ -86,13 +77,13 @@ _None._
 |------|-------|
 | Operator merge-risk holds | 0 |
 | Very important | 0 |
-| Important | 3 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 2 |
-| In Progress (`loom:building`) | 2 |
-| Held, no other bucket | 3 |
+| Important | 0 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
+| In Progress (`loom:building`) | 0 |
+| Held, no other bucket | 2 |
 | PRs awaiting review | 0 |
-| Approved PRs awaiting merge | 1 |
-| Curated | 5 |
-| Architect / Hermit proposals | 3 |
+| Approved PRs awaiting merge | 0 |
+| Curated | 1 |
+| Architect / Hermit proposals | 2 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
