@@ -10,7 +10,14 @@ One transient per PVT point. The supply ramps from a quiet state (every
 source at zero) and VCTL then walks a staircase of ``nsteps`` control values
 from ``vc_lo`` to ``vdd_val - vc_margin``. Every step has two half-windows:
 the first at the point's supply, the second with the supply lowered by
-``dv``. Between settling and the next supply ramp the bench measures three
+``dv``. The lowest step's half-windows are ``half_low`` long and every other
+step's ``half``: the ring is slowest at the lowest control voltage, where the
+tail's overdrive is smallest, and most of all at the slow cold corners. The
+first fleet grid (``records/20261227-163012-4077917``) measured a 325 ns
+period at ss / -40 C / 2.97 V, where the ss / 125 C probe that sized the
+original 400 ns windows had shown 82 ns, so nine points could not fit three
+periods and reported no measurement at that step. Between settling and the
+next supply ramp the bench measures three
 periods of PH0 and the eight adjacent inter-phase intervals, and so gets the
 frequency, the phase-spacing error and (from the two halves) the supply
 sensitivity at every control step. ``measure`` then selects the step pair
@@ -36,6 +43,8 @@ TESTBENCH = Path(__file__).resolve().parent / "testbench"
 DESIGN = "../../../design/clock_multiplier/vco.spice"
 PHASES = 8
 PERIODS = 3
+HALF = 400e-9
+HALF_LOW = 1.5e-6
 
 
 def _e(x: float) -> str:
@@ -43,11 +52,17 @@ def _e(x: float) -> str:
     return repr(float(x))
 
 
+def half_durations(nsteps: int, half: float = HALF, half_low: float = HALF_LOW) -> list[float]:
+    """The half-window length of every control step, lowest step first."""
+    return [half_low] + [half] * (nsteps - 1)
+
+
 def generate(
     directory: Path = TESTBENCH,
     *,
     nsteps: int = 7,
-    half: float = 400e-9,
+    half: float = HALF,
+    half_low: float = HALF_LOW,
     tset: float = 40e-9,
     t_ramp: float = 20e-9,
     t_edge: float = 10e-9,
@@ -61,12 +76,13 @@ def generate(
     if nsteps < 3:
         raise ValueError("nsteps must be at least 3")
     top = _e(stair_top) if stair_top is not None else f"vdd_val-{_e(vc_margin)}"
-    tstop = t_ramp + nsteps * 2 * half + 20e-9
+    halves = half_durations(nsteps, half, half_low)
+    tstop = t_ramp + 2 * sum(halves) + 20e-9
     step = f"({top}-{_e(vc_lo)})/{nsteps - 1}"
     params = {"vc_lo": vc_lo, "vc_hi": top, "t_target": _e(f_target)}
 
     def t(i: int, h: int = 0, extra: float = 0.0) -> str:
-        return _e(t_ramp + (2 * i + h) * half + extra)
+        return _e(t_ramp + 2 * sum(halves[:i]) + h * halves[i] + extra)
 
     def vctl(i: int) -> str:
         return f"{{{_e(vc_lo)}+{i}*{step}}}"
@@ -96,7 +112,8 @@ def generate(
         "* Stimulus: every source starts at zero (quiet state, no .ic, no uic). The",
         "* supply ramps to vdd_val while VCTL ramps to the first control step; the",
         "* ring must start from there. VCTL then steps up once per window and the",
-        "* supply drops by the sensitivity step in the second half of each window.",
+        "* supply drops by the sensitivity step in the second half of each window;",
+        "* the lowest step's windows are longer because the ring is slowest there.",
         "* The design's VCO takes VCTL as its only bias: no mirror, no second pin.",
         "",
         "Vavdd avdd 0 " + " ".join(supply),
@@ -157,7 +174,7 @@ def generate(
                 analyses.append(f"let e_{tag}_{k} = abs(a_{tag}_{k}-p8_{tag}/{PERIODS * PHASES})")
             analyses.append(f"let f_{tag} = {PERIODS}/p8_{tag}")
             analyses.append(f"let perr_{tag} = {scalars_max([f'e_{tag}_{k}' for k in range(PHASES)], f'pm_{tag}')}")
-            lo, hi = t(i, h, tset), t(i, h, half - 2 * tset)
+            lo, hi = t(i, h, tset), t(i, h, halves[i] - 2 * tset)
             analyses.append(f"meas tran vdd_{tag} AVG v(avdd) FROM={lo} TO={hi}")
         lo, hi = t(i, 0, tset), t(i, 1, -tset)
         analyses.append(f"meas tran vc_{i} AVG v(ctl) FROM={lo} TO={hi}")
@@ -259,6 +276,10 @@ def generate(
                 "Control range": f"VCTL from {vc_lo:g} V to vdd_val - {vc_margin:g} V",
                 "Target frequency": f"{f_target / 1e6:g} MHz",
                 "Supply sensitivity step": f"-{dv:g} V in the second half of every control step",
+                "Control step windows": (
+                    f"{PERIODS} periods per half-window; the lowest control step lasts "
+                    f"{half_low * 1e6:g} us per half-window and every other step "
+                    f"{half * 1e9:g} ns, because the ring is slowest at the lowest control voltage"),
                 "Phase-spacing limit": "100 ps (DR-0002 jitter split)",
                 "Per-point table columns": (
                     "vc_target,margin_lo,margin_hi,kvco,ps,perr_op,i_dd_op,t_start,f_lo,f_hi,n_rise"),

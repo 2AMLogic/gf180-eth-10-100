@@ -280,7 +280,9 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   issue #50). `gen_tb.py` writes `testbench/tb.json` and the netlist
   fragment from one stimulus definition (never edit them by hand): one
   transient per PVT point, a VCTL staircase of seven steps from 0.9 V to
-  VDD − 0.2 V, each with a second half-window at VDD − 0.1 V, so every point
+  VDD − 0.2 V, each with a second half-window at VDD − 0.1 V (the lowest step
+  in 1.5 µs half-windows, the others in 400 ns: the ring is slowest at the
+  lowest control voltage), so every point
   reports its tuning curve, the control voltage and both margins at 125 MHz,
   the gain, the phase-spacing error, the supply sensitivity and the current.
   The design it simulates is `design/clock_multiplier/vco.spice`, named in
@@ -293,6 +295,16 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   the point. This open-loop schematic bench scores no row. Its two circuit
   negative controls (`gen_tb.py --extra-load`, `--stair-top`) and the
   short-window waveform cases run in `tests/test_vco_tuning.py`.
+  [20261224-105306-b885f29](vco-tuning/records/20261224-105306-b885f29.md) is
+  the fleet's capacity refusal of the grid (status error, 0 of 45 points
+  simulated). [20261227-163012-4077917](vco-tuning/records/20261227-163012-4077917.md)
+  is the first fleet run: 36 of 45 points complete every check, and at the
+  nine slow cold points (ss at −40 °C and 27 °C, sf at −40 °C) the lowest
+  control step runs at 3.1 to 7.1 MHz, so three of its periods did not fit
+  the 400 ns window that the ss / 125 °C probe (12 MHz) had sized.
+  [20261227-165121-de4e222](vco-tuning/records/20261227-165121-de4e222.md)
+  supersedes both with the lengthened lowest-step windows: all 45 points from
+  one fleet job (klt-sim-26f083489ae8) pass every check.
 
 ## Running it
 

@@ -190,27 +190,30 @@ def test_the_staircase_check_counts_a_step_that_does_not_rise(tmp_path):
 
 
 @simulator
-@pytest.mark.parametrize(("second_step_mhz", "missing"), [
-    ((84, 82), None),
-    ((1, 80), "f_1a"),    # nominal window has no settled PH0 crossing
-    ((9.9, 80), "f_1a"),  # fourth crossing falls during the supply ramp
-    ((84, 8), "ps_1"),    # reduced window starts a period measurement it cannot finish
+@pytest.mark.parametrize(("first_step_mhz", "second_step_mhz", "missing"), [
+    ((20, 18), (84, 82), None),
+    ((3.0, 2.9), (84, 82), None),   # the slow cold corners' lowest step (ss / -40 C / 2.97 V)
+    ((2.0, 1.9), (84, 82), "f_0a"),  # three periods no longer fit the lowest step's window
+    ((20, 18), (1, 80), "f_1a"),    # nominal window has no settled PH0 crossing
+    ((20, 18), (9.9, 80), "f_1a"),  # fourth crossing falls during the supply ramp
+    ((20, 18), (84, 8), "ps_1"),    # reduced window starts a period measurement it cannot finish
 ])
-def test_periods_must_fit_their_supply_window(tmp_path, second_step_mhz, missing):
+def test_periods_must_fit_their_supply_window(tmp_path, first_step_mhz, second_step_mhz, missing):
     if shutil.which(runner.NGSPICE) is None:
         pytest.skip(f"{runner.NGSPICE} is not on PATH")
 
     # A PWL phase in turns drives eight ideal outputs through the real bench.
-    # It starts at 20 ns and advances at a constant rate for each 400 ns half.
+    # It starts at 20 ns and advances at a constant rate for each half-window.
+    steps = [(20, 18), second_step_mhz, (140, 138), (190, 188), (240, 238), (290, 288), (330, 328)]
+    steps[0] = first_step_mhz
     phase = 0.0
-    time_ns = 20
+    time_s = 20e-9
     knots = ["0 0", "20n 0"]
-    for pair in [(20, 18), second_step_mhz, (140, 138), (190, 188),
-                 (240, 238), (290, 288), (330, 328)]:
+    for pair, half in zip(steps, gen_tb.half_durations(len(steps)), strict=True):
         for mhz in pair:
-            time_ns += 400
-            phase += mhz * 0.4
-            knots.append(f"{time_ns}n {phase:g}")
+            time_s += half
+            phase += mhz * 1e6 * half
+            knots.append(f"{time_s} {phase:g}")
     design = tmp_path / "ideal.spice"
     design.write_text("\n".join([
         ".subckt vco avdd vss ctl ph0 ph1 ph2 ph3 ph4 ph5 ph6 ph7",
@@ -222,11 +225,11 @@ def test_periods_must_fit_their_supply_window(tmp_path, second_step_mhz, missing
     kit = pdk.Pdk(name="ideal", path=tmp_path, variant="ideal", source="test", model_lib_rel="unused")
     point = corners.PvtPoint(corners.Corner("ideal", ()), 27.0, 3.3)
     result = runner.run_point(bench, kit, point, tmp_path / "work", num_threads=1)
-    assert result.measurements["f_0a"] == pytest.approx(20e6)
-    if missing is None:
-        assert result.status == "ok", result.message
-        assert result.measurements["n_rise"] == 6
-        assert result.measurements["f_1a"] == pytest.approx(84e6)
-    else:
+    if missing is not None:
         assert result.status == "failed", result.measurements
         assert missing in result.missing, result.message
+        return
+    assert result.status == "ok", result.message
+    assert result.measurements["f_0a"] == pytest.approx(first_step_mhz[0] * 1e6, rel=1e-3)
+    assert result.measurements["n_rise"] == 6
+    assert result.measurements["f_1a"] == pytest.approx(84e6)
