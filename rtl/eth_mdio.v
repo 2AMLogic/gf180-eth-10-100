@@ -69,7 +69,9 @@
 //   6  AN expansion   Read-only. Bit 4 (parallel detection fault) and bit
 //                1 (page received) latch high and a read clears them; bits
 //                3 and 0 follow inputs; bit 2 and 15:5 are 0.
-//   7..31        Unimplemented: read 0, ignore writes.
+//   7..31        The register extension: read ext_rd_data by ext_rd_addr,
+//                and an accepted write is ext_we, ext_addr and ext_data on
+//                clk. With ext_rd_data at 0 they read 0 and ignore writes.
 //
 // The status inputs cross from clk to MDC through two stages (the link
 // partner word is quasi-static: it changes only when the Clause 28
@@ -79,6 +81,25 @@
 // stay stable until the next write a whole frame later. clk captures them
 // within three edges of the toggle. Each reset or enabled restart request
 // produces one clk pulse.
+//
+// Register extension (addresses 7 to 31). A design with vendor registers
+// supplies their read data on ext_rd_data, selected by ext_rd_addr: the
+// five register address bits of a read, valid from the edge after the
+// address arrived until the edge that samples the first turnaround bit, a
+// whole MDC period, so the data only has to be a function of registered
+// values in the MDC domain. An accepted write to 7..31 reaches clk as one
+// ext_we pulse with ext_addr and ext_data, through the same toggle as the
+// register block, one frame after the write. With ext_rd_data tied to 0
+// the extension reads 0 and ignores writes, as before.
+//
+// The pad. With TRISTATE_PAD at 1 (the default) the module drives the mdio
+// inout itself: driving ? mdio_out : z, and a released line reads as 1 (the
+// external pull-up), which is what a bench wants. At 0 the pad cell's
+// tristate is outside: mdio_o and mdio_oe go to its output buffer and
+// mdio_i is its input buffer, and nothing drives mdio. Synthesis needs the
+// 0: Yosys has "only limited support for tri-state logic" and resolves the
+// internal form into a direct driver on the line, so the integrated top
+// hands the pad its three signals instead (flow/README.md).
 //
 // The port list is provisional until the spec is ratified (issue #1).
 // The latch-high event inputs (remote_fault, jabber_detect,
@@ -97,7 +118,11 @@ module eth_mdio #(
     // identifier is assigned to the design, so a design that leaves either
     // out does not elaborate (Icarus -g2012, Yosys read_verilog -sv).
     parameter [4:0]  PHY_ADDR,
-    parameter [31:0] PHY_ID
+    parameter [31:0] PHY_ID,
+    // 1: the module drives the mdio inout (a bench, a pull-up outside).
+    // 0: the pad cell's tristate is outside; mdio_i, mdio_o and mdio_oe
+    // are its buffers.
+    parameter TRISTATE_PAD = 1
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -105,6 +130,17 @@ module eth_mdio #(
     inout  wire        mdio,
     // 1 while this PHY drives mdio: a read's turnaround zero and data bits.
     output wire        mdio_oe,
+    // The pad cell's buffers when TRISTATE_PAD is 0 (mdio_o is the data
+    // the line would carry; unused at 1).
+    input  wire        mdio_i,
+    output wire        mdio_o,
+
+    // The register extension, addresses 7 to 31 (see the header).
+    input  wire [15:0] ext_rd_data,        // MDC domain, by ext_rd_addr
+    output wire [4:0]  ext_rd_addr,        // MDC domain
+    output reg         ext_we,             // clk: one pulse per accepted write
+    output reg  [4:0]  ext_addr,           // clk
+    output reg  [15:0] ext_data,           // clk
 
     // Status inputs, synchronous to clk.
     input  wire        link_up,               // 1.2, latched low
@@ -140,8 +176,10 @@ module eth_mdio #(
 
   // ---------------------------------------------------------------- MDC domain
 
-  // A released line reads as 1: the pull-up.
-  wire mdio_in = (mdio === 1'b0) ? 1'b0 : 1'b1;
+  // The line as the receiver sees it: with the pad's tristate inside, a
+  // released line reads as 1 (the pull-up); with it outside, the pad's
+  // input buffer.
+  wire mdio_in = TRISTATE_PAD ? ((mdio === 1'b0) ? 1'b0 : 1'b1) : mdio_i;
 
   reg [1:0]  state;
   reg [5:0]  ones;         // consecutive ones of the preamble, 0..32
@@ -198,13 +236,24 @@ module eth_mdio #(
         5'd4:    read_value = anar;
         5'd5:    read_value = lp_s2 & 16'hEFFF;   // bit 12 is reserved
         5'd6:    read_value = {11'b0, parallel_fault_latched, flags_s2[2], 1'b0, page_latched, flags_s2[0]};
-        default: read_value = 16'h0000;
+        default: read_value = ext_rd_data;
       endcase
     end
   endfunction
 
+  // The extension's read address: the five register bits, in hist[4:0]
+  // from the edge after they arrived until the edge that samples the first
+  // turnaround bit and takes read_value.
+  assign ext_rd_addr = hist[4:0];
+
   reg        write_toggle;   // flips at every write this PHY accepts
   reg [1:0]  last_event;          // the event of the last accepted write
+
+  // The last accepted write, for the extension: whether it was to 7..31,
+  // its address and its data, held until the next write.
+  reg        ext_wr_hit;
+  reg [4:0]  ext_wr_addr;
+  reg [15:0] ext_wr_data;
 
   always @(posedge mdc or negedge rst_n) begin
     if (!rst_n) begin
@@ -228,6 +277,9 @@ module eth_mdio #(
       lp_s2        <= 16'd0;
       write_toggle <= 1'b0;
       last_event   <= EVT_NONE;
+      ext_wr_hit   <= 1'b0;
+      ext_wr_addr  <= 5'd0;
+      ext_wr_data  <= 16'd0;
     end else begin
       go <= 1'b0;
 
@@ -290,6 +342,9 @@ module eth_mdio #(
             ones  <= 6'd0;
             if (wr_write) begin
               write_toggle <= ~write_toggle;
+              ext_wr_hit   <= (wr_regad >= 5'd7);
+              ext_wr_addr  <= wr_regad;
+              ext_wr_data  <= wr_data;
               case (wr_regad)
                 5'd0: if (wr_data[15]) begin
                   bmcr <= BMCR_RESET;
@@ -348,8 +403,15 @@ module eth_mdio #(
     end
   end
 
-  assign mdio    = driving ? mdio_out : 1'bz;
+  // The pad's tristate, when it is this module's; otherwise the pad cell
+  // takes the output enable and the data.
+  generate
+    if (TRISTATE_PAD) begin : g_pad
+      assign mdio = driving ? mdio_out : 1'bz;
+    end
+  endgenerate
   assign mdio_oe = driving;
+  assign mdio_o  = mdio_out;
 
   // ---------------------------------------------------------------- clk domain
 
@@ -390,15 +452,22 @@ module eth_mdio #(
       an_advertisement <= ANAR_RESET;
       phy_reset        <= 1'b0;
       an_restart       <= 1'b0;
+      ext_we           <= 1'b0;
+      ext_addr         <= 5'd0;
+      ext_data         <= 16'd0;
     end else begin
       write_sync <= {write_sync[1:0], write_toggle};
       phy_reset  <= 1'b0;
       an_restart <= 1'b0;
+      ext_we     <= 1'b0;
       if (write_sync[1] != write_sync[2]) begin
         control          <= bmcr;
         an_advertisement <= anar;
         phy_reset        <= (last_event == EVT_RESET);
         an_restart       <= (last_event == EVT_RESTART);
+        ext_we           <= ext_wr_hit;
+        ext_addr         <= ext_wr_addr;
+        ext_data         <= ext_wr_data;
       end
     end
   end

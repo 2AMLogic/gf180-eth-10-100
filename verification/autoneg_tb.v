@@ -42,7 +42,10 @@
 // The bench's own ready inputs are ORed in. With `naive_en` at 1 each end
 // also has a 10BASE-T link monitor that cannot tell fast link pulses from
 // normal ones, as the one in rtl/eth_10baset.v cannot: ready after seven
-// pulses, until four burst periods pass without one.
+// pulses, until four burst periods pass without one. Every instance's
+// tx_enable is 1: the transmit gate of the integrated top is not under
+// test here. The management slave's register extension is tied off
+// (ext_rd_data 0) and it drives the mdio inout itself.
 `default_nettype none
 
 module autoneg_tb (
@@ -153,6 +156,13 @@ module autoneg_tb (
       .mdc               (mdc),
       .mdio              (mdio),
       .mdio_oe           (mdio_oe),
+      .mdio_i            (1'b0),
+      .mdio_o            (),
+      .ext_rd_data       (16'h0000),
+      .ext_rd_addr       (),
+      .ext_we            (),
+      .ext_addr          (),
+      .ext_data          (),
       .link_up           (a_link_up),
       .an_complete       (a_an_complete),
       .remote_fault      (1'b0),
@@ -197,6 +207,7 @@ module autoneg_tb (
       .lp_an_able        (a_lp_an_able),
       .flp_pulse         (a_flp_pulse),
       .rx_pulse          (a_rx_pulse),
+      .tx_enable         (1'b1),
       .link_ready_100    (a_ready_100_in | pma_100),
       .link_ready_10     (a_ready_10_in | pma_10 | (naive_en & a_naive_ready)),
       .mode_valid        (a_mode_valid),
@@ -239,6 +250,7 @@ module autoneg_tb (
       .lp_an_able        (b_lp_an_able),
       .flp_pulse         (b_flp_pulse),
       .rx_pulse          (b_rx_pulse),
+      .tx_enable         (1'b1),
       .link_ready_100    (b_ready_100_in | pma_100),
       .link_ready_10     (b_ready_10_in | pma_10 | (naive_en & b_naive_ready)),
       .mode_valid        (b_mode_valid),
@@ -272,6 +284,7 @@ module autoneg_tb (
       .lp_an_able        (d_lp_an_able),
       .flp_pulse         (d_flp_pulse),
       .rx_pulse          (d_rx_pulse),
+      .tx_enable         (1'b1),
       .link_ready_100    (d_ready_100),
       .link_ready_10     (d_ready_10),
       .mode_valid        (d_mode_valid),

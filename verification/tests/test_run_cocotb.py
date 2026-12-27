@@ -332,7 +332,7 @@ class TestRequest:
         assert (request.base_dir / "test_pcs_line.py").is_file()
         assert (request.base_dir / "pcs_line_model.py").is_file()
         rtl = LINE_RTL.read_text()
-        assert f"module {request.hdl_toplevel} (" in rtl
+        assert re.search(rf"^module {request.hdl_toplevel} #?\(", rtl, re.M)
         # The default request stays the smoke stub's; the line bench is a
         # separate request so the two simulations stay reproducible apart.
         assert rc.DEFAULT_REQUEST == REQUEST
@@ -357,7 +357,7 @@ class TestRequest:
         # has no default for either parameter.
         assert ".PHY_ADDR (PHY_ADDR)" in wrapper and ".PHY_ID   (PHY_ID)" in wrapper
         assert re.search(r"parameter\s+\[4:0\]\s+PHY_ADDR\s*,", rtl), "the address has a default"
-        assert re.search(r"parameter\s+\[31:0\]\s+PHY_ID\s*\)", rtl), "the identifier has a default"
+        assert re.search(r"parameter\s+\[31:0\]\s+PHY_ID\s*[,)]", rtl), "the identifier has a default"
         bench = (request.base_dir / "test_mdio.py").read_text()
         assert f"PHY_ADDR = 0b{0b00011:05b}" in bench and "PHY_ID = 0x0BADC0DE" in bench
         assert "localparam [4:0]  PHY_ADDR = 5'b00011;" in wrapper
@@ -1105,5 +1105,140 @@ class TestRmiiRegressions:
         assert report["status"] == "pass"
         assert (report["passed_count"], report["failed_count"], report["skipped_count"]) == (len(RMII_TESTCASES), 0, 0)
         assert report["hdl_toplevel"] == "rmii_tb" and report["testbench"] == "test_rmii"
+        assert report["environment"]["random_seed"] == 20261227
+        assert report["environment"]["engine_version"] == "13.0"
+
+
+TOP_REQUEST = VERIFICATION / "request-top.json"
+TOP_RTL = REPO_ROOT / "rtl" / "eth_10_100_top.v"
+TOP_TRIM_RTL = REPO_ROOT / "rtl" / "eth_tx_trim.v"
+TOP_AUTONEG_RTL = AUTONEG_RTL
+TOP_WRAPPER = VERIFICATION / "eth_top_tb.v"
+#: the request's RTL sources in their order
+TOP_RTL_SOURCES = ("eth_10_100_top.v", "eth_tx_trim.v", "eth_mdio.v", "eth_autoneg.v", "eth_rmii.v",
+                   "eth_100basetx_line.v", "eth_100basetx_cdr.v", "eth_10baset.v", "eth_10baset_squelch.v",
+                   "eth_signal_detect.v")
+TOP_MODULES = ("test_top.py", "autoneg_model.py", "mdio_model.py", "rmii_model.py")
+TOP_DISABLED_100 = "test_tx_stays_disabled_until_the_trim_codes_are_committed"
+TOP_FIRST_NLP = "test_the_first_10base_t_emission_is_a_whole_link_pulse"
+TOP_FIRST_BURST = "test_the_first_fast_link_pulse_burst_is_whole"
+TOP_INTERRUPTED = "test_interrupted_provisioning_and_reset_clear_the_committed_state"
+TOP_REFERENCE = "test_reference_startup_gates_the_transmitter"
+TOP_LINK_100 = "test_100_link_passes_frames_both_ways_over_rmii"
+TOP_LINK_10 = "test_10_link_passes_frames_both_ways_over_rmii"
+TOP_TESTCASES = [TOP_DISABLED_100, TOP_FIRST_NLP, TOP_FIRST_BURST, TOP_INTERRUPTED, TOP_REFERENCE, TOP_LINK_100, TOP_LINK_10]
+#: every test that checks the line quiet while the trim pair is not committed
+#: or the reference not ready: the issue's TX-disabled check
+TOP_TX_DISABLED = [TOP_DISABLED_100, TOP_FIRST_NLP, TOP_FIRST_BURST, TOP_INTERRUPTED, TOP_REFERENCE]
+#: (fault, file, text to replace, planted fault, tests that fail)
+TOP_PLANTED_FAULTS = [
+    ("the provisioning gate removed from the top", TOP_RTL,
+     "      tx_enable_r <= committed && ref_ready_s[1];",
+     "      tx_enable_r <= 1'b1;",
+     TOP_TX_DISABLED),
+    ("a commit taken without both codes written", TOP_TRIM_RTL,
+     "  wire commit_ok   = !committed_r && written_100 && written_10;",
+     "  wire commit_ok   = !committed_r;",
+     [TOP_DISABLED_100, TOP_INTERRUPTED]),
+    ("the fast link pulse generator not held while TX is disabled", TOP_AUTONEG_RTL,
+     "  wire tx_on  = tx_enable && ((an_state == S_ABILITY)",
+     "  wire tx_on  = ((an_state == S_ABILITY)",
+     [TOP_FIRST_BURST]),
+]
+
+
+class TestTopRequest:
+    """Hermetic: the integrated top's request names the committed RTL."""
+
+    def test_the_committed_top_request_loads_and_points_at_real_files(self):
+        request = rc.load_request(TOP_REQUEST)
+        assert request.path == TOP_REQUEST.resolve()
+        assert request.sources == tuple((REPO_ROOT / "rtl" / name).resolve() for name in TOP_RTL_SOURCES) + (TOP_WRAPPER.resolve(),)
+        assert request.hdl_toplevel == "eth_top_tb" and request.test_module == "test_top" and request.testcase is None
+        assert request.timescale == ("1ns", "1ps") and request.random_seed == 20261227
+        assert request.iverilog_version == "13.0"
+        for name in TOP_MODULES:
+            assert (request.base_dir / name).is_file(), name
+        top = TOP_RTL.read_text()
+        assert re.search(r"^module eth_10_100_top #?\(", top, re.M)
+        # No default for the identity: the top exposes the slave's two parameters.
+        assert re.search(r"parameter\s+\[4:0\]\s+PHY_ADDR\s*,", top) and re.search(r"parameter\s+\[31:0\]\s+PHY_ID\s*,", top)
+        assert "TRISTATE_PAD (0)" in top, "the top must hand the pad its tristate"
+        # The synthesis request names the same RTL files as the top's bench.
+        synthesis = json.loads((REPO_ROOT / "flow" / "request-synth.json").read_text())
+        assert [Path(source).name for source in synthesis["sources"]] == list(TOP_RTL_SOURCES)
+        assert synthesis["hdl_toplevel"] == "eth_10_100_top"
+
+    def test_every_top_bench_test_is_known_to_the_regressions(self):
+        names = [node.name for node in ast.parse((VERIFICATION / "test_top.py").read_text()).body
+                 if isinstance(node, ast.AsyncFunctionDef) and any(
+                     isinstance(decorator, ast.Call) and getattr(decorator.func, "attr", "") == "test"
+                     for decorator in node.decorator_list)]
+        assert names == TOP_TESTCASES
+
+
+class TestTopRegressions:
+    """The integrated top's request through cocotb + Icarus and klt, and
+    the planted faults its bench must refuse, the provisioning gate among
+    them (the negative control issue #51 names)."""
+
+    pytestmark = pytest.mark.simulator
+
+    def require(self):
+        missing = rc.missing_prerequisites(rc.load_request(TOP_REQUEST).iverilog_version)
+        if missing:
+            pytest.skip("; ".join(missing))
+
+    def test_the_committed_top_request_runs_clean(self, tmp_path):
+        self.require()
+        work = tmp_path / "run"
+        assert rc.main(["--request", str(TOP_REQUEST), "--build-dir", str(work), "--test-dir", str(work)]) == 0
+        report = rc.parse_results(work / "results.xml")
+        assert report.passed == len(TOP_TESTCASES) and report.failed == 0 and report.skipped == 0
+        assert [name.split("::")[1] for name, _ in report.tests] == TOP_TESTCASES
+
+    @pytest.mark.parametrize(
+        "fault, source, needle, planted, failing", TOP_PLANTED_FAULTS,
+        ids=[fault[0] for fault in TOP_PLANTED_FAULTS],
+    )
+    def test_a_planted_fault_fails_the_top_bench(self, tmp_path, capfd, fault, source, needle, planted, failing):
+        """A top with the provisioning gate removed fails exactly the
+        TX-disabled tests and still links; a commit taken without both codes,
+        or a burst generator not held, fails the tests that look at that
+        behaviour; every other test passes."""
+        self.require()
+        text = source.read_text()
+        assert text.count(needle) == 1, f"the {fault} mutation no longer applies"
+        mutated = tmp_path / source.name
+        mutated.write_text(text.replace(needle, planted))
+        code, report, out = line_report(tmp_path, write_substituted_request(
+            tmp_path, TOP_REQUEST, source, mutated, *TOP_MODULES), capfd)
+        assert code == 1
+        assert sorted(name.split("::")[1] for name, status in report.tests if status == "failed") == sorted(failing)
+        assert sorted(name.split("::")[1] for name, status in report.tests if status == "passed") == sorted(
+            set(TOP_TESTCASES) - set(failing)
+        )
+        assert report.skipped == 0, out[-3000:]
+
+    def test_the_clean_top_rtl_passes_where_the_mutations_fail(self, tmp_path, capfd):
+        self.require()
+        code, report, _ = line_report(tmp_path, write_substituted_request(
+            tmp_path, TOP_REQUEST, TOP_RTL, TOP_RTL, *TOP_MODULES), capfd)
+        assert code == 0 and report.passed == len(TOP_TESTCASES) and report.failed == 0
+
+    def test_the_top_request_also_passes_through_klt(self, tmp_path):
+        self.require()
+        klt = shutil.which("klt")
+        if klt is None:
+            pytest.skip("klt is not on PATH")
+        proc = subprocess.run(
+            [klt, "functional-verification", str(TOP_REQUEST), "--format", "json", "-o", str(tmp_path / "klt")],
+            capture_output=True, text=True, check=False, timeout=1800,
+        )
+        assert proc.returncode == 0, proc.stderr[-2000:]
+        report = json.loads(proc.stdout)
+        assert report["status"] == "pass"
+        assert (report["passed_count"], report["failed_count"], report["skipped_count"]) == (len(TOP_TESTCASES), 0, 0)
+        assert report["hdl_toplevel"] == "eth_top_tb" and report["testbench"] == "test_top"
         assert report["environment"]["random_seed"] == 20261227
         assert report["environment"]["engine_version"] == "13.0"

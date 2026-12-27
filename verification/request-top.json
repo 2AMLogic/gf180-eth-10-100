@@ -1,0 +1,13 @@
+{
+  "schema": "klt.functional_verification.request/1",
+  "engine": "icarus",
+  "sources": ["../rtl/eth_10_100_top.v", "../rtl/eth_tx_trim.v", "../rtl/eth_mdio.v", "../rtl/eth_autoneg.v", "../rtl/eth_rmii.v", "../rtl/eth_100basetx_line.v", "../rtl/eth_100basetx_cdr.v", "../rtl/eth_10baset.v", "../rtl/eth_10baset_squelch.v", "../rtl/eth_signal_detect.v", "eth_top_tb.v"],
+  "hdl_toplevel": "eth_top_tb",
+  "testbench": { "module": "test_top", "testcase": null },
+  "requires_tools": [ { "name": "iverilog", "version": "13.0" } ],
+  "options": {
+    "coverage": false,
+    "timescale": ["1ns", "1ps"],
+    "random_seed": 20261227
+  }
+}

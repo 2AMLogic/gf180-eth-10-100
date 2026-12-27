@@ -137,6 +137,14 @@
 // remote fault handling, Auto-MDIX, a 10BASE-T link monitor that tells fast
 // link pulses from normal ones, the link pulse detector and the connection
 // to the 10BASE-T and 100BASE-TX blocks are not modelled here.
+//
+// Transmit enable. tx_enable at 0 holds the burst generator as the
+// arbitration's own transmit-disable state does: nothing is sent, a burst
+// under way stops at once, and the next burst starts whole. The arbitration
+// itself runs on, except that COMPLETE_ACKNOWLEDGE, whose count is of
+// bursts sent, waits. The top level holds it at 0 until the transmit
+// amplitude codes are provisioned (spec section 6.3), so the first fast
+// link pulse the line ever sees is the first pulse of a whole burst.
 
 `default_nettype none
 
@@ -180,6 +188,8 @@ module eth_autoneg #(
     // The line side: the pulse to send and the link pulse detector's level.
     output reg         flp_pulse,
     input  wire        rx_pulse,
+    // 0: nothing is sent (the line driver is not provisioned yet).
+    input  wire        tx_enable,
     // The link status of each technology, levels.
     input  wire        link_ready_100,
     input  wire        link_ready_10,
@@ -243,7 +253,7 @@ module eth_autoneg #(
   reg                               tx_counted; // the burst under way started in COMPLETE_ACKNOWLEDGE
   reg                               tx_done;   // one cycle: the last position of a burst ended
 
-  wire tx_on  = (an_state == S_ABILITY) || (an_state == S_ACK) || (an_state == S_COMPLETE);
+  wire tx_on  = tx_enable && ((an_state == S_ABILITY) || (an_state == S_ACK) || (an_state == S_COMPLETE));
   wire tx_ack = (an_state == S_ACK) || (an_state == S_COMPLETE);
   wire tx_burst_start = (tx_pos == 0) && (tx_tick == 0);
   // Odd position p carries data bit (p - 1) / 2; D0 goes first.

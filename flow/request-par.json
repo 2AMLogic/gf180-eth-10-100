@@ -1,9 +1,9 @@
 {
   "schema": "klt.place_and_route.request/1",
   "engine": "openroad",
-  "netlist": ".klt/synthesize/eth_10_100_pcs_synth_tied.v",
-  "hdl_toplevel": "eth_10_100_pcs",
-  "pdk": { "cell_library": "gf180mcu_fd_sc_mcu9t5v0", "corner": "tt_025C_1v80" },
+  "netlist": ".klt/synthesize/eth_10_100_top/eth_10_100_top_synth.v",
+  "hdl_toplevel": "eth_10_100_top",
+  "pdk": { "cell_library": "gf180mcu_fd_sc_mcu9t5v0", "corner": "tt_025C_3v30" },
   "floorplan": {
     "method": "utilization",
     "utilization_pct": 35,
@@ -28,8 +28,13 @@
     ]
   },
   "constraints": {
-    "clock_port": "clk",
-    "clock_period_ns": 20
+    "clocks": [
+      { "port": "ref_clk", "period_ns": 20.0 },
+      { "port": "line_clk", "period_ns": 8.0 },
+      { "port": "ten_clk", "period_ns": 10.0 },
+      { "port": "mdc", "period_ns": 50.0 }
+    ],
+    "clock_groups": [["ref_clk"], ["line_clk"], ["ten_clk"], ["mdc"]]
   },
   "seed": 1,
   "target_stage": "route"

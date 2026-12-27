@@ -7,7 +7,9 @@ than editing it.
 ## Contents
 
 - `eth_10_100_pcs` loopback smoke -- the minimal PCS stub
-  (`rtl/eth_10_100_pcs.v`: 4B/5B encode, loopback mux, decode):
+  (`rtl/eth_10_100_pcs.v`: 4B/5B encode, loopback mux, decode; since
+  issue #51 the runner's default request and a smoke test of the harness,
+  no longer the toplevel of `flow/`):
   - `pcs_code_groups.py` -- the golden 4B/5B table (IEEE 802.3 Clause 24),
     written from the standard with no structure shared with the RTL, so
     comparing against it catches the RTL's mistakes rather than a shared one.
@@ -84,7 +86,10 @@ than editing it.
     slave refuses to elaborate without its PHY address and identifier, so
     both are given here as fixtures of the
     bench (address 3, identifier `0x0BADC0DE`: neither half a palindrome,
-    so a LSB-first read cannot pass for an MSB-first one).
+    so a LSB-first read cannot pass for an MSB-first one). The slave's
+    register extension (addresses 7 to 31, issue #51) is tied off here
+    with `ext_rd_data` at 0, so the bench's model, which has those
+    addresses read 0 and ignore writes, is unchanged.
   - `test_mdio.py` -- the cocotb testbench. The station drives MDIO on the
     falling edge of MDC and samples it on the rising edge; the PHY samples
     on the rising edge and launches on the falling edge, and both edges of
@@ -318,6 +323,64 @@ stream, its own 100 MHz clock, the receiver CDR and the auto-negotiation
 block's clock, timers and line-side pulse and link-ready ports belong to
 the real design and the ratified spec (issue #1).
 
+## Digital top level (issue #51)
+
+`test_top.py` with `eth_top_tb.v` and `request-top.json` benches
+`rtl/eth_10_100_top.v`, the integrated top, as two PHYs back to back: the
+one under test (`u_a`, with its management station) and a link partner
+(`u_b`, with its own station). The 10BASE-T channel and the signal detect
+comparators are wired in the test-only top and each mdio line goes through
+that file's model of the pad cell (the top hands the pad `mdio_i`,
+`mdio_o` and `mdio_oe`); the 100BASE-TX channel is the bench's sampler,
+which hands each PHY the far side's symbol stream as the eight slicer
+samples of every 125 MHz clock, the symbol changing 3 ns into the word, so
+the CDR inside each PHY tracks a phase. The timers are shortened as
+`autoneg_tb.v` and `eth_10baset_tb.v` shorten them, with the fast link
+pulse position kept longer than the 10BASE-T link monitor's quiet time so
+that monitor still counts fast link pulses as link pulses, as it does on
+the spec's timers. Proposed spec rows 5 to 7, 10 and 21 and section 6.3;
+no spec row is claimed as met. The [record](records/20261227-091212-0ba17cf.md)
+lists the results; [synthesis](../flow/records/20261227-082924-0ba17cf-synthesis.md)
+and the [pre-route STA estimate](../flow/records/20261227-083037-0ba17cf-sta.md)
+are under `flow/records/`.
+
+- TX disabled until provisioned (section 6.3): with nothing written, with
+  a wrong commit key and with a commit before both codes were written, the
+  driver stays off in forced 100BASE-TX, forced 10BASE-TX and enabled
+  auto-negotiation (the arbitration reaches its transmit state and sends
+  nothing for three burst periods); both codes written, read back and
+  committed bring it on, and the first emission in each mode is whole: the
+  idle stream from a quiet line under the MLT-3 cycle, a complete normal
+  link pulse a period ahead of the next, and a first fast link pulse burst
+  that is `autoneg_model.py`'s schedule of the advertisement pulse for
+  pulse. A sequence cut by reset commits nothing; a second commit while
+  committed is rejected and a shadow write changes nothing in use;
+  disable, write and commit change one code; a hardware reset and
+  register 0's reset each clear the committed state. The reference start-up
+  gates the transmitter with the commit, and losing it silences the line.
+- Two links: both PHYs provisioned and advertising every mode negotiate
+  100BASE-TX full duplex through the channel (signal detect and
+  descrambler lock inside each PHY); then register 4 restricted to
+  10BASE-TX on both sides and a restart through register 0 drop the link
+  and negotiate 10BASE-TX full duplex, the RMII speed following. At each
+  speed frames of 64, 65 and 300 (150 at 10 Mb/s) bytes pass A to B and
+  B to A: a MAC decode of each RMII interface (RX_DV the OR of the two
+  CRS_DV samples of a nibble, di-bits paired from each frame's own first
+  di-bit, the zero di-bits under carrier before a preamble and the
+  false-carrier indication dropped) recovers exactly the frames the other
+  MAC sent, with no error flag and no `eth_rmii.v` fault bit. For each
+  link register 1 reads auto-negotiation complete with the link latched
+  low then up, register 4 as written, register 5 the partner's word with
+  its acknowledge bit, register 6 page received latched then cleared, the
+  vendor status registers clean, and register 0 exactly `0x1000`: the
+  negotiated speed and duplex are in no bit of registers 0 to 6 but in
+  register 5 and the top's `speed_100`/`full_duplex`, which equal
+  `autoneg_model.resolve` of the two words. When the partner's 100BASE-TX
+  driver goes silent at the restart, the PHY whose driver just stopped
+  sees the receiver still descrambler-locked for the 20 us its signal
+  detect takes to release, and its RMII shows the false-carrier
+  indication (RXD 10 under CRS_DV) meanwhile; a MAC discards it.
+
 ## Signal detect (issue #67)
 
 `test_signal_detect.py` with `signal_detect_tb.v`, `signal_detect_model.py`
@@ -391,6 +454,7 @@ python3 verification/run_cocotb.py --request verification/request-autoneg.json -
 python3 verification/run_cocotb.py --request verification/request-signal-detect.json --build-dir verification/_build/signal-detect
 python3 verification/run_cocotb.py --request verification/request-squelch.json --build-dir verification/_build/squelch
 python3 verification/run_cocotb.py --request verification/request-rmii.json --build-dir verification/_build/rmii
+python3 verification/run_cocotb.py --request verification/request-top.json --build-dir verification/_build/top
 klt functional-verification verification/request-pcs-loopback.json --format json
 klt functional-verification verification/request-pcs-line.json --format json
 klt functional-verification verification/request-mdio.json --format json

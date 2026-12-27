@@ -9,6 +9,9 @@
 // PHY's: the address is whatever the board straps, and the identifier is
 // assigned when the design has one. The ports are the slave's own, passed
 // through unchanged; the status inputs are the block's (synchronous to clk).
+// The register extension is tied off (ext_rd_data 0): addresses 7 to 31
+// read 0 and ignore writes here, as the bench's model has them, and the
+// slave drives the mdio inout itself (TRISTATE_PAD at its default).
 `default_nettype none
 
 module mdio_tb (
@@ -46,6 +49,13 @@ module mdio_tb (
       .mdc               (mdc),
       .mdio              (mdio),
       .mdio_oe           (mdio_oe),
+      .mdio_i            (1'b0),
+      .mdio_o            (),
+      .ext_rd_data       (16'h0000),
+      .ext_rd_addr       (),
+      .ext_we            (),
+      .ext_addr          (),
+      .ext_data          (),
       .link_up           (link_up),
       .an_complete       (an_complete),
       .remote_fault      (remote_fault),
