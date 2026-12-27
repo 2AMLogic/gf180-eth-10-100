@@ -144,10 +144,7 @@ def submit(group: str, resume: bool) -> int:
 
 def run_local(uid: str) -> int:
     """One debug point locally (allowed: a single unit, never a grid)."""
-    meta = json.loads((BUILD / "units.json").read_text())
-    if uid not in meta:
-        raise SystemExit(f"no unit {uid!r}")
-    return batch.run_local(BUILD / f"{meta[uid]['group']}.request.json", uid, cwd=REPO)
+    return batch.run_grouped_local(BUILD, uid, cwd=REPO)
 
 
 # ---------------------------------------------------------------------------
