@@ -339,7 +339,10 @@ the CDR inside each PHY tracks a phase. The timers are shortened as
 pulse position kept longer than the 10BASE-T link monitor's quiet time so
 that monitor still counts fast link pulses as link pulses, as it does on
 the spec's timers. Proposed spec rows 5 to 7, 10 and 21 and section 6.3;
-no spec row is claimed as met. The [record](records/) lists the results.
+no spec row is claimed as met. The [record](records/20261227-091212-0ba17cf.md)
+lists the results; [synthesis](../flow/records/20261227-082924-0ba17cf-synthesis.md)
+and the [pre-route STA estimate](../flow/records/20261227-083037-0ba17cf-sta.md)
+are under `flow/records/`.
 
 - TX disabled until provisioned (section 6.3): with nothing written, with
   a wrong commit key and with a commit before both codes were written, the
