@@ -42,13 +42,15 @@ sha = c.sha
 
 # -- units --------------------------------------------------------------------
 
-def unit_dir(group: str, uid: str) -> Path | None:
+def unit_dir(group: str, uid: str, expected_deck: str | None = None) -> Path | None:
     """A completed, undamaged unit for the staged deck and the detector being
     recorded; a copy that fails either falls through to the next."""
     deck = c.BUILD / "stage" / group / f"{uid}.spice"
     if not deck.is_file():
         return None
     text = deck.read_bytes().decode()
+    if expected_deck is not None and text != expected_deck:
+        return None
     # A deck that writes a trace owes all of it, up to its own tran stop time.
     trace = "code.txt" if "wrdata code.txt" in text else None
     stop_ns = float(re.search(r"^tran \S+ (\S+)n\b", text, re.M)[1]) if trace else None
@@ -246,38 +248,57 @@ def grade_pulse(pid: str) -> dict | None:
 
 
 def stats(values: list[float]) -> dict:
-    n, mean = len(values), statistics.fmean(values)
-    sd = statistics.stdev(values)
-    m2, m3, m4 = (statistics.fmean((v - mean) ** k for v in values) for k in (2, 3, 4))
-    return {"n": n, "mean": mean, "sd": sd, "min": min(values), "max": max(values),
-            "lo3": mean - 3 * sd, "hi3": mean + 3 * sd, "skew": m3 / m2 ** 1.5, "excess_kurtosis": m4 / m2 ** 2 - 3}
+    n = len(values)
+    mean = statistics.fmean(values) if n else None
+    sd = statistics.stdev(values) if n >= 2 else None
+    skew = kurtosis = None
+    if sd:
+        m2, m3, m4 = (statistics.fmean((v - mean) ** k for v in values) for k in (2, 3, 4))
+        skew, kurtosis = m3 / m2 ** 1.5, m4 / m2 ** 2 - 3
+    return {"n": n, "mean": mean, "sd": sd, "min": min(values, default=None), "max": max(values, default=None),
+            "lo3": mean - 3 * sd if sd is not None else None, "hi3": mean + 3 * sd if sd is not None else None,
+            "skew": skew, "excess_kurtosis": kurtosis}
 
 
 THRESHOLDS = ("on_p", "on_n", "off_p", "off_n")
 
 
-def th_rows(uid: str) -> list[list[float]] | None:
-    unit = unit_dir("mc", uid)
+def th_rows(uid: str, count: int, expected_deck: str | None = None) -> list[dict] | None:
+    unit = unit_dir("mc", uid, expected_deck)
     if unit is None:
         return None
-    rows = []
+    samples = {}
     for line in (unit / "stdout.bin").read_text(errors="replace").splitlines():
         parts = line.split()
-        if parts[:1] == ["TH"]:
-            rows.append([abs(float(x)) for x in parts[2:6]])
-    return rows
+        if parts[:1] != ["TH"]:
+            continue
+        if len(parts) != 6:
+            raise ValueError(f"{uid}: invalid threshold row {line!r}")
+        seed = int(parts[1])
+        if not 1 <= seed <= count or seed in samples:
+            raise ValueError(f"{uid}: invalid threshold row {line!r}")
+        values = map(float, parts[2:])
+        samples[seed] = {name: abs(v) if math.isfinite(v) else None for name, v in zip(THRESHOLDS, values)}
+    missing = sorted(set(range(1, count + 1)) - samples.keys())
+    if missing:
+        raise ValueError(f"{uid}: no threshold row for seeds {missing}")
+    return [{"seed": k, **samples[k]} for k in sorted(samples)]
 
 
-def grade_mc(pid: str) -> dict:
-    nominal, draws = th_rows(f"dc_{pid}"), th_rows(f"mc_{pid}")
-    out: dict = {"nominal": dict(zip(THRESHOLDS, nominal[0])) if nominal else None, "mc": None}
+def grade_mc(pid: str, expected_deck: str) -> dict:
+    nominal = th_rows(f"dc_{pid}", 1)
+    draws = th_rows(f"mc_{pid}", c.MC_DRAWS, expected_deck)
+    out: dict = {"nominal": {name: nominal[0][name] for name in THRESHOLDS} if nominal else None, "mc": None}
     if draws:
-        good = [r for r in draws if all(x == x for x in r)]
-        s = {name: stats([r[i] for r in good]) for i, name in enumerate(THRESHOLDS)}
-        out["mc"] = {"draws": len(draws), "unmeasured": len(draws) - len(good), "stats": s,
-                     "lo3": min(v["lo3"] for v in s.values()), "hi3": max(v["hi3"] for v in s.values())}
-        out["mc"]["pass"] = (len(good) == c.MC_DRAWS and out["mc"]["lo3"] > WINDOW_LO_V
-                             and out["mc"]["hi3"] < WINDOW_HI_V)
+        # Keep every crossing, including the measured siblings of a missing one.
+        s = {name: stats([row[name] for row in draws if row[name] is not None]) for name in THRESHOLDS}
+        unmeasured = sum(any(row[name] is None for name in THRESHOLDS) for row in draws)
+        estimable = all(v["sd"] is not None for v in s.values())
+        lo = min(v["lo3"] for v in s.values()) if estimable else None
+        hi = max(v["hi3"] for v in s.values()) if estimable else None
+        passed = unmeasured == 0 and estimable and WINDOW_LO_V < lo and hi < WINDOW_HI_V
+        out["mc"] = {"draws": len(draws), "samples": draws, "unmeasured": unmeasured, "stats": s,
+                     "lo3": lo, "hi3": hi, "pass": passed}
     return out
 
 
@@ -444,7 +465,9 @@ def collect(note: str) -> int:
         step = dict(zip(pts, pool.map(grade_step, pts)))
         neg = dict(zip(pts, pool.map(grade_neg, pts)))
         pulse = dict(zip(pts, pool.map(grade_pulse, pts)))
-    mc = {p: grade_mc(p) for p in pts}
+    # A receipt can match an old staging that used the ineffective rndseed variable.
+    decks = c.mc_decks()
+    mc = {p: grade_mc(p, decks[f"mc_{p}"][0]) for p in pts}
     term = {p: grade_term(p) for p, _, _, v in c.points() if v == 3.63}
 
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=c.REPO, capture_output=True, text=True).stdout.strip()
@@ -491,8 +514,10 @@ def collect(note: str) -> int:
            "FLP bursts (33 pulses, 62.5 us apart) are composed in the replay from the union of the three responses. This rests on the detector holding no analog state across 62.5 us.",
            f"- 0.18 Vpp: the analog run holds one {c.NEG_STOP_NS / 1000:g} us window (a whole level period of scrambled IDLE); the replay repeats its hit stream to 2 ms. "
            "It is not a 2 ms transient.",
-           "- Mismatch: `sw_stat_mismatch=1`, `sw_stat_global=0`, `set rndseed=k` then `reset` for draw k at every point, DC sweeps of the differential pin voltage "
-           "in 2 mV steps, both polarities and both select states. Static thresholds: the dynamic effect of short pulses is in the transient cases only, without mismatch.",
+           f"- Mismatch: `sw_stat_mismatch=1`, `sw_stat_global=0`, `setseed k` then `reset` for seeds 1 through {c.MC_DRAWS} at every point, DC sweeps of the differential pin voltage "
+           "in 2 mV steps, both polarities and both select states. Each JSON sample gives the seed and four differential peak magnitudes in volts. "
+           "A missing crossing is null. Each distribution uses its available crossings. The window requires all four in every draw. "
+           "Short-pulse effects are measured in the transient cases without mismatch.",
            "- Not covered: noise, extraction, magnetics and termination tolerances, imbalance or common-mode interference on the pins, the far-end launch at 1.05 V through 100 m.",
            "- 10BASE-T Manchester data longer than the assert time will assert sd; row 18 asks only for link pulses to be ignored.", "",
            "## Per point", "",
@@ -523,8 +548,11 @@ def collect(note: str) -> int:
         if mc[p]["mc"]:
             md += [f"Mismatch, {mc[p]['mc']['draws']} draws ({mc[p]['mc']['unmeasured']} unmeasured), mV differential peak:", "",
                    "| threshold | mean | sd | min | max | mean - 3 sd | mean + 3 sd | skew | excess kurtosis |", "|---|---|---|---|---|---|---|---|---|"]
-            md += [f"| {k} | " + " | ".join(f"{v[f] * 1000:.1f}" for f in ("mean", "sd", "min", "max", "lo3", "hi3"))
-                   + f" | {v['skew']:.2f} | {v['excess_kurtosis']:.2f} |" for k, v in mc[p]["mc"]["stats"].items()]
+            for name, values in mc[p]["mc"]["stats"].items():
+                cells = ["--" if values[k] is None else f"{values[k] * 1000:.1f}"
+                         for k in ("mean", "sd", "min", "max", "lo3", "hi3")]
+                cells += ["--" if values[k] is None else f"{values[k]:.2f}" for k in ("skew", "excess_kurtosis")]
+                md.append("| " + " | ".join([name, *cells]) + " |")
         if pulse[p]:
             md += ["", "Link pulses, each a separate case:", "", "| case | comparator hits per pulse | span of one pulse's hits, ns | sd asserted |", "|---|---|---|---|"]
             md += [f"| {k} | {v['hits_per_pulse']} | {v['hit_span_ns']:.0f} | {'YES' if v['asserted'] else 'no'} |" for k, v in pulse[p]["cases"].items()]
