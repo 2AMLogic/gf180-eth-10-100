@@ -31,6 +31,14 @@ CASE_GROUPS = {"sub-threshold 300 mV": "sub", "valid Manchester": "data", "25 ns
                "link pulses": "nlp", "control (squelch disabled)": "control"}
 
 
+def snapshot_hash(path: Path) -> str | None:
+    """Hash a submitted input if it is still present in the local snapshot."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        return None
+
+
 def load_report(local: bool) -> tuple[dict, dict]:
     """The fleet's report, or, with ``local``, the single debug units run on
     this host (``campaign.py local``)."""
@@ -43,11 +51,17 @@ def load_report(local: bool) -> tuple[dict, dict]:
         fleet["submit_s"] = receipt.get("submit_s")
         fleet["staged_sha256"] = receipt.get("staged_sha256")
         fleet["staged_deck"] = {}
+        fleet["dut_sha256_16"] = None
         if "attempt" in receipt:
             request = c.request_for(receipt)
-            fleet["staged_deck"] = {d["id"]: str(request.parent / d["deck"]) for d in json.loads(request.read_text())["decks"]}
+            try:
+                decks = json.loads(request.read_text())["decks"]
+            except FileNotFoundError:
+                decks = []
+            fleet["staged_deck"] = {d["id"]: str(request.parent / d["deck"]) for d in decks}
             netlist = request.parent / "stage" / "eth_rx_squelch.spice"
-            fleet["dut_sha256_16"] = hashlib.sha256(netlist.read_bytes()).hexdigest()[:16]
+            if digest := snapshot_hash(netlist):
+                fleet["dut_sha256_16"] = digest[:16]
         return fleet, {u["id"]: u for u in fleet.get("units") or []}
     units, env = {}, {}
     for path in sorted(c.BUILD.glob("local-*/report.json")):
@@ -168,12 +182,13 @@ def collect(local: bool = False) -> int:
                 if not local:
                     ran = by_id[uid].get("deck_sha256")
                     staged_deck = staged_decks.get(uid)
-                    # Older reports may lack the hash and older receipts lack the snapshot.
-                    can_verify = ran is not None and staged_deck is not None
-                    if can_verify and ran != hashlib.sha256(Path(staged_deck).read_bytes()).hexdigest():
+                    expected = None
+                    if ran is not None and staged_deck is not None:
+                        expected = snapshot_hash(Path(staged_deck))
+                    if expected is not None and ran != expected:
                         entry["status"], entry["message"] = "failed", "ran a deck other than the staged one"
                         continue
-                    entry["deck_bound"] = can_verify
+                    entry["deck_bound"] = expected is not None
                 text = stream.read_text(errors="replace")
                 entry["measurements"] = runner.parse_measurements(text)
                 absent = sorted(set(declared[group]) - set(entry["measurements"]))
@@ -233,8 +248,11 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
     git = report.git_provenance(c.REPO)
     rid, bundle = report.reserve_record_id(c.REPO, c.RECORDS.parent, git=git,
                                            companion_suffixes=RECORD_COMPANIONS)
-    netlist = c.REPO / "design/netlist/eth_rx_squelch.spice"
-    dut = fleet.get("dut_sha256_16") or hashlib.sha256(netlist.read_bytes()).hexdigest()[:16]
+    dut = fleet.get("dut_sha256_16")
+    if fleet.get("local"):
+        netlist = c.REPO / "design/netlist/eth_rx_squelch.spice"
+        dut = hashlib.sha256(netlist.read_bytes()).hexdigest()[:16]
+    dut_provenance = f"sha256 {dut}" if dut else "submitted netlist hash unavailable"
     tran = {u: r for u, r in results.items() if r["group"] == "tran" and r["status"] == "ok"}
     mc = {u: r for u, r in results.items() if r["group"] == "mc" and r["status"] == "ok"}
     total = len(c.points())
@@ -250,7 +268,7 @@ def write(fleet: dict, results: dict, codes_all: dict) -> int:
 
     head = [f"# 10BASE-T receive comparator with squelch -- schematic-level interim evidence ({rid})", "",
             "- **Evidence class**: schematic (pre-layout), interim -- **no spec row is scored** (spec section 2.3). The spec is `proposed`.",
-            f"- **DUT**: design/netlist/eth_rx_squelch.spice (klt netlist --block export of design/eth_rx_squelch.sch), sha256 {dut}; rtl/eth_10baset_squelch.v",
+            f"- **DUT**: design/netlist/eth_rx_squelch.spice (klt netlist --block export of design/eth_rx_squelch.sch), {dut_provenance}; rtl/eth_10baset_squelch.v",
             f"- **Replay**: {', '.join(f'{name} (sha256 {digest})' for name, digest in replay.items())} in Icarus",
             "- **Ideal elements**: the nine tail current sources inside the DUT (three per comparator, 100 uA each); the RX pins are driven by ideal voltage sources about AVDD (spec section 4.4 direct-pin rule: channel, magnetics and termination bypassed)",
             "- **Coding order**: the bench drives a 1 low then high and a 0 high then low, matching the receiver after #45. The earlier single-point record used the previous order.",

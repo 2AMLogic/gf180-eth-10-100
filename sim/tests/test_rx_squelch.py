@@ -426,6 +426,30 @@ def test_a_unit_that_ran_another_deck_is_not_graded(staged, monkeypatch):
     assert "measurements" not in unit
 
 
+@pytest.mark.parametrize("missing", ["stage/point.spice", "all.request.json", "stage"])
+def test_collect_records_unavailable_binding_when_snapshot_files_are_gone(staged, monkeypatch, missing):
+    assert submit_job(monkeypatch, JOB_A) == 0
+    deck_hash = hashlib.sha256((campaign.STAGE / "point.spice").read_bytes()).hexdigest()
+    stream = declared("rx-squelch-mc") + mc_stream([(0.42, -0.42, 0.06)] * 200)
+    assert attach_units(monkeypatch, JOB_A, {UNIT: (stream, None)},
+                        deck_sha256={UNIT: deck_hash}) == 0
+    receipt = campaign.read_receipt(campaign.BUILD / "submit.json")
+    snapshot = campaign.request_for(receipt).parent
+    (snapshot / missing).rename(staged.parent / "removed")
+
+    assert campaign.main(["collect"]) == 1  # one synthetic stream, no complete grid
+    (path,) = campaign.RECORDS.glob("*.json")
+    data = json.loads(path.read_text())
+    unit = data["units"][UNIT]
+    assert unit["status"] == "ok" and unit["deck_bound"] is False
+    assert unit["thresholds"]["tp"]["mean"] == pytest.approx(0.42)
+    md = path.with_suffix(".md").read_text()
+    assert "0 of 1 graded units match the submitted deck hash. Deck provenance is unavailable for 1." in md
+    if missing == "stage":
+        assert data["dut_sha256_16"] is None
+        assert "submitted netlist hash unavailable" in md
+
+
 def test_same_second_collects_preserve_each_record(staged, monkeypatch):
     class FixedDateTime(dt.datetime):
         @classmethod
