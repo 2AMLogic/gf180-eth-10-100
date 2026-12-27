@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 os.environ.setdefault("GF180_PDK_PATH", str(Path.home() / ".ciel" / "gf180mcuD"))
@@ -44,6 +45,9 @@ STAGE = BUILD / "stage"
 OUT = BUILD / "fleet"
 RECORDS = HERE / "records"
 REQUEST = "all.request.json"
+#: Attachment directories under ``fleet/<job id>/``.
+ATTACH_PREFIX = "attach-"
+LEGACY_ARTIFACTS = "artifacts"
 JOB_ID = r"klt-sim-[0-9a-f]+"
 CAPACITY_REFUSALS = {"batch_no_capacity", "batch_concurrency_cap"}
 PDK = "gf180mcuD"
@@ -125,6 +129,7 @@ def submit(wait_s: str = CAPACITY_WAIT_S) -> int:
     previous = refused_launches(digest)
     cmd = ["klt", "sim", str(request), "--backend", "batch", "--submit-only",
            "--wait-for-capacity", wait_s, "--format", "json", "-o", str(attempt)]
+    started = time.monotonic()
     code = klt(cmd, attempt / "submit")
     if code:
         stdout = (attempt / "submit.json").read_text()
@@ -143,7 +148,10 @@ def submit(wait_s: str = CAPACITY_WAIT_S) -> int:
         return code
 
     receipt = read_receipt(attempt / "submit.json")
-    receipt.update(attempt=attempt.name, staged_sha256=digest, refused_launches=previous)
+    log = (attempt / "submit.log").read_text()
+    refusals = len(re.findall(r"launch refused \[(?:" + "|".join(CAPACITY_REFUSALS) + r")\]", log))
+    receipt.update(attempt=attempt.name, staged_sha256=digest, refused_launches=previous,
+                   capacity_refusals=refusals, submit_s=round(time.monotonic() - started))
     path = attempt / "selected.json"
     path.write_text(json.dumps(receipt, indent=1) + "\n")
     path.replace(BUILD / "submit.json")
@@ -172,27 +180,45 @@ def status() -> int:
                 "--format", "json"], BUILD / "status")
 
 
-def read_job_report(path: Path, job: str) -> dict:
+def artifact_dir(report: dict, fallback: Path) -> Path:
+    """Where a report's unit trees are on this host.
+
+    A schema 4 report gives ``outdir`` as ``{path, scope}``: a ``repo`` path
+    is relative to the checkout holding the request, and ``external`` names
+    no path (a git-ignored ``-o`` is external), so the ``--outdir`` the
+    caller passed is the directory. An older report carries the absolute path.
+    """
+    outdir = report.get("outdir")
+    if isinstance(outdir, dict):
+        if outdir.get("scope") == "repo" and isinstance(outdir.get("path"), str):
+            return (REPO / outdir["path"]).resolve()
+        return fallback.resolve()
+    return Path(outdir).resolve()
+
+
+def read_job_report(path: Path, job: str, attempt: Path | None = None) -> dict:
+    root = (OUT / job).resolve()
     try:
         report = json.loads(path.read_text())
         report_job = report["environment"]["remote"]["job_id"]
-        artifacts = Path(report["outdir"]).resolve()
+        outdir = artifact_dir(report, attempt or root / LEGACY_ARTIFACTS)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise SystemExit(f"No usable collected report for {job} ({exc}). Run attach.") from None
-    if report_job != job or artifacts.parent != OUT / job:
+    valid_dir = outdir.name == LEGACY_ARTIFACTS or outdir.name.startswith(ATTACH_PREFIX)
+    if (report_job != job or outdir.parent != root or not valid_dir
+            or (attempt is not None and outdir != attempt.resolve())):
         raise SystemExit(f"Report or artifact directory does not belong to {job}")
+    report["outdir"] = str(outdir)
     return report
 
 
 def attach() -> int:
-    """Publish a report only after KLT collects into a fresh directory for this job."""
+    """Publish the completed attempt and retain the files of earlier attempts."""
     receipt = read_receipt(BUILD / "submit.json")
     job = receipt["job_id"]
     root = OUT / job
     root.mkdir(parents=True, exist_ok=True)
-    published = root / "report.json"
-    published.unlink(missing_ok=True)
-    dest = Path(tempfile.mkdtemp(prefix="attach-", dir=root))
+    dest = Path(tempfile.mkdtemp(prefix=ATTACH_PREFIX, dir=root))
     path = dest / "report.json"
     cmd = ["klt", "sim", str(request_for(receipt)), "--backend", "batch", "--attach", job,
            "--format", "json", "-o", str(dest), "--report-out", str(path)]
@@ -200,11 +226,12 @@ def attach() -> int:
     # KLT exits 4 for a returned deck report with errored units. A terminal
     # report still supplies partial coverage; a poll or transport failure doesn't.
     if code in (0, 4):
-        report = read_job_report(path, job)
-        if report["outdir"] != str(dest):
-            raise SystemExit(f"Report for {job} names a different attach directory")
+        report = read_job_report(path, job, dest)
         if code == 0 or report["environment"]["remote"].get("state") in ("done", "failed", "timeout"):
-            path.replace(published)
+            # The normalized report points to this attempt even if KLT omitted the path.
+            selected = dest / "selected.json"
+            selected.write_text(json.dumps(report, indent=1) + "\n")
+            selected.replace(root / "report.json")
     return code
 
 

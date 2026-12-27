@@ -94,11 +94,12 @@ def mc_fragment() -> str:
 
 
 def mc_manifest() -> dict:
+    crossing = st.MC_OUTPUT_CROSSING_V
     analyses = [f"setseed {SEED}", f"let const.tp = vector({DRAWS})", f"let const.tn = vector({DRAWS})",
                 f"let const.td = vector({DRAWS})", "let const.i = 0", f"while const.i < {DRAWS}",
                 "reset", "dc vd -0.8 0.8 2m",
-                "meas dc tpos when v(pos0)=1.485 rise=1", "meas dc tneg when v(neg0)=1.485 fall=1",
-                "meas dc tdat when v(dat0)=1.485 rise=1",
+                f"meas dc tpos when v(pos0)={crossing:g} rise=1", f"meas dc tneg when v(neg0)={crossing:g} fall=1",
+                f"meas dc tdat when v(dat0)={crossing:g} rise=1",
                 "let const.tp[const.i] = tpos", "let const.tn[const.i] = -tneg", "let const.td[const.i] = tdat",
                 "let const.i = const.i + 1", "end", "setplot const", "print tp", "print tn", "print td"]
     measure: dict[str, str] = {}
@@ -107,8 +108,8 @@ def mc_manifest() -> dict:
                         f"{vec}_sigma": f"sqrt(mean(({vec}-mean({vec}))^2)*{DRAWS}/{DRAWS - 1})",
                         f"{vec}_min": f"vecmin({vec})", f"{vec}_max": f"vecmax({vec})"})
     return manifest("rx_squelch_mc", analyses, measure,
-                    f"10BASE-T squelch and data thresholds under local mismatch, {DRAWS} draws per PVT point "
-                    "with one seed stream (issue #66).")
+                    f"10BASE-T squelch and data thresholds at a fixed {crossing:g} V comparator-output crossing "
+                    f"(half the minimum AVDD), {DRAWS} local-mismatch draws per PVT point with one seed stream (issue #66).")
 
 
 def manifest(name: str, analyses: list[str], measure: dict, description: str) -> dict:
