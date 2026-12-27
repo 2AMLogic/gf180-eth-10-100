@@ -69,11 +69,14 @@ def respond(h: list[complex], pwl: list[tuple[float, float]], stop_ns: float) ->
     return [v.real / N for v in fft(full, 1)][:int(stop_ns / DT_NS) + 1]
 
 
-def difference(h: list[complex], uid: str, stop_ns: float) -> tuple[float, float]:
-    """Worst difference and transient peak, V, of one line pulse by the two routes."""
+def difference(h: list[complex], uid: str, stop_ns: float) -> tuple[float, float, str]:
+    """Worst difference and transient peak, V, of one line pulse by the two
+    routes, and the digest of the transient compared: the manifest names that
+    one, not whatever a later lookup would select."""
     got = respond(h, c.line_stimuli()[uid][0], stop_ns)
-    want = [(t, v) for t, v in c.load_pin(uid) if t <= stop_ns]
-    return max(abs(v - got[round(t / DT_NS)]) for t, v in want), max(abs(v) for _, v in want)
+    points, info = c.line_input(uid)
+    want = [(t, v) for t, v in points if t <= stop_ns]
+    return max(abs(v - got[round(t / DT_NS)]) for t, v in want), max(abs(v) for _, v in want), info["sha256"]
 
 
 def run() -> None:
@@ -89,17 +92,17 @@ def run() -> None:
         (work / name).write_text((c.SIM / "models" / name).read_text())
     # The pipeline check: with no channel the transient has no dispersion to
     # accumulate, so the two routes must agree.
-    direct, peak = difference(transfer(decks["pulse_direct"][0], work), "pulse_direct", 8000.0)
+    direct, peak, direct_sha = difference(transfer(decks["pulse_direct"][0], work), "pulse_direct", 8000.0)
     print(f"pulse_direct: transient peak {peak:.4f} V, worst difference {direct * 1000:.2f} mV")
     if direct > CHECK_TOL_V:
         raise SystemExit("the frequency-response route does not reproduce the direct transient")
     h = transfer(decks["pulse_100m"][0], work)
-    ladder, peak100 = difference(h, "pulse_100m", c.PULSE_LINE_STOP_NS)
+    ladder, peak100, ladder_sha = difference(h, "pulse_100m", c.PULSE_LINE_STOP_NS)
     print(f"pulse_100m: transient peak {peak100:.4f} V, worst difference {ladder * 1000:.2f} mV")
     wave = respond(h, stimuli["idle100"][0], c.IDLE100_STOP_NS)
     (work / "pin.txt").write_text("".join(f"{i * DT_NS * 1e-9:.9e} {v:.6e}\n" for i, v in enumerate(wave)))
     manifest.write_text(json.dumps({
         "inputs": inputs, "pin_sha256": c.sha(work / "pin.txt"),
         "pulse_check": [f"{direct * 1000:.2f}", f"{peak:.4f}", f"{ladder * 1000:.0f}", f"{peak100:.4f}"],
-        "pulse_reference_sha256": {u: c.line_input(u)[1]["sha256"] for u in ("pulse_direct", "pulse_100m")},
+        "pulse_reference_sha256": {"pulse_direct": direct_sha, "pulse_100m": ladder_sha},
     }, indent=2) + "\n")

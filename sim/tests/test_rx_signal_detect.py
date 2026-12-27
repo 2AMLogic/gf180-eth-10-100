@@ -172,7 +172,7 @@ def test_staging_uses_complete_line_inputs_and_freezes_their_sources(build):
     assert collect.unit_dir("dut", "idle_tt") == done
 
     _line_unit(build, "idle100", "fleet", 26_000)
-    assert campaign.load_pin("idle100")[-1][0] == 26_000
+    assert campaign.line_input("idle100")[0][-1][0] == 26_000
     text = collect.line_description(manifest)
     assert "FFT" in text and "12.00 mV" in text and "34 mV" in text
     assert "0.25 ns" not in text and "capacity" not in text
@@ -251,21 +251,58 @@ def test_a_deck_without_a_manifest_is_timed_from_its_own_pwl(build):
 
 def test_the_fft_run_writes_what_staging_accepts(build, monkeypatch):
     """``linear.run`` without ngspice: its manifest has to satisfy the reader."""
-    _line_unit(build, "pulse_direct", "local", 20_000)
-    _line_unit(build, "pulse_100m", "local", 8_000)
+    units = {uid: _line_unit(build, uid, "local", stop)
+             for uid, stop in (("pulse_direct", 20_000), ("pulse_100m", 8_000))}
 
     def transfer(deck, work):
         (work / "h.txt").write_text("")
         return []
 
+    reference = {uid: campaign.sha(unit / "pin.txt") for uid, unit in units.items()}
     monkeypatch.setattr(linear, "transfer", transfer)
-    monkeypatch.setattr(linear, "difference", lambda h, uid, stop: (0.012, 2.8))
+    monkeypatch.setattr(linear, "difference", lambda h, uid, stop: (0.012, 2.8, reference[uid]))
     monkeypatch.setattr(linear, "respond", lambda h, pwl, stop: [0.0] * 500 + [0.1] * int(stop - 499))
     linear.run()
     info = campaign.line_input("idle100")[1]
     assert info["source"] == "linear" and info["arrival_ns"] == pytest.approx(500)
     assert info["pulse_check"] == ["12.00", "2.8000", "12", "2.8000"]
-    assert set(info["pulse_reference_sha256"]) == {"pulse_direct", "pulse_100m"}
+    assert info["pulse_reference_sha256"] == reference
+
+
+def test_the_fft_manifest_names_the_pulse_transients_it_compared(build, monkeypatch):
+    """A complete fleet direct pulse of another peak lands while the 100 m
+    response is computed, so it outranks the local one the check compared. The
+    manifest keeps the hash of that local transient; a later lookup finds the
+    fleet pulse."""
+    local = {uid: _line_unit(build, uid, "local", stop)
+             for uid, stop in (("pulse_direct", 20_000), ("pulse_100m", 8_000))}
+    decks = {deck: uid for uid, (deck, _, _) in campaign.line_decks().items()}
+    fleet = []
+
+    def transfer(deck, work):
+        (work / "h.txt").write_text("")
+        if decks[deck] == "pulse_100m":
+            fleet.append(_line_unit(build, "pulse_direct", "fleet", 20_000, peak=2.8))
+        return decks[deck]
+
+    def respond(uid, pwl, stop_ns):
+        if stop_ns == campaign.IDLE100_STOP_NS:
+            return [0.0] * 500 + [0.1] * int(stop_ns - 499)
+        out = [0.0] * (int(stop_ns / linear.DT_NS) + 1)
+        for t, v in campaign.pin_samples((local[uid] / "pin.txt").read_text()):
+            if t <= stop_ns:
+                out[round(t / linear.DT_NS)] = v
+        return out
+
+    monkeypatch.setattr(linear, "transfer", transfer)
+    monkeypatch.setattr(linear, "respond", respond)
+    linear.run()
+    made = json.loads((build / "linear" / "manifest.json").read_text())
+    assert made["pulse_check"] == ["0.00", "2.0000", "0", "2.0000"]
+    assert made["pulse_reference_sha256"] == {uid: campaign.sha(unit / "pin.txt") for uid, unit in local.items()}
+    info = campaign.line_input("pulse_direct")[1]
+    assert info["source"] == "fleet" and info["sha256"] == campaign.sha(fleet[0] / "pin.txt")
+    assert info["sha256"] != made["pulse_reference_sha256"]["pulse_direct"]
 
 
 def test_every_dut_side_deck_pins_ngspice_to_one_thread(build, monkeypatch):
