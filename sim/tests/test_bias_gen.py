@@ -132,13 +132,15 @@ def fake_stage(tmp_path, monkeypatch):
     monkeypatch.setattr(campaign, "REPO", tmp_path)
     (tmp_path / "stage").mkdir()
     (tmp_path / "dut.spice").write_text("* dut\n")
+    (tmp_path / "stage" / "dut.spice").write_text("* dut\n")
     units, decks = {}, []
     for exp in ("bias-gen-op", "bias-gen-dead"):
         uid = f"{exp}_tt"
         deck = tmp_path / "stage" / f"{uid}.spice"
         deck.write_text(f"* {uid}\n")
         units[uid] = {"group": "bias", "experiment": exp, "point": {"corner": "tt"}, "params": {},
-                      "deck_sha256": campaign.file_sha256(deck), "inputs": {"dut.spice": campaign.file_sha256(tmp_path / "dut.spice")}}
+                      "deck_sha256": campaign.file_sha256(deck), "inputs": {"dut.spice": campaign.file_sha256(tmp_path / "dut.spice")},
+                      "includes": {"dut.spice": campaign.file_sha256(tmp_path / "dut.spice")}}
         decks.append({"id": uid, "deck": f"stage/{uid}.spice"})
     (tmp_path / "units.json").write_text(json.dumps(units))
     (tmp_path / "bias.request.json").write_text(json.dumps({"decks": decks}))
@@ -152,12 +154,13 @@ def fake_fleet(cmd, **_):
     for deck in json.loads(request.read_text())["decks"]:
         tree = out / deck["id"]
         tree.mkdir(parents=True, exist_ok=True)
-        (tree / "stdout.bin").write_text("m_i100_m100 = 2.4e-03\n")
+        (tree / "scalars.txt").write_text("m_i100_m100 = 2.4e-03\n")
         digest = campaign.file_sha256(request.parent / deck["deck"])
-        unit = {"id": deck["id"], "status": "pass", "exit_code": 0, "deck_sha256": digest,
-                "stdout_sha256": campaign.file_sha256(tree / "stdout.bin")}
-        (tree / "unit.json").write_text(json.dumps({"key": {"deck": f"{deck['id']}.spice", "deck_sha256": digest, "includes": {}},
-                                                    "output_sha256": {}, "result": unit}))
+        unit = {"id": deck["id"], "status": "pass", "exit_code": 0, "deck_sha256": digest}  # no stream digest, as klt may report
+        (tree / "unit.json").write_text(json.dumps({"key": {"deck": f"{deck['id']}.spice", "deck_sha256": digest,
+                                                            "includes": {"dut.spice": campaign.file_sha256(request.parent / "stage" / "dut.spice")}},
+                                                    "output_sha256": {"scalars.txt": campaign.file_sha256(tree / "scalars.txt")},
+                                                    "result": unit}))
         units.append(unit)
     report.write_text(json.dumps({"units": units}))
     return campaign.subprocess.CompletedProcess(cmd, 0, "")
@@ -175,18 +178,63 @@ def test_a_second_selection_does_not_collect_the_first_ones_outputs(tmp_path, mo
     with pytest.raises(SystemExit, match="refusing --resume"):
         campaign.submit("bias", True, ("bias-gen-dead",))
     campaign.submit("bias", False, ("bias-gen-dead",))
-    assert (tmp_path / "out-bias" / "bias-gen-op_tt" / "stdout.bin").exists()
     assert measured() == ["bias-gen-dead_tt"]
 
 
-@pytest.mark.parametrize("change", ["stage/bias-gen-op_tt.spice", "dut.spice", "out-bias/bias-gen-op_tt/stdout.bin",
-                                    "out-bias/bias-gen-op_tt/unit.json"])
+def test_overlapping_launches_keep_their_own_outputs(tmp_path, monkeypatch):
+    """The first launch starts first and finishes last: the latest one is still what is read."""
+    fake_stage(tmp_path, monkeypatch)
+
+    def overlapped(cmd, **kw):
+        monkeypatch.setattr(campaign.subprocess, "run", fake_fleet)
+        campaign.submit("bias", False, ("bias-gen-dead",))
+        return fake_fleet(cmd, **kw)
+
+    monkeypatch.setattr(campaign.subprocess, "run", overlapped)
+    campaign.submit("bias", False, ("bias-gen-op",))
+    assert measured() == ["bias-gen-dead_tt"]
+
+
+def test_a_report_naming_an_unselected_unit_is_not_read(tmp_path, monkeypatch):
+    fake_stage(tmp_path, monkeypatch)
+    monkeypatch.setattr(campaign.subprocess, "run", fake_fleet)
+    campaign.submit("bias", False, ("bias-gen-op",))
+    path = run_dir(tmp_path) / "report.json"
+    report = json.loads(path.read_text())
+    report["units"].append({"id": "bias-gen-dead_tt"})
+    path.write_text(json.dumps(report))
+    assert measured() == []
+
+
+def test_a_resume_reads_and_writes_the_launch_it_resumes(tmp_path, monkeypatch):
+    fake_stage(tmp_path, monkeypatch)
+    monkeypatch.setattr(campaign.subprocess, "run", fake_fleet)
+    campaign.submit("bias", False, ("bias-gen-op",))
+    first = run_dir(tmp_path)
+    campaign.submit("bias", True, ("bias-gen-op",))
+    assert run_dir(tmp_path) == first and measured() == ["bias-gen-op_tt"]
+
+
+def test_a_netlist_swapped_in_the_stage_is_not_accepted_under_the_checkouts_hash(tmp_path, monkeypatch):
+    fake_stage(tmp_path, monkeypatch)
+    (tmp_path / "stage" / "dut.spice").write_text("* a different dut\n")
+    monkeypatch.setattr(campaign.subprocess, "run", fake_fleet)
+    campaign.submit("bias", False, ("bias-gen-op",))
+    assert measured() == []
+
+
+def run_dir(tmp_path) -> Path:
+    return tmp_path / json.loads((tmp_path / "launch-bias.json").read_text())["run"]
+
+
+@pytest.mark.parametrize("change", ["stage/bias-gen-op_tt.spice", "stage/dut.spice", "dut.spice",
+                                    "RUN/out/bias-gen-op_tt/scalars.txt", "RUN/out/bias-gen-op_tt/unit.json"])
 def test_a_unit_that_no_longer_matches_what_was_submitted_is_not_read(tmp_path, monkeypatch, change):
     fake_stage(tmp_path, monkeypatch)
     monkeypatch.setattr(campaign.subprocess, "run", fake_fleet)
     campaign.submit("bias", False, ("bias-gen-op",))
     assert measured() == ["bias-gen-op_tt"]
-    (tmp_path / change).write_text("{}\n")
+    (tmp_path / change.replace("RUN", run_dir(tmp_path).name)).write_text("m_i100_m100 = 9.0e-03\n")
     assert measured() == []
 
 
@@ -259,6 +307,36 @@ def test_the_library_is_quoted_only_when_it_matches_the_workers_stamp(monkeypatc
     assert not campaign.library_matches([{"status": "pass", "pdk_stamp": None}])
 
 
+CURRENTS = {"tt": 2.4e-3, "fs": 2.42e-3, "sf": 2.4e-3, "ff": 3.0e-3, "ss": 2.0e-3, "res_ff": 3.0e-3, "res_ss": 2.0e-3}
+
+
+def full_grid(vfb=lambda i: 1.2) -> list[dict]:
+    return [op_unit(c, i, vfb=vfb(i), vref=vfb(i), temp=t, vdd=v) for c, i in CURRENTS.items()
+            for t in (-40.0, 27.0, 125.0) for v in (2.97, 3.3, 3.63)]
+
+
+def test_the_row_10_diagnosis_needs_the_resistor_to_carry_the_spread_in_both_modes():
+    full = full_grid()
+    assert "not a ladder sizing" in campaign.attribution(full)
+    reference = campaign.attribution(full_grid(vfb=lambda i: i * 24e3 / 48))  # RREF 24 kohm everywhere
+    assert "reference voltage moves" in reference and "not a ladder sizing" not in reference
+    no_ff_ss = [u for u in full if u["point"]["corner"] not in ("ff", "ss")]
+    only100 = [{**u, "measurements": {k: v for k, v in u["measurements"].items() if k.endswith("_m100")}} for u in full]
+    for partial in (no_ff_ss, only100, full[:-1]):
+        assert "not all complete" in campaign.attribution(partial)
+
+
+@pytest.mark.parametrize("with_op, said", [(True, "1 of 1 graded points"), (False, "0 of 0 graded points")])
+def test_a_dead_start_without_an_operating_point_is_ungraded(monkeypatch, with_op, said):
+    monkeypatch.setattr(campaign, "library_matches", lambda _: False)
+    op = {**op_unit("tt", 2.4e-3), "params": {}}
+    dead = {**op, "experiment": "bias-gen-dead", "measurements": {"f100": 2.4e-3}}
+    units = {"d": dead, **({"o": op} if with_op else {})}
+    text = campaign.record_text("id", units, [], {}, {"commit": "0" * 40, "dirty": False, "branch": "b"}, None)
+    assert said in text and "Not: " not in text
+    assert ("no operating-point reference): 1 of 1" in text) is not with_op
+
+
 def test_the_record_attributes_the_current_spread_to_the_resistor_sections(monkeypatch):
     monkeypatch.setattr(campaign, "library_matches", lambda _: True)
     monkeypatch.setattr(campaign, "sheet_resistance", lambda s: {"res_ff": 280.0, "res_typical": 350.0, "res_ss": 420.0}.get(s))
@@ -269,9 +347,6 @@ def test_the_record_attributes_the_current_spread_to_the_resistor_sections(monke
     monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda *_: FakePdk())
     units = [op_unit("tt", 2.4e-3), op_unit("fs", 2.4e-3 * 1.01), op_unit("ff", 3.0e-3), op_unit("ss", 2.0e-3),
              op_unit("res_ff", 3.0e-3), op_unit("res_ss", 2.0e-3)]
-    full = [op_unit(c, i, temp=t) for c, i in (("tt", 2.4e-3), ("fs", 2.42e-3), ("sf", 2.4e-3), ("res_ff", 3.0e-3), ("res_ss", 2.0e-3))
-            for t in (-40.0, 0.0, 27.0, 50.0, 70.0, 85.0, 100.0, 110.0, 125.0)]
-    assert "not a ladder sizing" in "\n".join(campaign.resistor_lines(full))
     text = "\n".join(campaign.resistor_lines(units))
     assert "| tt | 2.4 | 6 | 24 / 24 | 24 / 24 | 0 | 67 |" in text
     assert "| ff | 3 | 7.5 | 19.2 / 19.2 | 19.2 / 19.2 |" in text

@@ -85,6 +85,20 @@ def pin_pdk_sources(pdk: Pdk) -> Pdk:
     return replace(pdk, sources_snapshot=normalized)
 
 
+#: A campaign's scalar measurements, written by the deck itself and declared as
+#: an output so that the execution receipt hashes them: the receipt need not
+#: carry a digest of stdout.
+SCALARS = "scalars.txt"
+
+
+def with_scalars(deck: str, measure) -> str:
+    """``deck`` with every measurement also appended to :data:`SCALARS`."""
+    head, end, tail = deck.rpartition("\n.endc")
+    if not end:
+        raise SystemExit("composed deck has no .endc")
+    return head + "".join(f"\n  print m_{name} >> {SCALARS}" for name in measure) + end + tail
+
+
 def relocate(deck: str, pdk: Pdk, staged: dict[str, str]) -> tuple[str, list[str]]:
     """Rewrite ``deck``'s absolute include targets for the fleet.
 
