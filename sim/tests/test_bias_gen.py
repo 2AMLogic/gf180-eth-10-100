@@ -99,6 +99,17 @@ def test_equilibria_counts_every_sign_change(tmp_path):
     assert campaign.equilibria(f) == [0.5, 1.5]
 
 
-def test_the_delayed_mode10_phase_moves_only_that_phase():
-    got = gen_benches.delay_mode10_phase(["Vmode 13100n 13101n", "Ven 13001n 13200n", "tran 1n 26100n 0 1n"])
-    assert got == ["Vmode 13100n 13101n", "Ven 13001n 15200n", "tran 1n 28100n 0 1n"]
+def test_real_tx_readiness_shifts_stimuli_and_samples_but_not_code_period():
+    tb = testbench.load(SIM / "bias-tx-trim" / "testbench")
+    fragment = tb.netlist.read_text()
+    assert "Ven en 0 PWL(0 0 5200n 0 5201n" in fragment
+    assert "Vmode mode10 0 PWL(0 0 18100n 0 18101n" in fragment
+    assert "time-5200n)/200n" in fragment and "time-20200n)/200n" in fragment
+    assert "meas tran c100_63_pos FIND v(mdi) AT=17950n" in tb.analyses
+    assert "meas tran c10_63_pos FIND v(mdi) AT=32950n" in tb.analyses
+    assert "meas tran ready100_min MIN i(vi100) FROM=4700n TO=5199n" in tb.analyses
+    assert "meas tran ready10_min MIN i(vi10) FROM=19700n TO=20199n" in tb.analyses
+    assert tb.checks["ready10_min_error"]["max"] == 0.01
+    manchester = testbench.load(SIM / "bias-tx-10baset" / "testbench")
+    assert any("meas tran pdp_iref FIND v(iref10)" in x for x in manchester.analyses)
+    assert not any("xmnsr100.m0[id]" in x for x in manchester.analyses)

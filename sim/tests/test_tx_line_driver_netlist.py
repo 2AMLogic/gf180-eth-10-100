@@ -47,3 +47,41 @@ def test_netlist_connections_match_the_generator(monkeypatch, sheet, subckt, ins
             got[words[0]] = words[1:1 + len(want.get(words[0], []))]
     assert len(want) >= instances
     assert got == want
+
+
+def test_row_26_probes_name_the_exported_pins():
+    """Each probed device's g, d, s, b are its pins in the netlist (PDK order
+    D G S B), so VDS has its sign and each junction its label (issue #132)."""
+    spec = importlib.util.spec_from_file_location("gen_tx_benches", DESIGN.parent / "sim/tx-line-driver/gen_benches.py")
+    benches = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(benches)
+    text = (DESIGN / "netlist" / "tx_line_driver.spice").read_text().replace("\n+", " ")
+    cells = {}
+    for block in text.split(".subckt ")[1:]:
+        words = block.split(".ends", 1)[0].splitlines()
+        cells[words[0].split()[0]] = (words[0].split()[1:], {w[0].lower(): w for w in (x.split() for x in words[1:]) if w and w[0][0] == "X"})
+    top = cells["tx_line_driver"][1]
+    for tag, inst, g, d, s, b, _, _ in benches.driver_devices():
+        _, *path = inst.split(".")
+        ports, rename, prefix = None, {}, "xdut."
+        devices = top
+        if len(path) == 2:
+            call = top[path[0]]
+            kind = next(c for c in cells if c in call and c != "tx_line_driver")
+            ports, devices = cells[kind]
+            rename = dict(zip(ports, call[1:call.index(kind)]))
+            prefix = f"xdut.{path[0]}."
+        words = devices[path[-1]]
+
+        def node(net):
+            if net in rename:
+                net, scope = rename[net], "xdut."
+            else:
+                scope = prefix
+            if net in ("avdd", "vss"):
+                return net
+            if net in ("en", "mode10", "pon", "non", "iref100", "iref10") or net.startswith("t1"):
+                return net
+            return scope + net
+
+        assert [node(n) for n in words[1:5]] == [d, g, s, b], tag

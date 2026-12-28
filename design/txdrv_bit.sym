@@ -7,8 +7,8 @@ V {}
 S {}
 E {}
 K {type=subcircuit
-format="@name @pinlist @symname w=@w l=@l cnt=@cnt"
-template="name=x1 w=50u l=2u cnt=1"
+format="@name @pinlist @symname w=@w l=@l pw=@pw pm=@pm cnt=@cnt"
+template="name=x1 w=50u l=2u pw=100u pm=1 cnt=1"
 }
 T {txdrv_bit} -90 -90 0 0 0.3 0.3 {}
 T {@name} -90 90 0 0 0.2 0.2 {}
