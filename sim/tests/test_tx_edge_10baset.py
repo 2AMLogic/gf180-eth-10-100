@@ -545,7 +545,9 @@ def test_the_plan_covers_five_points_five_benches_the_control_and_the_half_step(
     assert extras["edge_prbs_tt_27c_3.30v_rise6"] == {"fault": "rise6", "baseline": "edge_prbs_tt_27c_3.30v"}
     points = {(p.corner.name, p.temp_c, p.vdd) for _, _, p, _ in units}
     assert points == {("tt", 27.0, 3.3), ("ff", -40.0, 3.63), ("ss", 125.0, 2.97), ("fs", 27.0, 3.3), ("sf", 27.0, 3.3)}
-    assert campaign.CODES == {"tt": 37, "ff": 32, "fs": 40, "sf": 35, "ss": 44}
+    assert campaign.CODES == {"tt": 30, "ff": 29, "fs": 30, "sf": 30, "ss": 31}
+    # The codes are those of a trim record taken on the DUT the screen drives.
+    assert campaign.TRIM["dut_sha256"] == campaign.sha256_file(campaign.DUT)
 
 
 def test_stage_refuses_a_fragment_that_is_not_the_encoders_output(monkeypatch, tmp_path):

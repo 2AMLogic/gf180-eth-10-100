@@ -75,9 +75,15 @@ MAX_CONCURRENT_JOBS = 2
 #: mixed process corners at nominal temperature and supply, where the
 #: pre-driver's CMOS edges are skewed one way and its sinks the other.
 POINTS = (("tt", 27.0, 3.3), ("ff", -40.0, 3.63), ("ss", 125.0, 2.97), ("fs", 27.0, 3.3), ("sf", 27.0, 3.3))
-#: The 10-mode trim code provisioned per process corner at 27 C / 3.30 V
-#: (sim/tx-line-driver/records/20261224-140729-42e7d63.md, row 10 table).
-CODES = {"tt": 37, "ff": 32, "fs": 40, "sf": 35, "ss": 44}
+#: The row 10 trim record of the DUT this screen drives. Its IDEAL-bias codes
+#: are used (the benches drive an ideal reference current): the 10-mode code
+#: provisioned per process corner at 27 C / 3.30 V. ``stage`` refuses a record
+#: taken on another DUT.
+TRIM_RECORD = SIM / "tx-line-driver" / "records" / "20261228-084333-d2f2dca.json"
+TRIM = json.loads(TRIM_RECORD.read_text())
+CODES = {corner: pair["10"] for corner, pair in TRIM["codes"]["ideal"].items()}
+TRIM_RECORD_NAME = str(TRIM_RECORD.relative_to(REPO))
+DUT = REPO / "design" / "netlist" / "tx_line_driver.spice"
 CONTROL_POINT = ("tt", 27.0, 3.3)
 #: The control: the pseudorandom frame with every rising MDI edge delayed.
 CONTROL_BENCH, CONTROL_FAULT, RISE_DELAY_NS = "prbs", "rise6", 6.0
@@ -135,6 +141,8 @@ def stage() -> Path:
     pdk = pdk_mod.find_pdk(SIM)
     if pdk.variant != PDK_REL:
         raise SystemExit(f"the PDK found is {pdk.variant}, not {PDK_REL} as the request names")
+    if hashlib.sha256(DUT.read_bytes()).hexdigest() != TRIM["dut_sha256"]:
+        raise SystemExit(f"{TRIM_RECORD_NAME} was taken on another DUT: its trim codes do not apply")
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
@@ -536,7 +544,7 @@ def write_record(fleet: dict, units: dict[str, dict], note: str | None = None) -
     record_id = report.format_record_id(git["short"], when)
     summary = fleet_summary(fleet)
     env = fleet.get("environment", {})
-    dut = REPO / "design/netlist/tx_line_driver.spice"
+    dut = DUT
     encoder, autoneg, tbv = REPO / "rtl/eth_10baset.v", REPO / "rtl/eth_autoneg.v", HERE / "encoder_tb.v"
     limits = tw.LimitsTiming.load()
     frame_ns = float(json.loads((SIM / gb.BENCHES["prbs"] / "testbench" / "tb.json").read_text())["analyses"][0].split()[2].rstrip("n"))
@@ -549,7 +557,7 @@ def write_record(fleet: dict, units: dict[str, dict], note: str | None = None) -
              f"- **Bias**: IDEAL reference current ({I_REF10} into iref10, mode10 high; sim/tx-line-driver/gen_benches.py header); the bias generator is not in this bench",
              f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
              f"- **Engine**: {engine_line(env, units, runner.ngspice_version() if shutil.which('ngspice') else 'ngspice')}",
-             "- **Trim codes**: 10-mode, per process corner, provisioned at 27 C / 3.30 V: " + ", ".join(f"{c} {n}" for c, n in CODES.items()) + " (sim/tx-line-driver/records/20261224-140729-42e7d63.md)",
+             "- **Trim codes**: 10-mode, per process corner, provisioned at 27 C / 3.30 V: " + ", ".join(f"{c} {n}" for c, n in CODES.items()) + " ({TRIM_RECORD_NAME}, ideal bias)",
              "- **Points**: " + "; ".join(f"{c} / {t:g} C / {v:g} V" for c, t, v in POINTS) + ". The other 40 points of M45 were not run.",
              f"- **Payload**: 1024 bits in each of the four patterns (all-zero, all-one, alternating, pseudorandom, seed {st.PRBS_SEED}), the row's length, not shortened: a frame is {frame_ns:g} ns of transient{durations_line(fleet)}; the time step is {gb.DT_NS:g} ns (tstep and tmax).",
              f"- **Bounds**: rise and fall <= {ns(limits.rise_max_s, 0)} ns, jitter <= {ns(limits.jitter_max_s, 0)} ns peak-to-peak (sim/limits/tx_10baset_timing.json, {limits.status}).",
