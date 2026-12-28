@@ -1,7 +1,8 @@
-"""The MDI return-loss bench of issue #68 (spec row 16): the committed bench is
-what its generator writes, it is labelled as the interim schematic evidence it
-is, and on the pinned toolchain one PVT point reads the calibration and
-negative-control loads correctly.
+"""The MDI return-loss bench of issue #68 (spec row 16), biased by the generator
+(issue #134): the committed bench is what its generator writes, it is labelled as
+the interim schematic evidence it is, its bias comes from `bias_gen` and the
+bandgap rather than ideal currents, and on the pinned toolchain one PVT point
+reads the calibration and negative-control loads correctly.
 
 The simulator test needs ``ngspice``, the ``gf180mcuD`` PDK and the toolchain
 ``sim/toolchain.json`` pins; when any is absent it skips with the reason.
@@ -46,6 +47,22 @@ def test_the_bench_is_labelled_interim_and_keeps_its_controls():
     assert (tb.checks["neg_rl_min_db"]["min"], tb.checks["neg_rl_max_db"]["max"]) == (9.3, 9.7)
 
 
+def test_the_bias_comes_from_the_generator_and_the_bandgap():
+    tb = testbench.load(EXPERIMENT)
+    names = [path.name for path in tb.subckt_paths]
+    assert {"bandgap_top.inc.spice", "bias_gen.spice", "tx_line_driver.spice", "eth_rx_fe.spice"} <= set(names)
+    assert "wnflag=1" in tb.options
+    fragment = tb.include_path.read_text()
+    assert not any(line.startswith(("Iaref", "Ibref", "Iaib", "Ibib")) for line in fragment.splitlines())
+    for net in "ab":
+        assert f"X{net}bg {net}_bvdd vss {net}_vref bandgap_top" in fragment
+        assert (f"X{net}bias {net}_bvdd vss {net}_vref mode10 {net}_iref100 {net}_iref10 "
+                f"{net}_ibias bias_gen") in fragment
+        assert f"+0.225'" in fragment and f"-0.225'" in fragment
+    assert "0.06" not in fragment
+    assert "vrefp/vrefn = equalizer CM +/- 0.225 V" in tb.evidence.extra["ideal_elements"]
+
+
 @pytest.mark.simulator
 def test_one_point_reads_the_control_loads(tmp_path):
     if shutil.which(runner.NGSPICE) is None:
@@ -70,3 +87,9 @@ def test_one_point_reads_the_control_loads(tmp_path):
     assert values["neg_rl_min_db"] == pytest.approx(9.54, abs=0.02)
     assert values["neg_rl_max_db"] == pytest.approx(9.54, abs=0.02)
     assert values["tx_c_pass_count"] == values["rx_c_pass_count"] == 2
+    # the bandgap started and both generators deliver their reference currents
+    # (the two reference nodes sit at the consumers' diode voltages)
+    assert 1.1 <= values["op_vref_v"] <= 1.3
+    assert 1.0 <= values["op_iref100_v"] <= 2.0
+    assert 0.5 <= values["op_ibias_v"] <= 1.2
+    assert 2 * 2.4 < values["op_bias_i_ma"] < 2 * 3.5

@@ -4,8 +4,9 @@
 * block and .end. Harness parameters: vdd_val, vdd_nom, temp_c.
 * Schematic-level interim evidence: no extraction, no package, no mismatch;
 * scores no row (spec section 2.3).
-* IDEAL elements: avdd, both reference currents of the driver, the front end's
-* ibias current and threshold references, and every digital input level.
+* IDEAL elements: avdd and the two bias supplies, the front ends' threshold
+* references vrefp / vrefn, and every digital input level. The driver reference
+* currents and the front ends' ibias come from bias_gen and the bandgap.
 Vavdd avdd 0 {vdd_val}
 Vvss vss 0 0
 Ven en 0 {vdd_val}
@@ -34,12 +35,16 @@ Vat100_4 a_t100_4 0 0
 Vat10_4 a_t10_4 0 0
 Vat100_5 a_t100_5 0 {vdd_val}
 Vat10_5 a_t10_5 0 0
-Iaref100 0 a_iref100 2.4m
-Iaref10 0 a_iref10 0
-* RX: active, 50 uA ideal ibias, vrefp / vrefn tracking the equalizer common mode at +/- 0.06 V
-Iaib avdd a_ibias 50u
-Barefp a_vrefp 0 V='0.5*(v(a_eqp)+v(a_eqn))+0.06'
-Barefn a_vrefn 0 V='0.5*(v(a_eqp)+v(a_eqn))-0.06'
+* bias: the pinned gf180-bandgap (reuse.lock.json) and design/bias_gen.sch's generator,
+* one pair per copy of the port (a current output cannot feed two drivers): iref100 and
+* iref10 to the driver, irx into the front end's ibias. Vbvdd supplies the two alone,
+* so their current reads alone.
+Xabg a_bvdd vss a_vref bandgap_top
+Vabvdd a_bvdd vss {vdd_val}
+Xabias a_bvdd vss a_vref mode10 a_iref100 a_iref10 a_ibias bias_gen
+* RX: active, ibias from the generator, vrefp / vrefn tracking the equalizer common mode at +/- 0.225 V
+Barefp a_vrefp 0 V='0.5*(v(a_eqp)+v(a_eqn))+0.225'
+Barefn a_vrefn 0 V='0.5*(v(a_eqp)+v(a_eqn))-0.225'
 Xarx a_rxp a_rxn avdd vss a_vrefp a_vrefn b0 b1 a_eqp a_eqn a_sp a_sn a_ibias eth_rx_fe
 * lumped die-pin capacitance, pin to vss (a stated assumption; swept by alter)
 Catxp a_txp vss 0
@@ -68,12 +73,16 @@ Vbt100_4 b_t100_4 0 0
 Vbt10_4 b_t10_4 0 0
 Vbt100_5 b_t100_5 0 {vdd_val}
 Vbt10_5 b_t10_5 0 0
-Ibref100 0 b_iref100 2.4m
-Ibref10 0 b_iref10 0
-* RX: active, 50 uA ideal ibias, vrefp / vrefn tracking the equalizer common mode at +/- 0.06 V
-Ibib avdd b_ibias 50u
-Bbrefp b_vrefp 0 V='0.5*(v(b_eqp)+v(b_eqn))+0.06'
-Bbrefn b_vrefn 0 V='0.5*(v(b_eqp)+v(b_eqn))-0.06'
+* bias: the pinned gf180-bandgap (reuse.lock.json) and design/bias_gen.sch's generator,
+* one pair per copy of the port (a current output cannot feed two drivers): iref100 and
+* iref10 to the driver, irx into the front end's ibias. Vbvdd supplies the two alone,
+* so their current reads alone.
+Xbbg b_bvdd vss b_vref bandgap_top
+Vbbvdd b_bvdd vss {vdd_val}
+Xbbias b_bvdd vss b_vref mode10 b_iref100 b_iref10 b_ibias bias_gen
+* RX: active, ibias from the generator, vrefp / vrefn tracking the equalizer common mode at +/- 0.225 V
+Bbrefp b_vrefp 0 V='0.5*(v(b_eqp)+v(b_eqn))+0.225'
+Bbrefn b_vrefn 0 V='0.5*(v(b_eqp)+v(b_eqn))-0.225'
 Xbrx b_rxp b_rxn avdd vss b_vrefp b_vrefn b0 b1 b_eqp b_eqn b_sp b_sn b_ibias eth_rx_fe
 * lumped die-pin capacitance, pin to vss (a stated assumption; swept by alter)
 Cbtxp b_txp vss 0
