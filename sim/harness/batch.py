@@ -363,6 +363,24 @@ def run_grouped_local(build: Path, uid: str, *, cwd: Path | None = None, drop_pd
     return run_local(build / f"{meta[uid]['group']}.request.json", uid, cwd=cwd, drop_pdk_match=drop_pdk_match)
 
 
+def error_envelope(stdout: str, stderr: str) -> dict:
+    """klt's JSON error object, from stdout first, else from stderr.
+
+    Each stream is read whole or as its trailing JSON object (progress lines
+    may precede it). Empty if neither holds a dictionary-valued ``error``.
+    """
+    for text in (stdout, stderr):
+        for start in (0, text.rfind("\n{") + 1):
+            try:
+                envelope = json.loads(text[start:])
+            except ValueError:
+                continue
+            error = envelope.get("error") if isinstance(envelope, dict) else None
+            if isinstance(error, dict):
+                return error
+    return {}
+
+
 def _diagnostics(entry: dict) -> str:
     return "; ".join(
         f"{d.get('code')}: {d.get('message')}" for d in entry.get("diagnostics") or []
