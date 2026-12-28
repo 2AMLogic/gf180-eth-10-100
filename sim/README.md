@@ -114,10 +114,12 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   (`stage`, `submit bias|trim|typ [--only bench,...]`, `collect`, `local`)
   runs them over M81 (the `m81` corner set) on the batch fleet and writes the
   record under `bias-gen/records/`; `--only` launches the named benches of a
-  group alone and the record counts the rest as not run. `collect` reads a unit
-  only from the group's latest launch, with a passing report and receipt that
-  match the staged deck, benches and netlists, and quotes the library's sheet
-  resistance only when its stamp is the fleet worker's. Its TX trim and
+  group alone and the record counts the rest as not run. Each launch writes its
+  own output directory, and `collect` reads a unit only from the group's latest
+  one, with a passing report and receipt that match the staged deck and the
+  netlists captured at `stage`, values from the hashed `scalars.txt` output, and
+  quotes the library's sheet resistance only when its stamp is the fleet
+  worker's. Its TX trim and
   traffic units are graded by `measure/tx_grade.py`, the TX line driver
   campaign's grader, imported as a module; the bias campaign does not load that
   campaign's script. The record's resistor table (`RREF = ratio x vfb / I_out`
