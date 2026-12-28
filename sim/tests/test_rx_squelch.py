@@ -579,15 +579,6 @@ def test_a_short_transient_and_a_stream_without_its_measurements_are_failed_unit
     assert f"- {UNIT}: failed: 12 declared measurement(s) missing" in md
 
 
-def test_the_launch_error_is_read_from_either_stream():
-    envelope = json.dumps({"schema_version": 1, "error": {"code": "batch_no_capacity", "limit": "shared_vcpu_budget",
-                                                          "message": "full"}})
-    error = {"code": "batch_no_capacity", "limit": "shared_vcpu_budget", "message": "full"}
-    assert campaign.error_envelope(envelope, "") == error
-    assert campaign.error_envelope("", "klt sim: waiting for capacity: refused\n" + envelope + "\n") == error
-    assert campaign.error_envelope("", "klt: batch job klt-sim-0123456789ab submitting to s3://b/jobs/x\n") == {}
-
-
 def stub_local_klt(monkeypatch, uid, code=0):
     """Answer ``campaign.py local``'s ``klt sim``; what the child was given."""
     seen = {}

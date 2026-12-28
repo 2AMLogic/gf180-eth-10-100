@@ -238,19 +238,6 @@ def klt(cmd: list[str], stem: Path) -> int:
     return done.returncode
 
 
-def error_envelope(stdout: str, stderr: str) -> dict:
-    for text in (stdout, stderr):
-        for start in (0, text.rfind("\n{") + 1):
-            try:
-                envelope = json.loads(text[start:])
-            except ValueError:
-                continue
-            error = envelope.get("error") if isinstance(envelope, dict) else None
-            if isinstance(error, dict):
-                return error
-    return {}
-
-
 def receipt_jobs(receipt: dict) -> list[str]:
     """Every job id of a submission: its one job, or every shard's."""
     if receipt.get("sharded"):
@@ -355,7 +342,7 @@ def attach(group: str, partial: bool = False) -> int:
         return code
     streams = [(dest / f"attach.{ext}") for ext in ("json", "log")]
     stdout, stderr = (p.read_text(errors="replace") if p.is_file() else "" for p in streams)
-    error = error_envelope(stdout, stderr)
+    error = batch.error_envelope(stdout, stderr)
     detail = f"{error.get('code')}: {error.get('message')}" if error else (stderr or stdout)[-3000:]
     print(f"{group}: no report collected. {detail}", flush=True)
     return code or 1

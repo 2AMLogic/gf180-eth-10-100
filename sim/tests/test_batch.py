@@ -454,3 +454,12 @@ def test_unknown_or_drifted_workers_do_not_satisfy_the_pins(tmp_path, report):
     assert demoted[0].status == "error" and demoted[0].measurements == {}
     kept, _, _, summary = batch.fleet_environment(report, _pdk(tmp_path), results, PINS, True)
     assert not summary["conforms"] and summary["drift_allowed"] and kept[0].status == "ok"
+
+
+def test_the_launch_error_is_read_from_either_stream():
+    envelope = json.dumps({"schema_version": 1, "error": {"code": "batch_no_capacity", "limit": "shared_vcpu_budget",
+                                                          "message": "full"}})
+    error = {"code": "batch_no_capacity", "limit": "shared_vcpu_budget", "message": "full"}
+    assert batch.error_envelope(envelope, "") == error
+    assert batch.error_envelope("", "klt sim: waiting for capacity: refused\n" + envelope + "\n") == error
+    assert batch.error_envelope("", "klt: batch job klt-sim-0123456789ab submitting to s3://b/jobs/x\n") == {}

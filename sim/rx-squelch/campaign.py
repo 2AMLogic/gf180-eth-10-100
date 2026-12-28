@@ -94,20 +94,6 @@ def klt(cmd: list[str], stem: Path) -> int:
     return done.returncode
 
 
-def error_envelope(stdout: str, stderr: str) -> dict:
-    """klt's JSON error envelope, from stdout or from the end of stderr."""
-    for text in (stdout, stderr):
-        for start in (0, text.rfind("\n{") + 1):
-            try:
-                envelope = json.loads(text[start:])
-            except ValueError:
-                continue
-            error = envelope.get("error") if isinstance(envelope, dict) else None
-            if isinstance(error, dict):
-                return error
-    return {}
-
-
 def refused_launches(staged_sha256: str) -> list[dict]:
     """Confirmed earlier refusals with the same request, decks and inputs."""
     found = [json.loads(p.read_text()) for p in (BUILD / "refused").glob("klt-sim-*.json")]
@@ -132,7 +118,7 @@ def submit(wait_s: str = CAPACITY_WAIT_S) -> int:
     if code:
         stdout = (attempt / "submit.json").read_text()
         log = (attempt / "submit.log").read_text()
-        error = error_envelope(stdout, log)
+        error = batch.error_envelope(stdout, log)
         job = re.search(rf"batch job ({JOB_ID})\b", log)
         if job and error.get("code") in CAPACITY_REFUSALS:
             refused = BUILD / "refused"
