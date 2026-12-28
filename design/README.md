@@ -29,13 +29,17 @@ Schematics (xschem), generated (`gen_tx_line_driver.py`,
   devices to pass the full reference VGS at the slow, low-supply corner.
   The 10-mode selectors have more parallel devices for the larger
   sink-gate charge. The enlarged current sources drive the added gate
-  capacitance. Issue #144 (row 12): at ss / 2.97 V the pass gates'
-  overdrive collapses as the gate node nears the reference VGS, so their
-  resistance rose 3x during the turn-on while the clamp took the pull-up
-  current back; the gate path then charged through 2-5 ns R x C lags
-  behind a clamp node that had already arrived, and the sinks' square-law
-  current turned the last 3 % of gate voltage into the last 10 % of MDI
-  edge (11 ns). The mode gates are 8x wider (16 and 40 fingers), the
+  capacitance. Issue #144 (row 12): measured on the
+  pre-#144 driver (record
+  [20261228-093945-e5fba17](../sim/tx-line-driver/records/20261228-093945-e5fba17-baseline-path.md),
+  ss / 125 C / 2.97 V against ff / -40 C / 3.63 V, first turn-on), the pass
+  gates lose overdrive as the gate node nears the reference VGS. At ss, from
+  1 ns to 8 ns after the edge, the mode gate's resistance rose from 58 to
+  290 ohm and the selector's from 321 to 1744 ohm while the clamp took the
+  pull-up current back. The bank gate reached 1.43 V at 6 ns, a level `vgp`
+  had passed before 1.5 ns. At ff the path had settled within 3 ns. The
+  sinks' square-law current turns that slow tail into a long MDI edge.
+  The mode gates are 8x wider (16 and 40 fingers), the
   selectors 4x (4 and 12 fingers per width unit, with `Rb`), the
   pre-driver's NAND 2x, and a 16 pF MIM on each pre-driver output
   (`Cslewp` / `Cslewn`) sets the edge time against the PVT-stable
