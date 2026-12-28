@@ -254,15 +254,21 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   powered port (`ref_network.spice` with both DUT netlists attached): one
   driven at the TX pair by a balanced 100 ohm source with the driver
   quiescent, one driven at the RX pair with the front end active, each with
-  the other pair's MDI terminated in 100 ohm. It reports the minimum over
-  1-31.25 MHz and its frequency, then sweeps a lumped capacitance from each
-  die pin to `vss` for the largest value that still meets 12 dB. The same deck
-  reads an ideal 100 ohm load (at least 40 dB) and an ideal 50 ohm load
+  the other pair's MDI terminated in 100 ohm. Each copy carries its own
+  `bandgap_top` and `bias_gen` (issue #134): `iref100` and `iref10` into the
+  driver, `irx` into the front end's `ibias`; the front ends' `vrefp` /
+  `vrefn` track the equalizer common mode at ±0.225 V. It reports the minimum
+  over 1-31.25 MHz and its frequency, then sweeps a lumped capacitance from
+  each die pin to `vss` for the largest value that still meets 12 dB. The same
+  deck reads an ideal 100 ohm load (at least 40 dB) and an ideal 50 ohm load
   (9.5 dB, failing the limit) as calibration and negative control. **The
   result is schematic-level interim evidence and scores no row**: row 16 is
   graded on the extracted front end. Transformer and back-termination values
   are nominal; the spec section 4.2 tolerance endpoints are not swept, and
-  there is no package model. The bias and reference currents are ideal.
+  there is no package model. The bias supplies, the threshold references and
+  the digital inputs are ideal; `eth_rx_squelch` and `eth_sig_det` are not
+  attached to the RX pins. The [first record](mdi-return-loss/records/20261228-014739-3888af5.md)
+  is the 45-point M45 grid on the batch fleet.
 - `smoke-tx-channel/` — the harness acceptance experiment: an ideal source
   and a CMOS push-pull pair each drive the channel fixture. Not a PHY
   sub-block and not a spec claim; it proves the corner plumbing and the
