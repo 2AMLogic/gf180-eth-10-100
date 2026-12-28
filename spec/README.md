@@ -13,6 +13,10 @@
   [`DR-0003-100basetx-cdr.md`](decision-records/DR-0003-100basetx-cdr.md)
   selects eight sampling phases for 100BASE-TX clock and data recovery
   and records the digital loop, phase wraps and timing reserve.
+  [`DR-0004-tx-sink-vgd-at-unprovisioned-codes.md`](decision-records/DR-0004-tx-sink-vgd-at-unprovisioned-codes.md)
+  attributes the TX output sinks' VGD excursion of the trim sweep to its
+  codes and scopes the row 26 TX fixture to the provisioned code's maximum
+  launch; no limit changes.
 
 A decision record is required whenever a value or approach in the target
 table is set, changed or scoped. A ratified record is never rewritten or
