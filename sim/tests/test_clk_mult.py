@@ -123,7 +123,7 @@ def test_the_noise_amplitude_is_the_density_over_twice_the_sample_interval():
     s1 = 3.8866e-24
     na = campaign.math.sqrt(s1 / (2 * gen_tb.JIT_NT))
     assert na == pytest.approx(1.394e-7, rel=1e-3)
-    assert set(campaign.S_IN_ESTIMATE) == {p[3] for p in gen_tb.JIT_POINTS}
+    assert set(campaign.S_IN_LOCK) == {p[3] for p in gen_tb.JIT_POINTS}
     units = campaign.jitter_units()
     # per point: the realizations; at tt also one floor, one fine, one floor at the fine tolerance and one free-running
     assert len(units) == 4 * campaign.REALIZATIONS + 4 and campaign.REALIZATIONS >= 2
@@ -548,7 +548,7 @@ def test_tolerance_pair_replays_the_calibrated_differential_noise(tmp_path):
         for i in range(0, n, length):
             coefficient = sum(v*w for v, w in zip(channel[i:i+length], twiddles))
             spectra.append(2 * gen_tb.JIT_NT / length * abs(coefficient)**2)
-    assert sum(spectra)/len(spectra) == pytest.approx(campaign.S_IN_ESTIMATE[tag], rel=0.25)
+    assert sum(spectra)/len(spectra) == pytest.approx(campaign.S_IN_LOCK[tag], rel=0.25)
 
 
 def test_pump_plateaus_and_source_compliance_at_tt(tmp_path):
@@ -574,6 +574,22 @@ def test_pump_plateaus_and_source_compliance_at_tt(tmp_path):
     # and at VDD - 0.2 V the source mirror is still saturated: the M4 upper control limit holds
     assert got["vds"] > got["vdsat"]
     assert got["i_up_limit"] == pytest.approx(got["i_up"], rel=0.05)
+
+
+@pytest.mark.parametrize("control", [1.2, 1.8, 3.0])
+def test_the_idle_pump_dummy_node_sits_at_the_control_voltage(tmp_path, control):
+    """Between pulses both pairs feed the dummy node, where the two mirrors
+    differ by about 0.5 uA. Left to itself it runs to a rail, and every pulse
+    then charges a pair's common source from the filter."""
+    require_tools()
+    kit = pdk.find_pdk(SIM_DIR)
+    header = [f'.include "{kit.design_include}"', *[
+        f'.lib "{kit.model_lib}" {s}' for s in corners.CORNERS["tt"].sections], f'.include "{PLL}"', ".temp 27"]
+    got = measure(tmp_path, [*header, "Vdd vdd 0 3.3", "Iunit 0 nb 50u",
+        "MBN nb nb 0 0 nfet_03v3 w=20u l=1u", "XB nb pb vdd 0 pll_bias",
+        f"Vc out 0 {control}", "Xidle 0 0 nb pb out vdd 0 pll_cp"],
+        ["op", "let dm = v(xidle.dm)"], ["dm"])
+    assert got["dm"] == pytest.approx(control, abs=0.03)
 
 
 def test_report_separates_censored_missing_and_errored_measurements():
