@@ -31,6 +31,30 @@ T_EN_NS = 200.0
 STARTUP_NS = {"ideal": 0.0, "real": 5000.0}
 
 
+#: (level, UIs) -- MLT-3 runs with holds of 3 to 5 UI for the row 9 sampling
+#: rule (third UI of a hold of at least three UI) and 1-2 UI short levels.
+MLT3_RUNS = [(0, 4), (1, 4), (0, 1), (-1, 3), (0, 2), (1, 1), (0, 1), (-1, 1), (0, 3), (1, 5),
+             (0, 1), (-1, 4), (0, 2), (1, 2), (0, 1), (-1, 3), (0, 3), (1, 3), (0, 1), (-1, 1),
+             (0, 2), (1, 4), (0, 1), (-1, 2)]
+UI = 8.0
+T_PATTERN = 240.0
+
+
+def switch_times(pattern_start: float = T_PATTERN) -> tuple[list[float], list[float]]:
+    """The MLT-3 pattern's times (ns) at which a sink switches on (the level
+    leaves 0) and off (the level returns to 0)."""
+    on, off, t, level = [], [], pattern_start, 0
+    for lvl, n in MLT3_RUNS:
+        if lvl != level:
+            if level:
+                off.append(t)
+            if lvl:
+                on.append(t)
+            level = lvl
+        t += n * UI
+    return on, off
+
+
 def not_ready(measurements: dict[str, float], mode: str) -> list[str]:
     """Why the ``mode`` reference was not ready at TX enable (spec section 6.3);
     a missing measurement is a reason too."""

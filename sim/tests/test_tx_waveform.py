@@ -732,7 +732,7 @@ def test_negative_control_faults_change_the_sinks_or_the_one_bit(tmp_path, monke
     assert " m=34.2" in faulted and "cnt=30.4" in faulted and "cnt=0.95" in faulted
     assert "XMoff100p txp vgp100 vss vss nfet_06v0" in faulted and any(l.startswith("XMoff100p ") and l.endswith(" m=34.2") for l in faulted.splitlines())
     assert any(l.startswith("XMoff100n ") and l.endswith(" m=36") for l in faulted.splitlines())
-    assert "XB100n5 vgn100 t100_5 avdd txn vss txdrv_bit w=50u l=2u pw=100u pm=1 cnt=32" in faulted
+    assert "XB100n5 vgn100 t100_5 avdd txn vss txdrv_bit w=50u l=2u pw=100u pm=4 cnt=32" in faulted
     with pytest.raises(SystemExit):
         campaign.faulted_dut(dut.replace(" m=36", " m=35"), 0.95)
     fragment = (sim / "tx-driver-trim" / "testbench" / "tx_driver_trim.spice").read_text()

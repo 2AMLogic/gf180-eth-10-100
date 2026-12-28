@@ -588,8 +588,18 @@ def test_trim_benches_probe_every_sink_per_code(experiment):
                 assert f"vgd{mode}_{tag}_c{code}" in names
             assert {f"vpk{mode}_c{code}", f"vly{mode}_c{code}"} <= names
     fragment = (SIM_DIR / experiment / "testbench" / tb["netlist"]).read_text()
-    for tag, gate, drain in (("100p", "vgp100", "txp"), ("100n", "vgn100", "txn"), ("10p", "vgp10", "txp"), ("10n", "vgn10", "txn")):
-        assert f"Bvgd{tag} vgd{tag} 0 V='v(xdut.{gate})-v({drain})'" in fragment
+    # Each node is the minimum over the fixed sink and the six bank sinks of
+    # that output, read from the DUT so a new sink cannot go unprobed.
+    dut = (SIM_DIR.parent / "design" / "netlist" / "tx_line_driver.spice").read_text()
+    sinks = {(f"{mode}{pol}", f"xdut.{inst.lower()}.g", pin)
+             for inst, mode, pol, pin in re.findall(r"^(XB(100|10)([pn])\d) \S+ \S+ avdd (tx[pn]) vss txdrv_bit", dut, re.M)}
+    sinks |= {(f"{mode}{pol}", f"xdut.{gate}", pin)
+              for mode, pol, pin, gate in re.findall(r"^XMoff(100|10)([pn]) (tx[pn]) (\S+) ", dut, re.M)}
+    assert len(sinks) == 4 * 7
+    for tag in ("100p", "100n", "10p", "10n"):
+        source = re.search(rf"^Bvgd{tag} vgd{tag} 0 V='(.*)'$", fragment, re.M)[1]
+        probed = re.findall(r"v\(([\w.]+)\)-v\((tx[pn])\)", source)
+        assert sorted(probed) == sorted((gate, pin) for t, gate, pin in sinks if t == tag)
     for card in tb["analyses"]:
         if card.startswith("meas tran vgd10_100p_c63 "):
             assert card.endswith("FROM=32800n TO=33000n") if experiment == "bias-tx-trim" else card.endswith("FROM=25800n TO=26000n")

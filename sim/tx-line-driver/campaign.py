@@ -74,7 +74,8 @@ from harness import batch  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import report, runner, testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid  # noqa: E402
-from measure.tx_grade import GUARD_FRAC, grade_trim, grade_unit
+from measure.tx_grade import GUARD_FRAC, STARTUP_NS, T_PATTERN, UI, grade_trim, grade_unit
+from measure.tx_grade import switch_times as pattern_switch_times
 from measure import tx_waveform as tw  # noqa: E402
 
 #: Bench -> experiment directory.  Each issue #48 bench (ideal reference currents)
@@ -278,7 +279,7 @@ def stage(codes: dict | None, benches: list[str] | None = None) -> Path:
         meta["includes"] = {name: sha256_file(stage_dir / name) for name in includes if not name.startswith("$PDK_ROOT/")}
     request = {"backend": "batch", "models": {"pdk": PDK_REL}, "decks": decks,
                "options": {"timeout_s": max(TIMEOUTS.values()), "max_workers": POOL, "ngspice_init": ["set num_threads=1"]},
-               "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
+               "batch": {"job_timeout_s": JOB_TIMEOUT_S, "capacity_wait_s": 600}}
     request_path = BUILD / f"{phase}.request.json"
     request_path.write_text(json.dumps(request, indent=1) + "\n")
     (BUILD / f"inputs-{phase}.json").write_text(json.dumps(staged_benches, indent=1) + "\n")
@@ -368,7 +369,10 @@ def check_failures(checks: dict, measurements: dict) -> dict:
 
 
 def is_terminal(name: str) -> bool:
-    return re.fullmatch(r"(?:.+_v(?:gs|gd|gb|ds|db|sb)|v(?:gs|gd|gb|ds|db|sb)(?:100|10)[pn])_(?:min|max)", name) is not None
+    # The second form is the trim sweep's per-code minimum over one output's
+    # fixed and bank sinks: vgd<sweep>_<output>_c<code>.
+    return re.fullmatch(r"(?:.+_v(?:gs|gd|gb|ds|db|sb)|v(?:gs|gd|gb|ds|db|sb)(?:100|10)[pn])_(?:min|max)"
+                        r"|vgd(?:100|10)_(?:100|10)[pn]_c\d+", name) is not None
 
 
 def matching_result(uid: str, meta: dict, tree: Path, phase: str, reported: dict) -> dict:
@@ -679,6 +683,92 @@ def diagnosis_lines(units: dict[str, dict]) -> list[str]:
     return lines
 
 
+def switch_times(startup: float) -> tuple[list[float], list[float]]:
+    """The stimulus transitions in ns, including the bias startup delay."""
+    return pattern_switch_times(T_PATTERN + startup)
+
+
+def match_edges(edges: list[dict], startup: float) -> tuple[list[dict], list[dict], list[str]]:
+    """One-to-one match of the graded MDI edges to the stimulus transitions:
+    each edge belongs to the latest transition at or before it (0.6 ns grace),
+    within one 8 ns UI.  Returns the sink-on edges, the sink-off edges and a
+    description of every edge or transition left unmatched."""
+    on, off = switch_times(startup)
+    events = sorted([(t, "on") for t in on] + [(t, "off") for t in off])
+    found: dict[float, tuple[str, dict]] = {}
+    unmatched = []
+    for edge in edges:
+        when = edge["t"] * 1e9
+        last = max((ev for ev in events if ev[0] - 0.6 <= when), default=None)
+        if last is None or when - last[0] >= UI or last[0] in found:
+            unmatched.append(f"edge at {when:.3f} ns")
+        else:
+            found[last[0]] = (last[1], edge)
+    unmatched += [f"sink-{kind} at {t:g} ns" for t, kind in events if t not in found]
+    return ([v for k, v in found.values() if k == "on"], [v for k, v in found.values() if k == "off"], unmatched)
+
+
+def mdi_on_off(res: dict, startup: float) -> tuple[str, str, list[str]]:
+    """Mean duration (ns, count in brackets) of the MDI edges that switch a sink on and off."""
+    ons, offs, unmatched = match_edges(res.get("row12", {}).get("edges", []), startup)
+    mean = lambda es: f"{1e9 * sum(x['duration'] for x in es) / len(es):.2f} ({len(es)})" if es else "n/a"  # noqa: E731
+    return mean(ons), mean(offs), unmatched
+
+
+def gate_path_cells(measurements: dict, direction: str, code: int) -> list[str]:
+    """p-side gate crossing times and successive node lags in ns."""
+    prefix = f"drv_{direction}_p_"
+    levels = ("lo", "hi") if direction == "on" else ("hi", "lo")
+
+    def crossings(node: str, upstream: str | None = None) -> str:
+        values = []
+        for level in levels:
+            end = measurements.get(f"{prefix}{node}_{level}")
+            start = measurements.get(f"{prefix}{upstream}_{level}") if upstream else 0.0
+            if start is None or end is None or min(start, end) < 0:
+                values.append("n/a")
+            else:
+                values.append(f"{1e9 * (end - start):.2f}")
+        return " / ".join(values)
+
+    return [crossings("gp"), crossings("g100", "gp"), crossings("gb", "g100") if code else "n/a"]
+
+
+def drive_lines(units: dict[str, dict]) -> list[str]:
+    """Row 12 edge counts and gate-drive measurements from each graded MLT-3 unit."""
+    head = "| bench | corner | T | VDD | bias |"
+    on_rows = [head + " code | MDI on (ns) | MDI off (ns) | pull-up peak (mA) | pull-down peak (mA) | vgp at 0.5 / 1.0 V (ns) | vgp100 lag 0.5 / 1.0 V (ns) | bank gate lag 0.5 / 1.0 V (ns) |",
+               "|---" * 13 + "|"]
+    off_rows = [head + " vgp at 1.0 / 0.5 V (ns) | vgp100 lag 1.0 / 0.5 V (ns) | bank gate lag 1.0 / 0.5 V (ns) |",
+                "|---" * 8 + "|"]
+    unmatched_all = []
+    count = 0
+    for bench in ("mlt3", "mlt3_real"):
+        for uid, res in sorted_units(units, bench):
+            if not res.get("graded"):
+                continue
+            count += 1
+            m, pt, code = res["measurements"], res["point"], res["code"]
+            on, off, unmatched = mdi_on_off(res, STARTUP_NS[res["bias"]])
+            unmatched_all.extend(f"{uid}: {event}" for event in unmatched)
+            row = f"| {bench} | {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {res['bias']} |"
+            peaks = [f"{1e3 * m[key]:.2f}" if key in m else "n/a" for key in ("drv_on_p_i", "drv_off_p_i")]
+            on_cells = [str(code), on, off, *peaks, *gate_path_cells(m, "on", code)]
+            on_rows.append(row + " " + " | ".join(on_cells) + " |")
+            off_rows.append(row + " " + " | ".join(gate_path_cells(m, "off", code)) + " |")
+
+    return ["", "## Row 12 attribution by gate-drive transition", "",
+            "The MDI columns give the mean edge duration in ns and the number of edges in parentheses. "
+            "The current columns give the p-side pull-up and pull-down peaks at the first turn-on and turn-off. "
+            "The node columns time the first turn-on from the 1.4 V pon crossing. Each lag is relative to the preceding node at the same threshold. "
+            "A missing crossing or an unselected bank at code 0 is marked n/a.", "",
+            *on_rows, "",
+            f"Graded MLT-3 units: {count}. Expected transitions per unit: 12 sink-on and 11 sink-off. "
+            + "Unmatched edges or transitions: " + ("; ".join(unmatched_all) or "none") + ".", "",
+            "At the first p-side turn-off, the same nodes fall through 1.0 V and 0.5 V.", "",
+            *off_rows]
+
+
 def codes_text(codes: dict | None) -> str:
     """The provisioned codes line of the record."""
     codes = codes or {}
@@ -720,7 +810,7 @@ def comparison_lines(units: dict[str, dict]) -> list[str]:
     lines = ["", "## Worsened measured misses versus prior records", "",
              "Historical summaries use their own DUT and timing/code choices. Comparison is restricted to matched units with complete present measurements; older peak means do not measure worst holds.", "",
              "| prior record | unit | metric | old | new | increase in miss |", "|---|---|---|---|---|---|"]
-    for record in ("20261224-140729-42e7d63", "20261224-141917-96a7ae2", "20261228-024313-44597cc"):
+    for record in ("20261224-140729-42e7d63", "20261224-141917-96a7ae2", "20261228-024313-44597cc", "20261228-064555-67f11b7"):
         previous = read_json(RECORDS / f"{record}.json").get("units", {})
         for uid, res in sorted(units.items()):
             if not eligible(res) or uid not in previous:
@@ -808,6 +898,7 @@ def write_record(fleets: dict[str, dict], units: dict[str, dict], codes: dict | 
             if f"{prefix}_late" in m:
                 lines.append(f"| {uid} | {mode} | {1e3*m[prefix+'_min']:.5g} / {1e3*m[prefix+'_max']:.5g} | {1e3*m[prefix+'_late']:.5g} | {100*max(m[prefix+'_min_error'],m[prefix+'_max_error']):.3g} % |")
     lines += attribution_lines(units)
+    lines += drive_lines(units)
     lines += row26_lines(units)
     lines += code_attribution_lines(units, codes)
     lines += comparison_lines(units)
@@ -854,7 +945,7 @@ def write_record(fleets: dict[str, dict], units: dict[str, dict], codes: dict | 
     lines += ["", "## Still missing for each row", "",
               "- Rows 9, 10, 14: the extra 36 M81 points (res_ff, res_ss, mimcap_ff, mimcap_ss -- they matter once the bias generator's resistors exist), 200-draw mismatch Monte Carlo at every point, the section 4.2-4.3 load and transformer tolerance endpoints, and any extracted netlist. The real bias here is the generator and bandgap at the MOS corners with nominal resistors.",
               "- Row 11: mismatch Monte Carlo (the sink and reference units are drawn from the same corner here).",
-              "- Row 12: the selector RC and pre-driver current set the edge rates. The measured misses, including changes versus previous driver sizes, remain open.",
+              "- Row 12: the gate-drive path is tabulated above (issue #144); the measured misses, including changes versus previous driver sizes, remain open where listed.",
               "- Row 13 (jitter), row 15 (10BASE-TX edge and jitter screening), row 16, row 23 and row 27: no bench in this record.",
               "- Row 26: fault and power-sequencing cases of section 6.6 (open, shorted, +/-20 % line-side load; reset and power-up ordering) -- normal traffic and the trim sweep only here -- and the bit cells are probed for bit 5 of each mode's p side, not all 24.",
               "- FLP: not scored (an NLP is); the Clause 14 waveform mask and fixture are not modelled.",
@@ -954,7 +1045,8 @@ def row26_lines(units: dict[str, dict]) -> list[str]:
                 values = [" / ".join(fmt(m[n]) for n in fields[k]) for k in terminal_kinds]
                 margin = m[f"vds{mode}{pol}_min"] - (m[f"vgs{mode}{pol}_max"] - NFET06_VTH0)
                 compliance.append((res["point"]["vdd"], margin, uid, f"{mode} {pol}"))
-                lines.append(f"| {uid} | {mode} {pol} sink | " + " | ".join(values) + f" | {fmt(margin)} V | " + ("FAIL" if set(names) & failures.keys() else "within limits") + " |")
+                lines.append(f"| {uid} | {mode} {pol} sink | " + " | ".join(values) + f" | {fmt(margin)} V | " + ("FAIL" if set(names) & failures.keys()
+                             or any(re.fullmatch(rf"vgd(?:100|10)_{mode}{pol}_c\d+", n) for n in failures) else "within limits") + " |")
         for name, value in m.items():
             if is_terminal(name) and re.search(r"_v(?:gs|gd|gb|ds|db|sb)_(max|min)$", name):
                 if name not in ext or (name.endswith("_max") and value > ext[name][0]) or (name.endswith("_min") and value < ext[name][0]):
@@ -1033,7 +1125,7 @@ def code_attribution_lines(units: dict[str, dict], codes: dict) -> list[str]:
     overshoot, and the three contributions -- reference current, trim code
     and load swing -- can be read apart."""
     lines = ["", "## Row 26 by trim code -- attribution of the sink VGD excursion (issue #142)", "",
-             "From the trim sweep's per-code probes: every output sink's signed VGD minimum over each code's 200 ns slot (the parked mode's sinks included: their gates sit at vss while the other mode drives the shared pins), and the pin's peak over the slot. "
+             "From the trim sweep's per-code probes: the signed VGD minimum over every output sink (fixed offset and trim bank) over each code's 200 ns slot (the parked mode's sinks included: their gates sit at vss while the other mode drives the shared pins), and the pin's peak over the slot. "
              "The floating end of the center-tapped primary settles at VDD + |MDI| / 2 (DR-0001 D8: I_pin = 2 |V_MDI| (1/R_back + n^2/R_load), so the rise is I_pin x 12.5 ohm = |V_MDI| / 2); a parked sink's gate is at vss, so its VGD is minus the floating end. "
              "\"Peak at 63\" is the largest floating-end voltage over the slot, \"steady at 63\" the D8 value at the sampled MDI; their difference is the switching overshoot. "
              "\"First code\" is the lowest code at which any sink's VGD passes the 6.0 V gate ceiling. Held code: the corner's 27 C / 3.30 V code of the bias.", "",

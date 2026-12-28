@@ -8,6 +8,7 @@ S {}
 E {}
 T {txdrv_bit -- one trim bit: cnt unit nfet_06v0 sinks (gates at vb) selected by b} 0 -140 0 0 0.3 0.3 {layer=15}
 T {b=1: Mpass/Mpassp connect vb to the bank gate.  b=0: Mpd pulls it to vss (the sinks carry no current).} 0 -110 0 0 0.3 0.3 {layer=15}
+T {Rb slows the static control edge so it does not couple onto the small bank gate (issue #144).} 0 -62 0 0 0.3 0.3 {layer=15}
 T {The bank current is cnt x the reference-diode current: a ratio, not an absolute value.} 0 -85 0 0 0.3 0.3 {layer=15}
 C {devices/iopin.sym} -100 30 0 0 {name=p_vb lab=vb}
 C {devices/ipin.sym} -100 0 0 0 {name=p_b lab=b}
@@ -34,6 +35,22 @@ C {devices/lab_pin.sym} 260 100 0 0 {name=p2 sig_type=std_logic lab=vss}
 N 260 40 290 40 {
 lab=vss}
 C {devices/lab_pin.sym} 290 40 0 0 {name=p3 sig_type=std_logic lab=vss}
+C {symbols/ppolyf_u_1k_6p0.sym} 240 110 0 0 {name=Rb
+model=ppolyf_u_1k_6p0
+spiceprefix=X
+W=2u
+L=4u
+m=1
+}
+N 240 80 240 50 {
+lab=b}
+C {devices/lab_pin.sym} 240 50 0 0 {name=pP sig_type=std_logic lab=b}
+N 240 140 240 170 {
+lab=bi}
+C {devices/lab_pin.sym} 240 170 0 0 {name=pM sig_type=std_logic lab=bi}
+N 220 110 190 110 {
+lab=vss}
+C {devices/lab_pin.sym} 190 110 0 0 {name=pB sig_type=std_logic lab=vss}
 C {symbols/nfet_06v0.sym} 240 220 0 0 {name=Mpass
 L=0.7u
 W=pw
@@ -43,8 +60,8 @@ model=nfet_06v0
 spiceprefix=X
 }
 N 220 220 190 220 {
-lab=b}
-C {devices/lab_pin.sym} 190 220 0 0 {name=p0 sig_type=std_logic lab=b}
+lab=bi}
+C {devices/lab_pin.sym} 190 220 0 0 {name=p0 sig_type=std_logic lab=bi}
 N 260 190 260 160 {
 lab=g}
 C {devices/lab_pin.sym} 260 160 0 0 {name=p1 sig_type=std_logic lab=g}
