@@ -109,16 +109,92 @@ def test_only_request_cuts_a_group_to_the_named_experiments(tmp_path):
     cut = json.loads(campaign.only_request("bias", ("bias-gen-op",), tmp_path).read_text())
     assert [d["id"] for d in cut["decks"]] == ["bias-gen-op_tt"] and cut["options"] == {"max_workers": 8}
     assert len(json.loads((tmp_path / "bias.request.json").read_text())["decks"]) == 2, "the staged request stays whole"
-    with pytest.raises(SystemExit, match="no unit staged for bias-gen-nope"):
-        campaign.only_request("bias", ("bias-gen-op", "bias-gen-nope"), tmp_path)
-    with pytest.raises(SystemExit, match="no bias unit of bias-tx-trim"):
-        campaign.only_request("bias", ("bias-tx-trim",), tmp_path)
+    for bad in (("bias-gen-op", "bias-gen-nope"), ("bias-gen-dead", "bias-tx-trim"), ("bias-tx-trim",)):
+        with pytest.raises(SystemExit, match=f"no bias unit of {bad[-1]}"):
+            campaign.only_request("bias", bad, tmp_path)
+    for empty in ((), ("",), ("", ""), ("bias-gen-op", "")):
+        with pytest.raises(SystemExit, match="none empty"):
+            campaign.only_request("bias", empty, tmp_path)
+
+
+@pytest.mark.parametrize("only", ["", ",", "bias-gen-dead,bias-tx-trim", "bias-gen-op,"])
+def test_a_bad_selection_is_refused_before_anything_is_launched(tmp_path, monkeypatch, only):
+    fake_stage(tmp_path, monkeypatch)
+    monkeypatch.setattr(campaign.subprocess, "run", lambda *a, **k: pytest.fail("submitted"))
+    monkeypatch.setattr(sys, "argv", ["campaign.py", "submit", "bias", "--only", only])
+    with pytest.raises(SystemExit):
+        campaign.main()
+
+
+def fake_stage(tmp_path, monkeypatch):
+    """Two staged units of the bias group in a scratch checkout."""
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign, "REPO", tmp_path)
+    (tmp_path / "stage").mkdir()
+    (tmp_path / "dut.spice").write_text("* dut\n")
+    units, decks = {}, []
+    for exp in ("bias-gen-op", "bias-gen-dead"):
+        uid = f"{exp}_tt"
+        deck = tmp_path / "stage" / f"{uid}.spice"
+        deck.write_text(f"* {uid}\n")
+        units[uid] = {"group": "bias", "experiment": exp, "point": {"corner": "tt"}, "params": {},
+                      "deck_sha256": campaign.file_sha256(deck), "inputs": {"dut.spice": campaign.file_sha256(tmp_path / "dut.spice")}}
+        decks.append({"id": uid, "deck": f"stage/{uid}.spice"})
+    (tmp_path / "units.json").write_text(json.dumps(units))
+    (tmp_path / "bias.request.json").write_text(json.dumps({"decks": decks}))
+
+
+def fake_fleet(cmd, **_):
+    """What ``klt sim`` leaves for the decks of the request it is given."""
+    request = Path(cmd[2])
+    out, report = Path(cmd[cmd.index("-o") + 1]), Path(cmd[cmd.index("--report-out") + 1])
+    units = []
+    for deck in json.loads(request.read_text())["decks"]:
+        tree = out / deck["id"]
+        tree.mkdir(parents=True, exist_ok=True)
+        (tree / "stdout.bin").write_text("m_i100_m100 = 2.4e-03\n")
+        digest = campaign.file_sha256(request.parent / deck["deck"])
+        unit = {"id": deck["id"], "status": "pass", "exit_code": 0, "deck_sha256": digest,
+                "stdout_sha256": campaign.file_sha256(tree / "stdout.bin")}
+        (tree / "unit.json").write_text(json.dumps({"key": {"deck": f"{deck['id']}.spice", "deck_sha256": digest, "includes": {}},
+                                                    "output_sha256": {}, "result": unit}))
+        units.append(unit)
+    report.write_text(json.dumps({"units": units}))
+    return campaign.subprocess.CompletedProcess(cmd, 0, "")
+
+
+def measured() -> list[str]:
+    return [uid for uid, u in campaign.load_units().items() if u["measurements"]]
+
+
+def test_a_second_selection_does_not_collect_the_first_ones_outputs(tmp_path, monkeypatch):
+    fake_stage(tmp_path, monkeypatch)
+    monkeypatch.setattr(campaign.subprocess, "run", fake_fleet)
+    campaign.submit("bias", False, ("bias-gen-op",))
+    assert measured() == ["bias-gen-op_tt"]
+    with pytest.raises(SystemExit, match="refusing --resume"):
+        campaign.submit("bias", True, ("bias-gen-dead",))
+    campaign.submit("bias", False, ("bias-gen-dead",))
+    assert (tmp_path / "out-bias" / "bias-gen-op_tt" / "stdout.bin").exists()
+    assert measured() == ["bias-gen-dead_tt"]
+
+
+@pytest.mark.parametrize("change", ["stage/bias-gen-op_tt.spice", "dut.spice", "out-bias/bias-gen-op_tt/stdout.bin",
+                                    "out-bias/bias-gen-op_tt/unit.json"])
+def test_a_unit_that_no_longer_matches_what_was_submitted_is_not_read(tmp_path, monkeypatch, change):
+    fake_stage(tmp_path, monkeypatch)
+    monkeypatch.setattr(campaign.subprocess, "run", fake_fleet)
+    campaign.submit("bias", False, ("bias-gen-op",))
+    assert measured() == ["bias-gen-op_tt"]
+    (tmp_path / change).write_text("{}\n")
+    assert measured() == []
 
 
 def test_the_request_does_not_ask_for_a_fleet_runner_option_the_image_predates():
     """Each deck pins its own num_threads; ``threads_per_worker`` is refused before launch."""
-    request = campaign.group_request("bias", [{"id": "u"}])
-    assert request["decks"] == [{"id": "u"}] and request["options"] == {"timeout_s": 380, "max_workers": 8}
+    request = campaign.group_request("bias", [{"id": "u"}], "abc")
+    assert request["decks"] == [{"id": "u"}] and request["options"] == {"timeout_s": 380, "max_workers": 8, "require_pdk_match": True}
+    assert request["models"]["pdk_expect"] == {"stamp_sha256": "abc"}
     assert "threads_per_worker" not in request["options"]
 
 
@@ -150,7 +226,33 @@ def op_unit(corner, i100, vfb=1.2, vref=1.2, temp=27.0, vdd=3.3):
             "measurements": m, "status": "pass"}
 
 
+def test_partial_and_failed_points_are_marked_and_attribute_nothing(monkeypatch):
+    monkeypatch.setattr(campaign, "library_matches", lambda _: False)
+    cold = op_unit("ss", 1.986e-3, temp=-40.0, vdd=2.97)
+    text = "\n".join(campaign.resistor_lines([cold]))
+    assert "| ss | n/a | n/a |" in text, "no value is labelled 27 C / 3.30 V that was not measured there"
+    assert "No attribution of the row 10 misses is drawn" in text and "not a ladder sizing" not in text
+    assert "`rsh_ppolyf_u` n/a / n/a / n/a" in text and "matches the worker stamp" in text
+    only100 = {**cold, "measurements": {k: v for k, v in cold["measurements"].items() if k.endswith("_m100")}}
+    assert "iref10 not compared" in "\n".join(campaign.resistor_lines([only100]))
+    dead = op_unit("ss", 0.0)
+    assert "no ratio" in "\n".join(campaign.resistor_lines([dead]))
+    units = {f"u{n}": {**u, "params": {}} for n, u in enumerate((only100, dead))}
+    git = {"commit": "0" * 40, "dirty": False, "branch": "b"}
+    assert "Output currents" in campaign.record_text("id", units, [], {}, git, None)
+
+
+def test_the_library_is_quoted_only_when_it_matches_the_workers_stamp(monkeypatch):
+    monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda *_: None)
+    monkeypatch.setattr(campaign.batch, "pin_pdk_sources", lambda pdk: pdk)
+    monkeypatch.setattr(campaign, "stamp_of", lambda _: "host")
+    assert campaign.library_matches([{"status": "pass", "pdk_stamp": "host"}, {"status": "local"}])
+    assert not campaign.library_matches([{"status": "pass", "pdk_stamp": "other"}])
+    assert not campaign.library_matches([{"status": "pass", "pdk_stamp": None}])
+
+
 def test_the_record_attributes_the_current_spread_to_the_resistor_sections(monkeypatch):
+    monkeypatch.setattr(campaign, "library_matches", lambda _: True)
     monkeypatch.setattr(campaign, "sheet_resistance", lambda s: {"res_ff": 280.0, "res_typical": 350.0, "res_ss": 420.0}.get(s))
 
     class FakePdk:
@@ -159,6 +261,9 @@ def test_the_record_attributes_the_current_spread_to_the_resistor_sections(monke
     monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda *_: FakePdk())
     units = [op_unit("tt", 2.4e-3), op_unit("fs", 2.4e-3 * 1.01), op_unit("ff", 3.0e-3), op_unit("ss", 2.0e-3),
              op_unit("res_ff", 3.0e-3), op_unit("res_ss", 2.0e-3)]
+    full = [op_unit(c, i, temp=t) for c, i in (("tt", 2.4e-3), ("fs", 2.42e-3), ("sf", 2.4e-3), ("res_ff", 3.0e-3), ("res_ss", 2.0e-3))
+            for t in (-40.0, 0.0, 27.0, 50.0, 70.0, 85.0, 100.0, 110.0, 125.0)]
+    assert "not a ladder sizing" in "\n".join(campaign.resistor_lines(full))
     text = "\n".join(campaign.resistor_lines(units))
     assert "| tt | 2.4 | 6 | 24 / 24 | 24 / 24 | 0 | 67 |" in text
     assert "| ff | 3 | 7.5 | 19.2 / 19.2 | 19.2 / 19.2 |" in text

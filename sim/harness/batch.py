@@ -328,7 +328,7 @@ def run_local(
     return proc.returncode
 
 
-def run_grouped_local(build: Path, uid: str, *, cwd: Path | None = None) -> int:
+def run_grouped_local(build: Path, uid: str, *, cwd: Path | None = None, drop_pdk_match: bool = False) -> int:
     """Run one debug unit of a campaign that stages one request per group.
 
     ``build`` holds the index ``units.json`` (unit id -> ``group``) and
@@ -341,7 +341,7 @@ def run_grouped_local(build: Path, uid: str, *, cwd: Path | None = None) -> int:
     meta = json.loads((build / "units.json").read_text())
     if uid not in meta:
         raise SystemExit(f"no unit {uid!r}")
-    return run_local(build / f"{meta[uid]['group']}.request.json", uid, cwd=cwd)
+    return run_local(build / f"{meta[uid]['group']}.request.json", uid, cwd=cwd, drop_pdk_match=drop_pdk_match)
 
 
 def _diagnostics(entry: dict) -> str:
