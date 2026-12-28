@@ -714,7 +714,7 @@ def mdi_on_off(res: dict, startup: float) -> tuple[str, str]:
     ons, offs = [], []
     for e in res.get("row12", {}).get("edges", []):
         when = e["t"] * 1e9
-        k = max((t for t in on + off if t - 0.6 <= when <= t + 2.0), default=None)
+        k = max((t for t in on + off if t - 0.6 <= when <= t + 3.5), default=None)
         if k is not None:
             (ons if k in on else offs).append(e["duration"] * 1e9)
     return (f"{sum(ons) / len(ons):.2f} ({len(ons)})" if ons else "n/a", f"{sum(offs) / len(offs):.2f} ({len(offs)})" if offs else "n/a")
