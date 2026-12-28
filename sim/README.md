@@ -360,7 +360,12 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   cell's differential output. It qualifies lock over the same 2047 CLK0
   periods used for the fitted-grid jitter measurement. The TT controls are
   a noise-off floor, a halved timestep with the nominal noise realization,
-  and a free-running oscillator. Row 13 awaits a valid measurement.
+  and a free-running oscillator held at the TT start bias. The free-running
+  capture is sized for 2,048 edges down to 100 MHz. Staging verifies the DUT
+  netlists against the pinned Git commit. The records include the netlist
+  digests, including the R = 0 variant, and grading requires the worker to
+  satisfy the submitted PDK and simulator pins. Row 13 awaits a valid
+  measurement.
 
 ## Running it
 

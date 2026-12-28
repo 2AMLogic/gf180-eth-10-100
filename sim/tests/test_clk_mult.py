@@ -17,6 +17,7 @@ import json
 import math
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -107,7 +108,7 @@ def test_the_lock_bench_states_its_criterion_and_the_jitter_bench_its_limit():
 
 
 def test_the_r_zero_control_shorts_the_filter_resistor_and_nothing_else():
-    design = campaign.rzero_design().decode()
+    design = campaign.rzero_design(PLL.read_bytes()).decode()
     assert design.count("VR vctl vz 0") == 1 and "XR vctl vz vss" not in design
     assert design.replace("VR vctl vz 0", "XR vctl vz vss ppolyf_u_3k r_width=2u r_length=16.1u m=1") == PLL.read_text()
 
@@ -158,7 +159,6 @@ def cells_deck(tmp_path: Path, body: str) -> str:
 
 
 def subprocess_run(*cmd, cwd):
-    import subprocess
     return subprocess.run(cmd, capture_output=True, text=True, check=False, cwd=cwd).stdout
 
 
@@ -306,6 +306,7 @@ def test_the_staged_jitter_decks_carry_their_own_timestep_and_the_local_path_res
     kit = campaign.batch.pin_pdk_sources(pdk.find_pdk(SIM_DIR))
     stamp = hashlib.sha256(kit.sources_snapshot.encode()).hexdigest()
     assert frozen["pdk_revision"] == kit.version
+    assert frozen["toolchain_pins"] == toolchain.load_pins(SIM_DIR)
     assert index[f"jit_{tag}_r1"]["options"]["seed"] == index[f"fine_{tag}"]["options"]["seed"]
     for uid in (f"jit_{tag}_r1", f"fine_{tag}"):
         assert f".options seed={index[uid]['options']['seed']}" in (stage / "jitter" / f"{uid}.deck.spice").read_text()
@@ -319,6 +320,22 @@ def test_the_staged_jitter_decks_carry_their_own_timestep_and_the_local_path_res
         assert request["models"] == frozen["models"] == {"pdk": kit.variant, "pdk_expect": {"stamp_sha256": stamp}}
         assert request["options"]["require_pdk_match"]
         assert all((stage / d["deck"]).is_file() for d in request["decks"])
+        designs = {"vco.spice": VCO.read_bytes(), "pll.spice": PLL.read_bytes()}
+        if group == "lock":
+            designs["pll_rzero.spice"] = campaign.rzero_design(PLL.read_bytes())
+        for name, data in designs.items():
+            assert (stage / group / name).read_bytes() == data
+            assert frozen["dut_sha256"][group][name] == hashlib.sha256(data).hexdigest()
+    free = stage / "jitter" / f"free_{tag}.deck.spice"
+    assert gen_tb.tran_line(gen_tb.JIT_TMAX, free=True) in free.read_text()
+    assert "Vcl ctl 0 5\n" in free.with_name(f"free_{tag}.spice").read_text()
+    assert ".include \"pll_rzero.spice\"" in (stage / "lock" / f"rzero_{tag}.deck.spice").read_text()
+    assert ".include \"pll.spice\"" in (stage / "lock" / f"lock_{tag}.deck.spice").read_text()
+
+    (stage / "lock" / "pll_rzero.spice").write_bytes(PLL.read_bytes())
+    monkeypatch.setattr(campaign, "klt", lambda *_: pytest.fail("modified request was submitted"))
+    with pytest.raises(SystemExit, match="do not match their snapshot"):
+        campaign.submit("lock")
 
 
 def test_collection_refuses_a_report_from_another_job(tmp_path, monkeypatch):
@@ -460,6 +477,56 @@ def test_staging_rejects_a_drifted_pdk_before_writing(tmp_path, monkeypatch):
     assert not campaign.STAGE.exists()
 
 
+def campaign_stage_paths(tmp_path, monkeypatch):
+    """Stage with fake model paths. Requests are composed but never simulated."""
+    version = toolchain.load_pins(SIM_DIR)["pdk_version"]
+    kit_path = tmp_path / "gf180mcuD"
+    kit_path.mkdir()
+    (kit_path / "SOURCES").write_text(f"open_pdks {version}\n")
+    kit = pdk.Pdk("gf180", kit_path, "gf180mcuD", "test", "models.lib")
+    monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda _: kit)
+    monkeypatch.setattr(campaign.runner, "ngspice_version", lambda: "ngspice-47")
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign, "STAGE", tmp_path / "stage")
+    return kit
+
+
+def test_staging_refuses_uncommitted_dut_bytes(tmp_path, monkeypatch):
+    campaign_stage_paths(tmp_path, monkeypatch)
+    repo = tmp_path / "checkout"
+    sim = repo / "sim"
+    shutil.copytree(SIM_DIR / "clk-mult-lock" / "testbench", sim / "clk-mult-lock" / "testbench")
+    shutil.copyfile(SIM_DIR / "toolchain.json", sim / "toolchain.json")
+    design = repo / "design" / "clock_multiplier"
+    design.mkdir(parents=True)
+    for source in (PLL, VCO):
+        shutil.copyfile(source, design / source.name)
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                    "commit", "--no-gpg-sign", "-qm", "Pin the DUT"], cwd=repo, check=True)
+    modified = design / PLL.name
+    modified.write_text(modified.read_text().replace("w=25u", "w=50u", 1))
+    assert modified.read_bytes() != PLL.read_bytes()
+    monkeypatch.setattr(campaign, "REPO", repo)
+    monkeypatch.setattr(campaign, "SIM", sim)
+    with pytest.raises(SystemExit, match=r"pll\.spice: its bytes differ from the pinned commit"):
+        campaign.stage()
+    assert not campaign.STAGE.exists()
+
+
+def test_importing_campaign_preserves_pdk_root_selection(tmp_path, monkeypatch):
+    monkeypatch.delenv("GF180_PDK_PATH", raising=False)
+    monkeypatch.delenv("PDK", raising=False)
+    monkeypatch.setenv("PDK_ROOT", str(tmp_path))
+    variant = tmp_path / "gf180mcuD"
+    model = variant / "libs.tech/ngspice/sm141064.ngspice"
+    model.parent.mkdir(parents=True)
+    model.touch()
+    imported = _module("clk_mult_campaign_pdk_root", SIM_DIR / "clk-mult" / "campaign.py")
+    assert imported.pdk_mod.find_pdk(SIM_DIR).path == variant
+
+
 def test_calibration_and_injection_have_the_same_differential_transimpedance(tmp_path):
     require_tools()
     kit = pdk.find_pdk(SIM_DIR)
@@ -478,44 +545,71 @@ def test_calibration_and_injection_have_the_same_differential_transimpedance(tmp
     assert got["s_injected"] == pytest.approx(got["s_device"], rel=1e-5, abs=0)
 
 
-def test_collection_uses_submitted_dut_and_model_stamp(tmp_path, monkeypatch):
-    uid = "jit_tt_27c_3.30v_r1"
+def test_collection_uses_submitted_inputs_and_checks_the_worker_toolchain(tmp_path, monkeypatch):
+    kit = campaign_stage_paths(tmp_path, monkeypatch)
+    campaign.stage()
     job = "klt-sim-abcd"
-    head = "41588ec9654a6875903afb72a84432318cc991a8"
-    stamp = "a"*64
-    models = {"pdk": "gf180mcuD", "pdk_expect": {"stamp_sha256": stamp}}
-    attempt = tmp_path / "attempt"
-    attempt.mkdir()
-    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+
+    def admit(_cmd, stem):
+        stem.with_suffix(".json").write_text(json.dumps({"job_id": job}))
+        return 0
+
+    monkeypatch.setattr(campaign, "klt", admit)
+    assert campaign.submit("jitter") == 0
+    attempt = tmp_path / campaign.read_submit("jitter")["attempt"]
+    frozen = json.loads((attempt / "frozen.json").read_text())
+    index = json.loads((attempt / "units.json").read_text())
+    head, models = frozen["head"], frozen["models"]
+    stamp = models["pdk_expect"]["stamp_sha256"]
     monkeypatch.setattr(campaign, "SIM", tmp_path / "sim")
-    (tmp_path / "jitter.submit.json").write_text(json.dumps({"job_id": job, "attempt": attempt.name}))
-    manifest = {"measure": {"locked": "locked"}, "checks": {"locked": {"min": 1}}}
-    frozen = {"head": head, "models": models, "pdk_revision": "test-revision",
-              "manifests": {"clk-mult-jitter": manifest}}
-    (attempt / "frozen.json").write_text(json.dumps(frozen))
-    unit = {"group": "jitter", "experiment": "clk-mult-jitter", "options": {"seed": 12345},
-            "corner": "tt", "temp_c": 27., "vdd": 3.3}
-    (attempt / "units.json").write_text(json.dumps({uid: unit}))
-    stream_dir = tmp_path / "worker" / uid
-    stream_dir.mkdir(parents=True)
-    (stream_dir / "stdout.bin").write_text("m_locked = 1\n")
-    worker_pdk = {"stamp_sha256": stamp}
-    fleet = {"environment": {"remote": {"job_id": job, "worker_environment": {"pdk": worker_pdk}}},
-             "units": [{"id": uid, "status": "pass", "exit_code": 0}], "outdir": str(stream_dir.parent)}
+    # Collection uses the copied stage and pins even if the working inputs are removed.
+    shutil.rmtree(campaign.STAGE)
+    worker_dir = tmp_path / "worker"
+    pdk_stamp = {"stamp_sha256": stamp, "stamp_text": f"open_pdks {kit.version}"}
+    environment = {"engine_version": "47", "remote": {"job_id": job, "worker_environment": {"pdk": pdk_stamp}}}
+    fleet = {"environment": environment, "units": [], "outdir": str(worker_dir)}
+    for uid, meta in index.items():
+        if meta["group"] != "jitter":
+            continue
+        stream = worker_dir / uid / "stdout.bin"
+        stream.parent.mkdir(parents=True)
+        stream.write_text("".join(f"m_{name} = {int(name == 'locked')}\n" for name in meta["grading"]["measure"]))
+        fleet["units"].append({"id": uid, "status": "pass", "exit_code": 0})
     report_path = attempt / "report.json"
     report_path.write_text(json.dumps(fleet))
     assert campaign.collect("jitter") == 0
     records = campaign.SIM / "clk-mult-jitter" / "records"
-    [record] = records.glob("*-41588ec.md")
+    [record] = records.glob(f"*-{head[:7]}.md")
     md = record.read_text()
-    assert record.stem in md.splitlines()[0] and head in md and stamp in md and "12345" in md
+    assert record.stem in md.splitlines()[0] and head in md and stamp in md and str(gen_tb.JIT_SEED) in md
+    assert "free-running" in md
     result = json.loads(record.with_suffix(".json").read_text())
-    assert result["head"] == head and result["models"] == models
-    worker_pdk["stamp_sha256"] = "b"*64
-    report_path.write_text(json.dumps(fleet))
-    result = campaign.unit_results("jitter")
-    assert result["units"][uid]["status"] == "unverified"
-    assert not campaign.campaign_passes("jitter", result)
+    assert result["head"] == head and result["models"] == models and len(result["units"]) == 7
+    assert result["toolchain_pins"] == frozen["toolchain_pins"]
+    assert result["dut_sha256"] == frozen["dut_sha256"]["jitter"]
+    assert all(digest in md for digest in result["dut_sha256"].values())
+
+    def assert_unverified(reason):
+        report_path.write_text(json.dumps(fleet))
+        result = campaign.unit_results("jitter")
+        assert all(unit["status"] == "unverified" and reason in unit["message"] and not unit["measurements"]
+                   for unit in result["units"].values())
+        assert not campaign.campaign_passes("jitter", result)
+
+    environment["engine_version"] = "45"
+    assert_unverified("older than the validated engine")
+    del environment["engine_version"]
+    assert_unverified("could not parse an ngspice version")
+    environment["engine_version"] = "47"
+    pdk_stamp["stamp_sha256"] = "b"*64
+    assert_unverified("worker PDK stamp")
+    pdk_stamp["stamp_sha256"] = stamp
+    frozen_path = attempt / "frozen.json"
+    frozen_path.write_text(json.dumps({key: value for key, value in frozen.items() if key != "toolchain_pins"}))
+    assert_unverified("submission did not record a simulator pin")
+    frozen_path.write_text(json.dumps(frozen))
+    (attempt / "jitter" / "pll.spice").write_text("* modified staged DUT\n")
+    assert_unverified("submitted DUT and request inputs")
 
 
 def test_incomplete_clock_window_has_no_jitter_result(tmp_path, monkeypatch):
@@ -527,3 +621,35 @@ def test_incomplete_clock_window_has_no_jitter_result(tmp_path, monkeypatch):
                "Vc clk0 0 pulse(0 3.3 5n .1n .1n 3.9n 8n)"]
     got = measure(tmp_path, sources, tb["analyses"] + ["print locked"], ["jit8_pp"])
     assert got["locked"] == 0 and "jit8_pp" not in got
+
+
+@simulator
+@pytest.mark.parametrize("frequency", [115.27e6, 100e6])
+def test_free_running_capture_contains_a_full_fitted_grid(tmp_path, frequency):
+    tb = gen_tb.jitter_manifest(free=True)
+    period = 1 / frequency
+    sources = ["Vrail avdd 0 3.3", "Vctl vctl 0 1.7",
+               f"Vc clk0 0 pulse(0 3.3 5n .1n .1n 3.9n {period})"]
+    got = measure(tmp_path, sources, tb["analyses"], [*tb["measure"], "n_tj"])
+    assert not tb["checks"] and got.keys() == {*tb["measure"], "n_tj"}
+    assert got["n_tj"] == 2048
+    assert got["per_fit_ps"] == pytest.approx((period - gen_tb.T_CLK) * 1e12)
+    assert got["jit8_pp"] < 1e-12
+
+
+@simulator
+def test_free_running_control_holds_both_filter_nodes_at_the_start_bias(tmp_path):
+    require_tools()
+    _, point, options = next(unit for unit in campaign.jitter_units() if unit[2].get("free"))
+    kit = pdk.find_pdk(SIM_DIR)
+    vc = options["vc0"]
+    circuit = gen_tb.jitter_fragment(vc, options["na"], free=True)
+    measurements = [f"meas tran {node}_{tag} AVG v({node}) FROM={start}n TO={stop}n"
+                    for node in ("vctl", "vz") for tag, start, stop in (("early", 200, 300), ("late", 800, 900))]
+    got = measure(tmp_path, [f'.include "{kit.design_include}"',
+                  *[f'.lib "{kit.model_lib}" {s}' for s in point.corner.sections],
+                  f'.include "{VCO}"', f'.include "{PLL}"', ".temp 27", ".param vdd_val=3.3",
+                  ".options method=gear seed=131001", circuit],
+                  ["set num_threads=1", "tran 100p 1u 0 50p", *measurements],
+                  ["vctl_early", "vctl_late", "vz_early", "vz_late"])
+    assert [got[key] for key in ("vctl_early", "vctl_late", "vz_early", "vz_late")] == pytest.approx([vc] * 4, abs=1e-4)

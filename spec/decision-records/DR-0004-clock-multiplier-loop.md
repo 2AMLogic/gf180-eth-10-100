@@ -140,7 +140,10 @@ component at the calibration frequency. Flicker noise and jitter from the
 driver, PCS and reference are outside this measurement. The TT nominal and
 25 ps maximum-timestep units use the same recorded ngspice seed, sampling
 interval and source order. A zero-current unit measures the numerical floor.
-The free-running TT unit supplies context with the detector held in reset.
+The free-running TT unit holds the detector in reset and keeps both filter
+nodes clamped at the start bias. It extracts the same 2,048 CLK0 crossings
+with a longer capture sized for rates down to 100 MHz. The control runs at
+about 115 MHz at that bias and supplies context for the locked-loop result.
 
 ## Evidence
 

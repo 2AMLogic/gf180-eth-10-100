@@ -5,8 +5,8 @@
 * .temp, the .control block and .end. Parameters from the harness: vdd_val, vdd_nom,
 * temp_c. The manifest sets the seed and maximum timestep.
 *
-* The loop starts from the estimated lock voltage (clamped until RST_N
-* releases at 50 ns) and the window opens at 10 us. Each delay cell's differential
+* The loop starts from the estimated lock voltage (clamped until RST_N releases).
+* The window opens at 10 us. Each delay cell's differential
 * output has one sampled Gaussian current source. NA = 0 selects the noise-off control.
 
 Vavdd avdd 0 PWL(0.0 0 2e-08 {vdd_val} 2.7684000000000005e-05 {vdd_val})

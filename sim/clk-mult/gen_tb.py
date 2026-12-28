@@ -84,7 +84,9 @@ JIT_N = 2048           # 2047 periods
 JIT_NT = 100e-12       # Gaussian sample-and-hold interval
 JIT_SEED = 131001      # first realization, also used for the TT timestep control
 JIT_TMAX = 50e-12
-JIT_TSTOP = JIT_T_W0 + JIT_N * T_CLK + 0.3e-6
+JIT_CAPTURE_MARGIN = 0.3e-6
+JIT_TSTOP = JIT_T_W0 + JIT_N * T_CLK + JIT_CAPTURE_MARGIN
+FREE_MIN_HZ = 100e6    # the TT control runs at about 115 MHz at the start bias
 #: Delay cell's output-referred noise current at 10 MHz at tt (standalone `.noise` probe).
 S_IN_TT = 3.8866e-24
 
@@ -146,10 +148,8 @@ def circuit(freeze_vctl: float | None = None, with_step: bool = True, t_stop: fl
             na: float = 0.0, noise: bool = False, release: bool = True) -> list[str]:
     """The shared circuit: supplies, reference, the multiplier and the
     discriminator. ``freeze_vctl`` clamps both filter nodes to that voltage
-    for the first ``T_RST`` (the near-locked start). ``release`` false holds
-    RST_N low for the whole run: the detector stays cleared and the pump
-    tri-stated, so the oscillator runs free at the clamped voltage (the
-    jitter deck's free-running context)."""
+    until reset is released. With ``release`` false, reset and the clamp both
+    stay asserted for the whole run."""
     lines = [
         "Vavdd avdd 0 " + pwl([(0, 0), (20e-9, "{vdd_val}"), (t_stop + 1e-6, "{vdd_val}")]),
         f"Iref 0 iref DC {_e(IREF)}",
@@ -166,11 +166,14 @@ def circuit(freeze_vctl: float | None = None, with_step: bool = True, t_stop: fl
     if noise:
         lines += noise_sources(na)
     if freeze_vctl is not None:
+        clamp_control = "5"
+        if release:
+            clamp_control = pwl([(0, 5), (T_RST, 5), (T_RST + T_EDGE, 0), (t_stop + 1e-6, 0)])
         lines += [
             "* acquisition start: both filter nodes are clamped to the selected bias",
             "* and released with the reset.",
             f"Vclamp clamp 0 " + pwl([(0, 0), (20e-9, freeze_vctl), (t_stop + 1e-6, freeze_vctl)]),
-            "Vcl ctl 0 " + pwl([(0, 5), (T_RST, 5), (T_RST + T_EDGE, 0), (t_stop + 1e-6, 0)]),
+            "Vcl ctl 0 " + clamp_control,
             "* both filter nodes, so the resistor carries no current at the release",
             "Sclamp vctl clamp ctl 0 swclamp",
             "Sclamp2 vz clamp ctl 0 swclamp",
@@ -320,9 +323,14 @@ def fitted_grid_lines(n: int) -> list[str]:
     ]
 
 
-def tran_line(tmax: float) -> str:
+def jitter_stop(free: bool) -> float:
+    capture = JIT_T_W0 + JIT_N / FREE_MIN_HZ + JIT_CAPTURE_MARGIN
+    return capture if free else JIT_TSTOP
+
+
+def tran_line(tmax: float, *, free: bool = False) -> str:
     """The jitter deck's analysis; ``tmax`` is the per-unit timestep control."""
-    return f"tran 100p {_e(JIT_TSTOP)} 0 {_e(tmax)}"
+    return f"tran 100p {_e(jitter_stop(free))} 0 {_e(tmax)}"
 
 
 LOCK_PARAMS = {"iref": _e(IREF), "t_step": _e(T_STEP), "step": _e(STEP), "lock_tol": _e(LOCK_TOL)}
@@ -545,7 +553,6 @@ def jitter_lock_lines(n: int) -> list[str]:
     its half-period neighborhood; a missed or extra comparison is a slip.
     """
     lines = [
-        "let start_t = tj[0]", f"let end_t = tj[{n - 1}]",
         "meas tran g_win MAX v(g) FROM=$&start_t TO=$&end_t",
         f"let f_err_ppm = ((end_t-start_t)/({n - 1}*{_e(T_CLK)})-1)*1e6",
     ]
@@ -572,9 +579,9 @@ def jitter_lock_lines(n: int) -> list[str]:
     return lines
 
 
-def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED) -> dict:
+def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool = False) -> dict:
     n = JIT_N
-    analyses = [tran_line(tmax), *half_supply()]
+    analyses = [tran_line(tmax, free=free), *half_supply()]
     measure: dict[str, str] = {}
     checks: dict[str, dict] = {}
 
@@ -583,16 +590,18 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED) -> dict:
         measure[name] = name
 
     # Leave jitter absent if the oscillator did not supply a complete window.
+    if not free:
+        analyses += [f"meas tran t_lock WHEN v(g)=0.5 FALL=last TD={_e(T_RST - 5e-9)}", "let locked = 0"]
+        measure["t_lock"] = "t_lock"
     analyses += [
-        f"meas tran t_lock WHEN v(g)=0.5 FALL=last TD={_e(T_RST - 5e-9)}",
-        "let locked = 0", "let ns = length(time)-1", "let ta = time[0,ns-1]",
+        "let ns = length(time)-1", "let ta = time[0,ns-1]",
         "let tb = time[1,ns]",
         *rising_crossings("clk0", "tj", f"cross_t >= {_e(JIT_T_W0)}", limit=n),
-        f"if n_tj = {n}",
+        f"if n_tj = {n}", "let start_t = tj[0]", f"let end_t = tj[{n - 1}]",
     ]
-    measure["t_lock"] = "t_lock"
-    analyses += jitter_lock_lines(n)
-    measure.update({name: name for name in ("locked", "f_err_ppm", "phase_max", "slips")})
+    if not free:
+        analyses += jitter_lock_lines(n)
+        measure.update({name: name for name in ("locked", "f_err_ppm", "phase_max", "slips")})
     analyses += fitted_grid_lines(n)
     m("jit8_pp", "vecmax(r)-vecmin(r)")
     m("jit8_rms", "sqrt(mean(r*r))")
@@ -638,7 +647,7 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED) -> dict:
         "analyses": analyses,
         "options": [f"seed={seed}", "method=gear", "reltol=1e-4", "abstol=1e-11"],
         "measure": measure,
-        "checks": checks,
+        "checks": {} if free else checks,
         "evidence": {"record_kind": "corner-matrix", "extra": {
             "Noise": f"Seed {seed}, independent Gaussian samples every {JIT_NT * 1e12:g} ps across each phase pair, NA = sqrt(S1/(2 NT)); "
                      "S1 is the estimated differential current density at the lock point",
@@ -648,7 +657,7 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED) -> dict:
     }
 
 
-def jitter_fragment(freeze_vctl: float, na: float, release: bool = True) -> str:
+def jitter_fragment(freeze_vctl: float, na: float, *, free: bool = False) -> str:
     lines = [
         "* clk-mult-jitter -- locked-clock jitter bench (DR-0004, issue #131)",
         "*",
@@ -657,13 +666,13 @@ def jitter_fragment(freeze_vctl: float, na: float, release: bool = True) -> str:
         "* .temp, the .control block and .end. Parameters from the harness: vdd_val, vdd_nom,",
         "* temp_c. The manifest sets the seed and maximum timestep.",
         "*",
-        "* The loop starts from the estimated lock voltage (clamped until RST_N",
-        "* releases at 50 ns) and the window opens at 10 us. Each delay cell's differential",
+        "* The loop starts from the estimated lock voltage (clamped until RST_N releases).",
+        "* The window opens at 10 us. Each delay cell's differential",
         "* output has one sampled Gaussian current source. NA = 0 selects the noise-off control.",
         "",
-    ] + circuit(freeze_vctl=freeze_vctl, with_step=False, t_stop=JIT_TSTOP, na=na, noise=True, release=release)
-    if not release:
-        lines.append("* FREE-RUNNING CONTROL: RST_N stays low, the pump is tri-stated and the ring runs at the clamp")
+    ] + circuit(freeze_vctl=freeze_vctl, with_step=False, t_stop=jitter_stop(free), na=na, noise=True, release=not free)
+    if free:
+        lines.append("* FREE-RUNNING CONTROL: RST_N stays low and both filter nodes stay clamped.")
     return "\n".join(lines) + "\n"
 
 

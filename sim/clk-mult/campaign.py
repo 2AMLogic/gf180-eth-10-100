@@ -22,7 +22,6 @@ import datetime as dt
 import hashlib
 import json
 import math
-import os
 import re
 import shutil
 import subprocess
@@ -31,8 +30,6 @@ import tempfile
 import time
 from dataclasses import replace
 from pathlib import Path
-
-os.environ.setdefault("GF180_PDK_PATH", str(Path.home() / ".ciel" / "gf180mcuD"))
 
 HERE = Path(__file__).resolve().parent
 SIM = HERE.parent
@@ -113,30 +110,45 @@ def jitter_units() -> list[tuple[str, PvtPoint, dict]]:
 GROUPS = {"lock": ("clk-mult-lock", lock_units, 3400), "jitter": ("clk-mult-jitter", jitter_units, 3400)}
 
 
-def rzero_design() -> bytes:
-    text = (SIM.parent / "design" / "clock_multiplier" / "pll.spice").read_text()
-    old = "XR vctl vz vss ppolyf_u_3k r_width=2u r_length=16.1u m=1"
-    if old not in text:
+def rzero_design(pll: bytes) -> bytes:
+    old = b"XR vctl vz vss ppolyf_u_3k r_width=2u r_length=16.1u m=1"
+    if pll.count(old) != 1:
         raise SystemExit("pll.spice: the loop filter resistor line changed; update rzero_design()")
-    return text.replace(old, "VR vctl vz 0").encode()
+    return pll.replace(old, b"VR vctl vz 0")
 
 
-def compose(pdk: pdk_mod.Pdk, experiment: str, point: PvtPoint, options: dict, uid: str, staged_dir: Path) -> None:
+def pinned_testbench(experiment: str, head: str) -> tb_mod.Testbench:
+    """Verify the captured DUT bytes against the commit named in the record."""
+    tb = tb_mod.load(SIM / experiment / "testbench")
+    for path, blob in zip(tb.subckts, tb.captured_subckts(), strict=True):
+        rel = path.relative_to(REPO)
+        pinned = subprocess.run(["git", "cat-file", "blob", f"{head}:{rel.as_posix()}"],
+                                cwd=REPO, capture_output=True, check=False)
+        if pinned.returncode or pinned.stdout != blob:
+            raise SystemExit(f"Cannot stage {rel}: its bytes differ from the pinned commit {head}.")
+    return tb
+
+
+def compose(pdk: pdk_mod.Pdk, tb: tb_mod.Testbench, point: PvtPoint, options: dict,
+            uid: str, staged_dir: Path) -> tb_mod.Testbench:
     """Compose one unit's deck from this unit's own fragment and design
     variant, relocate its includes for the fleet, and write the fragment, the
     design files and the deck into ``staged_dir``."""
-    tb = tb_mod.load(SIM / experiment / "testbench")
     subckts, subbytes = list(tb.subckts), list(tb.captured_subckts())
-    if experiment == "clk-mult-lock":
+    if tb.experiment == "clk-mult-lock":
         fragment = gen_tb.lock_fragment(options["vc_start"], options["r_zero"])
         if options["r_zero"]:
-            subckts[1], subbytes[1] = SIM / "clk-mult-lock" / "testbench" / "pll_rzero.spice", rzero_design()
+            pll = next(i for i, path in enumerate(subckts) if path.name == "pll.spice")
+            subckts[pll] = subckts[pll].with_name("pll_rzero.spice")
+            subbytes[pll] = rzero_design(subbytes[pll])
     else:
-        fragment = gen_tb.jitter_fragment(options["vc0"], options["na"], release=not options.get("free"))
-        manifest = gen_tb.jitter_manifest(tmax=options["tmax"], seed=options["seed"])
-        tb = replace(tb, analyses=tuple(manifest["analyses"]), options=tuple(manifest["options"]))
+        free = options.get("free", False)
+        fragment = gen_tb.jitter_fragment(options["vc0"], options["na"], free=free)
+        manifest = gen_tb.jitter_manifest(tmax=options["tmax"], seed=options["seed"], free=free)
+        tb = replace(tb, analyses=tuple(manifest["analyses"]), options=tuple(manifest["options"]),
+                     measure=manifest["measure"], checks=manifest["checks"])
     unique = f"{uid}.spice"
-    tb = replace(tb, netlist=SIM / experiment / "testbench" / unique, netlist_bytes=fragment.encode(),
+    tb = replace(tb, netlist=tb.directory / unique, netlist_bytes=fragment.encode(),
                  subckts=tuple(subckts), subckt_bytes=tuple(subbytes), manifest_bytes=None)
     deck = runner.compose_deck(tb, pdk, point, num_threads=1)
     staged = {str(tb.netlist): unique}
@@ -147,38 +159,49 @@ def compose(pdk: pdk_mod.Pdk, experiment: str, point: PvtPoint, options: dict, u
     deck, _ = batch.relocate(deck, pdk, staged)
     (staged_dir / unique).write_text(fragment)
     (staged_dir / f"{uid}.deck.spice").write_text(deck)
+    return tb
 
 
 def stage() -> None:
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
     pdk = batch.pin_pdk_sources(pdk_mod.find_pdk(SIM))
     pins = toolchain.load_pins(SIM)
     drifts = toolchain.check(pdk.version, runner.ngspice_version(), sys.version.split()[0], pins)
     if drifts:
         raise SystemExit(toolchain.format_drifts(drifts))
     models = batch.request_models(pdk)
+    benches = {experiment: pinned_testbench(experiment, head) for experiment, _, _ in GROUPS.values()}
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
     index = {}
+    request_sha256 = {}
+    dut_sha256 = {}
     for group, (experiment, units, timeout) in GROUPS.items():
         decks = []
         staged_dir = STAGE / group
         staged_dir.mkdir()
+        dut_sha256[group] = {}
         for uid, point, options in units():
-            compose(pdk, experiment, point, options, uid, staged_dir)
+            tb = compose(pdk, benches[experiment], point, options, uid, staged_dir)
+            for path, blob in zip(tb.subckts, tb.captured_subckts(), strict=True):
+                dut_sha256[group][path.name] = hashlib.sha256(blob).hexdigest()
             decks.append({"id": uid, "deck": f"{group}/{uid}.deck.spice", "timeout_s": timeout})
             index[uid] = {"group": group, "experiment": experiment, "corner": point.corner.name,
-                          "temp_c": point.temp_c, "vdd": point.vdd, "options": options}
+                          "temp_c": point.temp_c, "vdd": point.vdd, "options": options,
+                          "grading": {"measure": list(tb.measure), "checks": tb.checks}}
         request = {"backend": "batch", "models": models, "decks": decks,
                    "options": {"max_workers": WORKERS, "require_pdk_match": True},
                    "batch": {"job_timeout_s": 3500}}
         # beside the group's directory: deck paths resolve against the request
-        (STAGE / REQUEST.format(group=group)).write_text(json.dumps(request, indent=1) + "\n")
-    (STAGE / "units.json").write_text(json.dumps(index, indent=1, default=str) + "\n")
-    manifests = {experiment: json.loads((SIM / experiment / "testbench" / "tb.json").read_text())
-                 for experiment, _, _ in GROUPS.values()}
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
-    frozen = {"head": head, "manifests": manifests, "models": models, "pdk_revision": pdk.version}
+        request_path = STAGE / REQUEST.format(group=group)
+        request_path.write_text(json.dumps(request, indent=1) + "\n")
+        request_sha256[group] = batch.request_identity(request_path)
+    index_bytes = (json.dumps(index, indent=1, default=str) + "\n").encode()
+    (STAGE / "units.json").write_bytes(index_bytes)
+    frozen = {"head": head, "dut_sha256": dut_sha256, "request_sha256": request_sha256,
+              "units_sha256": hashlib.sha256(index_bytes).hexdigest(),
+              "models": models, "pdk_revision": pdk.version, "toolchain_pins": pins}
     (STAGE / "frozen.json").write_text(json.dumps(frozen) + "\n")
 
 
@@ -202,6 +225,20 @@ def error_envelope(stdout: str, stderr: str) -> dict:
     return {}
 
 
+def snapshot_matches(group: str, attempt: Path, frozen: dict, index_bytes: bytes) -> bool:
+    """Check the copied unit index and all request inputs against the stage snapshot."""
+    expected = frozen.get("request_sha256", {}).get(group)
+    netlists = frozen.get("dut_sha256", {}).get(group, {})
+    if (not expected or not netlists or expected != batch.request_identity(attempt / REQUEST.format(group=group))
+            or frozen.get("units_sha256") != hashlib.sha256(index_bytes).hexdigest()):
+        return False
+    for name, digest in netlists.items():
+        path = attempt / group / name
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            return False
+    return True
+
+
 def submit(group: str, wait_s: str = CAPACITY_WAIT_S) -> int:
     name = REQUEST.format(group=group)
     if not (STAGE / name).is_file():
@@ -211,6 +248,9 @@ def submit(group: str, wait_s: str = CAPACITY_WAIT_S) -> int:
     for meta in (name, "units.json", "frozen.json"):
         shutil.copyfile(STAGE / meta, attempt / meta)
     shutil.copytree(STAGE / group, attempt / group)
+    frozen = json.loads((attempt / "frozen.json").read_text())
+    if not snapshot_matches(group, attempt, frozen, (attempt / "units.json").read_bytes()):
+        raise SystemExit("Staged inputs do not match their snapshot. Run stage again before submit.")
     cmd = ["klt", "sim", str(request), "--backend", "batch", "--submit-only",
            "--wait-for-capacity", wait_s, "--format", "json", "-o", str(attempt)]
     started = time.monotonic()
@@ -308,12 +348,25 @@ def unit_results(group: str) -> dict[str, dict]:
     if base is None:
         bases = sorted(OUT.glob(f"{job}/attach-*"), key=lambda p: p.stat().st_mtime)
         base = bases[-1] if bases else None
-    index = json.loads((attempt / "units.json").read_text())
+    index_bytes = (attempt / "units.json").read_bytes()
+    index = json.loads(index_bytes)
     frozen = json.loads((attempt / "frozen.json").read_text())
     models = frozen.get("models", {})
     expected_stamp = models.get("pdk_expect", {}).get("stamp_sha256")
     worker = remote.get("worker_environment") or {}
     actual_stamp = (worker.get("pdk") or {}).get("stamp_sha256")
+    pins = frozen.get("toolchain_pins", {})
+    _, _, drifts = batch.worker_toolchain(fleet, pins)
+    dut_sha256 = frozen.get("dut_sha256", {}).get(group, {})
+    unverified = ""
+    if not expected_stamp or actual_stamp != expected_stamp:
+        unverified = "worker PDK stamp does not match a pinned submission"
+    elif not pins.get("ngspice_min_major"):
+        unverified = "submission did not record a simulator pin"
+    elif drifts:
+        unverified = "fleet toolchain drift: " + "; ".join(map(str, drifts))
+    elif not snapshot_matches(group, attempt, frozen, index_bytes):
+        unverified = "submitted DUT and request inputs could not be verified"
     results = {}
     for unit in fleet.get("units") or []:
         uid = unit["id"]
@@ -321,28 +374,23 @@ def unit_results(group: str) -> dict[str, dict]:
         stream = base / uid / "stdout.bin" if base else None
         text = stream.read_text(errors="replace") if stream and stream.is_file() else ""
         verdict, message = batch.unit_verdict(unit)
-        if verdict == "ok" and (not expected_stamp or actual_stamp != expected_stamp):
-            verdict, message = "unverified", "worker PDK stamp does not match a pinned submission"
+        if verdict == "ok" and unverified:
+            verdict, message = "unverified", unverified
         measurements = runner.parse_measurements(text) if verdict == "ok" else {}
-        manifest = frozen["manifests"][meta["experiment"]]
-        free = bool(meta["options"].get("free"))
-        optional = set()
-        if free:
-            optional |= {"t_lock", "locked"}
-        if measurements.get("locked") == 0:
-            optional |= {"t_lock", "t_lock_rel"}  # a loop that never locks has no lock time
-        missing = [n for n in manifest["measure"] if n not in optional and n not in measurements]
+        grading = meta.get("grading") or frozen.get("manifests", {}).get(meta["experiment"], {})
+        # A loop that never locks has no lock time.
+        optional = {"t_lock", "t_lock_rel"} if measurements.get("locked") == 0 else set()
+        missing = [n for n in grading.get("measure", ()) if n not in optional and n not in measurements]
         if verdict == "ok" and missing:
             verdict, message = "failed", "measurements missing: " + ", ".join(missing)
-        # the free-running oscillator is context: the closed loop's limits do not apply
-        checks = {} if free else manifest["checks"]
-        failures = report.evaluate_checks(checks, [_point_result(meta, verdict, measurements, message)],
+        failures = report.evaluate_checks(grading["checks"], [_point_result(meta, verdict, measurements, message)],
                                           {}, {}) if verdict == "ok" else []
         results[uid] = {"status": verdict, "message": message, "measurements": measurements,
                         "missing": missing, "failures": failures, "seconds": unit.get("duration_s"),
                         "options": meta["options"], "corner": meta["corner"], "temp_c": meta["temp_c"],
                         "vdd": meta["vdd"]}
-    return {"job_id": job, "head": frozen["head"], "models": models,
+    return {"job_id": job, "head": frozen["head"], "models": models, "dut_sha256": dut_sha256,
+            "request_sha256": frozen.get("request_sha256", {}).get(group), "toolchain_pins": pins,
             "pdk_revision": frozen.get("pdk_revision"), "expected": [u for u, m in index.items() if m["group"] == group],
             "fleet": batch.fleet_summary(fleet), "environment": worker,
             "engine": (fleet.get("environment") or {}).get("engine_version"), "units": results}
@@ -390,6 +438,16 @@ def record_id(head: str) -> str:
     return report.format_record_id(head[:7], dt.datetime.now(dt.timezone.utc))
 
 
+def dut_provenance(results: dict) -> list[str]:
+    lines = [f"- Submitted DUT revision: `{results.get('head', 'unknown')}`."]
+    digests = results.get("dut_sha256", {})
+    if digests:
+        lines += [f"  - `{name}` SHA-256: `{digest}`." for name, digest in digests.items()]
+    else:
+        lines.append("  - Netlist SHA-256 digests were not recorded.")
+    return lines
+
+
 def record_header(group, title, results, identifier):
     job = results.get("job_id") or results.get("job") or next(
         (s.get("job_id") for s in (results.get("fleet") or {}).get("shards", [])), None)
@@ -399,8 +457,10 @@ def record_header(group, title, results, identifier):
             "**Status**: " + ("pass" if campaign_passes(group, results) else "fail"),
             f"**Experiment**: clk-mult-{group}",
             "**Claim**: None. Schematic clock-multiplier bench for DR-0004.", "",
-            f"- Submitted DUT: `{results.get('head', 'unknown')}` (vco.spice and pll.spice).",
+            *dut_provenance(results),
+            f"- Submitted request SHA-256: {results.get('request_sha256') or 'not recorded'}.",
             f"- Fleet job: `{job or 'unknown'}`, ngspice-{results.get('engine') or 'unknown'}.",
+            f"- Submitted ngspice major floor: {results.get('toolchain_pins', {}).get('ngspice_min_major', 'not recorded')}.",
             f"- Submitted PDK revision: {results.get('pdk_revision') or 'not recorded'}. "
             f"Expected SOURCES SHA-256: {expected_stamp or 'not recorded'}.",
             f"- Worker PDK: {worker.get('stamp_text', 'not reported')}. "
@@ -416,7 +476,7 @@ def unit_verdict(unit, negative=False, free=False):
     if unit is None:
         return "missing"
     if unit["status"] == "unverified":
-        return unit["message"]
+        return f"unverified: {unit['message']}"
     if unit["status"] != "ok":
         return f"simulation error: {unit['message']}"
     failures = unit["failures"]
@@ -487,7 +547,8 @@ def jitter_record(results: dict, identifier: str | None = None) -> str:
               "window measures locked jitter. The oscillator allocation is 0.30 ns p-p "
               "of the 1.4 ns MDI limit. Each nominal unit is one thermal-noise realization.", "",
               "At TT, floor is the zero-current control, fine halves the maximum timestep with "
-              "the nominal realization, and free holds the detector in reset.", "",
+              "the nominal realization, and free holds the detector in reset and both filter nodes "
+              "at the start bias.", "",
               "| unit | seed | max step (ps) | noise σ (A) | window p-p (ps) | rms (ps) | "
               "cycle rms (ps) | fitted period offset (ps) | L4 period error (ppm) | "
               "max phase error (ns) | slip violations | VCTL (V) | verdict |", "|" + "---|" * 13]
@@ -538,6 +599,9 @@ def record_pending(group: str, job: str) -> int:
     decks = json.loads((attempt / REQUEST.format(group=group)).read_text())["decks"]
     frozen = json.loads((attempt / "frozen.json").read_text())
     head = frozen["head"]
+    provenance = {"head": head, "dut_sha256": frozen.get("dut_sha256", {}).get(group, {}),
+                  "request_sha256": frozen.get("request_sha256", {}).get(group),
+                  "toolchain_pins": frozen.get("toolchain_pins", {})}
     identifier = record_id(head)
     lines = [f"# {identifier} -- {group} of the clock multiplier: launched, no units returned", "",
              "**Status**: error (pending on the batch fleet)", f"**Experiment**: {experiment}",
@@ -552,11 +616,11 @@ def record_pending(group: str, job: str) -> int:
         path = attempt / group / f"{d['id']}.deck.spice"
         digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16] if path.is_file() else "missing"
         lines.append(f"  - `{d['id']}`: {digest}")
-    lines += ["", f"- Design: design/clock_multiplier/vco.spice and pll.spice at `{head}`.", ""]
+    lines += ["", *dut_provenance(provenance), ""]
     with (records / f"{identifier}.md").open("x") as out:
         out.write("\n".join(lines) + "\n")
     with (records / f"{identifier}.json").open("x") as out:
-        out.write(json.dumps({"status": "pending", "job": job, "head": head,
+        out.write(json.dumps({"status": "pending", "job": job, **provenance,
                               "models": frozen.get("models", {}), "pdk_revision": frozen.get("pdk_revision"),
                               "expected": [d["id"] for d in decks], "units": {}}, indent=1) + "\n")
     print(f"wrote {records / (identifier + '.md')}")
