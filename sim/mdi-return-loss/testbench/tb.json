@@ -1,11 +1,13 @@
 {
   "name": "mdi_return_loss",
-  "description": "MDI differential return loss (Sdd11, 100 ohm), 1-31.25 MHz, TX pair with the driver quiescent and RX pair with the front end active (spec row 16, issue #68).",
+  "description": "MDI differential return loss (Sdd11, 100 ohm), 1-31.25 MHz, TX pair with the driver quiescent and RX pair with the front end active, both biased by bias_gen and the bandgap (spec row 16, issue #68).",
   "claim": "None. Schematic-level interim evidence for spec/target-spec.md row 16 (proposed spec): no extraction, no package; scores no row (spec section 2.3).",
   "netlist": "mdi_return_loss.spice",
   "subckts": [
     "../../models/transformer_ct.spice",
     "../../models/ref_network.spice",
+    "../../../design/netlist/bandgap_top.inc.spice",
+    "../../../design/netlist/bias_gen.spice",
     "../../../design/netlist/tx_line_driver.spice",
     "../../../design/netlist/eth_rx_fe.spice"
   ],
@@ -20,14 +22,21 @@
   "corners": [
     "mos"
   ],
+  "options": [
+    "wnflag=1"
+  ],
   "analyses": [
-    "save v(a_mdi_tx_p) v(a_mdi_tx_n) v(b_mdi_rx_p) v(b_mdi_rx_n) v(cal_p) v(cal_n) v(neg_p) v(neg_n) v(a_txp) v(a_txn) v(b_rxp) v(b_eqp) v(b_eqn) i(vavdd)",
+    "save v(a_mdi_tx_p) v(a_mdi_tx_n) v(b_mdi_rx_p) v(b_mdi_rx_n) v(cal_p) v(cal_n) v(neg_p) v(neg_n) v(a_txp) v(a_txn) v(b_rxp) v(b_eqp) v(b_eqn) v(b_vref) v(b_iref100) v(b_ibias) i(vavdd) i(vabvdd) i(vbbvdd)",
     "op",
     "let const.op_txp_v = v(a_txp)",
     "let const.op_txn_v = v(a_txn)",
     "let const.op_rxp_v = v(b_rxp)",
     "let const.op_eq_cm_v = 0.5*(v(b_eqp)+v(b_eqn))",
+    "let const.op_vref_v = v(b_vref)",
+    "let const.op_iref100_v = v(b_iref100)",
+    "let const.op_ibias_v = v(b_ibias)",
     "let const.op_iavdd_ma = -i(vavdd)*1e3",
+    "let const.op_bias_i_ma = -(i(vabvdd)+i(vbbvdd))*1e3",
     "destroy",
     "alter vsel1 = 0",
     "alter vsel0 = 0",
@@ -132,7 +141,11 @@
     "op_txn_v": "const.op_txn_v",
     "op_rxp_v": "const.op_rxp_v",
     "op_eq_cm_v": "const.op_eq_cm_v",
+    "op_vref_v": "const.op_vref_v",
+    "op_iref100_v": "const.op_iref100_v",
+    "op_ibias_v": "const.op_ibias_v",
     "op_iavdd_ma": "const.op_iavdd_ma",
+    "op_bias_i_ma": "const.op_bias_i_ma",
     "rx_rl_min_code00_db": "const.rx_rl_min_code00_db",
     "rx_f_min_code00_hz": "const.rx_f_min_code00_hz",
     "rx_rl_min_code01_db": "const.rx_rl_min_code01_db",
@@ -179,13 +192,15 @@
   },
   "evidence": {
     "record_kind": "corner-matrix",
-    "data_provenance": "simulated: ngspice AC, schematic netlists, ideal bias and references",
+    "data_provenance": "simulated: ngspice AC, schematic netlists, pinned bandgap netlist; bias from bias_gen, ideal threshold references",
     "extra": {
       "evidence_class": "schematic-level interim; scores no spec row",
       "tx_state": "quiescent: en=1, mode10=0 (100BASE-TX), pon=0, non=0, code100=32, code10=0",
       "rx_state": "active: boost code b1 b0 = 11 for the headline values and the capacitance sweep; 00, 01, 10 at 0 pF",
       "opposite_port": "100 ohm differential resistor at the other pair's MDI; both DUTs attached",
-      "ideal_elements": "avdd source; iref100 2.4 mA, iref10 0 (driver); ibias 50 uA, vrefp/vrefn = equalizer CM +/- 0.06 V (front end); all digital inputs",
+      "bias": "one bandgap_top and one bias_gen per copy of the port (a current output cannot feed two drivers): iref100 and iref10 into tx_line_driver, irx into eth_rx_fe's ibias; mode10 = 0. op_vref_v, op_iref100_v and op_ibias_v are copy b's bandgap output and the two reference nodes; op_bias_i_ma is the supply current of both generators and bandgaps together",
+      "ideal_elements": "avdd and the two bias supplies; vrefp/vrefn = equalizer CM +/- 0.225 V (front end thresholds, the 450 mV of issue #55); all digital inputs",
+      "rx_pin_loads": "attached: eth_rx_fe's input followers (both copies). Omitted: eth_rx_squelch (six 8 um x 1 um nfet_06v0 comparator gates per instance) and eth_sig_det (two followers identical to the front end's, plus its slicer gates), which also load the RX pins in the chip and need threshold levels the generator does not produce; the record names them",
       "transformer_and_terminations": "nominal only: n=1.00, lm=350 uH, llk=0.2 uH, cw=50 pF, rw=0.7 ohm, back-terminations 49.9 ohm. The spec section 4.2 tolerance endpoints are NOT swept",
       "pin_capacitance_assumption": "lumped C from each die pin (txp, txn, rxp, rxn) to vss, the same value on all four, swept 0..150 pF in 1 pF steps; no package inductance or resistance. tx/rx_c_pass_max_pf is per pin",
       "per_point_columns": "tx_rl_min_db, tx_f_min_hz, rx_rl_min_db, rx_f_min_hz, tx_c_pass_max_pf, tx_c_pass_count, rx_c_pass_max_pf, rx_c_pass_count"

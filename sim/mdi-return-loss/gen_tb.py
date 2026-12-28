@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the MDI return-loss bench (spec row 16, issue #68).
+"""Generate the MDI return-loss bench (spec row 16, issue #68; bias generator, issue #134).
 
 Writes testbench/mdi_return_loss.spice and testbench/tb.json. Edit this file,
 not those two; sim/tests/test_mdi_return_loss.py holds them in step.
@@ -15,12 +15,14 @@ F_LO, F_HI, N_F = "1meg", "31.25meg", 1211  # 25 kHz steps, both ends included
 LIMIT_DB = 12.0
 C_TOP_PF = 150  # pin-capacitance sweep: 0 .. C_TOP_PF in 1 pF steps
 TRIM100 = 32
+VREF_V = 0.225  # the front end's 450 mV threshold, as vrefp / vrefn about the equalizer common mode
 
 PINS = ("txp", "txn", "rxp", "rxn")
 
 
 def network(net: str) -> list[str]:
-    """One copy of the powered port: reference network, both DUTs, pin caps."""
+    """One copy of the powered port: reference network, both DUTs, the bias
+    generator and its bandgap, pin caps."""
     n = f"{net}_"
     taps = " ".join(f"{n}t100_{i}" for i in range(6)) + " " + " ".join(f"{n}t10_{i}" for i in range(6))
     lines = [
@@ -33,12 +35,16 @@ def network(net: str) -> list[str]:
         lines.append(f"V{net}t100_{i} {n}t100_{i} 0 {level}")
         lines.append(f"V{net}t10_{i} {n}t10_{i} 0 0")
     lines += [
-        f"I{net}ref100 0 {n}iref100 2.4m",
-        f"I{net}ref10 0 {n}iref10 0",
-        f"* RX: active, 50 uA ideal ibias, vrefp / vrefn tracking the equalizer common mode at +/- 0.06 V",
-        f"I{net}ib avdd {n}ibias 50u",
-        f"B{net}refp {n}vrefp 0 V='0.5*(v({n}eqp)+v({n}eqn))+0.06'",
-        f"B{net}refn {n}vrefn 0 V='0.5*(v({n}eqp)+v({n}eqn))-0.06'",
+        "* bias: the pinned gf180-bandgap (reuse.lock.json) and design/bias_gen.sch's generator,",
+        "* one pair per copy of the port (a current output cannot feed two drivers): iref100 and",
+        "* iref10 to the driver, irx into the front end's ibias. Vbvdd supplies the two alone,",
+        "* so their current reads alone.",
+        f"X{net}bg {n}bvdd vss {n}vref bandgap_top",
+        f"V{net}bvdd {n}bvdd vss {{vdd_val}}",
+        f"X{net}bias {n}bvdd vss {n}vref mode10 {n}iref100 {n}iref10 {n}ibias bias_gen",
+        f"* RX: active, ibias from the generator, vrefp / vrefn tracking the equalizer common mode at +/- {VREF_V} V",
+        f"B{net}refp {n}vrefp 0 V='0.5*(v({n}eqp)+v({n}eqn))+{VREF_V}'",
+        f"B{net}refn {n}vrefn 0 V='0.5*(v({n}eqp)+v({n}eqn))-{VREF_V}'",
         f"X{net}rx {n}rxp {n}rxn avdd vss {n}vrefp {n}vrefn b0 b1 {n}eqp {n}eqn {n}sp {n}sn {n}ibias eth_rx_fe",
         "* lumped die-pin capacitance, pin to vss (a stated assumption; swept by alter)",
     ]
@@ -65,8 +71,9 @@ def fragment() -> str:
         "* block and .end. Harness parameters: vdd_val, vdd_nom, temp_c.",
         "* Schematic-level interim evidence: no extraction, no package, no mismatch;",
         "* scores no row (spec section 2.3).",
-        "* IDEAL elements: avdd, both reference currents of the driver, the front end's",
-        "* ibias current and threshold references, and every digital input level.",
+        "* IDEAL elements: avdd and the two bias supplies, the front ends' threshold",
+        "* references vrefp / vrefn, and every digital input level. The driver reference",
+        "* currents and the front ends' ibias come from bias_gen and the bandgap.",
         "Vavdd avdd 0 {vdd_val}",
         "Vvss vss 0 0",
         "Ven en 0 {vdd_val}",
@@ -119,8 +126,8 @@ RX = _rl("rlrx", "b_mdi_rx_p", "b_mdi_rx_n")
 def analyses() -> tuple[list[str], dict[str, str]]:
     saved = [f"v({n})" for n in (
         "a_mdi_tx_p", "a_mdi_tx_n", "b_mdi_rx_p", "b_mdi_rx_n", "cal_p", "cal_n", "neg_p", "neg_n",
-        "a_txp", "a_txn", "b_rxp", "b_eqp", "b_eqn",
-    )] + ["i(vavdd)"]
+        "a_txp", "a_txn", "b_rxp", "b_eqp", "b_eqn", "b_vref", "b_iref100", "b_ibias",
+    )] + ["i(vavdd)", "i(vabvdd)", "i(vbbvdd)"]
     steps = ["save " + " ".join(saved)]
     measure: dict[str, str] = {}
 
@@ -134,7 +141,11 @@ def analyses() -> tuple[list[str], dict[str, str]]:
     keep("op_txn_v", "v(a_txn)")
     keep("op_rxp_v", "v(b_rxp)")
     keep("op_eq_cm_v", "0.5*(v(b_eqp)+v(b_eqn))")
+    keep("op_vref_v", "v(b_vref)")
+    keep("op_iref100_v", "v(b_iref100)")
+    keep("op_ibias_v", "v(b_ibias)")
     keep("op_iavdd_ma", "-i(vavdd)*1e3")
+    keep("op_bias_i_ma", "-(i(vabvdd)+i(vbbvdd))*1e3")
     steps.append("destroy")
 
     # 0 pF: controls, and every boost code.
@@ -186,12 +197,14 @@ def manifest() -> dict:
     check = lambda **kw: kw
     return {
         "name": "mdi_return_loss",
-        "description": "MDI differential return loss (Sdd11, 100 ohm), 1-31.25 MHz, TX pair with the driver quiescent and RX pair with the front end active (spec row 16, issue #68).",
+        "description": "MDI differential return loss (Sdd11, 100 ohm), 1-31.25 MHz, TX pair with the driver quiescent and RX pair with the front end active, both biased by bias_gen and the bandgap (spec row 16, issue #68).",
         "claim": "None. Schematic-level interim evidence for spec/target-spec.md row 16 (proposed spec): no extraction, no package; scores no row (spec section 2.3).",
         "netlist": "mdi_return_loss.spice",
         "subckts": [
             "../../models/transformer_ct.spice",
             "../../models/ref_network.spice",
+            "../../../design/netlist/bandgap_top.inc.spice",
+            "../../../design/netlist/bias_gen.spice",
             "../../../design/netlist/tx_line_driver.spice",
             "../../../design/netlist/eth_rx_fe.spice",
         ],
@@ -200,6 +213,7 @@ def manifest() -> dict:
         "supply_tolerance": 0.1,
         "temperatures_c": [-40, 27, 125],
         "corners": ["mos"],
+        "options": ["wnflag=1"],
         "analyses": steps,
         "measure": measure,
         "checks": {
@@ -211,13 +225,15 @@ def manifest() -> dict:
         },
         "evidence": {
             "record_kind": "corner-matrix",
-            "data_provenance": "simulated: ngspice AC, schematic netlists, ideal bias and references",
+            "data_provenance": "simulated: ngspice AC, schematic netlists, pinned bandgap netlist; bias from bias_gen, ideal threshold references",
             "extra": {
                 "evidence_class": "schematic-level interim; scores no spec row",
                 "tx_state": f"quiescent: en=1, mode10=0 (100BASE-TX), pon=0, non=0, code100={TRIM100}, code10=0",
                 "rx_state": "active: boost code b1 b0 = 11 for the headline values and the capacitance sweep; 00, 01, 10 at 0 pF",
                 "opposite_port": "100 ohm differential resistor at the other pair's MDI; both DUTs attached",
-                "ideal_elements": "avdd source; iref100 2.4 mA, iref10 0 (driver); ibias 50 uA, vrefp/vrefn = equalizer CM +/- 0.06 V (front end); all digital inputs",
+                "bias": "one bandgap_top and one bias_gen per copy of the port (a current output cannot feed two drivers): iref100 and iref10 into tx_line_driver, irx into eth_rx_fe's ibias; mode10 = 0. op_vref_v, op_iref100_v and op_ibias_v are copy b's bandgap output and the two reference nodes; op_bias_i_ma is the supply current of both generators and bandgaps together",
+                "ideal_elements": f"avdd and the two bias supplies; vrefp/vrefn = equalizer CM +/- {VREF_V} V (front end thresholds, the 450 mV of issue #55); all digital inputs",
+                "rx_pin_loads": "attached: eth_rx_fe's input followers (both copies). Omitted: eth_rx_squelch (six 8 um x 1 um nfet_06v0 comparator gates per instance) and eth_sig_det (two followers identical to the front end's, plus its slicer gates), which also load the RX pins in the chip and need threshold levels the generator does not produce; the record names them",
                 "transformer_and_terminations": "nominal only: n=1.00, lm=350 uH, llk=0.2 uH, cw=50 pF, rw=0.7 ohm, back-terminations 49.9 ohm. The spec section 4.2 tolerance endpoints are NOT swept",
                 "pin_capacitance_assumption": f"lumped C from each die pin (txp, txn, rxp, rxn) to vss, the same value on all four, swept 0..{C_TOP_PF} pF in 1 pF steps; no package inductance or resistance. tx/rx_c_pass_max_pf is per pin",
                 "per_point_columns": "tx_rl_min_db, tx_f_min_hz, rx_rl_min_db, rx_f_min_hz, tx_c_pass_max_pf, tx_c_pass_count, rx_c_pass_max_pf, rx_c_pass_count",
