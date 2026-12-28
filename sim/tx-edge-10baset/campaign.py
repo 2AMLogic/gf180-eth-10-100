@@ -216,6 +216,13 @@ def unit_dir(unit: str) -> Path:
     return OUT / unit if (OUT / unit / "stdout.bin").exists() else BUILD / f"local-{unit}" / unit
 
 
+def launches_of(bench: str) -> list[float]:
+    """The times, in seconds, at which a bench's stream enables the driver:
+    a frame's start, or each link pulse's launch."""
+    steps = st.parse_fragment((SIM / gb.BENCHES[bench] / "testbench" / f"{gb.BENCHES[bench].replace('-', '_')}.spice").read_text())
+    return [steps[0][0] * NS] + [t * NS for (_, _, before), (t, _, en) in zip(steps, steps[1:]) if en and not before]
+
+
 def schedule_of(bench: str) -> list[tuple[float, str]]:
     """The nominal edges a bench launches, in seconds, from its committed
     fragment: the grid its data crossings are measured against."""
@@ -281,7 +288,16 @@ def ns(x, digits: int = 3) -> str:
     return "n/a" if x is None else f"{x / NS:.{digits}f}"
 
 
-def grid_lines(summary: dict | None, units: dict[str, dict]) -> list[str]:
+def capacity_retries(fleet: dict) -> str:
+    """The capacity passes the fleet's shards needed before launch, when it reports them."""
+    passes = ((fleet.get("environment") or {}).get("remote") or {}).get("capacity_retry_passes")
+    if not passes:
+        return ""
+    waited = [f"shard {k} {v} pass(es)" for k, v in sorted(passes.items()) if v]
+    return "; capacity: " + (", ".join(waited) + " of the 600 s wait before launch (batch_no_capacity, shared vCPU budget)" if waited else "every shard launched at once")
+
+
+def grid_lines(fleet: dict, summary: dict | None, units: dict[str, dict]) -> list[str]:
     """Status of the fleet grid and of the local debug points, kept apart."""
     if summary is None:
         grid = "not submitted for this record. The points below are pending, not passed."
@@ -292,7 +308,8 @@ def grid_lines(summary: dict | None, units: dict[str, dict]) -> list[str]:
                 f"{summary['errored']} errored / {summary['timed_out']} timed out; "
                 f"{len(errors)} of {len(summary['shards'])} shard(s) reported an error, "
                 f"{refused} of them the shared vCPU budget; "
-                + ", ".join(f"job {sh['job_id']} {sh['state']}" for sh in summary["shards"] if sh["job_id"]))
+                + ", ".join(f"job {sh['job_id']} {sh['state']}" for sh in summary["shards"] if sh["job_id"])
+                + capacity_retries(fleet))
     local = sum(res["status"].startswith("local") for res in units.values())
     graded = sum("row15" in res for res in units.values())
     return [f"- **Fleet grid**: {grid}",
@@ -377,9 +394,9 @@ def link_rows(units: dict[str, dict]) -> list[str]:
             lines.append(f"{head} FLP, NLP | -- | -- | -- | -- | -- | not graded ({res.get('status', 'missing')}) |")
             continue
         pulses = res["row15"]["metrics"]["pulses"]
-        for name, pulse in zip(("FLP", "NLP"), pulses, strict=False):
+        for name, pulse, launch in zip(("FLP", "NLP"), pulses, launches_of("link"), strict=False):
             ok = pulse["enter_s"] <= 25e-9 and pulse["leave_s"] <= 25e-9
-            lines.append(f"{head} {name} | {ns(pulse['t_enter'] - gb.T_START * NS)} ns | {ns(pulse['width'])} ns | {ns(pulse['enter_s'])} ns | "
+            lines.append(f"{head} {name} | {ns(pulse['t_enter'] - launch)} ns | {ns(pulse['width'])} ns | {ns(pulse['enter_s'])} ns | "
                          f"{ns(pulse['leave_s'])} ns | {fmt(pulse['peak_v'])} V | {'yes' if ok else 'NO'} |")
         for name in ("FLP", "NLP")[len(pulses):]:
             lines.append(f"{head} {name} | -- | -- | -- | -- | -- | not scored |")
@@ -424,6 +441,18 @@ def _times(v: dict) -> dict[str, float]:
     return out
 
 
+#: How the time-step table names a pulse's quantities (its entry is a rise and
+#: its leave a fall: the pulses are positive).
+PULSE_WORDS = {"t_enter": "50 % entry", "enter_s": "rise 10-90 %", "leave_s": "fall 10-90 %"}
+
+
+def pretty(what: str) -> str:
+    """A reported quantity's name for the table: ``data rise_min_s`` is
+    ``data rise min``, ``NLP t_enter`` is ``NLP 50 % entry``."""
+    head, _, last = what.rpartition(" ")
+    return f"{head} {PULSE_WORDS.get(last, last.replace('_', ' ').removesuffix(' s'))}".strip()
+
+
 def timestep_rows(units: dict[str, dict]) -> list[str]:
     base = point(CONTROL_POINT)
     lines = ["", "## Time step halved", "",
@@ -450,7 +479,7 @@ def timestep_rows(units: dict[str, dict]) -> list[str]:
             worst = max(worst, d / tol)
             if d > tol:
                 bad.append(f"{bench} {what}")
-            lines.append(f"| {bench} | {what} | {x * scale:.4f}{unit} | {y * scale:.4f}{unit} | {(y - x) * scale:+.4f}{unit} | {'yes' if d <= tol else 'NO'} |")
+            lines.append(f"| {bench} | {pretty(what)} | {x * scale:.4f}{unit} | {y * scale:.4f}{unit} | {(y - x) * scale:+.4f}{unit} | {'yes' if d <= tol else 'NO'} |")
     if not compared:
         lines += ["", "- Nothing compared: the step was not halved for a unit that also ran at the full step."]
     else:
@@ -487,6 +516,14 @@ def terminal_rows(units: dict[str, dict]) -> list[str]:
     return lines
 
 
+def durations_line(fleet: dict) -> str:
+    """How long the fleet's workers took per unit, when the report says."""
+    frames = [u["duration_s"] for u in fleet.get("units", []) if u.get("duration_s") and not u["id"].startswith("edge_link") and not u["id"].endswith("_dt")]
+    if not frames:
+        return ""
+    return f" and took {min(frames):.0f} to {max(frames):.0f} s a frame unit on the fleet's workers (about 80 s on the dispatch host)"
+
+
 def engine_line(env: dict, units: dict[str, dict], local: str) -> str:
     """What ran the decks: the fleet's engine when it reported one, else this
     host's for units that are all single local runs."""
@@ -509,7 +546,7 @@ def write_record(fleet: dict, units: dict[str, dict], note: str | None = None) -
     frame_ns = float(json.loads((SIM / gb.BENCHES["prbs"] / "testbench" / "tb.json").read_text())["analyses"][0].split()[2].rstrip("n"))
     lines = [f"# 10BASE-TX edge and jitter -- schematic evidence ({record_id})", "",
              *([f"- **Note**: {note}"] if note else []),
-             *grid_lines(summary, units),
+             *grid_lines(fleet, summary, units),
              "- **Evidence class**: schematic (pre-layout) -- scores no spec row (spec section 2.3); the spec and the limits are `proposed`",
              f"- **DUT**: design/netlist/tx_line_driver.spice (klt netlist --block export of design/tx_line_driver.sch), sha256 {sha256_file(dut)[:16]}",
              f"- **Stimulus**: rtl/eth_10baset.v sha256 {sha256_file(encoder)[:16]} and, for the fast link pulse, rtl/eth_autoneg.v sha256 {sha256_file(autoneg)[:16]}, run in Icarus ({tbv.name} sha256 {sha256_file(tbv)[:16]}); the committed fragments are that output",
@@ -518,7 +555,7 @@ def write_record(fleet: dict, units: dict[str, dict], note: str | None = None) -
              f"- **Engine**: {engine_line(env, units, runner.ngspice_version() if shutil.which('ngspice') else 'ngspice')}",
              "- **Trim codes**: 10-mode, per process corner, provisioned at 27 C / 3.30 V: " + ", ".join(f"{c} {n}" for c, n in CODES.items()) + " (sim/tx-line-driver/records/20261224-140729-42e7d63.md)",
              "- **Points**: " + "; ".join(f"{c} / {t:g} C / {v:g} V" for c, t, v in POINTS) + ". The other 40 points of M45 were not run.",
-             f"- **Payload**: 1024 bits in each of the four patterns (all-zero, all-one, alternating, pseudorandom, seed {st.PRBS_SEED}), the row's length, not shortened: a frame is {frame_ns:g} ns of transient and took about 80 s a unit on the dispatch host; the time step is {gb.DT_NS:g} ns (tstep and tmax).",
+             f"- **Payload**: 1024 bits in each of the four patterns (all-zero, all-one, alternating, pseudorandom, seed {st.PRBS_SEED}), the row's length, not shortened: a frame is {frame_ns:g} ns of transient{durations_line(fleet)}; the time step is {gb.DT_NS:g} ns (tstep and tmax).",
              f"- **Bounds**: rise and fall <= {ns(limits.rise_max_s, 0)} ns, jitter <= {ns(limits.jitter_max_s, 0)} ns peak-to-peak (sim/limits/tx_10baset_timing.json, {limits.status}).",
              "",
              *METHOD,
@@ -538,7 +575,8 @@ def write_record(fleet: dict, units: dict[str, dict], note: str | None = None) -
         if "ungraded" in res:
             fails.append(f"- {u}: {res['ungraded']}")
         if "row15" in res and not res["row15"]["passed"]:
-            fails.append(f"- {u}: " + "; ".join(res["row15"]["failures"][:3]))
+            what = "the control, as planted: " if res.get("fault") else ""
+            fails.append(f"- {u}: {what}" + "; ".join(res["row15"]["failures"][:3]))
         for key, bound in (("mdi_dis_pos", ("max", 0.01)), ("mdi_dis_neg", ("min", -0.01)), ("vclamp_max", ("max", 3.63))):
             if key in res.get("measurements", {}) and not (res["measurements"][key] <= bound[1] if bound[0] == "max" else res["measurements"][key] >= bound[1]):
                 fails.append(f"- {u}: {key} = {res['measurements'][key]:.4g} outside its bound")
