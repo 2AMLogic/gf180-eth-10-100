@@ -39,6 +39,7 @@ def _module(name: str, path: Path):
 gen_tb = _module("clk_mult_gen_tb", SIM_DIR / "clk-mult" / "gen_tb.py")
 loopmath = _module("clk_mult_loopmath", SIM_DIR / "clk-mult" / "loopmath.py")
 campaign = _module("clk_mult_campaign", SIM_DIR / "clk-mult" / "campaign.py")
+headroom = _module("clk_mult_headroom", SIM_DIR / "clk-mult" / "headroom.py")
 
 from harness import cli, corners, pdk, runner, toolchain, testbench  # noqa: E402
 from harness.pdk import PdkConfigError, PdkNotFound  # noqa: E402
@@ -137,6 +138,10 @@ def test_the_noise_amplitude_is_the_density_over_twice_the_sample_interval():
         assert differing == expected
     assert by_id[f"fine_{tag}"]["tmax"] == by_id[f"jit_{tag}_r1"]["tmax"] == gen_tb.JIT_TMAX
     assert by_id[f"fine_{tag}"]["reltol"] < by_id[f"jit_{tag}_r1"]["reltol"] == gen_tb.RELTOL
+    # the ss decks run at the tighter tolerance; every other point and control keeps its own
+    assert campaign.JITTER_RELTOL == {"ss": gen_tb.RELTOL_FINE}
+    assert all(u[2]["reltol"] == gen_tb.RELTOL_FINE for u in units if "_ss_" in u[0])
+    assert all(u[2]["reltol"] == gen_tb.RELTOL for u in units if "_ff_" in u[0] or "_tt_" in u[0])
     # every lock unit carries its own step time; only the 0.9 V starts take the long one
     slow = {uid for uid, _, opt in campaign.lock_units() if opt["t_step"] == gen_tb.T_STEP_SLOW}
     assert slow == {"lock_floor_ss_-40c_2.97v", "rzero_floor_ss_-40c_2.97v"}
@@ -1100,3 +1105,21 @@ def test_a_split_submit_attaches_through_its_shard_map(tmp_path, monkeypatch, ca
     assert [c[c.index("--job-status") + 1] for c in seen[-3:]] == jobs
     for job in jobs:
         assert (tmp_path / f"lock.{job}.status.json").is_file()
+
+
+def test_the_headroom_bench_bids_the_pump_copies_from_the_design_bias_up_to_the_m4_limit():
+    """The copies are wired as the lock deck's replicas, stepped from the
+    control range's floor to VDD - 0.2 V, and every export is a plateau or a
+    saturation margin."""
+    lines = headroom.fragment().splitlines()
+    assert [line for line in gen_tb.circuit() if line.startswith(("Xpup ", "Xpdn "))] == [
+        "Xpup calvdd 0 nbcal pbcal cup calvdd 0 pll_cp", "Xpdn 0 calvdd nbcal pbcal cdn calvdd 0 pll_cp"]
+    for k, vctl in enumerate(headroom.STEPS):
+        assert f"Xpup{k} vdd 0 nb pb cup{k} vdd 0 pll_cp" in lines and f"Xpdn{k} 0 vdd nb pb cdn{k} vdd 0 pll_cp" in lines
+        assert f"Vctl{k} ctl{k} 0 {'{vdd_val-0.2}' if vctl is None else repr(vctl)}" in lines
+    assert "MBN nb nb 0 0 nfet_03v3 w=20u l=1u" in lines and "XB nb pb vdd 0 pll_bias" in lines
+    spec = headroom.manifest()
+    assert spec["analyses"][0] == "op" and len(spec["measure"]) == len(headroom.STEPS) * 10
+    assert "let src_vds0 = abs(@m.xpup0.mpl[vds])" in spec["analyses"] and "let i_dn5 = -i(Vcdn5)" in spec["analyses"]
+    assert [p[3] for p in headroom.POINTS] == [p[3] for p in gen_tb.JIT_POINTS] and headroom.STEPS[-1] is None
+    assert gen_tb.VC_LO == headroom.STEPS[0]

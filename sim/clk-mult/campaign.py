@@ -79,6 +79,8 @@ PDKT = {"tt": "typical", "ff": "ff", "ss": "ss", "res_ff": "typical", "res_ss": 
 #: at the estimated lock voltage) that sized the committed jitter decks.
 S_IN_ESTIMATE = {"tt_27c_3.30v": 3.8866e-24, "ff_-40c_3.63v": 6.31441e-24,
                  "ss_125c_3.63v": 2.56173e-24, "ss_-40c_2.97v": 3.65885e-24}
+#: reltol of the jitter decks by MOS family; the others take the nominal one.
+JITTER_RELTOL = {"ss": gen_tb.RELTOL_FINE}
 #: Two-sided 95 % Student-t quantiles by degrees of freedom (1..10).
 T975 = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228)
 
@@ -109,8 +111,11 @@ def jitter_units() -> list[tuple[str, PvtPoint, dict]]:
         vc = gen_tb.clamp_voltage(vc_target, gen_tb.KVCO[ref])
         s1 = S_IN_ESTIMATE[ref]
         na = math.sqrt(s1 / (2 * gen_tb.JIT_NT))
+        # The ss decks did not converge at the default tolerance on the fleet
+        # (jobs klt-sim-6520c702a502: timestep too small at the pump output node
+        # 8 to 11 us in, as the loop pulls in); they run at the tighter one.
         nominal = {"vc0": vc, "na": na, "tmax": gen_tb.JIT_TMAX, "seed": gen_tb.JIT_SEED,
-                   "reltol": gen_tb.RELTOL}
+                   "reltol": JITTER_RELTOL.get(corner, gen_tb.RELTOL)}
         for r in range(REALIZATIONS):
             units.append((f"jit_{point.corner_id}_r{r + 1}", point, {**nominal, "seed": gen_tb.JIT_SEED + r}))
         if ref == "tt_27c_3.30v":
@@ -716,7 +721,10 @@ def jitter_record(results: dict, identifier: str | None = None) -> str:
               "At TT, floor is the zero-current control, fine repeats the nominal realization "
               "at reltol 1e-4 against the nominal 1e-3 (the adaptive step, not the maximum "
               "timestep, sets the step count), floorfine is the floor at that tolerance, and "
-              "free holds the detector in reset and both filter nodes at the start bias.", "",
+              "free holds the detector in reset and both filter nodes at the start bias. "
+              "The ss decks run at reltol 1e-4: at 1e-3 the simulator stopped 8 to 11 us "
+              "into the pull-in with a timestep too small at the pump output node (jobs "
+              "klt-sim-6520c702a502, the first launch).", "",
               "| unit | seed | reltol | max step (ps) | noise σ (A) | window p-p (ps) | rms (ps) | "
               "cycle rms (ps) | fitted period offset (ps) | L4 period error (ppm) | "
               "max phase error (ns) | slip violations | VCTL (V) | verdict |", "|" + "---|" * 14]
