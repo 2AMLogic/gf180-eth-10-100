@@ -138,10 +138,12 @@ def test_the_noise_amplitude_is_the_density_over_twice_the_sample_interval():
         assert differing == expected
     assert by_id[f"fine_{tag}"]["tmax"] == by_id[f"jit_{tag}_r1"]["tmax"] == gen_tb.JIT_TMAX
     assert by_id[f"fine_{tag}"]["reltol"] < by_id[f"jit_{tag}_r1"]["reltol"] == gen_tb.RELTOL
-    # the ss decks run at the tighter tolerance; every other point and control keeps its own
+    # the ss decks run at the tighter tolerance; every other point keeps its own, and the
+    # only other decks there are the two TT tolerance controls
     assert campaign.JITTER_RELTOL == {"ss": gen_tb.RELTOL_FINE}
-    assert all(u[2]["reltol"] == gen_tb.RELTOL_FINE for u in units if "_ss_" in u[0])
-    assert all(u[2]["reltol"] == gen_tb.RELTOL for u in units if "_ff_" in u[0] or "_tt_" in u[0])
+    tight = {uid for uid, _, opt in units if opt["reltol"] == gen_tb.RELTOL_FINE}
+    assert tight == {uid for uid, _, _ in units if "_ss_" in uid} | {f"fine_{tag}", f"floorfine_{tag}"}
+    assert all(u[2]["reltol"] == gen_tb.RELTOL for u in units if "_ff_" in u[0])
     # every lock unit carries its own step time; only the 0.9 V starts take the long one
     slow = {uid for uid, _, opt in campaign.lock_units() if opt["t_step"] == gen_tb.T_STEP_SLOW}
     assert slow == {"lock_floor_ss_-40c_2.97v", "rzero_floor_ss_-40c_2.97v"}
@@ -1123,3 +1125,100 @@ def test_the_headroom_bench_bids_the_pump_copies_from_the_design_bias_up_to_the_
     assert "let src_vds0 = abs(@m.xpup0.mpl[vds])" in spec["analyses"] and "let i_dn5 = -i(Vcdn5)" in spec["analyses"]
     assert [p[3] for p in headroom.POINTS] == [p[3] for p in gen_tb.JIT_POINTS] and headroom.STEPS[-1] is None
     assert gen_tb.VC_LO == headroom.STEPS[0]
+
+
+def test_a_transient_that_stops_after_the_step_keeps_the_readings_before_it(tmp_path, monkeypatch):
+    """ngspice goes on exporting after a transient aborts. A lock deck that
+    stopped inside the step response keeps its acquisition and pre-step L4
+    readings, flagged as read before the abort; nothing after the step, and
+    nothing at all for a jitter deck or a stop before the step."""
+    kit = campaign_stage_paths(tmp_path, monkeypatch)
+    attempt, fleet = submit_to_test_worker(tmp_path, monkeypatch, kit, group="lock")
+    index = json.loads((attempt / "units.json").read_text())
+    monkeypatch.setattr(campaign, "SIM", tmp_path / "sim")
+    worker = Path(fleet["outdir"])
+    uid = "lock_tt_27c_3.30v"
+    streams = worker / uid
+    streams.mkdir(parents=True)
+    complete = {"locked": 0, "lock_hold": 0.0, "dt0_mean": -8.1e-9, "dt0_maxabs": 8.15e-9, "f_err_ppm": 22.0,
+                "vctl_avg": 1.775, "w_up": 2.7e-10, "w_dn": 8.4e-9, "i_up": 2.94e-6, "t_wide_last": 31.9e-6,
+                "t_wide_last_rel": 31.85e-6, "e_pos": 8e-10, "t_settle": -1.0, "kvco": 0.0, "c1": 0.0}
+    text = "".join(f"m_{name} = {value}\n" for name, value in complete.items())
+    (streams / "stdout.bin").write_text(text)
+    (streams / "stderr.bin").write_text(
+        'doAnalyses: TRAN:  Timestep too small; time = 3.23618e-05, timestep = 1.25e-22: trouble with node "vpbcal#branch"\n'
+        "tran simulation(s) aborted\n")
+    fleet["units"].append({"id": uid, "status": "pass", "exit_code": 0})
+    (attempt / "report.json").write_text(json.dumps(fleet))
+    unit = campaign.unit_results("lock")["units"][uid]
+    assert unit["status"] == "failed" and "transient aborted at 32.4 us; readings before the reference step kept" in unit["message"]
+    # before the step: kept; after it: gone
+    assert {"dt0_mean", "w_dn", "vctl_avg", "lock_hold", "i_up"} <= set(unit["measurements"])
+    assert not {"e_pos", "t_settle", "kvco", "c1"} & set(unit["measurements"])
+    assert [f["measurement"] for f in unit["failures"]] == ["locked", "lock_hold", "dt0_maxabs"]
+    verdict = campaign.unit_verdict(unit)
+    assert verdict.startswith("locked min=1 (got 0)") and verdict.endswith(
+        "[transient stopped after the step: transient aborted at 32.4 us; readings before the reference step kept]")
+    record = campaign.lock_record(campaign.unit_results("lock"))
+    row = next(line for line in record.splitlines() if line.startswith(f"| {uid} |"))
+    assert row.startswith(f"| {uid} | 1.684 | n/a | 0 | 31.85 | -8.1 / 8.15 | 1.775 |"), row
+    assert not campaign.campaign_passes("lock", campaign.unit_results("lock"))
+    # before the step: nothing is kept
+    (streams / "stderr.bin").write_text("doAnalyses: TRAN:  Timestep too small; time = 1.0e-05, timestep = 1e-22\n")
+    unit = campaign.unit_results("lock")["units"][uid]
+    assert unit["status"] == "failed" and not unit["measurements"] and "|" not in campaign.unit_verdict(unit)
+    assert "simulator diagnostic" in unit["message"]
+    # a jitter deck keeps nothing unless the whole capture ran
+    (streams / "stdout.bin").write_text("m_jit8_pp = 1e-11\nm_n_tj = 2048\n")
+    (streams / "stderr.bin").write_text("doAnalyses: TRAN:  Timestep too small; time = 2.0e-05, timestep = 1e-22\n")
+    jit = next(u for u in index if index[u]["group"] == "jitter")
+    (worker / jit).mkdir(parents=True)
+    (worker / jit / "stdout.bin").write_text((streams / "stdout.bin").read_text())
+    (worker / jit / "stderr.bin").write_text((streams / "stderr.bin").read_text())
+    fleet["units"].append({"id": jit, "status": "pass", "exit_code": 0})
+    (attempt / "report.json").write_text(json.dumps(fleet))
+    monkeypatch.setattr(campaign, "read_submit", lambda group: {**campaign.read_submit(group), "attempt": attempt.name}
+                        if group == "lock" else {**campaign.read_submit(group), "attempt": attempt.name})
+    units = {u["id"]: u for u in fleet["units"] if u["id"] == jit}
+    assert campaign.aborted([(streams / "stderr.bin").read_text()]) == 2.0e-05
+    assert campaign.aborted(["nothing here"]) is None
+    assert campaign.complete_before(2.0e-05, {**index[jit]}) == () and campaign.complete_before(None, {**index[uid]}) == ()
+    assert campaign.complete_before(3.0e-05, {**index[uid]}) == campaign.PRE_STEP
+    assert campaign.complete_before(1.0e-05, {**index[uid]}) == ()
+
+
+def test_the_jitter_record_names_each_reading_under_its_own_heading(tmp_path, monkeypatch):
+    """A returned jitter unit's row carries its noise amplitude from its own
+    options, so the peak-to-peak residual sits under its heading and not under
+    the amplitude's; every row is as wide as the heading."""
+    kit = campaign_stage_paths(tmp_path, monkeypatch)
+    attempt, fleet = submit_to_test_worker(tmp_path, monkeypatch, kit, group="jitter")
+    index = json.loads((attempt / "units.json").read_text())
+    monkeypatch.setattr(campaign, "SIM", tmp_path / "sim")
+    worker = Path(fleet["outdir"])
+    for uid, exported in {"jit_ff_-40c_3.63v_r1": {"n_tj": 2048, "jit8_pp": 3.5381846836e-10, "jit8_rms": 5.3604323815e-11,
+                                                   "phase_max": 9.5506454981e-09},
+                          "floor_tt_27c_3.30v": {"n_tj": 2048, "jit8_pp": 1.132e-11, "jit8_rms": 1.313e-11}}.items():
+        streams = worker / uid
+        streams.mkdir(parents=True)
+        exported = {name: exported.get(name, 0) for name in index[uid]["grading"]["measure"]}
+        (streams / "stdout.bin").write_text("".join(f"m_{n} = {v}\n" for n, v in exported.items()))
+        (streams / "stderr.bin").write_text("")
+        fleet["units"].append({"id": uid, "status": "pass", "exit_code": 0})
+    (attempt / "report.json").write_text(json.dumps(fleet))
+    record = campaign.jitter_record(campaign.unit_results("jitter"))
+    rows = {}
+    for line in record.splitlines():
+        if line.startswith("| "):
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            rows[cells[0]] = cells
+    heading = rows["unit"]
+    assert len(heading) == 14 and heading[4:7] == ["noise σ (A)", "window p-p (ps)", "rms (ps)"]
+    assert all(len(cells) == 14 for uid, cells in rows.items() if uid.startswith(("jit_", "floor_")))
+    nominal, floor = rows["jit_ff_-40c_3.63v_r1"], rows["floor_tt_27c_3.30v"]
+    assert nominal[1:8] == ["131001", "0.001", "50", "1.777e-07", "353.8", "53.6", "0"]
+    assert nominal[10:13] == ["9.551", "0", "0"]
+    assert nominal[13] == "locked min=1 (got 0); jit8_pp max=3.000000e-10 (got 3.538185e-10)"
+    assert floor[13] == "locked min=1 (got 0)"
+    assert floor[4:7] == ["0", "11.32", "13.13"]
+    assert rows["jit_ss_125c_3.63v_r1"][:13] == ["jit_ss_125c_3.63v_r1", *(["—"] * 12)]

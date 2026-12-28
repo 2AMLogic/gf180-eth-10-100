@@ -1,0 +1,1299 @@
+{
+ "job_id": null,
+ "job_ids": [
+  "klt-sim-35e100a1f5e4",
+  "klt-sim-3ad3964bfa6f",
+  "klt-sim-4c9f1f2fb563"
+ ],
+ "head": "cf6f1d0138536cf930a9ef032c5e658a4810ad3c",
+ "models": {
+  "pdk": "gf180mcuD",
+  "pdk_expect": {
+   "stamp_sha256": "4ca10280ae9f293aa1ff69f0060a52e0026929111bda881503717469b429ce67"
+  }
+ },
+ "dut_sha256": {
+  "vco.spice": "c665739964c152a766514f1f0fa1d471cd8c4bb1c0b1f2d9cfa68b164695797e",
+  "pll.spice": "82c825c38994b7c587e680feafbcf01005c78e5a59cdeea8914cff001f33442c",
+  "pll_rzero.spice": "bbd962dff4c55654d22878944fc8ee64a031e599df4904e539c66e5c76e8c759"
+ },
+ "request_sha256": "6942386c8a87ca020a367f7868956dff80c026aa3e5a41f01d2d1f7bcc447fbe",
+ "toolchain_pins": {
+  "pdk_version": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+  "ngspice_min_major": 46,
+  "python_min": "3.11"
+ },
+ "pdk_revision": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+ "expected": [
+  "lock_tt_27c_3.30v",
+  "rzero_tt_27c_3.30v",
+  "lock_ff_-40c_3.63v",
+  "rzero_ff_-40c_3.63v",
+  "lock_ss_125c_3.63v",
+  "rzero_ss_125c_3.63v",
+  "lock_ss_-40c_2.97v",
+  "rzero_ss_-40c_2.97v",
+  "lock_floor_ss_-40c_2.97v",
+  "rzero_floor_ss_-40c_2.97v",
+  "lock_res_ff_27c_3.30v",
+  "rzero_res_ff_27c_3.30v",
+  "lock_res_ss_27c_3.30v",
+  "rzero_res_ss_27c_3.30v",
+  "lock_mimcap_ff_27c_3.30v",
+  "rzero_mimcap_ff_27c_3.30v",
+  "lock_mimcap_ss_27c_3.30v",
+  "rzero_mimcap_ss_27c_3.30v"
+ ],
+ "fleet": {
+  "status": "pass",
+  "submitted": 18,
+  "passed": 18,
+  "errored": 0,
+  "timed_out": 0,
+  "mode": "decks",
+  "shards": [
+   {
+    "job_id": "klt-sim-35e100a1f5e4",
+    "state": "collected",
+    "error": null,
+    "instance_type": "c7i.4xlarge"
+   },
+   {
+    "job_id": "klt-sim-3ad3964bfa6f",
+    "state": "collected",
+    "error": null,
+    "instance_type": "c7i.4xlarge"
+   },
+   {
+    "job_id": "klt-sim-4c9f1f2fb563",
+    "state": "collected",
+    "error": null,
+    "instance_type": "c6i.4xlarge"
+   }
+  ]
+ },
+ "environment": {
+  "capture": "ok",
+  "simulator": {
+   "requested_binary": "ngspice",
+   "binary_source": "PATH",
+   "selected_path": "/usr/local/bin/ngspice",
+   "version_banner": "******\n** ngspice-47 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2026, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at http://ngspice.sourceforge.net/bugrep.html\n** Creation Date: Mon Dec  7 11:16:27 UTC 2026\n******\n",
+   "version_probe": "ok"
+  },
+  "pdk": {
+   "variant": "gf180mcuD",
+   "root": "/opt/pdk",
+   "stamp_scheme": "sources-sha256",
+   "stamp_sha256": "4ca10280ae9f293aa1ff69f0060a52e0026929111bda881503717469b429ce67",
+   "stamp_text": "open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+   "models_staged": false,
+   "stamp_scope": "executed",
+   "install": null,
+   "store_layout": "flat"
+  },
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8488C",
+  "omp_num_threads": null,
+  "image_manifest": null,
+  "model_inputs": null,
+  "model_inputs_closure": null,
+  "diagnostics": [],
+  "pdk_stamp_comparison": {
+   "status": "match",
+   "expected": {
+    "stamp_sha256": "4ca10280ae9f293aa1ff69f0060a52e0026929111bda881503717469b429ce67"
+   },
+   "required": true
+  },
+  "ngspice_init": null,
+  "threads_per_worker": null
+ },
+ "engine": "47",
+ "units": {
+  "lock_tt_27c_3.30v": {
+   "status": "failed",
+   "message": "transient aborted at 32.4 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.23618e-05, timestep = 1.25e-22: trouble with node \"vpbcal#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 3.1982267386e-05,
+    "t_wide_last_rel": 3.1932267386e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 64.0,
+    "slips0": 0.0,
+    "dt0_mean": -8.129076786e-09,
+    "dt0_maxabs": 8.1495625333e-09,
+    "t_mean": 7.9998221528e-09,
+    "f_err_ppm": 22.230894096,
+    "vctl_avg": 1.775282,
+    "vctl_pp": 0.009747001,
+    "spacing_complete": 1.0,
+    "perr": 5.9845116521e-11,
+    "w_up": 2.6967393165e-10,
+    "w_dn": 8.4023898535e-09,
+    "r_lf": 24944.03,
+    "s_in_1m": 1.2500902886e-23,
+    "s_in_10m": 3.6697509818e-24,
+    "s_in_100m": 2.6987360161e-24,
+    "i_up": 2.935909122e-06,
+    "i_dn": 3.446654389e-06,
+    "i_dd": 0.001078292
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "tt_27c_3.30v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "tt_27c_3.30v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 8.1495625333e-09,
+     "at": "tt_27c_3.30v"
+    }
+   ],
+   "seconds": 1049.902,
+   "options": {
+    "vc_start": 1.6843269291610625,
+    "r_zero": false,
+    "t_step": 2e-05
+   },
+   "corner": "tt",
+   "temp_c": 27.0,
+   "vdd": 3.3,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "rzero_tt_27c_3.30v": {
+   "status": "failed",
+   "message": "transient aborted at 31.3 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.13417e-05, timestep = 1.25e-22: trouble with node \"vcdn#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 3.0862254694e-05,
+    "t_wide_last_rel": 3.0812254694e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 63.0,
+    "slips0": 1.0,
+    "dt0_mean": 2.1667486103e-09,
+    "dt0_maxabs": 1.8812898594e-08,
+    "t_mean": 7.8593565675e-09,
+    "f_err_ppm": 17580.429065,
+    "vctl_avg": 1.789598,
+    "vctl_pp": 0.04516829,
+    "spacing_complete": 1.0,
+    "perr": 6.1984838843e-11,
+    "w_up": 2.6997158953e-10,
+    "w_dn": 3.5663682507e-08,
+    "r_lf": 24944.03,
+    "s_in_1m": 1.2856944927e-23,
+    "s_in_10m": 3.7391989734e-24,
+    "s_in_100m": 2.7366602052e-24,
+    "i_up": 2.9358321783e-06,
+    "i_dn": 3.4484507891e-06,
+    "i_dd": 0.00108874
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "tt_27c_3.30v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "tt_27c_3.30v"
+    },
+    {
+     "measurement": "slips0",
+     "kind": "max",
+     "limit": 0.5,
+     "value": 1.0,
+     "at": "tt_27c_3.30v"
+    },
+    {
+     "measurement": "f_err_ppm",
+     "kind": "max",
+     "limit": 500.0,
+     "value": 17580.429065,
+     "at": "tt_27c_3.30v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 1.8812898594e-08,
+     "at": "tt_27c_3.30v"
+    }
+   ],
+   "seconds": 990.457,
+   "options": {
+    "vc_start": 1.6843269291610625,
+    "r_zero": true,
+    "t_step": 2e-05
+   },
+   "corner": "tt",
+   "temp_c": 27.0,
+   "vdd": 3.3,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "lock_ff_-40c_3.63v": {
+   "status": "failed",
+   "message": "transient aborted at 22 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 2.19517e-05, timestep = 1.25e-22: trouble with node \"vpbcal#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 2.1942028824e-05,
+    "t_wide_last_rel": 2.1892028824e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 64.0,
+    "slips0": 0.0,
+    "dt0_mean": -9.406322911e-09,
+    "dt0_maxabs": 9.455643063e-09,
+    "t_mean": 8.0004697648e-09,
+    "f_err_ppm": -58.72060614,
+    "vctl_avg": 1.333163,
+    "vctl_pp": 0.01177328,
+    "spacing_complete": 1.0,
+    "perr": 7.0102539935e-11,
+    "w_up": 1.8553345419e-10,
+    "w_dn": 9.6022997354e-09,
+    "r_lf": 21119.74,
+    "s_in_1m": 9.1575925946e-24,
+    "s_in_10m": 2.7668058101e-24,
+    "s_in_100m": 2.0637734236e-24,
+    "i_up": 3.130619943e-06,
+    "i_dn": 3.7026909874e-06,
+    "i_dd": 0.001588613
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "ff_-40c_3.63v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "ff_-40c_3.63v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 9.455643063e-09,
+     "at": "ff_-40c_3.63v"
+    }
+   ],
+   "seconds": 777.345,
+   "options": {
+    "vc_start": 1.2641697937114431,
+    "r_zero": false,
+    "t_step": 2e-05
+   },
+   "corner": "ff",
+   "temp_c": -40.0,
+   "vdd": 3.63,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "rzero_ff_-40c_3.63v": {
+   "status": "failed",
+   "message": "transient aborted at 30.6 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.06317e-05, timestep = 1.25e-22: trouble with node \"vcal#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 3.062202015e-05,
+    "t_wide_last_rel": 3.057202015e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 62.0,
+    "slips0": 2.0,
+    "dt0_mean": 5.9532940064e-11,
+    "dt0_maxabs": 2.0175257487e-08,
+    "t_mean": 8.0984682487e-09,
+    "f_err_ppm": -12308.53108,
+    "vctl_avg": 1.326983,
+    "vctl_pp": 0.02021666,
+    "spacing_complete": 1.0,
+    "perr": 5.5904239162e-11,
+    "w_up": 3.1350860996e-09,
+    "w_dn": 1.8459026945e-10,
+    "r_lf": 21119.74,
+    "s_in_1m": 8.9651480696e-24,
+    "s_in_10m": 2.7288721072e-24,
+    "s_in_100m": 2.0428574785e-24,
+    "i_up": 3.1317814325e-06,
+    "i_dn": 3.7034675009e-06,
+    "i_dd": 0.001580698
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "ff_-40c_3.63v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "ff_-40c_3.63v"
+    },
+    {
+     "measurement": "slips0",
+     "kind": "max",
+     "limit": 0.5,
+     "value": 2.0,
+     "at": "ff_-40c_3.63v"
+    },
+    {
+     "measurement": "f_err_ppm",
+     "kind": "min",
+     "limit": -500.0,
+     "value": -12308.53108,
+     "at": "ff_-40c_3.63v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 2.0175257487e-08,
+     "at": "ff_-40c_3.63v"
+    }
+   ],
+   "seconds": 1069.868,
+   "options": {
+    "vc_start": 1.2641697937114431,
+    "r_zero": true,
+    "t_step": 2e-05
+   },
+   "corner": "ff",
+   "temp_c": -40.0,
+   "vdd": 3.63,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "lock_ss_125c_3.63v": {
+   "status": "failed",
+   "message": "transient aborted at 32.4 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.24418e-05, timestep = 1.25e-22: trouble with node \"vcdn#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 3.1982502905e-05,
+    "t_wide_last_rel": 3.1932502905e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 64.0,
+    "slips0": 0.0,
+    "dt0_mean": -7.386945722e-09,
+    "dt0_maxabs": 7.5076536599e-09,
+    "t_mean": 7.9991800675e-09,
+    "f_err_ppm": 102.49156269,
+    "vctl_avg": 2.442645,
+    "vctl_pp": 0.008947047,
+    "spacing_complete": 1.0,
+    "perr": 7.7988042306e-11,
+    "w_up": 3.7098417182e-10,
+    "w_dn": 7.9010201609e-09,
+    "r_lf": 27218.93,
+    "s_in_1m": 1.485104768e-23,
+    "s_in_10m": 4.4691203227e-24,
+    "s_in_100m": 3.3295399209e-24,
+    "i_up": 2.8294628126e-06,
+    "i_dn": 3.2490732001e-06,
+    "i_dd": 0.001215357
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "ss_125c_3.63v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "ss_125c_3.63v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 7.5076536599e-09,
+     "at": "ss_125c_3.63v"
+    }
+   ],
+   "seconds": 912.703,
+   "options": {
+    "vc_start": 2.37542067283753,
+    "r_zero": false,
+    "t_step": 2e-05
+   },
+   "corner": "ss",
+   "temp_c": 125.0,
+   "vdd": 3.63,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "rzero_ss_125c_3.63v": {
+   "status": "failed",
+   "message": "transient aborted at 26.1 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 2.61117e-05, timestep = 1.25e-22: trouble with node \"vcdn#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 2.6102504023e-05,
+    "t_wide_last_rel": 2.6052504023e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 63.0,
+    "slips0": 1.0,
+    "dt0_mean": 1.3938040874e-09,
+    "dt0_maxabs": 2.0084591074e-08,
+    "t_mean": 8.1422399039e-09,
+    "f_err_ppm": -17779.98798,
+    "vctl_avg": 2.413651,
+    "vctl_pp": 0.02448995,
+    "spacing_complete": 1.0,
+    "perr": 7.7479202664e-11,
+    "w_up": 5.6799485378e-09,
+    "w_dn": 3.7412260057e-10,
+    "r_lf": 27218.93,
+    "s_in_1m": 1.4488352076e-23,
+    "s_in_10m": 4.394878688e-24,
+    "s_in_100m": 3.2869256734e-24,
+    "i_up": 2.8308366846e-06,
+    "i_dn": 3.2504306933e-06,
+    "i_dd": 0.001200138
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "ss_125c_3.63v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "ss_125c_3.63v"
+    },
+    {
+     "measurement": "slips0",
+     "kind": "max",
+     "limit": 0.5,
+     "value": 1.0,
+     "at": "ss_125c_3.63v"
+    },
+    {
+     "measurement": "f_err_ppm",
+     "kind": "min",
+     "limit": -500.0,
+     "value": -17779.98798,
+     "at": "ss_125c_3.63v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 2.0084591074e-08,
+     "at": "ss_125c_3.63v"
+    }
+   ],
+   "seconds": 734.946,
+   "options": {
+    "vc_start": 2.37542067283753,
+    "r_zero": true,
+    "t_step": 2e-05
+   },
+   "corner": "ss",
+   "temp_c": 125.0,
+   "vdd": 3.63,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "lock_ss_-40c_2.97v": {
+   "status": "failed",
+   "message": "transient aborted at 33.4 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.33618e-05, timestep = 1.25e-22: trouble with node \"vnbcal#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 3.1982368956e-05,
+    "t_wide_last_rel": 3.1932368956e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 64.0,
+    "slips0": 0.0,
+    "dt0_mean": -6.409985443e-09,
+    "dt0_maxabs": 6.4309987447e-09,
+    "t_mean": 7.9997596941e-09,
+    "f_err_ppm": 30.038235759,
+    "vctl_avg": 1.872297,
+    "vctl_pp": 0.007695738,
+    "spacing_complete": 1.0,
+    "perr": 7.1059450758e-11,
+    "w_up": 3.1854360766e-10,
+    "w_dn": 6.7577021728e-09,
+    "r_lf": 35170.48,
+    "s_in_1m": 1.5793495548e-23,
+    "s_in_10m": 3.9246586188e-24,
+    "s_in_100m": 2.6199457028e-24,
+    "i_up": 2.9278866568e-06,
+    "i_dn": 3.6374438046e-06,
+    "i_dd": 0.0008085576
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "ss_-40c_2.97v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "ss_-40c_2.97v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 6.4309987447e-09,
+     "at": "ss_-40c_2.97v"
+    }
+   ],
+   "seconds": 1312.569,
+   "options": {
+    "vc_start": 1.8004387380027251,
+    "r_zero": false,
+    "t_step": 2e-05
+   },
+   "corner": "ss",
+   "temp_c": -40.0,
+   "vdd": 2.97,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "rzero_ss_-40c_2.97v": {
+   "status": "failed",
+   "message": "transient aborted at 31.7 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.17217e-05, timestep = 1.25e-22: trouble with node \"vnbcal#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 3.1702368148e-05,
+    "t_wide_last_rel": 3.1652368148e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 63.0,
+    "slips0": 1.0,
+    "dt0_mean": 2.1912097464e-09,
+    "dt0_maxabs": 1.9539730382e-08,
+    "t_mean": 7.8728523948e-09,
+    "f_err_ppm": 15893.450649,
+    "vctl_avg": 1.88582,
+    "vctl_pp": 0.02719477,
+    "spacing_complete": 1.0,
+    "perr": 6.723546737e-11,
+    "w_up": 3.2118945562e-10,
+    "w_dn": 2.7895054623e-08,
+    "r_lf": 35170.48,
+    "s_in_1m": 1.614436643e-23,
+    "s_in_10m": 3.9869075806e-24,
+    "s_in_100m": 2.6504549246e-24,
+    "i_up": 2.9271707837e-06,
+    "i_dn": 3.6381945459e-06,
+    "i_dd": 0.00082166
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "ss_-40c_2.97v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "ss_-40c_2.97v"
+    },
+    {
+     "measurement": "slips0",
+     "kind": "max",
+     "limit": 0.5,
+     "value": 1.0,
+     "at": "ss_-40c_2.97v"
+    },
+    {
+     "measurement": "f_err_ppm",
+     "kind": "max",
+     "limit": 500.0,
+     "value": 15893.450649,
+     "at": "ss_-40c_2.97v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 1.9539730382e-08,
+     "at": "ss_-40c_2.97v"
+    }
+   ],
+   "seconds": 1169.446,
+   "options": {
+    "vc_start": 1.8004387380027251,
+    "r_zero": true,
+    "t_step": 2e-05
+   },
+   "corner": "ss",
+   "temp_c": -40.0,
+   "vdd": 2.97,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "lock_floor_ss_-40c_2.97v": {
+   "status": "failed",
+   "message": "simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.24503e-05, timestep = 1.25e-22: trouble with node \"vcdn#branch\"; tran simulation(s) aborted; Error: measure  g_at_step  find(AT) : out of interval; Error: RHS \"(g_at_step > 0.5 ? 0 : 4.2e-05-t_lock)\" invalid; Error: RHS \"(lock_hold > 0 ? t_lock-5e-08 : -1e+30)\" invalid (measurements missing: lock_hold, lock_time, c1, c2)",
+   "measurements": {},
+   "missing": [
+    "lock_hold",
+    "lock_time",
+    "c1",
+    "c2"
+   ],
+   "failures": [],
+   "seconds": 845.827,
+   "options": {
+    "vc_start": 0.9,
+    "r_zero": false,
+    "t_step": 4.2e-05
+   },
+   "corner": "ss",
+   "temp_c": -40.0,
+   "vdd": 2.97
+  },
+  "rzero_floor_ss_-40c_2.97v": {
+   "status": "failed",
+   "message": "simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.07702e-05, timestep = 1.25e-22: trouble with node \"vnbcal#branch\"; tran simulation(s) aborted; Error: measure  g_at_step  find(AT) : out of interval; Error: RHS \"(g_at_step > 0.5 ? 0 : 4.2e-05-t_lock)\" invalid; Error: RHS \"(lock_hold > 0 ? t_lock-5e-08 : -1e+30)\" invalid (measurements missing: lock_hold, lock_time, c1, c2)",
+   "measurements": {},
+   "missing": [
+    "lock_hold",
+    "lock_time",
+    "c1",
+    "c2"
+   ],
+   "failures": [],
+   "seconds": 723.077,
+   "options": {
+    "vc_start": 0.9,
+    "r_zero": true,
+    "t_step": 4.2e-05
+   },
+   "corner": "ss",
+   "temp_c": -40.0,
+   "vdd": 2.97
+  },
+  "lock_res_ff_27c_3.30v": {
+   "status": "failed",
+   "message": "transient aborted at 24.5 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 2.44817e-05, timestep = 1.25e-22: trouble with node \"vpbcal#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 2.4462255914e-05,
+    "t_wide_last_rel": 2.4412255914e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 64.0,
+    "slips0": 0.0,
+    "dt0_mean": -8.120506477e-09,
+    "dt0_maxabs": 8.1386838801e-09,
+    "t_mean": 8.0001862828e-09,
+    "f_err_ppm": -23.2853533,
+    "vctl_avg": 1.775273,
+    "vctl_pp": 0.009705922,
+    "spacing_complete": 1.0,
+    "perr": 6.0577700625e-11,
+    "w_up": 2.6998550143e-10,
+    "w_dn": 8.4060594089e-09,
+    "r_lf": 18716.44,
+    "s_in_1m": 1.2500663166e-23,
+    "s_in_10m": 3.669703432e-24,
+    "s_in_100m": 2.6987095836e-24,
+    "i_up": 2.9359091755e-06,
+    "i_dn": 3.4466541451e-06,
+    "i_dd": 0.001078249
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "res_ff_27c_3.30v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "res_ff_27c_3.30v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 8.1386838801e-09,
+     "at": "res_ff_27c_3.30v"
+    }
+   ],
+   "seconds": 804.813,
+   "options": {
+    "vc_start": 1.6843269291610625,
+    "r_zero": false,
+    "t_step": 2e-05
+   },
+   "corner": "res_ff",
+   "temp_c": 27.0,
+   "vdd": 3.3,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "rzero_res_ff_27c_3.30v": {
+   "status": "failed",
+   "message": "transient aborted at 31.3 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.13417e-05, timestep = 1.25e-22: trouble with node \"vcdn#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 3.0862254694e-05,
+    "t_wide_last_rel": 3.0812254694e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 63.0,
+    "slips0": 1.0,
+    "dt0_mean": 2.1667486103e-09,
+    "dt0_maxabs": 1.8812898594e-08,
+    "t_mean": 7.8593565675e-09,
+    "f_err_ppm": 17580.429065,
+    "vctl_avg": 1.789598,
+    "vctl_pp": 0.04516829,
+    "spacing_complete": 1.0,
+    "perr": 6.1984838843e-11,
+    "w_up": 2.6997158953e-10,
+    "w_dn": 3.5663682507e-08,
+    "r_lf": 18716.44,
+    "s_in_1m": 1.2856944927e-23,
+    "s_in_10m": 3.7391989734e-24,
+    "s_in_100m": 2.7366602052e-24,
+    "i_up": 2.9358321783e-06,
+    "i_dn": 3.4484507891e-06,
+    "i_dd": 0.00108874
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "res_ff_27c_3.30v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "res_ff_27c_3.30v"
+    },
+    {
+     "measurement": "slips0",
+     "kind": "max",
+     "limit": 0.5,
+     "value": 1.0,
+     "at": "res_ff_27c_3.30v"
+    },
+    {
+     "measurement": "f_err_ppm",
+     "kind": "max",
+     "limit": 500.0,
+     "value": 17580.429065,
+     "at": "res_ff_27c_3.30v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 1.8812898594e-08,
+     "at": "res_ff_27c_3.30v"
+    }
+   ],
+   "seconds": 1031.493,
+   "options": {
+    "vc_start": 1.6843269291610625,
+    "r_zero": true,
+    "t_step": 2e-05
+   },
+   "corner": "res_ff",
+   "temp_c": 27.0,
+   "vdd": 3.3,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "lock_res_ss_27c_3.30v": {
+   "status": "failed",
+   "message": "transient aborted at 32.2 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.21617e-05, timestep = 1.25e-22: trouble with node \"vcdn#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 3.198224173e-05,
+    "t_wide_last_rel": 3.193224173e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 64.0,
+    "slips0": 0.0,
+    "dt0_mean": -8.124715777e-09,
+    "dt0_maxabs": 8.1559283264e-09,
+    "t_mean": 8.0002141995e-09,
+    "f_err_ppm": -26.77493225,
+    "vctl_avg": 1.775261,
+    "vctl_pp": 0.009781112,
+    "spacing_complete": 1.0,
+    "perr": 5.9927048882e-11,
+    "w_up": 2.706898116e-10,
+    "w_dn": 8.3869122348e-09,
+    "r_lf": 31171.62,
+    "s_in_1m": 1.2500407807e-23,
+    "s_in_10m": 3.6696541682e-24,
+    "s_in_100m": 2.6986830113e-24,
+    "i_up": 2.935909229e-06,
+    "i_dn": 3.4466539012e-06,
+    "i_dd": 0.00107825
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "res_ss_27c_3.30v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "res_ss_27c_3.30v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 8.1559283264e-09,
+     "at": "res_ss_27c_3.30v"
+    }
+   ],
+   "seconds": 1496.36,
+   "options": {
+    "vc_start": 1.6843269291610625,
+    "r_zero": false,
+    "t_step": 2e-05
+   },
+   "corner": "res_ss",
+   "temp_c": 27.0,
+   "vdd": 3.3,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "rzero_res_ss_27c_3.30v": {
+   "status": "failed",
+   "message": "transient aborted at 31.3 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.13417e-05, timestep = 1.25e-22: trouble with node \"vcdn#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 3.0862254694e-05,
+    "t_wide_last_rel": 3.0812254694e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 63.0,
+    "slips0": 1.0,
+    "dt0_mean": 2.1667486103e-09,
+    "dt0_maxabs": 1.8812898594e-08,
+    "t_mean": 7.8593565675e-09,
+    "f_err_ppm": 17580.429065,
+    "vctl_avg": 1.789598,
+    "vctl_pp": 0.04516829,
+    "spacing_complete": 1.0,
+    "perr": 6.1984838843e-11,
+    "w_up": 2.6997158953e-10,
+    "w_dn": 3.5663682507e-08,
+    "r_lf": 31171.62,
+    "s_in_1m": 1.2856944927e-23,
+    "s_in_10m": 3.7391989734e-24,
+    "s_in_100m": 2.7366602052e-24,
+    "i_up": 2.9358321783e-06,
+    "i_dn": 3.4484507891e-06,
+    "i_dd": 0.00108874
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "res_ss_27c_3.30v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "res_ss_27c_3.30v"
+    },
+    {
+     "measurement": "slips0",
+     "kind": "max",
+     "limit": 0.5,
+     "value": 1.0,
+     "at": "res_ss_27c_3.30v"
+    },
+    {
+     "measurement": "f_err_ppm",
+     "kind": "max",
+     "limit": 500.0,
+     "value": 17580.429065,
+     "at": "res_ss_27c_3.30v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 1.8812898594e-08,
+     "at": "res_ss_27c_3.30v"
+    }
+   ],
+   "seconds": 1391.32,
+   "options": {
+    "vc_start": 1.6843269291610625,
+    "r_zero": true,
+    "t_step": 2e-05
+   },
+   "corner": "res_ss",
+   "temp_c": 27.0,
+   "vdd": 3.3,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "lock_mimcap_ff_27c_3.30v": {
+   "status": "failed",
+   "message": "transient aborted at 32.3 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.22617e-05, timestep = 1.25e-22: trouble with node \"vcdn#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 3.1982243923e-05,
+    "t_wide_last_rel": 3.1932243923e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 64.0,
+    "slips0": 0.0,
+    "dt0_mean": -8.126654577e-09,
+    "dt0_maxabs": 8.1484051407e-09,
+    "t_mean": 7.9998226033e-09,
+    "f_err_ppm": 22.174589875,
+    "vctl_avg": 1.775222,
+    "vctl_pp": 0.01079222,
+    "spacing_complete": 1.0,
+    "perr": 5.9598633457e-11,
+    "w_up": 2.7029843876e-10,
+    "w_dn": 8.3986424461e-09,
+    "r_lf": 24944.03,
+    "s_in_1m": 1.2499428098e-23,
+    "s_in_10m": 3.6694616855e-24,
+    "s_in_100m": 2.6985770949e-24,
+    "i_up": 2.9359094427e-06,
+    "i_dn": 3.4466529254e-06,
+    "i_dd": 0.001078205
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "mimcap_ff_27c_3.30v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "mimcap_ff_27c_3.30v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 8.1484051407e-09,
+     "at": "mimcap_ff_27c_3.30v"
+    }
+   ],
+   "seconds": 1499.109,
+   "options": {
+    "vc_start": 1.6843269291610625,
+    "r_zero": false,
+    "t_step": 2e-05
+   },
+   "corner": "mimcap_ff",
+   "temp_c": 27.0,
+   "vdd": 3.3,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "rzero_mimcap_ff_27c_3.30v": {
+   "status": "failed",
+   "message": "transient aborted at 30.8 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.08417e-05, timestep = 1.25e-22: trouble with node \"vcdn#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 3.070621266e-05,
+    "t_wide_last_rel": 3.065621266e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 63.0,
+    "slips0": 1.0,
+    "dt0_mean": 3.5842835756e-09,
+    "dt0_maxabs": 1.8929482029e-08,
+    "t_mean": 7.8437683785e-09,
+    "f_err_ppm": 19528.952682,
+    "vctl_avg": 1.794705,
+    "vctl_pp": 0.02978853,
+    "spacing_complete": 1.0,
+    "perr": 6.4350050271e-11,
+    "w_up": 2.7292578363e-10,
+    "w_dn": 3.1448751103e-08,
+    "r_lf": 24944.03,
+    "s_in_1m": 1.2983879033e-23,
+    "s_in_10m": 3.7639272705e-24,
+    "s_in_100m": 2.7501487635e-24,
+    "i_up": 2.9354321972e-06,
+    "i_dn": 3.4478090458e-06,
+    "i_dd": 0.001090103
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "mimcap_ff_27c_3.30v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "mimcap_ff_27c_3.30v"
+    },
+    {
+     "measurement": "slips0",
+     "kind": "max",
+     "limit": 0.5,
+     "value": 1.0,
+     "at": "mimcap_ff_27c_3.30v"
+    },
+    {
+     "measurement": "f_err_ppm",
+     "kind": "max",
+     "limit": 500.0,
+     "value": 19528.952682,
+     "at": "mimcap_ff_27c_3.30v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 1.8929482029e-08,
+     "at": "mimcap_ff_27c_3.30v"
+    }
+   ],
+   "seconds": 1381.3,
+   "options": {
+    "vc_start": 1.6843269291610625,
+    "r_zero": true,
+    "t_step": 2e-05
+   },
+   "corner": "mimcap_ff",
+   "temp_c": 27.0,
+   "vdd": 3.3,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "lock_mimcap_ss_27c_3.30v": {
+   "status": "failed",
+   "message": "transient aborted at 32.3 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.22617e-05, timestep = 1.25e-22: trouble with node \"vcdn#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 3.1982264618e-05,
+    "t_wide_last_rel": 3.1932264618e-05,
+    "lock_hold": 0.0,
+    "locked": 0.0,
+    "pairs0": 64.0,
+    "slips0": 0.0,
+    "dt0_mean": -8.126453992e-09,
+    "dt0_maxabs": 8.1559679822e-09,
+    "t_mean": 8.0001998622e-09,
+    "f_err_ppm": -24.98277919,
+    "vctl_avg": 1.775276,
+    "vctl_pp": 0.00888237,
+    "spacing_complete": 1.0,
+    "perr": 6.0362443793e-11,
+    "w_up": 2.698529038e-10,
+    "w_dn": 8.3881405925e-09,
+    "r_lf": 24944.03,
+    "s_in_1m": 1.2500871599e-23,
+    "s_in_10m": 3.669747553e-24,
+    "s_in_100m": 2.6987357363e-24,
+    "i_up": 2.935909122e-06,
+    "i_dn": 3.446654389e-06,
+    "i_dd": 0.001078272
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "mimcap_ss_27c_3.30v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 0.0,
+     "at": "mimcap_ss_27c_3.30v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 8.1559679822e-09,
+     "at": "mimcap_ss_27c_3.30v"
+    }
+   ],
+   "seconds": 1482.408,
+   "options": {
+    "vc_start": 1.6843269291610625,
+    "r_zero": false,
+    "t_step": 2e-05
+   },
+   "corner": "mimcap_ss",
+   "temp_c": 27.0,
+   "vdd": 3.3,
+   "unavailable": [
+    "lock_time"
+   ]
+  },
+  "rzero_mimcap_ss_27c_3.30v": {
+   "status": "failed",
+   "message": "transient aborted at 32.4 us; readings before the reference step kept. simulator diagnostic: doAnalyses: TRAN:  Timestep too small; time = 3.23818e-05, timestep = 1.25e-22: trouble with node \"vpbcal#branch\"; tran simulation(s) aborted; Error: measure  vc1_0  find(AT) : out of interval; Error: measure  vc1_1  find(AT) : out of interval; Error: measure  vc2_0  find(AT) : out of interval",
+   "measurements": {
+    "t_wide_last": 3.1982256425e-05,
+    "t_wide_last_rel": 3.1932256425e-05,
+    "lock_hold": 3.3733661923e-09,
+    "lock_time": 1.9946626634e-05,
+    "locked": 0.0,
+    "pairs0": 64.0,
+    "slips0": 0.0,
+    "dt0_mean": -1.073144513e-08,
+    "dt0_maxabs": 1.9242998956e-08,
+    "t_mean": 8.0708219865e-09,
+    "f_err_ppm": -8852.748319,
+    "vctl_avg": 1.765741,
+    "vctl_pp": 0.01083308,
+    "spacing_complete": 1.0,
+    "perr": 6.3885599387e-11,
+    "w_up": 7.4341173474e-10,
+    "w_dn": 2.7269884742e-10,
+    "r_lf": 24944.03,
+    "s_in_1m": 1.2265598815e-23,
+    "s_in_10m": 3.6236454749e-24,
+    "s_in_100m": 2.6734424458e-24,
+    "i_up": 2.9367048521e-06,
+    "i_dn": 3.4469039563e-06,
+    "i_dd": 0.00106968
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "mimcap_ss_27c_3.30v"
+    },
+    {
+     "measurement": "lock_hold",
+     "kind": "min",
+     "limit": 5e-06,
+     "value": 3.3733661923e-09,
+     "at": "mimcap_ss_27c_3.30v"
+    },
+    {
+     "measurement": "f_err_ppm",
+     "kind": "min",
+     "limit": -500.0,
+     "value": -8852.748319,
+     "at": "mimcap_ss_27c_3.30v"
+    },
+    {
+     "measurement": "dt0_maxabs",
+     "kind": "max",
+     "limit": 2e-09,
+     "value": 1.9242998956e-08,
+     "at": "mimcap_ss_27c_3.30v"
+    }
+   ],
+   "seconds": 1437.362,
+   "options": {
+    "vc_start": 1.6843269291610625,
+    "r_zero": true,
+    "t_step": 2e-05
+   },
+   "corner": "mimcap_ss",
+   "temp_c": 27.0,
+   "vdd": 3.3
+  }
+ }
+}

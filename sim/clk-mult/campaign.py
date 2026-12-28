@@ -397,6 +397,31 @@ ABSENT_TIMESTAMP_RHS = {
 }
 
 
+#: Read before the reference step: complete when a transient aborts after it.
+PRE_STEP = ("lock_time", "lock_hold", "t_wide_last", "t_wide_last_rel", "locked", "pairs0", "slips0", "dt0_mean",
+            "dt0_maxabs", "t_mean", "f_err_ppm", "vctl_avg", "vctl_pp", "spacing_complete", "perr", "w_up", "w_dn",
+            "i_dd", "vin_op", "nb_avg", "pb_avg", "r_lf",
+            # the operating point and the noise density follow the pre-step averages alone
+            "i_up", "i_dn", "s_in_1m", "s_in_10m", "s_in_100m")
+ABORT_RE = re.compile(r"Timestep too small; time = ([0-9.e+-]+)")
+
+
+def aborted(streams: list[str]) -> float | None:
+    """The time at which the transient aborted, or ``None`` when it did not."""
+    found = [ABORT_RE.search(text) for text in streams]
+    return min(float(m.group(1)) for m in found if m) if any(found) else None
+
+
+def complete_before(stopped: float | None, meta: dict) -> tuple[str, ...]:
+    """The readings a lock deck keeps although its transient aborted at
+    ``stopped``: every reading before the reference step when the transient
+    ran past it, otherwise none. A jitter deck's fit needs its whole capture,
+    so an aborted jitter deck keeps nothing."""
+    if stopped is None or meta["experiment"] != "clk-mult-lock" or stopped < meta["options"]["t_step"]:
+        return ()
+    return PRE_STEP
+
+
 def diagnostics(streams: list[str], missing_pulse_end: bool) -> list[str]:
     """Simulator errors, accounting for the optional timestamp in older decks."""
     found = [match.group().strip() for text in streams for match in DIAGNOSTIC_RE.finditer(text)]
@@ -489,15 +514,25 @@ def unit_results(group: str) -> dict[str, dict]:
                 reason = ("simulator diagnostic: " + "; ".join(errors[:5]) if errors
                           else "a captured stream is missing, so errors cannot be ruled out")
                 message = f"{reason} ({message})" if verdict == "failed" else reason
-                verdict, measurements = "failed", {}
+                verdict = "failed"
+                # A transient that stopped after the step time leaves the readings
+                # taken before it complete; nothing after it is kept.
+                stopped = aborted(captured)
+                keep = complete_before(stopped, meta)
+                measurements = {k: v for k, v in measurements.items() if k in keep}
+                if keep:
+                    message = f"transient aborted at {stopped * 1e6:.3g} us; readings before the reference step kept. {reason}"
+                    missing = [n for n in missing if n in PRE_STEP]
         # The scalar-export interface has no null value. Check the presence
         # of every declared export and the simulator diagnostics above before
         # decoding an explicitly unavailable conditional measurement.
         unavailable = [name for name, value in measurements.items() if value == gen_tb.UNAVAILABLE]
         for name in unavailable:
             del measurements[name]
-        failures = report.evaluate_checks(grading["checks"], [_point_result(meta, verdict, measurements, message)],
-                                          {}, {}) if verdict == "ok" else []
+        # the checks score whatever readings a unit kept, so an aborted deck shows
+        # which of them its pre-step readings fail
+        failures = report.evaluate_checks(grading["checks"], [_point_result(meta, "ok" if measurements else verdict,
+                                                                          measurements, message)], {}, {}) if measurements else []
         results[uid] = {"status": verdict, "message": message, "measurements": measurements,
                         "missing": missing, "failures": failures, "seconds": unit.get("duration_s"),
                         "options": meta["options"], "corner": meta["corner"], "temp_c": meta["temp_c"],
@@ -598,7 +633,7 @@ def unit_verdict(unit, negative=False, free=False):
         return "missing"
     if unit["status"] == "unverified":
         return f"unverified: {unit['message']}"
-    if unit["status"] != "ok":
+    if unit["status"] != "ok" and not unit.get("measurements"):
         return f"simulation error: {unit['message']}"
     failures = unit["failures"]
     m = unit["measurements"]
@@ -608,6 +643,9 @@ def unit_verdict(unit, negative=False, free=False):
         verdict = "; ".join(report.describe_failure(f) for f in failures)
     else:
         verdict = "free-running" if free else "in lock"
+    if unit["status"] != "ok":
+        # readings kept from a transient that stopped after the reference step
+        verdict += f" [transient stopped after the step: {unit['message'].split('. simulator diagnostic')[0]}]"
     if "pairs0" in m and m.get("slips0", 0) > 0:
         verdict += f"; incomplete pre-step baseline ({m['pairs0']:g} paired slots)"
     if "pairs1" in m and m.get("slips1", 0) > 0:
@@ -655,7 +693,7 @@ def lock_record(results: dict, identifier: str | None = None) -> str:
         unit = results["units"].get(uid)
         negative = uid.startswith("rzero_")
         verdict = unit_verdict(unit, negative=negative)
-        if not unit or unit["status"] != "ok":
+        if not unit or not unit["measurements"]:
             lines.append("| " + " | ".join([uid, *(["—"] * 17), verdict]) + " |")
             continue
         m = unit["measurements"]
@@ -731,12 +769,12 @@ def jitter_record(results: dict, identifier: str | None = None) -> str:
     for uid in expected_units("jitter", results):
         unit = results["units"].get(uid)
         verdict = unit_verdict(unit, free=uid.startswith("free_"))
-        if not unit or unit["status"] != "ok":
+        if not unit or not unit["measurements"]:
             lines.append("| " + " | ".join([uid, *(["—"] * 12), verdict]) + " |")
             continue
         m, opt = unit["measurements"], unit["options"]
         cols = [uid, str(opt.get("seed", "not recorded")), str(opt.get("reltol", gen_tb.RELTOL)),
-                reading(opt, "tmax", 1e12),
+                reading(opt, "tmax", 1e12), reading(opt, "na"),
                 reading(m, "jit8_pp", 1e12), reading(m, "jit8_rms", 1e12),
                 reading(m, "per_rms", 1e12), reading(m, "per_fit_ps"), reading(m, "f_err_ppm"),
                 reading(m, "phase_max", 1e9) if m.get("phase_max", -1) >= 0 else "n/a",
