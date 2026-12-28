@@ -525,17 +525,20 @@ def _campaign(monkeypatch, tmp_path):
     monkeypatch.setenv("GF180_PDK_PATH", str(tmp_path))  # never read: no PDK here
     spec.loader.exec_module(campaign)
     monkeypatch.setattr(campaign, "RECORDS", tmp_path)
+    monkeypatch.setattr(campaign, "BUILD", tmp_path / "build")
+    monkeypatch.setattr(campaign, "STAGE", campaign.BUILD / "stage")
+    monkeypatch.setattr(campaign, "OUT", campaign.BUILD / "fleet")
     return campaign
 
 
-def test_halved_step_halves_tstep_and_tmax_and_nothing_else():
-    campaign = _campaign(pytest.MonkeyPatch(), pytest.MonkeyPatch())
+def test_halved_step_halves_tstep_and_tmax_and_nothing_else(monkeypatch, tmp_path):
+    campaign = _campaign(monkeypatch, tmp_path)
     out = campaign.halved_step(["tran 0.5n 110550n 0 0.5n", "let mdi = v(mdi_p) - v(mdi_m)", "wrdata mdi.txt mdi"])
     assert out == ["tran 0.25n 110550n 0 0.25n", "let mdi = v(mdi_p) - v(mdi_m)", "wrdata mdi.txt mdi"]
 
 
-def test_the_plan_covers_five_points_five_benches_the_control_and_the_half_step():
-    campaign = _campaign(pytest.MonkeyPatch(), pytest.MonkeyPatch())
+def test_the_plan_covers_five_points_five_benches_the_control_and_the_half_step(monkeypatch, tmp_path):
+    campaign = _campaign(monkeypatch, tmp_path)
     units = campaign.plan()
     assert len(units) == 28 and len({u for u, *_ in units}) == 28
     assert [u for u, b, _, x in units if b == "link" and not x] == [f"edge_link_{campaign.point(p).corner_id}" for p in campaign.POINTS]
@@ -556,6 +559,91 @@ def test_stage_refuses_a_fragment_that_is_not_the_encoders_output(monkeypatch, t
     monkeypatch.setattr(campaign.gb, "pattern", lambda name: ([(500, 1, 1), (600, 0, 0)], [], 700.0))
     with pytest.raises(SystemExit, match="not the encoder's output"):
         campaign.stage()
+
+
+@pytest.fixture
+def link_campaign(monkeypatch, tmp_path):
+    """Stage just the fs link-pulse deck without requiring a PDK or an RTL simulator."""
+    c = _campaign(monkeypatch, tmp_path)
+    pdk = c.pdk_mod.Pdk("gf180", tmp_path / "gf180mcuD", "gf180mcuD", "test", "models.lib")
+    monkeypatch.setattr(c.pdk_mod, "find_pdk", lambda _: pdk)
+    pt = c.point(("fs", 27.0, 3.3))
+    unit = c.uid("link", pt)
+    monkeypatch.setattr(c, "plan", lambda: [(unit, "link", pt, {})])
+    monkeypatch.setattr(c.gb, "pattern", lambda bench: (st.parse_fragment(FRAGMENTS[bench].read_text()), [], 0))
+    return c, unit
+
+
+def completed_link(c, unit, source):
+    """Write the klt report and receipt for the files currently staged."""
+    req = json.loads(c.stage().read_text())["decks"][0]
+    deck = c.BUILD / req["deck"]
+    files = ("transformer_ct.spice", "ref_network.spice", "tx_line_driver.spice", "tx_edge_link.spice")
+    includes = {name: c.sha256_file(c.STAGE / name) for name in files}
+    tree = (c.OUT if source == "fleet" else c.BUILD / f"local-{unit}") / unit
+    tree.mkdir(parents=True, exist_ok=True)
+    times, values = pulses(2)
+    (tree / "mdi.txt").write_text("".join(f"{t} {v}\n" for t, v in zip(times, values, strict=True)))
+    (tree / c.batch.SCALARS).write_text("m_mdi_dis_pos = 0.001\n")
+    result = {"id": unit, "status": "pass", "exit_code": 0, "timed_out": False, "deck_sha256": c.sha256_file(deck)}
+    receipt = {"key": {"deck": deck.name, "deck_sha256": result["deck_sha256"], "includes": includes, "outputs": req["outputs"]},
+               "result": result, "output_sha256": {name: c.sha256_file(tree / name) for name in req["outputs"]}}
+    (tree / "unit.json").write_text(json.dumps(receipt))
+    report = c.BUILD / "fleet-report.json" if source == "fleet" else tree.parent / "report.json"
+    report.write_text(json.dumps({"units": [result]}))
+    return tree
+
+
+@pytest.mark.parametrize("source", ["local", "fleet"])
+def test_row15_cannot_relabel_a_retained_trace_after_restaging(link_campaign, monkeypatch, source):
+    c, unit = link_campaign
+    monkeypatch.setitem(c.CODES, "fs", 40)
+    completed_link(c, unit, source)
+    limits = tw.LimitsTiming.load()
+    good = c.load_units(limits)[unit]
+    assert good["row15"]["passed"] and good["params"]["code10"] == 40
+    assert good["includes"][c.DUT.name] == c.TRIM["dut_sha256"]
+    assert good["measurements"] == {"mdi_dis_pos": 0.001}
+
+    monkeypatch.setitem(c.CODES, "fs", 30)
+    c.stage()  # same ID, fragment and DUT; only the deck's code has changed
+    stale = c.load_units(limits)[unit]
+    assert stale["status"] == "ungraded" and "staged deck" in stale["ungraded"]
+    assert "row15" not in stale and "measurements" not in stale
+
+    c.collect()
+    record = json.loads(next(c.RECORDS.glob("*.json")).read_text())
+    assert record["status"] == "incomplete"
+    assert record["units"][unit] == stale
+
+
+def test_a_retained_fleet_trace_cannot_hide_a_current_local_debug_run(link_campaign, monkeypatch):
+    c, unit = link_campaign
+    monkeypatch.setitem(c.CODES, "fs", 40)
+    completed_link(c, unit, "fleet")
+    monkeypatch.setitem(c.CODES, "fs", 30)
+    local = completed_link(c, unit, "local")
+    res = c.load_units(tw.LimitsTiming.load())[unit]
+    assert res["status"] == "local (pass)" and res["params"]["code10"] == 30
+    assert res["row15"]["passed"] and (c.REPO / res["where"]).resolve() == local
+
+
+@pytest.mark.parametrize("change", ["waveform", "dut", "report", "receipt"])
+def test_row15_requires_executed_inputs_completion_and_output(link_campaign, change):
+    c, unit = link_campaign
+    tree = completed_link(c, unit, "fleet")
+    if change == "waveform":
+        with (tree / "mdi.txt").open("a") as stream:
+            stream.write("\n")  # same numerical samples, different bytes
+    elif change == "dut":
+        with (c.STAGE / c.DUT.name).open("a") as stream:
+            stream.write("* different DUT under the same include name\n")
+    elif change == "report":
+        (c.BUILD / "fleet-report.json").write_text(json.dumps({"units": [{"id": unit, "status": "error"}]}))
+    else:
+        (tree / "unit.json").unlink()
+    res = c.load_units(tw.LimitsTiming.load())[unit]
+    assert res["status"] == "ungraded" and "row15" not in res and "measurements" not in res
 
 
 @needs_iverilog
@@ -603,5 +691,5 @@ def test_campaign_record_tabulates_frames_pulses_the_control_and_the_half_step(m
     assert "not submitted" in campaign.write_record({}, units, None).read_text()
     # A unit that did not come back is named, not dropped.
     text = campaign.write_record({}, {"edge_zero_tt_27c_3.30v": {"status": "missing", "point": base.as_dict(), "params": {}}}, None).read_text()
-    assert "1 of 28 returned a trace; 0 graded" in text and "not graded (missing)" in text
+    assert "0 of 28 graded" in text and "not graded (missing)" in text
     assert "Nothing compared" in text and "| unshifted | -- |" in text

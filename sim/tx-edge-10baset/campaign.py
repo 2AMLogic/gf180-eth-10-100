@@ -141,25 +141,26 @@ def stage() -> Path:
     pdk = pdk_mod.find_pdk(SIM)
     if pdk.variant != PDK_REL:
         raise SystemExit(f"the PDK found is {pdk.variant}, not {PDK_REL} as the request names")
-    if hashlib.sha256(DUT.read_bytes()).hexdigest() != TRIM["dut_sha256"]:
+    if sha256_file(DUT) != TRIM["dut_sha256"]:
         raise SystemExit(f"{TRIM_RECORD_NAME} was taken on another DUT: its trim codes do not apply")
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
     files: dict[str, Path] = {}
-    benches, digests = {}, {}
+    benches = {}
     for bench, experiment in gb.BENCHES.items():
         tb = tb_mod.load(SIM / experiment / "testbench")
         # The committed fragment must be what the RTL transmits now: a bench
         # edited by hand, or an encoder changed since, stops here.
-        if st.parse_fragment(tb.netlist.read_text()) != gb.pattern(bench)[0]:
+        if st.parse_fragment(tb.captured_netlist().decode()) != gb.pattern(bench)[0]:
             raise SystemExit(f"{experiment}: the committed fragment is not the encoder's output; run gen_benches.py")
         benches[bench] = tb
-        digests[bench] = sha256_file(tb.netlist)
-        for path in (tb.netlist, *tb.subckts):
+        for path, data in zip((tb.netlist, *tb.subckts), (tb.captured_netlist(), *tb.captured_subckts()), strict=True):
             if path.name not in files:
-                shutil.copyfile(path, STAGE / path.name)
+                (STAGE / path.name).write_bytes(data)
                 files[path.name] = path
+            elif (STAGE / path.name).read_bytes() != data:
+                raise SystemExit(f"conflicting staged inputs named {path.name}")
     decks, units = [], {}
     for unit, bench, pt, extra in plan():
         tb = benches[bench]
@@ -167,11 +168,11 @@ def stage() -> Path:
         analyses = variant.analyses
         if extra.get("dt"):
             variant = dataclasses.replace(variant, analyses=halved_step(analyses))
-        deck = runner.compose_deck(variant, pdk, pt, num_threads=1)
+        deck = batch.with_scalars(runner.compose_deck(variant, pdk, pt, num_threads=1), tb.measure)
         if extra.get("fault") == CONTROL_FAULT:
             pon, non = st.sources(gb.pattern(bench)[0], rise_delay_ns=RISE_DELAY_NS)
             lines = [st.pwl("Vpon", "pon", pon) if line.startswith("Vpon ") else
-                     st.pwl("Vnon", "non", non) if line.startswith("Vnon ") else line for line in tb.netlist.read_text().splitlines()]
+                     st.pwl("Vnon", "non", non) if line.startswith("Vnon ") else line for line in tb.captured_netlist().decode().splitlines()]
             name = f"{tb.netlist.stem}_{CONTROL_FAULT}.spice"
             (STAGE / name).write_text("\n".join(lines) + "\n")
             files[name] = STAGE / name
@@ -179,14 +180,17 @@ def stage() -> Path:
                 raise SystemExit(f"{unit}: the deck does not include the fragment by its path")
             deck = deck.replace(f'"{tb.include_path}"', f'"{STAGE / name}"')
         try:
-            deck, _ = batch.relocate(deck, pdk, {str(path): name for name, path in files.items()})
+            deck, included = batch.relocate(deck, pdk, {str(path): name for name, path in files.items()})
         except batch.BatchError as exc:
             raise SystemExit(f"{unit}: {exc}") from None
-        (STAGE / f"{unit}.spice").write_text(deck)
+        deck_path = STAGE / f"{unit}.spice"
+        deck_path.write_text(deck)
         tran = next(line for line in variant.analyses if line.startswith("tran ")).split()
         units[unit] = {"bench": bench, "experiment": gb.BENCHES[bench], "point": pt.as_dict(), "params": dict(variant.params),
-                       "dt_ns": float(tran[1].rstrip("n")), "fragment_sha256": digests[bench], **extra}
-        decks.append({"id": unit, "deck": f"stage/{unit}.spice", "outputs": ["mdi.txt"], "timeout_s": UNIT_TIMEOUT_S})
+                       "dt_ns": float(tran[1].rstrip("n")), "deck_sha256": sha256_file(deck_path),
+                       "includes": {name: sha256_file(STAGE / name) for name in included},
+                       "fragment_sha256": tb.netlist_sha256, **extra}
+        decks.append({"id": unit, "deck": f"stage/{unit}.spice", "outputs": ["mdi.txt", batch.SCALARS], "timeout_s": UNIT_TIMEOUT_S})
     request = {"backend": "batch", "models": {"pdk": PDK_REL}, "decks": decks,
                # No ``options.threads_per_worker``: the fleet runner image (klt 0.10.0) predates it and
                # refuses the submit; the decks pin ngspice to one thread through ``ngspice_init`` instead.
@@ -215,11 +219,6 @@ def run_local(unit: str) -> int:
 # grading
 # ---------------------------------------------------------------------------
 
-def unit_dir(unit: str) -> Path:
-    """A unit's output directory: the fleet's, else a local debug point's."""
-    return OUT / unit if (OUT / unit / "stdout.bin").exists() else BUILD / f"local-{unit}" / unit
-
-
 def launches_of(bench: str) -> list[float]:
     """The times, in seconds, at which a bench's stream enables the driver:
     a frame's start, or each link pulse's launch."""
@@ -234,9 +233,9 @@ def schedule_of(bench: str) -> list[tuple[float, str]]:
     return [(when * NS, kind) for when, kind in st.edges(steps)]
 
 
-def grade(bench: str, mdi: Path, limits: tw.LimitsTiming) -> dict:
+def grade(bench: str, mdi: Path, limits: tw.LimitsTiming, digest: str) -> dict:
     """One unit's row 15 verdict from its MDI trace."""
-    t, v = tw.load_wrdata(mdi, 1)
+    t, v = tw.load_wrdata(mdi, 1, expected_sha256=digest)
     if bench == "link":
         # A trace that only goes up rests at its bottom level: the idle is
         # named as the middle of +/- the pulse peak.
@@ -245,34 +244,107 @@ def grade(bench: str, mdi: Path, limits: tw.LimitsTiming) -> dict:
     return tw.grade_10baset_timing(tw.measure_frame_timing(t, v, limits, schedule_of(bench)), limits).as_dict()
 
 
-def load_units(limits: tw.LimitsTiming) -> dict[str, dict]:
-    """Every unit: its status, scalar measurements and row 15 verdict."""
-    report_path = BUILD / "fleet-report.json"
-    fleet = json.loads(report_path.read_text()) if report_path.exists() else {}
-    status_by_id = {u["id"]: u["status"] for u in fleet.get("units", [])}
+def read_report(path: Path) -> dict:
+    """An absent or unreadable simulator report supplies no passing units."""
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def verified_receipt(unit: str, meta: dict, tree: Path, reported: dict | None) -> dict:
+    """Match the completed simulation to the staged deck, trim code and DUT."""
+    receipt = json.loads((tree / "unit.json").read_text())
+    key, result = receipt["key"], receipt["result"]
+    deck = STAGE / f"{unit}.spice"
+    data = deck.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    for entry in (reported, result):
+        status, why = batch.unit_verdict(entry)
+        if status != "ok" or entry.get("missing_outputs"):
+            raise ValueError(why or "simulator reported missing outputs")
+        if entry["id"] != unit or entry["deck_sha256"] != digest:
+            raise ValueError("unit report does not match the staged deck")
+    if key["deck"] != deck.name or key["deck_sha256"] != digest or meta.get("deck_sha256", digest) != digest:
+        raise ValueError("unit receipt does not match the staged deck")
+
+    deck_text = data.decode()
+    code = meta["params"]["code10"]
+    if code != CODES[meta["point"]["corner"]] or f".param code10={code}" not in deck_text.splitlines():
+        raise ValueError("staged trim code differs from the deck or the provisioned code")
+    includes = meta.get("includes")
+    if includes is None:  # Older unit indexes recorded only the nominal fragment.
+        names = (target.strip("\"'") for target in batch._SPICE_INCLUDE.findall(deck_text))
+        includes = {name: sha256_file(STAGE / name) for name in names if not name.startswith("$PDK_ROOT/")}
+    if includes != key["includes"] or any(sha256_file(STAGE / name) != value for name, value in includes.items()):
+        raise ValueError("unit receipt does not match the staged includes")
+    if includes.get(DUT.name) != TRIM["dut_sha256"] or sha256_file(DUT) != TRIM["dut_sha256"]:
+        raise ValueError("simulated DUT differs from the trim record or current netlist")
+    fragment = SIM / meta["experiment"] / "testbench" / f"{meta['experiment'].replace('-', '_')}.spice"
+    nominal = meta["fragment_sha256"]
+    if sha256_file(fragment) != nominal or (not meta.get("fault") and includes.get(fragment.name) != nominal):
+        raise ValueError("the grading stimulus differs from the staged fragment")
+    return receipt
+
+
+def verified_result(unit: str, meta: dict, tree: Path, reported: dict | None, limits: tw.LimitsTiming) -> dict:
+    """Grade the waveform and read the measurements covered by the receipt."""
+    receipt = verified_receipt(unit, meta, tree, reported)
+    key = receipt["key"]
+    outputs = receipt["output_sha256"]
+    waveform_digest = outputs["mdi.txt"]
+    if "mdi.txt" not in key["outputs"] or not isinstance(waveform_digest, str):
+        raise ValueError("missing waveform in execution receipt")
+    row15 = grade(meta["bench"], tree / "mdi.txt", limits, waveform_digest)
+    verified = {"row15": row15, "deck_sha256": key["deck_sha256"], "includes": key["includes"], "mdi_sha256": waveform_digest}
+    # Older workers do not hash stdout. The waveform can still be graded from
+    # a legacy deck's receipt, but only a hashed stream can supply scalars.
+    if batch.SCALARS in key["outputs"]:
+        scalars = (tree / batch.SCALARS).read_bytes()
+        if hashlib.sha256(scalars).hexdigest() != outputs[batch.SCALARS]:
+            raise ValueError("scalar output does not match its execution receipt")
+        verified["measurements"] = runner.parse_measurements(scalars.decode())
+    elif stdout_digest := receipt["result"].get("stdout_sha256"):
+        stdout = (tree / "stdout.bin").read_bytes()
+        if hashlib.sha256(stdout).hexdigest() != stdout_digest or reported.get("stdout_sha256", stdout_digest) != stdout_digest:
+            raise ValueError("stdout does not match its execution digest")
+        verified["measurements"] = runner.parse_measurements(stdout.decode(errors="replace"))
+    return verified
+
+
+def reported_unit(report: dict, unit: str) -> dict | None:
+    entries = report.get("units")
+    if not isinstance(entries, list):
+        return None
+    matches = [entry for entry in entries if isinstance(entry, dict) and entry.get("id") == unit]
+    return matches[0] if len(matches) == 1 else None
+
+
+def load_units(limits: tw.LimitsTiming, fleet: dict | None = None) -> dict[str, dict]:
+    """Use a verified fleet trace first, then a verified local debug trace."""
+    if fleet is None:
+        fleet = read_report(BUILD / "fleet-report.json")
     units = {}
     for unit, meta in json.loads((BUILD / "units.json").read_text()).items():
-        where = unit_dir(unit)
-        res = {k: v for k, v in meta.items() if k != "fragment_sha256"}
-        res["where"] = str(where.relative_to(REPO))
-        res["status"] = status_by_id.get(unit, "missing")
-        if (where / "stdout.bin").exists() and where.parent.name == f"local-{unit}":
-            local = json.loads((where.parent / "report.json").read_text())
-            res["status"] = f"local ({local['units'][0]['status']})"
-        stdout = where / "stdout.bin"
-        if not stdout.exists():
-            continue
-        res["measurements"] = runner.parse_measurements(stdout.read_bytes().decode("utf-8", errors="replace"))
-        if sha256_file(SIM / meta["experiment"] / "testbench" / f"{gb.BENCHES[meta['bench']].replace('-', '_')}.spice") != meta["fragment_sha256"]:
-            raise SystemExit(f"{unit}: the committed fragment changed since the launch; stage again")
-        if not (where / "mdi.txt").exists():
-            res["ungraded"] = "ran but produced no mdi.txt"
-            continue
-        try:
-            res["row15"] = grade(meta["bench"], where / "mdi.txt", limits)
-        except tw.WaveformError as exc:
-            res["ungraded"] = f"the grader could not read the trace: {exc}"
-        units[unit] = res
+        local = BUILD / f"local-{unit}"
+        local_report = read_report(local / "report.json")
+        errors = []
+        for tree, run, source in ((OUT / unit, fleet, "fleet"), (local / unit, local_report, "local")):
+            reported = reported_unit(run, unit)
+            if reported is None and not tree.is_dir():
+                continue
+            try:
+                verified = verified_result(unit, meta, tree, reported, limits)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                errors.append(f"{source}: {exc}")
+                continue
+            units[unit] = {**meta, **verified, "where": os.path.relpath(tree, REPO),
+                           "status": "local (pass)" if source == "local" else "pass"}
+            break
+        else:
+            if errors:
+                units[unit] = {**meta, "status": "ungraded", "ungraded": "; ".join(errors)}
     return units
 
 
@@ -317,7 +389,7 @@ def grid_lines(fleet: dict, summary: dict | None, units: dict[str, dict]) -> lis
     local = sum(res["status"].startswith("local") for res in units.values())
     graded = sum("row15" in res for res in units.values())
     return [f"- **Fleet grid**: {grid}",
-            f"- **Units**: {len(units)} of {len(plan())} returned a trace; {graded} graded; {local} are single local debug points; "
+            f"- **Units**: {graded} of {len(plan())} graded; {local} are single local debug points; "
             f"{sum('ungraded' in res for res in units.values())} could not be graded"]
 
 
@@ -344,7 +416,8 @@ def frame_rows(units: dict[str, dict], patterns=st.PATTERNS) -> list[str]:
         for pattern in patterns:
             res = units.get(uid(pattern, point(p)))
             pt = point(p).as_dict()
-            head = f"| {st.PATTERN_WORDS[pattern]} | {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {CODES[pt['corner']]} | 1024 |"
+            code = res["params"]["code10"] if res and "row15" in res else "--"
+            head = f"| {st.PATTERN_WORDS[pattern]} | {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {code} | 1024 |"
             if not res or "row15" not in res:
                 lines.append(f"{head} -- | -- | -- | -- | -- | -- | -- | not graded ({(res or {}).get('status', 'missing')}) |")
                 continue
@@ -393,7 +466,8 @@ def link_rows(units: dict[str, dict]) -> list[str]:
         if not res:
             continue
         pt = point(p).as_dict()
-        head = f"| {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {CODES[pt['corner']]} |"
+        code = res["params"]["code10"] if "row15" in res else "--"
+        head = f"| {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {code} |"
         if "row15" not in res:
             lines.append(f"{head} FLP, NLP | -- | -- | -- | -- | -- | not graded ({res.get('status', 'missing')}) |")
             continue
@@ -522,7 +596,8 @@ def terminal_rows(units: dict[str, dict]) -> list[str]:
 
 def durations_line(fleet: dict) -> str:
     """How long the fleet's workers took per unit, when the report says."""
-    frames = [u["duration_s"] for u in fleet.get("units", []) if u.get("duration_s") and not u["id"].startswith("edge_link") and not u["id"].endswith("_dt")]
+    frames = [u["duration_s"] for u in fleet.get("units") or [] if isinstance(u, dict) and u.get("duration_s")
+              and isinstance(u.get("id"), str) and not u["id"].startswith("edge_link") and not u["id"].endswith("_dt")]
     if not frames:
         return ""
     return f" and took {min(frames):.0f} to {max(frames):.0f} s a frame unit on the fleet's workers (about 80 s on the dispatch host)"
@@ -544,7 +619,6 @@ def write_record(fleet: dict, units: dict[str, dict], note: str | None = None) -
     record_id = report.format_record_id(git["short"], when)
     summary = fleet_summary(fleet)
     env = fleet.get("environment", {})
-    dut = DUT
     encoder, autoneg, tbv = REPO / "rtl/eth_10baset.v", REPO / "rtl/eth_autoneg.v", HERE / "encoder_tb.v"
     limits = tw.LimitsTiming.load()
     frame_ns = float(json.loads((SIM / gb.BENCHES["prbs"] / "testbench" / "tb.json").read_text())["analyses"][0].split()[2].rstrip("n"))
@@ -552,7 +626,7 @@ def write_record(fleet: dict, units: dict[str, dict], note: str | None = None) -
              *([f"- **Note**: {note}"] if note else []),
              *grid_lines(fleet, summary, units),
              "- **Evidence class**: schematic (pre-layout) -- scores no spec row (spec section 2.3); the spec and the limits are `proposed`",
-             f"- **DUT**: design/netlist/tx_line_driver.spice (klt netlist --block export of design/tx_line_driver.sch), sha256 {sha256_file(dut)[:16]}",
+             f"- **DUT**: design/netlist/tx_line_driver.spice (klt netlist --block export of design/tx_line_driver.sch), sha256 {TRIM['dut_sha256'][:16]}",
              f"- **Stimulus**: rtl/eth_10baset.v sha256 {sha256_file(encoder)[:16]} and, for the fast link pulse, rtl/eth_autoneg.v sha256 {sha256_file(autoneg)[:16]}, run in Icarus ({tbv.name} sha256 {sha256_file(tbv)[:16]}); the committed fragments are that output",
              f"- **Bias**: IDEAL reference current ({I_REF10} into iref10, mode10 high; sim/tx-line-driver/gen_benches.py header); the bias generator is not in this bench",
              f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
@@ -569,11 +643,11 @@ def write_record(fleet: dict, units: dict[str, dict], note: str | None = None) -
              *control_rows(units),
              *timestep_rows(units),
              *terminal_rows(units)]
-    dis = [(u, max(abs(r["measurements"].get("mdi_dis_pos", 0)), abs(r["measurements"].get("mdi_dis_neg", 0))))
-           for u, r in units.items() if "measurements" in r]
+    dis = [max(abs(m["mdi_dis_pos"]), abs(m["mdi_dis_neg"])) for res in units.values()
+           if (m := res.get("measurements")) and {"mdi_dis_pos", "mdi_dis_neg"} <= m.keys()]
     lines += ["", "## TX disabled (en low, before the first emission)", "",
               "Bound: |MDI| <= 10 mV (sim/tx-line-driver/records/20261224-140729-42e7d63.md). "
-              + (f"Measured maximum {1e3 * max(d for _, d in dis):.3g} mV over {len(dis)} units." if dis else "Not measured."), ""]
+              + (f"Measured maximum {1e3 * max(dis):.3g} mV over {len(dis)} units." if dis else "Not measured."), ""]
     fails = []
     for u, res in sorted(units.items()):
         if "ungraded" in res:
@@ -584,9 +658,9 @@ def write_record(fleet: dict, units: dict[str, dict], note: str | None = None) -
         for key, bound in (("mdi_dis_pos", ("max", 0.01)), ("mdi_dis_neg", ("min", -0.01)), ("vclamp_max", ("max", 3.63))):
             if key in res.get("measurements", {}) and not (res["measurements"][key] <= bound[1] if bound[0] == "max" else res["measurements"][key] >= bound[1]):
                 fails.append(f"- {u}: {key} = {res['measurements'][key]:.4g} outside its bound")
-    missing = [u for u in dict.fromkeys(uid(b, point(p)) for b in gb.BENCHES for p in POINTS) if u not in units or "row15" not in units[u]]
+    missing = [unit for unit, *_ in plan() if "row15" not in units.get(unit, {})]
     if missing:
-        lines += ["", "## Units that did not return a trace", ""] + [f"- {u}: {(units.get(u) or {}).get('status', 'missing')}" for u in missing] + [""]
+        lines += ["", "## Units without a verified row 15 result", ""] + [f"- {u}: {(units.get(u) or {}).get('status', 'missing')}" for u in missing] + [""]
     lines += ["## Failures", ""] + (fails or ["None."])
     lines += ["", "## Still missing for the row", "",
               "- The other 40 points of M45; the real bias generator (the reference current is ideal here); any extracted netlist.",
@@ -599,7 +673,8 @@ def write_record(fleet: dict, units: dict[str, dict], note: str | None = None) -
     md = RECORDS / f"{record_id}.md"
     md.write_text("\n".join(lines))
     js = RECORDS / f"{record_id}.json"
-    js.write_text(json.dumps({"record_id": record_id, "status": (fleet or {}).get("status"), "remote": env.get("remote"), "git": git,
+    js.write_text(json.dumps({"record_id": record_id, "status": "incomplete" if missing else fleet.get("status"),
+                              "remote": env.get("remote"), "git": git, "dut_sha256": TRIM["dut_sha256"], "trim_record": TRIM_RECORD_NAME,
                               "note": note, "points": POINTS, "codes": CODES, "rise_delay_ns": RISE_DELAY_NS,
                               "dt_tolerance_s": DT_TOLERANCE_S, "peak_tolerance_v": PEAK_TOLERANCE_V,
                               "units": units, "fleet": summary}, indent=1, default=str) + "\n")
@@ -608,9 +683,8 @@ def write_record(fleet: dict, units: dict[str, dict], note: str | None = None) -
 
 def collect(note: str | None = None) -> int:
     """Grade every unit and write the record."""
-    report_path = BUILD / "fleet-report.json"
-    fleet = json.loads(report_path.read_text()) if report_path.exists() else {}
-    units = load_units(tw.LimitsTiming.load())
+    fleet = read_report(BUILD / "fleet-report.json")
+    units = load_units(tw.LimitsTiming.load(), fleet)
     md = write_record(fleet, units, note)
     print(f"wrote {md}")
     return 0
