@@ -57,8 +57,7 @@ PREAMBLE_BYTES = 7
 SFD_BYTE = 0xD5
 #: the preamble and SFD a MAC sends, and that the PHY regenerates on receive
 PREAMBLE_SFD_BYTES = PREAMBLE_BYTES + 1
-#: the smallest and largest Ethernet frames from destination address to FCS
-MIN_FRAME_BYTES = 64
+#: the largest Ethernet frame from destination address to FCS
 MAX_FRAME_BYTES = 1518
 #: the longest frame the spec's row 21 names, preamble and SFD included
 ROW_21_FRAME_BYTES = 1526
