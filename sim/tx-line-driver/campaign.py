@@ -45,7 +45,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -69,7 +68,6 @@ BUILD = HERE / "_build"
 STAGE = BUILD / "stage"
 OUT = BUILD / "fleet"
 RECORDS = HERE / "records"
-CAPACITY_WAIT_S = 600
 UNIT_TIMEOUT_S = 200
 #: Decks per fleet job: 17 x 200 s + 120 s fits the fleet's 3600 s whole-job ceiling.
 DECKS_PER_JOB = 17
@@ -190,15 +188,7 @@ def stage(codes: dict[str, dict[str, int]] | None, benches: list[str] | None = N
 
 
 def submit(request_path: Path) -> int:
-    cmd = ["klt", "sim", str(request_path), "--backend", "batch", "--wait-for-capacity", str(CAPACITY_WAIT_S),
-           "--max-units-per-job", str(DECKS_PER_JOB), "--format", "json", "-o", str(OUT),
-           "--report-out", str(BUILD / "fleet-report.json")]
-    transcript = BUILD / "fleet-transcript.log"
-    with open(transcript, "w") as fh:
-        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
-    (BUILD / "fleet-stdout.json").write_text(done.stdout)
-    print(f"klt sim exit {done.returncode}; transcript {transcript}")
-    return done.returncode
+    return batch.run_fleet(request_path, BUILD, REPO, job_flags=("--max-units-per-job", str(DECKS_PER_JOB)))
 
 
 def run_local(uid: str) -> int:

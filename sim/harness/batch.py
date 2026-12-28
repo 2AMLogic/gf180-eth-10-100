@@ -25,11 +25,12 @@ and swaps only the executor:
    toolchain verdict from what the *worker* reported, never from this host.
 
 The campaign scripts (``sim/*/campaign.py``), which stage their own deck-list
-requests, share three more helpers here: :func:`run_local` runs one debug unit
-of a staged request on this host, :func:`run_grouped_local` is the same for a
-campaign that stages one request per group and indexes them in
-``units.json``, and :func:`fleet_summary` is the portable part of a ``klt
-sim`` report.
+requests, share four more helpers here: :func:`run_fleet` submits a staged
+request with the campaign's job flags and keeps ``klt``'s streams under its
+build tree, :func:`run_local` runs one debug unit of a staged request on this
+host, :func:`run_grouped_local` is the same for a campaign that stages one
+request per group and indexes them in ``units.json``, and
+:func:`fleet_summary` is the portable part of a ``klt sim`` report.
 
 Nothing here grades the electrical result: the deck ships byte-for-byte and
 the harness's own checks evaluate the measurements.
@@ -46,6 +47,7 @@ import subprocess
 import sys
 import tempfile
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -244,6 +246,33 @@ def submit(
     report = json.loads(report_path.read_text())
     report["_klt_exit"] = proc.returncode
     return report
+
+
+def run_fleet(request_path: Path, build: Path, cwd: Path, job_flags: Sequence[str] = ()) -> int:
+    """Run a campaign's staged request on the batch fleet and return ``klt sim``'s exit code.
+
+    The campaign's ``submit`` keeps its scheduling policy in ``job_flags``, the
+    ``klt sim`` options between ``--wait-for-capacity`` and the output flags
+    (``--max-units-per-job``, ``--max-concurrent-jobs``); this function owns
+    the command prefix, the output flags and the capture. ``build`` is the
+    campaign's build tree: the units land in ``build/fleet``, the report in
+    ``build/fleet-report.json``, ``klt``'s stderr in
+    ``build/fleet-transcript.log`` (replaced, not appended) and its stdout in
+    ``build/fleet-stdout.json``. Unlike :func:`submit`, a run that leaves no
+    report is not raised: the exit code is returned and the campaign's
+    ``collect`` reads the report if there is one.
+    """
+    command = [
+        KLT, "sim", str(request_path), "--backend", "batch", "--wait-for-capacity", str(CAPACITY_WAIT_S),
+        *job_flags, "--format", "json", "-o", str(build / "fleet"),
+        "--report-out", str(build / "fleet-report.json"),
+    ]
+    transcript = build / "fleet-transcript.log"
+    with open(transcript, "w") as fh:
+        done = subprocess.run(command, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=cwd, check=False)
+    (build / "fleet-stdout.json").write_text(done.stdout)
+    print(f"klt sim exit {done.returncode}; transcript {transcript}")
+    return done.returncode
 
 
 def run_local(

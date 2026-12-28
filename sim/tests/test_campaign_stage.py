@@ -14,6 +14,12 @@ the request its unit was staged in -- bias-gen and rx-front-end look the
 unit's group up in ``units.json`` through ``harness.batch.run_grouped_local``
 (issue #117) -- and ``harness.batch.run_local`` (issue #81) cuts that request
 to the one deck and runs it.
+
+``submit`` of the two TX campaigns (``sim/tx-line-driver`` and
+``sim/tx-edge-10baset``) goes through one executor, ``harness.batch.run_fleet``
+(issue #140): the command prefix, the output flags and the capture of both
+streams are compared here campaign by campaign, with ``klt sim`` stubbed, and
+differ only in the job flags each campaign passes.
 """
 
 from __future__ import annotations
@@ -198,6 +204,55 @@ def test_local_refuses_a_unit_that_was_not_staged(campaign_name, own, monkeypatc
     with pytest.raises(SystemExit) as refused:
         module.run_local("zzz")
     assert str(refused.value) == "no unit 'zzz'"
+
+
+#: The TX campaigns' ``submit`` and the job flags each adds to the shared
+#: command; the edge campaign alone caps concurrent jobs (issue #140).
+TX_SUBMITS = (("tx-line-driver", ["--max-units-per-job", "17"]),
+              ("tx-edge-10baset", ["--max-units-per-job", "16", "--max-concurrent-jobs", "2"]))
+#: (klt exit, klt stdout, klt stderr): a run that returned, and a launch the
+#: fleet refused before writing a report.
+OUTCOMES = ((0, '{"units": []}', "klt: launched\n"), (4, "", "batch_no_capacity: full\n"))
+
+
+def _submitted(module, monkeypatch, code, stdout, stderr):
+    """The campaign's ``submit`` on a staged request with ``klt sim`` stubbed:
+    what the stub was given."""
+    module.BUILD.mkdir(parents=True)
+    request = module.BUILD / "tx.request.json"
+    request.write_text("{}")
+    (module.BUILD / "fleet-transcript.log").write_text("stale\n")
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(command=command, **kwargs)
+        kwargs["stderr"].write(stderr)
+        return SimpleNamespace(returncode=code, stdout=stdout)
+
+    monkeypatch.setattr(module.batch.subprocess, "run", fake_run)
+    assert module.submit(request) == code
+    return seen
+
+
+@pytest.mark.parametrize("campaign_name, job_flags", TX_SUBMITS)
+@pytest.mark.parametrize("code, stdout, stderr", OUTCOMES)
+def test_submit_runs_the_staged_request_on_the_fleet_and_keeps_klts_streams(
+        campaign_name, job_flags, code, stdout, stderr, monkeypatch, tmp_path, capsys):
+    """Both TX campaigns share ``harness.batch.run_fleet``: the same command
+    prefix, output flags and capture under the build tree, run from the repo,
+    and only their job flags differ. A nonzero exit that left no report comes
+    back as the code with the transcript of why, in place of the previous one."""
+    module = _campaign(campaign_name, monkeypatch, tmp_path)
+    seen = _submitted(module, monkeypatch, code, stdout, stderr)
+    assert seen["command"] == [
+        "klt", "sim", str(module.BUILD / "tx.request.json"), "--backend", "batch", "--wait-for-capacity", "600",
+        *job_flags, "--format", "json", "-o", str(module.OUT), "--report-out", str(module.BUILD / "fleet-report.json")]
+    assert seen["cwd"] == module.REPO and seen["check"] is False
+    assert ("--max-concurrent-jobs" in seen["command"]) == (campaign_name == "tx-edge-10baset")
+    assert not (module.BUILD / "fleet-report.json").exists()
+    assert (module.BUILD / "fleet-transcript.log").read_text() == stderr
+    assert (module.BUILD / "fleet-stdout.json").read_text() == stdout
+    assert capsys.readouterr().out == f"klt sim exit {code}; transcript {module.BUILD / 'fleet-transcript.log'}\n"
 
 
 def test_rx_local_refuses_a_replay_unit_before_line_waveforms_exist(monkeypatch, tmp_path):
