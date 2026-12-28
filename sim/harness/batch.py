@@ -85,6 +85,12 @@ def pin_pdk_sources(pdk: Pdk) -> Pdk:
     return replace(pdk, sources_snapshot=normalized)
 
 
+def request_models(pdk: Pdk) -> dict:
+    """Identify the worker models by the same SOURCES snapshot used for preflight."""
+    stamp = hashlib.sha256(pin_pdk_sources(pdk).sources_snapshot.encode("utf-8")).hexdigest()
+    return {"pdk": pdk.variant, "pdk_expect": {"stamp_sha256": stamp}}
+
+
 def relocate(deck: str, pdk: Pdk, staged: dict[str, str]) -> tuple[str, list[str]]:
     """Rewrite ``deck``'s absolute include targets for the fleet.
 
@@ -186,7 +192,6 @@ def build_request(
     ``klt sim`` deck-list request (saved beside ``decks_dir``) and the deck
     paths by corner id."""
     pdk = pin_pdk_sources(pdk)
-    expected = hashlib.sha256(pdk.sources_snapshot.encode("utf-8")).hexdigest()
     units = []
     decks: dict[str, str] = {}
     for point in points:
@@ -206,7 +211,7 @@ def build_request(
         })
     request = {
         "backend": "batch",
-        "models": {"pdk": pdk.variant, "pdk_expect": {"stamp_sha256": expected}},
+        "models": request_models(pdk),
         "decks": units,
         # No ``options.threads_per_worker``: each deck already pins its own
         # ``set num_threads`` in its control block (compose_deck), and the
@@ -430,6 +435,22 @@ class WorkerPdk:
         return self.record
 
 
+def worker_toolchain(report: dict, pins: dict) -> tuple[str, str, list[toolchain_mod.Drift]]:
+    """Check the reported worker engine and PDK along with the harness Python."""
+    env = report.get("environment") or {}
+    worker = (env.get("remote") or {}).get("worker_environment") or {}
+    stamp = worker.get("pdk") or {}
+    words = str(stamp.get("stamp_text") or "").split()
+    if words[:1] == ["open_pdks"] and len(words) > 1:
+        version = words[1]
+    else:
+        version = words[0] if words else "unknown"
+    engine = str(env.get("engine_version") or "")
+    ngspice = f"ngspice-{engine}" if engine else "ngspice (version not reported)"
+    python = ".".join(str(part) for part in sys.version_info[:3])
+    return ngspice, version, toolchain_mod.check(version, ngspice, python, pins)
+
+
 def fleet_environment(
     report: dict, pdk: Pdk, results: list[PointResult], pins: dict, allow_drift: bool
 ) -> tuple[list[PointResult], str, WorkerPdk, dict]:
@@ -443,15 +464,7 @@ def fleet_environment(
     env = report.get("environment") or {}
     worker = (env.get("remote") or {}).get("worker_environment") or {}
     stamp = worker.get("pdk") or {}
-    words = str(stamp.get("stamp_text") or "").split()
-    if words[:1] == ["open_pdks"] and len(words) > 1:
-        version = words[1]
-    else:
-        version = words[0] if words else "unknown"
-    engine = str(env.get("engine_version") or "")
-    ngspice = f"ngspice-{engine}" if engine else "ngspice (version not reported)"
-    python = ".".join(str(part) for part in sys.version_info[:3])
-    drifts = toolchain_mod.check(version, ngspice, python, pins)
+    ngspice, version, drifts = worker_toolchain(report, pins)
     if drifts and not allow_drift:
         reason = "fleet toolchain drift: " + "; ".join(str(d) for d in drifts)
         results = [
