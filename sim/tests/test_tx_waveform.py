@@ -732,7 +732,7 @@ def test_negative_control_faults_change_the_sinks_or_the_one_bit(tmp_path, monke
     assert " m=34.2" in faulted and "cnt=30.4" in faulted and "cnt=0.95" in faulted
     assert "XMoff100p txp vgp100 vss vss nfet_06v0" in faulted and any(l.startswith("XMoff100p ") and l.endswith(" m=34.2") for l in faulted.splitlines())
     assert any(l.startswith("XMoff100n ") and l.endswith(" m=36") for l in faulted.splitlines())
-    assert "XB100n5 vgn100 t100_5 avdd txn vss txdrv_bit w=50u l=2u cnt=32" in faulted
+    assert "XB100n5 vgn100 t100_5 avdd txn vss txdrv_bit w=50u l=2u pw=40u cnt=32" in faulted
     with pytest.raises(SystemExit):
         campaign.faulted_dut(dut.replace(" m=36", " m=35"), 0.95)
     fragment = (sim / "tx-driver-trim" / "testbench" / "tx_driver_trim.spice").read_text()
@@ -800,7 +800,8 @@ def test_10baset_bench_stimulus_sends_one_positive_nlp_after_an_idle():
                 return y0 + (y1 - y0) * (when - t0) / (t1 - t0)
         return points[-1][1]
 
-    tran = json.loads((bench / "tb.json").read_text())["analyses"][0].split()
+    analyses = json.loads((bench / "tb.json").read_text())["analyses"]
+    tran = next(a for a in analyses if a.startswith("tran ")).split()
     end = float(tran[2].rstrip("n")) * 1e-9
     t = [k * 0.5e-9 for k in range(int(end / 0.5e-9) + 1)]
     # ``non`` drives the MDI positive, ``pon`` negative.
@@ -814,13 +815,13 @@ def test_10baset_bench_stimulus_sends_one_positive_nlp_after_an_idle():
 def test_campaign_record_tabulates_a_trim_unit_and_keeps_counts_apart(tmp_path, monkeypatch):
     campaign = _campaign(monkeypatch, tmp_path)
     verdict = tw.grade_trim(_sweep(flip_at=40), tw.LimitsTrim.load()).as_dict()
-    units = {"trim_tt_27c_3.30v": {"point": {"corner": "tt", "temp_c": 27.0, "vdd": 3.3},
+    units = {"trim_tt_27c_3.30v": {"bench": "trim", "bias": "ideal", "point": {"corner": "tt", "temp_c": 27.0, "vdd": 3.3},
                                    "status": "local (passed)", "measurements": {}, "trim": {"100": verdict}}}
     fleet = {"status": "error", "unit_count": 135, "passed": 0, "errored": 135, "timed_out": 0,
              "environment": {"remote": {"shards": [{"job_id": "j", "state": "failed",
                                                     "remote": {"error": "shared vCPU budget exceeded"}}]}}}
     units["trim_tt_27c_3.30v_stuck5"] = {**units["trim_tt_27c_3.30v"], "fault": "stuck_bit_100_5", "baseline": "trim_tt_27c_3.30v"}
-    text = campaign.write_record(fleet, units, None, "why").read_text()
+    text = campaign.write_record({"trim+trim_real": fleet}, units, {"ideal": {}, "real": {}}, "why").read_text()
     assert "135 submitted / 0 passed / 135 errored / 0 timed out" in text
     assert "of which 2 are single local debug points" in text
     assert "| tt | 27 C | 3.3 V | 100 | NO |" in text

@@ -11,8 +11,10 @@ T {MP1/MP2/MN1/MN2: n1 = ~(en & x).  MPu/MPcs and MNd/MNcs form a current-starve
 T {g ramps at I_dyn / C_gate; the output current edge is set by that ramp, not by logic speed.} 0 -145 0 0 0.3 0.3 {layer=15}
 T {The pull-up current is a PMOS mirror of pbn; the pull-down is the NMOS mirror of the live} 0 -120 0 0 0.3 0.3 {layer=15}
 T {mode reference (vb100 or vb10), so the slew scales with the mode's reference current.} 0 -95 0 0 0.3 0.3 {layer=15}
-T {MNd (2 um) limits the turn-off's initial pull to the pull-down current, matching the edges.} 0 -50 0 0 0.3 0.3 {layer=15}
-T {Mclamp: CLAMP_M reference units, diode-connected: the ramp stops at the reference VGS.} 0 -70 0 0 0.3 0.3 {layer=15}
+T {MPcs / MPbn are 2400 um and MPu 720 um (issue #132): the sink current is I_dyn / CLAMP_M} 0 -70 0 0 0.3 0.3 {layer=15}
+T {per unit, so MPcs must stay in saturation at avdd - vgp to copy MNsr, the NMOS mirror of iref.} 0 -45 0 0 0.3 0.3 {layer=15}
+T {MNd (2 um) limits the turn-off's initial pull to the pull-down current, matching the edges.} 0 -25 0 0 0.3 0.3 {layer=15}
+T {Mclamp: CLAMP_M reference units, diode-connected: the ramp stops at the reference VGS.} 0 -5 0 0 0.3 0.3 {layer=15}
 C {devices/ipin.sym} -120 60 0 0 {name=p_en lab=en}
 C {devices/ipin.sym} -120 0 0 0 {name=p_x lab=x}
 C {devices/ipin.sym} 0 -90 0 0 {name=p_avdd lab=avdd}
@@ -125,7 +127,7 @@ C {symbols/pfet_03v3.sym} 700 300 0 0 {name=MPu
 L=0.3u
 W=60u
 nf=1
-m=2
+m=12
 model=pfet_03v3
 spiceprefix=X
 }

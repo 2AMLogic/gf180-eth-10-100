@@ -21,6 +21,11 @@ same VGS).  The sinks' drains are the pins: they see the pin voltage, which
 keeps them in saturation down to the 1.57 V pin of 10BASE-TX at 2.97 V.
 Ports: txp txn avdd vss en mode10 pon non t100_0..5 t10_0..5 iref100 iref10.
 Run from the repository root:  python3 design/gen_tx_line_driver.py
+
+The sink current per unit is the pull-up current over CLAMP_M, a ratio of the
+reference current only as exactly as the pre-driver's PMOS mirror copies the
+NMOS mirror of the reference diode; that copy is the amplitude's weak point
+across PVT (issue #132, sizing of PM_M and PU_M below).
 """
 
 from __future__ import annotations
@@ -53,8 +58,23 @@ SR_W, SR_M, CS_W, CS_M, CS_L = "70u", 15, "70u", 2, "2u"
 #: the reference current density (21 x 0.6 mA in 100BASE-TX), so the ramp
 #: stops exactly at the reference VGS in either mode.
 CLAMP_M = 21
-#: PMOS mirror of the pull-up current (diode MPbn and the two MPcs copies).
-PM_W, PM_M, PM_L = "100u", 6, "1u"
+#: PMOS mirror of the pull-up current (diode MPbn and the two MPcs copies):
+#: 2400 um each.  The sink current is I_dyn / CLAMP_M per unit, so the mirror
+#: must copy MNsr exactly: MPcs is in saturation only while avdd - vgp covers
+#: its vdsat plus the pull-up switch's drop.  At 600 um that failed at the
+#: slow corner (issue #132): vdsat 1.14 V and a 1.0 V drop left MPcs in triode
+#: with 0.51 V, it delivered 7.9 of 12.0 mA, the clamp stopped at 1.46 V
+#: against a 1.69 V reference and the sinks carried 0.38 instead of 0.6 mA per
+#: unit.  At 2400 um vdsat is 0.57 V there and the switch drops 0.30 V; the
+#: mirror copies within 1.2 % and the clamp lands within 10 mV of the
+#: reference at tt, ss / 125 C / 2.97 V and ff / -40 C / 3.63 V.
+PM_W, PM_M, PM_L = "100u", 24, "1u"
+#: The pre-driver's pull-up switch (MPu).  It sits between MPcs and the gate
+#: node with its gate at 0 V when on, so it is in triode and its drop is
+#: I_dyn times its on-resistance, spent from MPcs's saturation margin (see
+#: PM_M).  720 um drops 0.30 V at 12.4 mA at ss / 125 C / 2.97 V where 120 um
+#: dropped 1.0 V; its gate and drain charge on the gate node is 0.2 pF.
+PU_W, PU_M = "60u", 12
 #: Gate width of the pre-driver's pull-down switch.  The turn-off used to
 #: start with a hard pull (a 40 um switch into an uncharged current source)
 #: that the turn-on, slowed by the clamp's knee, could not match: rise/fall
@@ -147,10 +167,21 @@ def symbol(name: str, pins: list[tuple[str, str, int, int, str]], params: str) -
 BIT_PINS = {"vb": (-100, 30), "b": (-100, 0), "d": (100, 0), "avdd": (0, -70), "vss": (0, 70)}
 PRE_PINS = {"en": (-120, 60), "x": (-120, 0), "avdd": (0, -90), "vss": (0, 90), "vb100": (120, 60),
             "vb10": (120, 90), "pbn": (120, 0), "g": (-120, -60)}
-#: Gate width of the bit cell's pass and pull-down devices (nfet_03v3).
+#: Gate width of the bit cell's pass device (nfet_03v3) in 100BASE-TX, and of
+#: the four mode-gate pass devices that route vgp / vgn to the live mode's
+#: banks.  The pass devices are in triode with no DC current, so they set no
+#: voltage; their on-resistance times the gate capacitance behind them is the
+#: tail of the sink-gate ramp after the clamp's knee (issue #132).
 PASS_W = "40u"
-#: Gate width of the four mode-gate pass devices.
 MODE_W = "80u"
+#: The same in 10BASE-TX, 2.5x wider: the 10BASE-TX banks carry 2.5x the gate
+#: charge of the 100BASE-TX ones at the same pull-up current, so at the 100BASE-TX
+#: widths the 10BASE-TX sink gates lagged the clamp by about 12 ns at ss / 125 C /
+#: 2.97 V (the pass devices' RC), the top codes of the trim sweep read 2 %
+#: low at the bench's 50 ns sample, and the 25 ns 10BASE-TX sample read 2.5 %
+#: low.  At 2.5x the width the 10BASE-TX tail is the 100BASE-TX one.
+PASS_W10 = "100u"
+MODE_W10, MODE_M10 = "100u", 2
 
 
 def bit_sheet() -> str:
@@ -162,7 +193,7 @@ def bit_sheet() -> str:
         out += pin(n, dx, dy, "iopin" if n in ("vb", "d") else "ipin")
     out += mos(NMOS6, "Mbank", 240, 40, {"G": "g", "D": "d", "S": "vss", "B": "vss"},
                L="l", W="w", nf=1, m="cnt", model="nfet_06v0", spiceprefix="X")
-    out += mos(NMOS3, "Mpass", 240, 220, {"G": "b", "D": "g", "S": "vb", "B": "vss"}, L="0.3u", W=PASS_W, nf=1, m=1, model="nfet_03v3", spiceprefix="X")
+    out += mos(NMOS3, "Mpass", 240, 220, {"G": "b", "D": "g", "S": "vb", "B": "vss"}, L="0.3u", W="pw", nf=1, m=1, model="nfet_03v3", spiceprefix="X")
     out += mos(NMOS3, "Mpd", 240, 360, {"G": "bn", "D": "g", "S": "vss", "B": "vss"}, L="0.3u", W="10u", nf=1, m=1, model="nfet_03v3", spiceprefix="X")
     out += mos(PMOS3, "MPbn", 480, 220, {"G": "b", "D": "bn", "S": "avdd", "B": "avdd"}, L="0.3u", W="2u", nf=1, m=1, model="pfet_03v3", spiceprefix="X")
     out += mos(NMOS3, "MNbn", 480, 360, {"G": "b", "D": "bn", "S": "vss", "B": "vss"}, L="0.3u", W="2u", nf=1, m=1, model="nfet_03v3", spiceprefix="X")
@@ -176,8 +207,10 @@ def pre_sheet() -> str:
            text("g ramps at I_dyn / C_gate; the output current edge is set by that ramp, not by logic speed.", 0, -145),
            text("The pull-up current is a PMOS mirror of pbn; the pull-down is the NMOS mirror of the live", 0, -120),
            text("mode reference (vb100 or vb10), so the slew scales with the mode's reference current.", 0, -95),
-           text("MNd (2 um) limits the turn-off's initial pull to the pull-down current, matching the edges.", 0, -50),
-           text("Mclamp: CLAMP_M reference units, diode-connected: the ramp stops at the reference VGS.", 0, -70)]
+           text("MPcs / MPbn are 2400 um and MPu 720 um (issue #132): the sink current is I_dyn / CLAMP_M", 0, -70),
+           text("per unit, so MPcs must stay in saturation at avdd - vgp to copy MNsr, the NMOS mirror of iref.", 0, -45),
+           text("MNd (2 um) limits the turn-off's initial pull to the pull-down current, matching the edges.", 0, -25),
+           text("Mclamp: CLAMP_M reference units, diode-connected: the ramp stops at the reference VGS.", 0, -5)]
     for n, (dx, dy) in PRE_PINS.items():
         out += pin(n, dx, dy, "ipin")
     nand = {"n1": "n1", "na": "na"}
@@ -186,7 +219,7 @@ def pre_sheet() -> str:
     out += mos(NMOS3, "MN1", 240, 300, {"G": "en", "D": "n1", "S": "na", "B": "vss"}, L="0.3u", W="8u", nf=1, m=1, model="nfet_03v3", spiceprefix="X")
     out += mos(NMOS3, "MN2", 420, 300, {"G": "x", "D": "na", "S": "vss", "B": "vss"}, L="0.3u", W="8u", nf=1, m=1, model="nfet_03v3", spiceprefix="X")
     out += mos(PMOS3, "MPcs", 700, 120, {"G": "pbn", "D": "ps", "S": "avdd", "B": "avdd"}, L="pm_l", W="pm_w", nf=1, m="pm_m", model="pfet_03v3", spiceprefix="X")
-    out += mos(PMOS3, "MPu", 700, 300, {"G": "n1", "D": "g", "S": "ps", "B": "avdd"}, L="0.3u", W="60u", nf=1, m=2, model="pfet_03v3", spiceprefix="X")
+    out += mos(PMOS3, "MPu", 700, 300, {"G": "n1", "D": "g", "S": "ps", "B": "avdd"}, L="0.3u", W=PU_W, nf=1, m=PU_M, model="pfet_03v3", spiceprefix="X")
     out += mos(NMOS3, "MNd", 900, 300, {"G": "n1", "D": "g", "S": "ns", "B": "vss"}, L="0.3u", W=PULLDOWN_W, nf=1, m=1, model="nfet_03v3", spiceprefix="X")
     out += mos(NMOS6, "MNcs1", 900, 520, {"G": "vb100", "D": "ns", "S": "vss", "B": "vss"}, L="cs_l", W="cs_w", nf=1, m="cs_m", model="nfet_06v0", spiceprefix="X")
     out += mos(NMOS6, "MNcs2", 1100, 520, {"G": "vb10", "D": "ns", "S": "vss", "B": "vss"}, L="cs_l", W="cs_w", nf=1, m="cs_m", model="nfet_06v0", spiceprefix="X")
@@ -227,19 +260,19 @@ def top_sheet() -> str:
     # a pass device while its mode is live and is pulled down otherwise.
     out += mos(PMOS3, "MPmode", 1560, 60, {"G": "mode10", "D": "mode100", "S": "avdd", "B": "avdd"}, L="0.3u", W="4u", nf=1, m=1, model="pfet_03v3", spiceprefix="X")
     out += mos(NMOS3, "MNmode", 1560, 240, {"G": "mode10", "D": "mode100", "S": "vss", "B": "vss"}, L="0.3u", W="4u", nf=1, m=1, model="nfet_03v3", spiceprefix="X")
-    for i, (name, g, d, ctrl) in enumerate((("MPas100p", "mode100", "vgp100", "vgp"), ("MPas100n", "mode100", "vgn100", "vgn"),
-                                             ("MPas10p", "mode10", "vgp10", "vgp"), ("MPas10n", "mode10", "vgn10", "vgn"))):
-        out += mos(NMOS3, name, 1560 + 200 * i, 420, {"G": g, "D": d, "S": ctrl, "B": "vss"}, L="0.3u", W=MODE_W, nf=1, m=1, model="nfet_03v3", spiceprefix="X")
+    for i, (name, g, d, ctrl, w, mu) in enumerate((("MPas100p", "mode100", "vgp100", "vgp", MODE_W, 1), ("MPas100n", "mode100", "vgn100", "vgn", MODE_W, 1),
+                                                   ("MPas10p", "mode10", "vgp10", "vgp", MODE_W10, MODE_M10), ("MPas10n", "mode10", "vgn10", "vgn", MODE_W10, MODE_M10))):
+        out += mos(NMOS3, name, 1560 + 200 * i, 420, {"G": g, "D": d, "S": ctrl, "B": "vss"}, L="0.3u", W=w, nf=1, m=mu, model="nfet_03v3", spiceprefix="X")
     for i, (name, g, d) in enumerate((("MPd100p", "mode10", "vgp100"), ("MPd100n", "mode10", "vgn100"), ("MPd10p", "mode100", "vgp10"), ("MPd10n", "mode100", "vgn10"))):
         out += mos(NMOS3, name, 1560 + 200 * i, 600, {"G": g, "D": d, "S": "vss", "B": "vss"}, L="0.3u", W="10u", nf=1, m=1, model="nfet_03v3", spiceprefix="X")
     # trim banks
-    for mode, w, l, mu in (("100", W100, L100, 1), ("10", W10, L10, M10)):
+    for mode, w, l, mu, pw in (("100", W100, L100, 1, PASS_W), ("10", W10, L10, M10, PASS_W10)):
         for pol, d in (("p", "txp"), ("n", "txn")):
             g = f"vg{'p' if pol == 'p' else 'n'}{mode}"
             row = 2 * (0 if mode == "100" else 1) + (0 if pol == "p" else 1)
             for k in range(6):
                 nets = {"vb": g, "b": f"t{mode}_{k}", "d": d, "avdd": "avdd", "vss": "vss"}
-                out += block("txdrv_bit.sym", f"XB{mode}{pol}{k}", 2600 + 280 * k, 60 + 280 * row, nets, BIT_PINS, w=w, l=l, cnt=mu * 2 ** k)
+                out += block("txdrv_bit.sym", f"XB{mode}{pol}{k}", 2600 + 280 * k, 60 + 280 * row, nets, BIT_PINS, w=w, l=l, pw=pw, cnt=mu * 2 ** k)
     # pre-drivers
     out += block("txdrv_pre.sym", "XPDp", 1720, 1300, {"en": "en", "x": "pon", "avdd": "avdd", "vss": "vss", "vb100": "iref100", "vb10": "iref10", "pbn": "pbn", "g": "vgp"}, PRE_PINS)
     out += block("txdrv_pre.sym", "XPDn", 2200, 1300, {"en": "en", "x": "non", "avdd": "avdd", "vss": "vss", "vb100": "iref100", "vb10": "iref10", "pbn": "pbn", "g": "vgn"}, PRE_PINS)
@@ -248,7 +281,7 @@ def top_sheet() -> str:
 
 def main() -> None:
     (HERE / "txdrv_bit.sym").write_text(symbol("txdrv_bit", [("vb", "l", -100, 30, "in"), ("b", "l", -100, 0, "in"), ("avdd", "t", 0, -70, "inout"),
-                                                            ("d", "r", 100, 0, "inout"), ("vss", "b", 0, 70, "inout")], "w=50u l=2u cnt=1"))
+                                                            ("d", "r", 100, 0, "inout"), ("vss", "b", 0, 70, "inout")], f"w={W100} l={L100} pw={PASS_W} cnt=1"))
     (HERE / "txdrv_pre.sym").write_text(symbol("txdrv_pre", [("g", "l", -120, -60, "out"), ("x", "l", -120, 0, "in"), ("en", "l", -120, 60, "in"),
                                                             ("avdd", "t", 0, -90, "inout"), ("vss", "b", 0, 90, "inout"), ("pbn", "r", 120, 0, "in"),
                                                             ("vb100", "r", 120, 60, "in"), ("vb10", "r", 120, 90, "in")], f"cs_w={CS_W} cs_m={CS_M} cs_l={CS_L} clamp_m={CLAMP_M} cl_w={W100} cl_l={L100} pm_w={PM_W} pm_m={PM_M} pm_l={PM_L}"))

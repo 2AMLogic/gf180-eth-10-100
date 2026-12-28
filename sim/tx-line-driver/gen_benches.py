@@ -16,6 +16,14 @@ The harness composes one deck per PVT point from these (sim/harness/runner.py
 compose_deck); sim/tx-line-driver/campaign.py adds per-point parameters
 (the provisioned trim codes), ships the decks to the batch fleet and grades
 what comes back. The DUT netlist is a shared subcircuit of every bench.
+
+The traffic benches also probe the driver's internals (issue #132): the
+pre-driver's pull-up mirror and clamp at each polarity's hold (where the sink
+current per unit comes from), and the signed terminal voltages of every 3.3 V
+device of the pre-driver, the mode gates, the top-level mirror and one bit
+cell per mode (row 26; the earlier records tabulated the output sinks only).
+sim/bias-gen/gen_benches.py builds the real-bias twins from this module's
+main(), so they carry the same probes.
 """
 
 from __future__ import annotations
@@ -127,7 +135,7 @@ def terminal(mode: str, pol: str) -> dict[str, str]:
         f"vgd{mode}{pol}_min": f"vecmin(v({g})-v({d}))",
         f"vds{mode}{pol}_max": f"vecmax(v({d}))",
         f"vds{mode}{pol}_min": f"vecmin(v({d}))",
-        f"vbs{mode}{pol}_min": f"vecmin(v(xdut.vss))",
+        f"vbs{mode}{pol}_min": "vecmin(v(vss))",
     }
 
 
@@ -141,6 +149,125 @@ def term_checks(mode: str, pol: str) -> dict:
         f"vds{mode}{pol}_min": {"min": -0.3, "description": f"VDS min of {d}: the drain never forward-biases its body junction"},
         f"vbs{mode}{pol}_min": {"min": -0.3, "description": f"source-body bias of {d} (source and body at vss)"},
     }
+
+
+#: Where the traffic benches probe the pre-driver: the midpoint of the third UI
+#: of the first +1 run (the ``non`` side on, pre-driver XPDn active) and of the
+#: first -1 run (XPDp), the same samples the row 9 rule takes.
+def hold_times() -> dict[str, float]:
+    out, t = {}, T_PATTERN
+    for level, n in MLT3_RUNS:
+        # pon (pre-driver XPDp) is on in the +1 run and non (XPDn) in the -1 run.
+        key = "p" if level > 0 else "n" if level < 0 else ""
+        if key and key not in out:
+            out[key] = t + 2.5 * UI
+        t += n * UI
+    return out
+
+
+def pre_driver(pol: str) -> tuple[list[str], dict[str, str], dict]:
+    """The active pre-driver ``xdut.xpd{pol}`` at its polarity's hold: the
+    reference VGS, the clamp (sink gate) voltage, the pull-up mirror's drain
+    and its saturation margin over the run, the currents of the NMOS mirror of
+    the reference, the PMOS mirror and the clamp, and the offset sink's current
+    and VDS.  The sink current per unit is I_clamp / CLAMP_M, so these show how
+    exactly the PMOS mirror copies the NMOS mirror (issue #132)."""
+    pd = f"xdut.xpd{pol}"
+    at = f"AT={hold_times()[pol]:g}n"
+    dev = lambda name, param: f"@m.{pd}.{name}.m0[{param}]"  # noqa: E731
+    # A `save` card replaces the default save list: `save all` keeps it and the
+    # device currents and the operating-point vdsat are added to it.
+    analyses = ["save all", f"save {dev('xmpcs', 'id')} {dev('xmclamp', 'id')} {dev('xmpcs', 'vdsat')} "
+                f"@m.xdut.xmnsr100.m0[id] @m.xdut.xmpbn.m0[id] @m.xdut.xmoff100{pol}.m0[id] @m.xdut.xmoff100{pol}.m0[vds]"]
+    probes = {"iref": f"FIND v(iref100) {at}", "pbn": f"FIND v(xdut.pbn) {at}", "ps": f"FIND v({pd}.ps) {at}",
+              "g": f"FIND v(xdut.vg{pol}) {at}", "i_mnsr": f"FIND @m.xdut.xmnsr100.m0[id] {at}",
+              "i_mpbn": f"FIND @m.xdut.xmpbn.m0[id] {at}", "i_pcs": f"FIND {dev('xmpcs', 'id')} {at}",
+              "i_clamp": f"FIND {dev('xmclamp', 'id')} {at}", "i_off": f"FIND @m.xdut.xmoff100{pol}.m0[id] {at}",
+              "vds_off": f"FIND @m.xdut.xmoff100{pol}.m0[vds] {at}"}
+    measure = {f"pd{pol}_{name}": f"pd{pol}_{name}" for name in probes}
+    measure[f"pd{pol}_pcs_margin"] = f"pd{pol}_pcs_margin"
+    analyses += [f"meas tran pd{pol}_{name} {expr}" for name, expr in probes.items()]
+    analyses += [f"let pd{pol}_sat = v(avdd) - v({pd}.ps) - {dev('xmpcs', 'vdsat')}",
+                 f"meas tran pd{pol}_pcs_margin FIND pd{pol}_sat {at}"]
+    checks = {f"pd{pol}_pcs_margin": {"min": 0.0, "description": f"pre-driver {pol}: at its hold the pull-up current source MPcs is in saturation (VSD minus vdsat there); in triode it under-copies the reference mirror and the sinks fall short (issue #132)"}}
+    return analyses, measure, checks
+
+
+#: Signed terminal voltages of one device of the driver (row 26, DR-0001 D10):
+#: ``inst`` is the device's instance path under ``xdut`` and g, d, s, b its
+#: node expressions.  ``grade`` is 3.3 (thin oxide: |VGS|, |VGD|, |VGB| and
+#: |VDS| <= 3.63 V) or 6 (the thick-oxide devices around the reference nodes:
+#: 6.0 V gates, 6.6 V drain).  The junctions are checked against the bulk, not
+#: against VDS: a drain or source forward-biases its junction by more than
+#: 0.3 V when an NMOS terminal falls 0.3 V below its bulk or a PMOS terminal
+#: rises 0.3 V above it (a pass device's drain below its source, both above
+#: the bulk, is no junction bias at all).
+def terminal_dev(tag: str, inst: str, g: str, d: str, s: str, b: str, grade: float) -> tuple[list[str], dict[str, str], dict]:
+    nmos = "nfet" in inst
+    lim, dlim = (3.63, 3.63) if grade == 3.3 else (6.0, 6.6)
+    measure, checks = {}, {}
+    nodes = {"vgs": f"v({g})-v({s})", "vgd": f"v({g})-v({d})", "vds": f"v({d})-v({s})", "vdb": f"v({d})-v({b})", "vsb": f"v({s})-v({b})"}
+    if grade == 3.3:
+        nodes["vgb"] = f"v({g})-v({b})"
+    what = f"{tag} ({inst}, a {grade:g} V device)"
+    for key, expr in nodes.items():
+        for ext, fn in (("max", "vecmax"), ("min", "vecmin")):
+            name = f"{tag}_{key}_{ext}"
+            measure[name] = f"{fn}({expr})"
+            if key in ("vdb", "vsb") and (ext == "min") == nmos:
+                checks[name] = {**({"min": -0.3} if nmos else {"max": 0.3}),
+                                "description": f"{what}: no terminal forward-biases its junction by more than 0.3 V (DR-0001 D10)"}
+            else:
+                checks[name] = {ext: dlim if key == "vds" else lim, "description": f"{what}: |{key.upper()}| <= {dlim if key == 'vds' else lim:g} V (DR-0001 D10)"}
+    return [], measure, checks
+
+
+def driver_devices() -> list[tuple[str, str, str, str, str, str, float]]:
+    """Every 3.3 V device of the pre-drivers, the mode gates, the top-level
+    mirror and one bit cell per mode, with the 6 V devices around the
+    reference nodes: (tag, instance path under xdut, gate, drain, source, bulk, grade)."""
+    out = []
+    for pol in ("p", "n"):
+        pd, x, vg = f"xdut.xpd{pol}", "pon" if pol == "p" else "non", f"xdut.vg{pol}"
+        out += [("pd1" + pol, f"{pd}.xmp1", "en", f"{pd}.n1", "avdd", "avdd", 3.3),
+                ("pd2" + pol, f"{pd}.xmp2", x, f"{pd}.n1", "avdd", "avdd", 3.3),
+                ("pdn1" + pol, f"{pd}.xmn1", "en", f"{pd}.n1", f"{pd}.na", "vss", 3.3),
+                ("pdn2" + pol, f"{pd}.xmn2", x, f"{pd}.na", "vss", "vss", 3.3),
+                ("pcs" + pol, f"{pd}.xmpcs", "xdut.pbn", f"{pd}.ps", "avdd", "avdd", 3.3),
+                ("pu" + pol, f"{pd}.xmpu", f"{pd}.n1", vg, f"{pd}.ps", "avdd", 3.3),
+                ("nd" + pol, f"{pd}.xmnd", f"{pd}.n1", vg, f"{pd}.ns", "vss", 3.3),
+                ("ncs1" + pol, f"{pd}.xmncs1", "iref100", f"{pd}.ns", "vss", "vss", 6),
+                ("ncs2" + pol, f"{pd}.xmncs2", "iref10", f"{pd}.ns", "vss", "vss", 6),
+                ("clamp" + pol, f"{pd}.xmclamp", vg, vg, "vss", "vss", 6)]
+    out += [("mpbn", "xdut.xmpbn", "xdut.pbn", "xdut.pbn", "avdd", "avdd", 3.3),
+            ("mnsr100", "xdut.xmnsr100", "iref100", "xdut.pbn", "vss", "vss", 6),
+            ("mnsr10", "xdut.xmnsr10", "iref10", "xdut.pbn", "vss", "vss", 6),
+            ("mpmode", "xdut.xmpmode", "mode10", "xdut.mode100", "avdd", "avdd", 3.3),
+            ("mnmode", "xdut.xmnmode", "mode10", "xdut.mode100", "vss", "vss", 3.3)]
+    # mode10 is the DUT's port (a top-level node); mode100 is its inverter's output inside the DUT.
+    mode_node = {"100": "xdut.mode100", "10": "mode10"}
+    for mode, other in (("100", "10"), ("10", "100")):
+        for pol in ("p", "n"):
+            vb, vg = f"xdut.vg{pol}{mode}", f"xdut.vg{pol}"
+            out += [(f"pas{mode}{pol}", f"xdut.xmpas{mode}{pol}", mode_node[mode], vb, vg, "vss", 3.3),
+                    (f"pd{mode}{pol}", f"xdut.xmpd{mode}{pol}", mode_node[other], vb, "vss", "vss", 3.3)]
+    for mode in ("100", "10"):
+        bc = f"xdut.xb{mode}p5"
+        out += [(f"bpass{mode}", f"{bc}.xmpass", f"t{mode}_5", f"{bc}.g", f"xdut.vgp{mode}", "vss", 3.3),
+                (f"bpd{mode}", f"{bc}.xmpd", f"{bc}.bn", f"{bc}.g", "vss", "vss", 3.3),
+                (f"bpbn{mode}", f"{bc}.xmpbn", f"t{mode}_5", f"{bc}.bn", "avdd", "avdd", 3.3),
+                (f"bnbn{mode}", f"{bc}.xmnbn", f"t{mode}_5", f"{bc}.bn", "vss", "vss", 3.3)]
+    return out
+
+
+def driver_terminals() -> tuple[list[str], dict[str, str], dict]:
+    analyses, measure, checks = [], {}, {}
+    for tag, inst, g, d, sb, b, grade in driver_devices():
+        a, m, c = terminal_dev(tag, inst, g, d, sb, b, grade)
+        analyses += a
+        measure.update(m)
+        checks.update(c)
+    return analyses, measure, checks
 
 
 def write(exp: str, name: str, what: str, lines: list[str], analyses: list[str], measure: dict, checks: dict, params: dict) -> None:
@@ -173,6 +300,22 @@ def write(exp: str, name: str, what: str, lines: list[str], analyses: list[str],
         },
     }
     (d / "tb.json").write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def with_probes(analyses: list[str], measure: dict, checks: dict) -> tuple[list[str], dict, dict]:
+    """Put the pre-driver and device probes of a traffic bench around its own
+    analyses: the ``save`` cards go before the transient, the measurements after."""
+    pre: list[str] = []
+    for pol in ("p", "n"):
+        a, m, c = pre_driver(pol)
+        pre += a
+        measure.update(m)
+        checks.update(c)
+    a, m, c = driver_terminals()
+    pre += a
+    measure.update(m)
+    checks.update(c)
+    return [x for x in pre if x.startswith("save ")] + analyses + [x for x in pre if not x.startswith("save ")], measure, checks
 
 
 def main() -> None:
@@ -214,6 +357,7 @@ def main() -> None:
                 f"meas tran dis_pos MAX v(mdi) FROM=20n TO={T_EN:g}n",
                 f"meas tran dis_neg MIN v(mdi) FROM=20n TO={T_EN:g}n",
                 "wrdata mdi.txt mdi"]
+    analyses, measure, checks = with_probes(analyses, measure, checks)
     write("tx-driver-mlt3", "tx_driver_mlt3", "100BASE-TX MLT-3 traffic: the TX line driver into the section 4.2 TX test load (rows 9, 11, 12; row 26 terminal voltages).",
           lines, analyses, measure, checks, {"code100": 32, "code10": 0})
 
@@ -259,6 +403,7 @@ def main() -> None:
                 f"meas tran dis_pos MAX v(mdi) FROM=20n TO={T_EN:g}n",
                 f"meas tran dis_neg MIN v(mdi) FROM=20n TO={T_EN:g}n",
                 "wrdata mdi.txt mdi"]
+    analyses, measure, checks = with_probes(analyses, measure, checks)
     write("tx-driver-10baset", "tx_driver_10baset", "10BASE-TX Manchester data and one normal link pulse: the TX line driver into the section 4.2 load (row 14; row 26).",
           lines, analyses, measure, checks, {"code100": 0, "code10": 32})
 
@@ -297,6 +442,11 @@ def main() -> None:
                 analyses.append(f"meas tran {name} FIND v(mdi) AT={t0 + c * PER + off:g}n")
                 measure[name] = name
     checks = {f"c{m}_63_pos": {"min": 0.1, "description": "the top code of each mode drives the load: the sweep reached its last code"} for m in ("100", "10")}
+    # The sinks' signed terminals over the whole sweep: its top codes take the pins further than traffic does.
+    for mode in ("100", "10"):
+        for pol in ("p", "n"):
+            measure.update(terminal(mode, pol))
+            checks.update(term_checks(mode, pol))
     write("tx-driver-trim", "tx_driver_trim", "All 64 trim codes of both modes into the section 4.2 load (row 10: monotonicity, range, step).",
           lines, analyses, measure, checks, {})
 

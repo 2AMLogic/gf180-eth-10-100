@@ -12,8 +12,9 @@ naming a file that is neither, stops ``stage`` with a one-line refusal.
 ``local <unit-id>`` is the one run a shared host allows. Each campaign names
 the request its unit was staged in -- bias-gen and rx-front-end look the
 unit's group up in ``units.json`` through ``harness.batch.run_grouped_local``
-(issue #117) -- and ``harness.batch.run_local`` (issue #81) cuts that request
-to the one deck and runs it.
+(issue #117), tx-line-driver the phase in ``units-<phase>.json`` (issue #132)
+-- and ``harness.batch.run_local`` (issue #81) cuts that request to the one
+deck and runs it.
 """
 
 from __future__ import annotations
@@ -54,10 +55,11 @@ def _stage(module, campaign_name: str):
 
 
 def _staged(module):
-    """``(request, [(unit id, deck text)])`` for every request ``stage`` wrote."""
+    """``(request, [(unit id, deck text, deck directory)])`` for every request ``stage`` wrote."""
     for path in sorted(module.BUILD.glob("*.request.json")):
         request = json.loads(path.read_text())
-        yield request, [(unit["id"], (module.BUILD / unit["deck"]).read_text()) for unit in request["decks"]]
+        yield request, [(unit["id"], (module.BUILD / unit["deck"]).read_text(), (module.BUILD / unit["deck"]).parent)
+                        for unit in request["decks"]]
 
 
 @pytest.mark.parametrize("campaign_name", CAMPAIGNS)
@@ -68,12 +70,12 @@ def test_staged_decks_include_only_pdk_files_and_staged_inputs(campaign_name, mo
     pdk_root = f"$PDK_ROOT/{module.PDK_REL}/"
     for request, units in _staged(module):
         assert request["backend"] == "batch" and request["models"]["pdk"] == module.PDK_REL
-        for uid, deck in units:
+        for uid, deck, deck_dir in units:
             decks += 1
             targets = INCLUDE.findall(deck)
             assert any(t.startswith(pdk_root) for t in targets), uid
             for target in targets:
-                in_pdk, staged = target.startswith(pdk_root), ("/" not in target and (module.STAGE / target).is_file())
+                in_pdk, staged = target.startswith(pdk_root), ("/" not in target and deck_dir.joinpath(target).is_file())
                 assert in_pdk or staged, (uid, target)
             assert not re.findall(r'"(/[^"]*)"', deck), uid
     assert decks
@@ -278,9 +280,10 @@ def test_the_tx_record_reads_the_shared_fleet_summary(monkeypatch, tmp_path):
               "environment": {"remote": {"shards": [{"job_id": "klt-sim-1", "state": "done"},
                                                     {"job_id": "klt-sim-2", "state": "failed",
                                                      "remote": {"error": "shared vCPU budget exceeded"}}]}}}
-    assert module.grid_lines(module.fleet_summary(report), {}) == [
-        "- **Fleet grid**: error: 45 submitted / 40 passed / 5 errored / 0 timed out; "
-        "1 of 2 shards reported an error, 1 of them the shared vCPU budget",
+    assert module.grid_lines({"trim+trim_real": report, "mlt3": {}}, {}) == [
+        "- **Fleet grid (trim+trim_real)**: error: 45 submitted / 40 passed / 5 errored / 0 timed out; "
+        "1 of 2 shards reported an error, 1 of them the fleet's capacity; jobs klt-sim-1, klt-sim-2",
+        "- **Fleet grid (mlt3)**: not submitted; pending, not passed",
         "- **Units tabulated below**: 0, of which 0 are single local debug points"]
 
 

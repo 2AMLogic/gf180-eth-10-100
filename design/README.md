@@ -17,7 +17,14 @@ Schematics (xschem), generated (`gen_tx_line_driver.py`,
   take the polarity's reference when the bit is high.
 - `txdrv_pre.sch` -- the sink-gate pre-driver: a current-starved inverter
   ramps the polarity's gate node, and a diode clamp of reference units stops
-  the ramp exactly at the reference VGS.
+  the ramp exactly at the reference VGS.  The sink current per unit is the
+  pull-up current over the clamp's unit count, so the pull-up mirror (MPbn,
+  MPcs: 2400 um of `pfet_03v3`) must copy the NMOS mirror of the reference
+  from saturation: at 600 um it fell into triode at ss / 125 C / 2.97 V and
+  the sinks carried 0.38 instead of 0.6 mA per unit (issue #132).  The
+  pull-up switch MPu is 720 um for the same reason, and the 10BASE-TX pass
+  devices are 2.5x the 100BASE-TX ones (`pw` of `txdrv_bit`, `MPas10*`), so
+  the 10BASE-TX sink gates settle as fast as the 100BASE-TX ones.
 - `netlist/tx_line_driver.spice` -- the exported block netlist the benches
   include. Regenerate and check it from this directory:
 

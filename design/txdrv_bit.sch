@@ -36,7 +36,7 @@ lab=vss}
 C {devices/lab_pin.sym} 290 40 0 0 {name=p3 sig_type=std_logic lab=vss}
 C {symbols/nfet_03v3.sym} 240 220 0 0 {name=Mpass
 L=0.3u
-W=40u
+W=pw
 nf=1
 m=1
 model=nfet_03v3
