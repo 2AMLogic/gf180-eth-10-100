@@ -102,8 +102,13 @@ JIT_CAPTURE_MARGIN = 0.3e-6
 # conditional quantity with no sample. The campaign omits it from measurements.
 UNAVAILABLE = -1e30
 FREE_MIN_HZ = 100e6    # the TT control runs at about 115 MHz at the start bias
-#: Delay cell's output-referred noise current at 10 MHz at tt (standalone `.noise` probe).
-S_IN_TT = 3.8866e-24
+#: Delay cell's output-referred noise current at 10 MHz, A^2/Hz, as the lock
+#: bench measures it at each point's locked operating point (column s_in_10m of
+#: record 20261228-195347-671acc1). This is the total density, flicker included;
+#: the jitter decks inject it as white noise (an approximation, see the record
+#: sim/clk-mult-jitter/records/20261228-215000-e542b74-correction.md).
+S_IN_LOCK = {"tt_27c_3.30v": 3.674e-24, "ff_-40c_3.63v": 2.777e-24,
+             "ss_125c_3.63v": 4.466e-24, "ss_-40c_2.97v": 3.901e-24}
 
 
 class Times(NamedTuple):
@@ -774,8 +779,8 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
     return {
         "name": "clk-mult-jitter",
         "description": (
-            "Jitter of the locked 125 MHz clock (DR-0005): output-referred thermal noise "
-            "of each delay cell injected across its differential output; "
+            "Jitter of the locked 125 MHz clock (DR-0005): each delay cell's output-referred "
+            "noise density at 10 MHz (flicker included) injected as white noise across its differential output; "
             "2047 periods of CLK0 scored against the fitted timing grid."),
         "claim": (
             "None -- closed-loop schematic evidence for DR-0005, the multiplier's "
@@ -862,7 +867,7 @@ def generate(sim: Path = SIM, vc0: float = None, na: float = None) -> None:
     write(sim / "clk-mult-lock" / "testbench",
           lock_manifest(), lock_fragment(clamp_voltage(1.51924, KVCO["tt_27c_3.30v"])))
     vc0 = clamp_voltage(1.51924, KVCO["tt_27c_3.30v"]) if vc0 is None else vc0
-    na = math.sqrt(S_IN_TT / (2 * JIT_NT)) if na is None else na
+    na = math.sqrt(S_IN_LOCK["tt_27c_3.30v"] / (2 * JIT_NT)) if na is None else na
     write(sim / "clk-mult-jitter" / "testbench",
           jitter_manifest(), jitter_fragment(vc0, na))
 

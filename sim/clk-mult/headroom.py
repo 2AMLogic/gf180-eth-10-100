@@ -12,6 +12,11 @@ transistor, the sink pair's output transistor and the sink mirror, |VDS|
 against |VDSAT|. The limit holds at a point when, at VDD - 0.2 V, the source
 mirror is still in saturation and both halves deliver within PLATEAU_TOL of
 their current at 1.5 V.
+
+Each ``run`` has its own directory holding the request, the DUT and their
+digests, and only the report written there is collected. The record passes, and
+the command exits 0, when the run exited 0, every point returned every reading,
+both halves deliver with the right polarity and the M4 limit holds everywhere.
 """
 
 from __future__ import annotations
@@ -19,8 +24,10 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import math
 import subprocess
 import sys
+import tempfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -110,34 +117,40 @@ def run() -> int:
         raise SystemExit(toolchain.format_drifts(drifts))
     bench = campaign.pinned_testbench("clk-mult-lock", head)
     pll = next(i for i, path in enumerate(bench.subckts) if path.name == "pll.spice")
-    decks, units = [], []
+    decks = []
     BUILD.mkdir(parents=True, exist_ok=True)
+    attempt = Path(tempfile.mkdtemp(prefix="run-", dir=BUILD))
+    # named before submission: a failed run is never replaced by an older one
+    (BUILD / "latest").write_text(attempt.name)
     for corner, temp, vdd, ref, _ in POINTS:
         point = PvtPoint(CORNERS[corner], float(temp), float(vdd))
         spec = manifest(float(vdd))
-        tb = replace(bench, name="clk-mult-headroom", netlist=BUILD / f"{point.corner_id}.spice",
+        tb = replace(bench, name="clk-mult-headroom", netlist=attempt / f"{point.corner_id}.spice",
                      netlist_bytes=fragment(float(vdd)).encode(), analyses=tuple(spec["analyses"]),
                      measure=spec["measure"], checks={}, options=("method=gear",),
                      subckts=(bench.subckts[pll],), subckt_bytes=(bench.captured_subckts()[pll],), manifest_bytes=None)
         deck = runner.compose_deck(tb, pdk, point, num_threads=1)
         deck, _ = batch.relocate(deck, pdk, {str(tb.netlist): tb.netlist.name, str(tb.subckts[0]): "pll.spice"})
-        (BUILD / tb.netlist.name).write_bytes(tb.netlist_bytes)
-        (BUILD / "pll.spice").write_bytes(tb.subckt_bytes[0])
-        path = BUILD / f"{point.corner_id}.deck.spice"
+        (attempt / tb.netlist.name).write_bytes(tb.netlist_bytes)
+        (attempt / "pll.spice").write_bytes(tb.subckt_bytes[0])
+        path = attempt / f"{point.corner_id}.deck.spice"
         path.write_text(deck)
         decks.append({"id": point.corner_id, "deck": path.name, "timeout_s": 300})
-        units.append((point, ref, vdd))
     request = {"backend": "batch", "models": batch.request_models(pdk), "decks": decks,
                "options": {"max_workers": 4, "require_pdk_match": True}, "batch": {"job_timeout_s": 900}}
-    request_path = BUILD / "headroom.request.json"
+    request_path = attempt / "headroom.request.json"
     request_path.write_text(json.dumps(request, indent=1) + "\n")
+    frozen = {"head": head, "request_sha256": batch.request_identity(request_path),
+              "pll_sha256": hashlib.sha256((attempt / "pll.spice").read_bytes()).hexdigest()}
+    (attempt / "frozen.json").write_text(json.dumps(frozen) + "\n")
     cmd = ["klt", "sim", str(request_path), "--backend", "batch", "--wait-for-capacity", "600",
-           "--format", "json", "-o", str(BUILD / "out"), "--report-out", str(BUILD / "report.json")]
+           "--format", "json", "-o", str(attempt / "out"), "--report-out", str(attempt / "report.json")]
     done = subprocess.run(cmd, capture_output=True, text=True, cwd=REPO, check=False)
-    (BUILD / "transcript.log").write_text(done.stderr)
-    (BUILD / "stdout.json").write_text(done.stdout)
-    print(f"klt sim exit {done.returncode}; see {BUILD}")
-    return collect(units)
+    (attempt / "transcript.log").write_text(done.stderr)
+    (attempt / "stdout.json").write_text(done.stdout)
+    (attempt / "exit").write_text(f"{done.returncode}\n")
+    print(f"klt sim exit {done.returncode}; see {attempt}")
+    return collect(attempt)
 
 
 def lock_points() -> list[tuple[PvtPoint, str, float]]:
@@ -145,15 +158,56 @@ def lock_points() -> list[tuple[PvtPoint, str, float]]:
             for corner, temp, vdd, ref, _ in POINTS]
 
 
-def collect(units=None) -> int:
-    """Write the record from the staged request and the returned report."""
-    report_path, request_path = BUILD / "report.json", BUILD / "headroom.request.json"
-    if not report_path.is_file() or not request_path.is_file():
-        print("no returned report: run first")
+def delivers_on_plateau(m: dict, k: int) -> bool:
+    """Both halves deliver (positive: UP sources, DN sinks) at step ``k`` within
+    PLATEAU_TOL of their current on the reference row."""
+    return all(m[f"{name}{k}"] > 0 and m[f"{name}{REFERENCE_STEP}"] > 0
+               and abs(m[f"{name}{k}"] - m[f"{name}{REFERENCE_STEP}"]) <= PLATEAU_TOL * m[f"{name}{REFERENCE_STEP}"]
+               for name in ("i_up", "i_dn"))
+
+
+def grade(rows: dict) -> list[str]:
+    """Why the run does not pass: missing evidence, a wrong delivery polarity or
+    a miss of the M4 upper control limit. Empty when every point passes."""
+    problems = []
+    last = len(STEPS) - 1
+    for point, _, _ in lock_points():
+        tag = point.corner_id
+        row = rows.get(tag)
+        if not row or row["status"] != "ok":
+            problems.append(f"{tag}: no valid result ({row['status'] if row else 'missing'})")
+            continue
+        m = row["measurements"]
+        missing = [f"{name}{k}" for name, _ in READINGS for k in range(len(STEPS))
+                   if not math.isfinite(m.get(f"{name}{k}", math.nan))]
+        if missing:
+            problems.append(f"{tag}: {len(missing)} readings missing, first {missing[0]}")
+            continue
+        wrong = [k for k in range(len(STEPS)) if m[f"i_up{k}"] <= 0 or m[f"i_dn{k}"] <= 0]
+        if wrong:
+            problems.append(f"{tag}: wrong delivery polarity at step(s) {', '.join(map(str, wrong))}")
+        if not (m[f"src_vds{last}"] > m[f"src_vdsat{last}"] > 0 and delivers_on_plateau(m, last)):
+            problems.append(f"{tag}: M4 limit does not hold")
+    return problems
+
+
+def collect(attempt: Path | None = None) -> int:
+    """Grade and record one run's own report; the latest run by default."""
+    if attempt is None:
+        pointer = BUILD / "latest"
+        attempt = BUILD / pointer.read_text().strip() if pointer.is_file() else None
+    names = ("report.json", "headroom.request.json", "frozen.json", "pll.spice", "exit")
+    if attempt is None or not all((attempt / name).is_file() for name in names):
+        print(f"no returned report for this run ({attempt}): nothing recorded")
         return 1
-    units = units or lock_points()
-    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
-    pll_sha256 = hashlib.sha256((BUILD / "pll.spice").read_bytes()).hexdigest()
+    report_path, request_path = attempt / "report.json", attempt / "headroom.request.json"
+    frozen = json.loads((attempt / "frozen.json").read_text())
+    head, pll_sha256 = frozen["head"], hashlib.sha256((attempt / "pll.spice").read_bytes()).hexdigest()
+    if pll_sha256 != frozen["pll_sha256"] or batch.request_identity(request_path) != frozen["request_sha256"]:
+        print(f"the request or DUT in {attempt} changed after submission: nothing recorded")
+        return 1
+    exit_code = int((attempt / "exit").read_text())
+    units = lock_points()
     fleet = json.loads(report_path.read_text())
     remote = (fleet.get("environment") or {}).get("remote") or {}
     job = remote.get("job_id")
@@ -165,16 +219,24 @@ def collect(units=None) -> int:
     rows = {}
     for unit in fleet.get("units") or []:
         # the anchor directory is git-ignored, so the report names no repo path
-        text_path = BUILD / "out" / unit["id"] / "stdout.bin"
+        streams = [attempt / "out" / unit["id"] / name for name in ("stdout.bin", "stderr.bin")]
+        captured = [p.read_text(errors="replace") for p in streams if p.is_file()]
         verdict, message = batch.unit_verdict(unit)
-        values = runner.parse_measurements(text_path.read_text(errors="replace")) if verdict == "ok" and text_path.is_file() else {}
+        if verdict == "ok":
+            errors = campaign.diagnostics(captured, False)
+            if errors or len(captured) != 2:
+                verdict, message = "failed", "; ".join(errors[:5]) or "a captured stream is missing"
+        values = runner.parse_measurements(captured[0]) if verdict == "ok" else {}
         if verdict == "ok" and not verified:
             verdict, message = "unverified", "worker PDK stamp or toolchain differs from the pinned submission"
         rows[unit["id"]] = {"status": verdict, "message": message, "measurements": values,
                             "seconds": unit.get("duration_s")}
     identifier = report.format_record_id(head[:7], dt.datetime.now(dt.timezone.utc))
+    problems = grade(rows)
+    if exit_code:
+        problems.insert(0, f"klt sim exit {exit_code}")
     lines = [f"# {identifier} -- pump headroom of the clock multiplier at its lock points (DR-0005 L1, DR-0002 M4)", "",
-             "**Status**: " + ("pass" if all(r["status"] == "ok" for r in rows.values()) and len(rows) == len(POINTS) else "fail"),
+             "**Status**: " + ("fail" if problems else "pass"),
              "**Experiment**: clk-mult-headroom", "**Claim**: None. DC operating points of held-on pump copies on the schematic netlist.", "",
              f"- Submitted DUT revision: `{head}`; `pll.spice` SHA-256: `{pll_sha256}`.",
              f"- Request SHA-256: `{batch.request_identity(request_path)}`.",
@@ -210,9 +272,8 @@ def collect(units=None) -> int:
                 # range, so its triode region is not a loss; a mirror's is
                 flags = ["yes" if vds > vdsat else label for (vds, vdsat), label in
                          zip(pairs, ("**no**", "triode", "triode", "**no**"))]
-                ref_up, ref_dn = m[f"i_up{REFERENCE_STEP}"], m[f"i_dn{REFERENCE_STEP}"]
                 up, dn = m[f"i_up{k}"], m[f"i_dn{k}"]
-                plateau = abs(up - ref_up) <= PLATEAU_TOL * abs(ref_up) and abs(dn - ref_dn) <= PLATEAU_TOL * abs(ref_dn)
+                plateau = delivers_on_plateau(m, k)
                 cells = [f"{vds:.3f} / {vdsat:.3f} ({vds / vdsat:.2f})" for vds, vdsat in pairs]
                 # the last row is the M4 upper control limit: it holds when the
                 # source mirror is in saturation and both halves keep their plateau
@@ -223,6 +284,8 @@ def collect(units=None) -> int:
                              + f" | {', '.join(flags)} | {verdict} | {m[f'dm_err{k}'] * 1e3:+.1f} |")
             except (KeyError, ZeroDivisionError) as exc:
                 lines.append(f"| {point.corner_id} | {control:.2f} | — | — | — | — | — | — | missing {exc} |")
+    if problems:
+        lines += ["", "## Why this run does not pass", "", *[f"- {p}" for p in problems]]
     records = SIM / "clk-mult-lock" / "records"
     records.mkdir(parents=True, exist_ok=True)
     with (records / f"{identifier}-headroom.md").open("x") as out:
@@ -232,7 +295,7 @@ def collect(units=None) -> int:
                               "steps": list(STEPS)}, indent=1, default=str) + "\n")
     print(f"wrote {records / (identifier + '-headroom.md')}")
     print("\n".join(line for line in lines if line.startswith("|")))
-    return 0
+    return 1 if problems else 0
 
 
 def main(argv: list[str]) -> int:

@@ -366,7 +366,8 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   and ss / −40 °C / 2.97 V, plus the four passive corners at TT. A separate
   slow-cold unit starts both filter nodes at 0.9 V. Each has an R = 0 twin.
   `clk-mult-jitter/` injects one seeded Gaussian current across each delay
-  cell's differential output. It qualifies lock over the same 2047 CLK0
+  cell's differential output, a white-noise approximation whose amplitude is the
+  total density at 10 MHz, flicker included. It qualifies lock over the same 2047 CLK0
   periods used for the fitted-grid jitter measurement. The TT controls are
   a noise-off floor, a tighter tolerance with the nominal noise realization,
   and a free-running oscillator held at the TT start bias. The free-running

@@ -120,6 +120,10 @@ def test_the_r_zero_control_shorts_the_filter_resistor_and_nothing_else():
 
 
 def test_the_noise_amplitude_is_the_density_over_twice_the_sample_interval():
+    # the committed deck drives what the staged TT nominal unit drives
+    staged = dict((u[0], u[2]) for u in campaign.jitter_units())["jit_tt_27c_3.30v_r1"]
+    committed = (SIM_DIR / "clk-mult-jitter" / "testbench" / "clk_mult_jitter.spice").read_text()
+    assert committed == gen_tb.jitter_fragment(staged["vc0"], staged["na"])
     s1 = 3.8866e-24
     na = campaign.math.sqrt(s1 / (2 * gen_tb.JIT_NT))
     assert na == pytest.approx(1.394e-7, rel=1e-3)
@@ -1248,3 +1252,71 @@ def test_the_jitter_record_names_each_reading_under_its_own_heading(tmp_path, mo
     assert floor[13] == "locked min=1 (got 0)"
     assert floor[4:7] == ["0", "11.32", "13.13"]
     assert rows["jit_ss_125c_3.63v_r1"][:13] == ["jit_ss_125c_3.63v_r1", *(["—"] * 12)]
+
+
+def headroom_run(tmp_path, monkeypatch, *, exit_code=0, drop=(), scale_dn=1.0, sign=1.0, report=True):
+    """``headroom.run`` against a stand-in ``klt`` that returns flat plateaus."""
+    kit, pins = pdk.find_pdk(SIM_DIR), toolchain.load_pins(SIM_DIR)
+    monkeypatch.setattr(headroom.pdk_mod, "find_pdk", lambda sim: kit)
+    monkeypatch.setattr(headroom.toolchain, "load_pins", lambda sim: pins)
+    monkeypatch.setattr(headroom, "BUILD", tmp_path / "build")
+    monkeypatch.setattr(headroom, "SIM", tmp_path / "sim")
+    real_run = subprocess.run
+
+    def klt(cmd, **kwargs):
+        if cmd[0] != "klt":
+            return real_run(cmd, **kwargs)
+        out, report_path = Path(cmd[cmd.index("-o") + 1]), Path(cmd[cmd.index("--report-out") + 1])
+        request = json.loads(Path(cmd[2]).read_text())
+        stamp = request["models"]["pdk_expect"]["stamp_sha256"]
+        if report:
+            for deck in request["decks"]:
+                if deck["id"] in drop:
+                    continue
+                values = {}
+                for k in range(len(headroom.STEPS)):
+                    values.update({f"{name}{k}": 0.5 for name, _ in headroom.READINGS})
+                    values.update({f"src_vdsat{k}": 0.1, f"i_up{k}": sign * 3e-6, f"i_dn{k}": sign * 3e-6})
+                if deck["id"].startswith("tt_"):
+                    values[f"i_dn{len(headroom.STEPS) - 1}"] *= scale_dn
+                (out / deck["id"]).mkdir(parents=True)
+                (out / deck["id"] / "stdout.bin").write_text("".join(f"m_{n} = {v}\n" for n, v in values.items()))
+                (out / deck["id"] / "stderr.bin").write_text("")
+            report_path.write_text(json.dumps({
+                "environment": {"remote": {"job_id": "klt-sim-0a", "worker_environment": {"pdk": {"stamp_sha256": stamp}}}},
+                "units": [{"id": d["id"], "status": "pass", "exit_code": 0} for d in request["decks"]]}))
+        return subprocess.CompletedProcess(cmd, exit_code, "", "")
+
+    monkeypatch.setattr(headroom.subprocess, "run", klt)
+    monkeypatch.setattr(headroom.campaign, "shard_drifts", lambda fleet, pins: [])
+    monkeypatch.setattr(headroom.toolchain, "check", lambda *args: [])
+    code = headroom.run()
+    records = sorted((tmp_path / "sim").rglob("*-headroom.md"))
+    return code, records[-1].read_text() if records else None
+
+
+@pytest.mark.parametrize("fault,reason", [
+    ({}, None),
+    ({"drop": ("tt_27c_3.30v",)}, "tt_27c_3.30v: no valid result"),
+    ({"scale_dn": 0.5}, "M4 limit does not hold"),
+    ({"sign": -1.0}, "wrong delivery polarity"),
+    ({"exit_code": 3}, "klt sim exit 3"),
+])
+def test_headroom_status_and_exit_follow_the_readings(tmp_path, monkeypatch, fault, reason):
+    require_tools()
+    code, record = headroom_run(tmp_path, monkeypatch, **fault)
+    if reason is None:
+        assert code == 0 and "**Status**: pass" in record
+    else:
+        assert code == 1 and "**Status**: fail" in record and reason in record
+        if "sign" in fault or "scale_dn" in fault:
+            assert "**M4 limit does not hold**" in record
+
+
+def test_a_headroom_run_without_a_report_records_nothing_from_an_earlier_one(tmp_path, monkeypatch):
+    require_tools()
+    assert headroom_run(tmp_path, monkeypatch)[0] == 0
+    before = sorted((tmp_path / "sim").rglob("*"))
+    assert headroom_run(tmp_path, monkeypatch, exit_code=1, report=False)[0] == 1
+    assert headroom.collect() == 1
+    assert sorted((tmp_path / "sim").rglob("*")) == before

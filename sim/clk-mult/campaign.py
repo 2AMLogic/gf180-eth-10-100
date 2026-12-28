@@ -73,12 +73,8 @@ REALIZATIONS = 4
 UNITS_PER_JOB = {"lock": 6, "jitter": 7}
 PDKT = {"tt": "typical", "ff": "ff", "ss": "ss", "res_ff": "typical", "res_ss": "typical",
         "mimcap_ff": "typical", "mimcap_ss": "typical"}
-#: Delay cell's output-referred noise current at 10 MHz, A^2/Hz, as the lock
-#: bench measures it at each point's locked operating point (column s_in_10m of
-#: record 20261228-195347-671acc1). The standalone probe used before had
-#: overstated the ff point 2.3 times and understated ss / 125 C 1.7 times.
-S_IN_LOCK = {"tt_27c_3.30v": 3.674e-24, "ff_-40c_3.63v": 2.777e-24,
-             "ss_125c_3.63v": 4.466e-24, "ss_-40c_2.97v": 3.901e-24}
+#: One noise calibration for the staged decks and the committed one (gen_tb.py).
+S_IN_LOCK = gen_tb.S_IN_LOCK
 #: reltol of the jitter decks by MOS family; the others take the nominal one.
 JITTER_RELTOL = {"ss": gen_tb.RELTOL_FINE}
 #: Two-sided 95 % Student-t quantiles by degrees of freedom (1..10).
@@ -737,7 +733,8 @@ def jitter_record(results: dict, identifier: str | None = None) -> str:
                           identifier or record_id(results.get("head", "unknown")))
     lines += ["CLK0 residuals use a fitted grid over 2047 periods. Only an L4-qualified "
               "window measures locked jitter. The oscillator allocation is 0.30 ns p-p "
-              "of the 1.4 ns MDI limit. Schematic, thermal-noise-only, multiplier-only "
+              "of the 1.4 ns MDI limit. Schematic, white-noise approximation (total density "
+              "at 10 MHz, flicker included, injected as white), multiplier-only "
               f"evidence: each point has {REALIZATIONS} independent noise realizations "
               "(seeds JIT_SEED + 0..), and the interval is the two-sided 95 % Student-t "
               "interval of the mean over the realizations, with REALIZATIONS - 1 degrees of "

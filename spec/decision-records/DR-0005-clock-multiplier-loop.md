@@ -4,7 +4,8 @@
   pump recorded on #131 (2026-12-28): the loop locks at every measured point
   and the M4 upper control limit holds. Missed or not shown: M6's 200 kHz
   floor in the model at two points, and the M7 jitter allocation at ff /
-  −40 °C (see "Consequences").
+  −40 °C (see "Consequences"). The jitter figures are a white-noise
+  approximation; a thermal-only density is not yet measured (L5).
 - **Date**: 2026-12-28
 - **Proposed in**: issue #131. Numbered DR-0004 while proposed; renumbered
   because `main` took that number first. Run records written before then cite
@@ -32,7 +33,7 @@ closes is what decides whether that allocation holds.
 | L2 | Reference ÷2 and feedback ÷5 as transmission-gate flip-flops in 3.3 V CMOS; eight differential-to-CMOS phase buffers | 13, 20 |
 | L3 | Loop crossover 358 kHz and damping 0.99 at the nominal oscillator gain; 204 kHz / 0.71 at the slow extreme and 581 kHz / 1.33 at the fast one, inside DR-0002 M6 (linear model, sizing values; the measured values under L3 are lower) | 13 |
 | L4 | "Locked" means every pump pulse under 3.5 ns throughout the scoring window with no cycle slip inside it, with the mean clock period within 500 ppm of 8 ns and every comparison phase error within 2 ns | — |
-| L5 | The multiplier's part of row 13 is measured by injecting each delay cell's output-referred thermal noise across its differential port and scoring 2047 periods of the 125 MHz clock against the fitted timing grid, frequency offset reported separately | 13 |
+| L5 | The multiplier's part of row 13 is measured by injecting each delay cell's output-referred noise (white-noise approximation) across its differential port and scoring 2047 periods of the 125 MHz clock against the fitted timing grid, frequency offset reported separately | 13 |
 
 ### L1 — Detector, pump and filter
 
@@ -266,9 +267,17 @@ probe used earlier gave 3.9, 6.3, 2.6 and 3.7.)
 
 The source holds an independent normal draw for NT = 100 ps with standard
 deviation `sqrt(Sᵢ/(2 NT))`. Its one-sided spectrum is
-`Sᵢ sinc²(π f NT)`, where sinc(x) = sin(x)/x. This models the white
-component at the calibration frequency. Flicker noise and jitter from the
-driver, PCS and reference are outside this measurement.
+`Sᵢ sinc²(π f NT)`, where sinc(x) = sin(x)/x.
+
+**Approximation.** Sᵢ is the total density at 10 MHz, not its thermal part.
+At TT a `.noise` probe at VCTL = 1.776226 V and input common mode 2.40270 V
+attributes 29.8 % of it to the seven cell MOSFETs' flicker terms (PR #164
+review), and the source injects that share as white noise. The results are
+therefore a white-noise approximation: neither a thermal-only measurement nor
+one that includes flicker noise's spectrum, and no bound on either. Extracting
+the thermal component at each lock point and rerunning the jitter units is
+open on #131. Jitter from the driver, PCS and reference is outside this
+measurement.
 
 The adaptive step, not the maximum timestep, sets the simulator's step count:
 a 100 ps and a 200 ps bound give the same count at `reltol` 1e-4, about
@@ -297,7 +306,7 @@ The window opens at 12 µs.
 **Measured.** The jitter record
 [`20261228-205751-c2b27dd`](../../sim/clk-mult-jitter/records/20261228-205751-c2b27dd.md)
 returned all 20 units; every closed-loop one is in lock over its 2047-period
-window. Schematic, thermal-noise-only, multiplier-only evidence:
+window. Schematic, white-noise approximation, multiplier-only evidence:
 
 | point | realizations | mean p-p (ps) | 95 % interval (ps) | share of row 13's 1.4 ns | against the M7 0.30 ns |
 |---|---|---|---|---|---|
@@ -354,7 +363,8 @@ lock, headroom and jitter records and the `26a3ad9` headroom record.
 - The loop locks on the schematic netlist at every point measured, the 0.9 V
   start included, and the DR-0002 M4 upper control limit holds at the four MOS
   points.
-- Row 13 is not claimed. The multiplier's part, thermal noise only, is inside
+- Row 13 is not claimed. The multiplier's part, in the white-noise
+  approximation of L5, is inside
   the 0.30 ns that DR-0002 M7 allots at TT and both ss points. At ff / −40 °C /
   3.63 V the mean is inside and the 95 % interval reaches 327 ps, so the
   allocation is not shown to hold there. More realizations would settle it.
@@ -371,5 +381,6 @@ lock, headroom and jitter records and the `26a3ad9` headroom record.
 - The follower adds two tails of about 10 µA each; the loop's measured supply
   current is 0.8 to 1.6 mA.
 - Open: layout, mismatch Monte Carlo for the phase spacing, the pump and the
-  follower's offset, xschem capture and `klt netlist` export, flicker noise,
+  follower's offset, xschem capture and `klt netlist` export, the thermal-only
+  noise calibration and rerun, flicker noise,
   and the jitter the driver, the PCS and the reference clock add.

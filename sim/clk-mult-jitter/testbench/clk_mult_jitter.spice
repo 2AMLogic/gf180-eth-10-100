@@ -17,10 +17,10 @@ Xdut ref iref rst_n avdd 0 vctl vz ph0 ph1 ph2 ph3 ph4 ph5 ph6 ph7 clk0 clk1 clk
 * DC path the design has no need for in the bench: the bleed a pad or a test
 * buffer would give the node; at 1 Gohm it draws 2 pA at the lock point.
 Rbleed vctl 0 1g
-In0 ph0 ph4 trrandom(2 1e-10 0 1.3940229553346675e-07 0)
-In1 ph1 ph5 trrandom(2 1e-10 0 1.3940229553346675e-07 0)
-In2 ph2 ph6 trrandom(2 1e-10 0 1.3940229553346675e-07 0)
-In3 ph3 ph7 trrandom(2 1e-10 0 1.3940229553346675e-07 0)
+In0 ph0 ph4 trrandom(2 1e-10 0 1.3553597308463906e-07 0)
+In1 ph1 ph5 trrandom(2 1e-10 0 1.3553597308463906e-07 0)
+In2 ph2 ph6 trrandom(2 1e-10 0 1.3553597308463906e-07 0)
+In3 ph3 ph7 trrandom(2 1e-10 0 1.3553597308463906e-07 0)
 * acquisition start: both filter nodes are clamped to the selected bias
 * and released with the reset.
 Vclamp clamp 0 PWL(0.0 0 2e-08 1.6843269291610625 2.9684000000000002e-05 1.6843269291610625)
