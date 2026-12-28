@@ -12,9 +12,13 @@ with the real and with the ideal bias over M81), `typ` (TX traffic and RX
 benches, real and ideal, at tt / 27 C / 3.30 V; TX codes from --codes).
 
   python3 sim/bias-gen/campaign.py stage [--codes codes.json]
-  python3 sim/bias-gen/campaign.py submit bias|trim|typ
+  python3 sim/bias-gen/campaign.py submit bias|trim|typ [--only bias-gen-op,...]
   python3 sim/bias-gen/campaign.py collect [--note TEXT]
   python3 sim/bias-gen/campaign.py local <unit-id>
+
+`submit --only` launches the named experiments of a group alone (issue #132:
+the generator's op bench over M81, with the other benches left as not run);
+the units stay planned, so the record counts them as missing, not as passed.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -121,16 +126,47 @@ def stage(codes: dict | None) -> None:
         decks[group].append({"id": uid, "deck": f"stage/{uid}.spice", "outputs": OUTPUTS.get(exp, []),
                              "timeout_s": GROUPS[group][0]})
     for group, items in decks.items():
-        request = {"backend": "batch", "models": {"pdk": "gf180mcuD"}, "decks": items,
-                   "options": {"timeout_s": GROUPS[group][0], "threads_per_worker": 1, "max_workers": POOL},
-                   "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
-        (BUILD / f"{group}.request.json").write_text(json.dumps(request, indent=1) + "\n")
+        (BUILD / f"{group}.request.json").write_text(json.dumps(group_request(group, items), indent=1) + "\n")
     (BUILD / "units.json").write_text(json.dumps(units, indent=1) + "\n")
     print({g: len(v) for g, v in decks.items()})
 
 
-def submit(group: str, resume: bool) -> int:
-    cmd = ["klt", "sim", str(BUILD / f"{group}.request.json"), "--backend", "batch",
+def group_request(group: str, items: list[dict]) -> dict:
+    """One `klt sim` request for a group's decks.
+
+    No ``options.threads_per_worker``: every deck pins its own
+    ``set num_threads=1`` (compose_deck), and the option needs a fleet
+    runner the published image (klt 0.10.0) predates, so under the client's
+    default version check the submit is refused before launch
+    (``batch_runner_feature_unsupported``).
+    """
+    return {"backend": "batch", "models": {"pdk": "gf180mcuD"}, "decks": items,
+            "options": {"timeout_s": GROUPS[group][0], "max_workers": POOL},
+            "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
+
+
+def only_request(group: str, only: tuple[str, ...], build: Path = BUILD) -> Path:
+    """The group's staged request cut down to the decks of the named experiments.
+
+    The full request and ``units.json`` stay as staged, so the record still
+    counts every unit of the group; the cut request is written beside it.
+    """
+    units = json.loads((build / "units.json").read_text())
+    unknown = set(only) - {u["experiment"] for u in units.values()}
+    if unknown:
+        raise SystemExit(f"no unit staged for {', '.join(sorted(unknown))}")
+    full = json.loads((build / f"{group}.request.json").read_text())
+    cut = {**full, "decks": [d for d in full["decks"] if units[d["id"]]["experiment"] in only]}
+    if not cut["decks"]:
+        raise SystemExit(f"no {group} unit of {', '.join(only)}")
+    path = build / f"{group}-only.request.json"
+    path.write_text(json.dumps(cut, indent=1) + "\n")
+    return path
+
+
+def submit(group: str, resume: bool, only: tuple[str, ...] = ()) -> int:
+    request = only_request(group, only) if only else BUILD / f"{group}.request.json"
+    cmd = ["klt", "sim", str(request), "--backend", "batch",
            "--wait-for-capacity", str(CAPACITY_WAIT_S), "--max-units-per-job", str(GROUPS[group][1]),
            "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS),
            "--format", "json", "-o", str(BUILD / f"out-{group}"), "--report-out", str(BUILD / f"report-{group}.json"),
@@ -138,7 +174,7 @@ def submit(group: str, resume: bool) -> int:
     with open(BUILD / f"transcript-{group}.log", "a") as fh:
         done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
     (BUILD / f"stdout-{group}.json").write_text(done.stdout)
-    print(f"klt sim {group} exit {done.returncode}")
+    print(f"klt sim {group}{' (' + ', '.join(only) + ')' if only else ''} exit {done.returncode}")
     return done.returncode
 
 
@@ -243,6 +279,99 @@ def spread(units: list[dict], key: str, scale: float) -> str:
     return f"{lo[0]:.4g} ({lo[1]}) | {'n/a' if typ is None else f'{typ:.4g}'} | {hi[0]:.4g} ({hi[1]})"
 
 
+def output_ratio(port: str) -> int:
+    """The ``m`` of the netlist's cascode that feeds ``port``: its output in units."""
+    text = (REPO / "design/netlist/bias_gen.spice").read_text().replace("\n+", " ")
+    return int(re.search(rf"^XMPc\w* {port} \S+ \S+ \S+ .*?\bm=(\d+)", text, re.M)[1])
+
+
+def rref_ohm(m: dict, mode: str) -> float | None:
+    """The reference resistor the loop shows through one output of an op unit.
+
+    The live output is ``m`` unit copies of the master, the master carries
+    ``vfb / RREF`` with the 0 V probe open, so ``RREF = m vfb / I_out``.
+    """
+    ratio, i_name = {"100": (output_ratio("iref100"), "i100"), "10": (output_ratio("iref10"), "i10")}[mode]
+    i, v = m.get(f"{i_name}_m{mode}"), m.get(f"vfb_m{mode}")
+    return None if not i or v is None else ratio * v / i
+
+
+def sheet_resistance(section: str) -> float | None:
+    """``rsh_ppolyf_u`` of a resistor ``.lib`` section of the model library."""
+    try:
+        lib = pdk_mod.find_pdk(SIM).model_lib.read_text()
+    except (pdk_mod.PdkNotFound, pdk_mod.PdkConfigError, OSError):
+        return None
+    m = re.search(rf"^\.lib {section}\n(.*?)^\.endl {section}", lib, re.M | re.S)
+    rsh = re.search(r"^\.param rsh_ppolyf_u=(\d+)", m[1], re.M) if m else None
+    return float(rsh[1]) if rsh else None
+
+
+def resistor_lines(op: list[dict]) -> list[str]:
+    """Per corner: the output currents, the resistor behind them and the loop's error."""
+    have = [u for u in op if "i100_m100" in u["measurements"] and "vfb_m100" in u["measurements"]]
+    if not have:
+        return []
+    by_corner: dict[str, list[dict]] = {}
+    for u in have:
+        by_corner.setdefault(u["point"]["corner"], []).append(u)
+    rng = lambda xs: f"{min(xs):.3g} / {max(xs):.3g}" if xs else "n/a"  # noqa: E731
+    nan = float("nan")
+    at_typ = lambda c: next((u for u in by_corner.get(c, []) if (u["point"]["temp_c"], u["point"]["vdd"]) == TYP[1:]), None)  # noqa: E731
+    L = ["", "## The reference resistor behind the output currents (issue #132)", "",
+         "The loop forces vfb to vref across RREF, so every output is `ratio x vref / RREF` as exactly as the loop closes. "
+         "`RREF` here is `ratio x vfb / I_out` per point, the live output's units over the master's current, with the units "
+         f"read from the netlist's cascodes (iref100 {output_ratio('iref100')}, iref10 {output_ratio('iref10')}). "
+         "`vfb - vref` is the loop's residual error and `gain` its DC loop gain, over the nine temperature-supply points.", "",
+         "| corner | iref100 at 27 C / 3.30 V, mA | iref10, mA | RREF from iref100, kohm min / max | RREF from iref10 | |vfb - vref| max, mV | gain min, dB |",
+         "|---|---|---|---|---|---|---|"]
+    for corner in [c.name for c in resolve_corners(["m81"])]:
+        us = by_corner.get(corner, [])
+        if not us:
+            L.append(f"| {corner} | not run | | | | | |")
+            continue
+        typ = at_typ(corner) or us[0]
+        r100 = [r / 1e3 for u in us if (r := rref_ohm(u["measurements"], "100")) is not None]
+        r10 = [r / 1e3 for u in us if (r := rref_ohm(u["measurements"], "10")) is not None]
+        err = [abs(u["measurements"][f"vfb_m{mode}"] - u["measurements"][f"vref_m{mode}"]) for u in us for mode in ("100", "10")
+               if f"vref_m{mode}" in u["measurements"]]
+        gain = [u["measurements"][f"dcg_m{mode}"] for u in us for mode in ("100", "10") if f"dcg_m{mode}" in u["measurements"]]
+        L.append(f"| {corner} | {typ['measurements']['i100_m100'] * 1e3:.4g} | {typ['measurements'].get('i10_m10', nan) * 1e3:.4g} | "
+                 f"{rng(r100)} | {rng(r10)} | {max(err) * 1e3 if err else nan:.3g} | {min(gain) if gain else nan:.3g} |")
+    for key, scale, unit in (("i100_m100", 1e3, "mA"), ("i10_m10", 1e3, "mA"), ("irx_m100", 1e6, "uA")):
+        vals = [(u["measurements"][key] * scale, cid(u)) for u in have if key in u["measurements"]]
+        if vals:
+            lo, hi = min(vals), max(vals)
+            L.append(f"- `{key.split('_')[0]}` spans {lo[0]:.4g} {unit} ({lo[1]}) to {hi[0]:.4g} {unit} ({hi[1]}) over {len(vals)} points: {hi[0] / lo[0]:.3g}x.")
+    rsh = {s: sheet_resistance(s) for s in ("res_ff", "res_typical", "res_ss")}
+    said = " / ".join("n/a" if rsh[s] is None else f"{rsh[s]:g}" for s in rsh)
+
+    def span(corners: list[str]) -> str:
+        vals = [u["measurements"]["i100_m100"] for u in have if u["point"]["corner"] in corners]
+        return f"{len(vals)} points, {max(vals) / min(vals):.3g}x" if vals else "not run"
+
+
+    def at(corner: str, mode: str) -> str:
+        r = None if at_typ(corner) is None else rref_ohm(at_typ(corner)["measurements"], mode)
+        return "not run" if r is None else f"{r / 1e3:.3g}"
+
+    both = [(rref_ohm(u["measurements"], "100"), rref_ohm(u["measurements"], "10")) for u in have]
+    same = max(abs(a / b - 1) for a, b in both if a and b)
+    L += ["", "Corner sections (harness.corners): `ff` and `ss` carry the library's `res_ff` / `res_ss` resistor section "
+          f"(`rsh_ppolyf_u` {said} ohm/sq at ff / typical / ss, {pdk_mod.find_pdk(SIM).model_lib.name if all(rsh.values()) else 'not read'}); "
+          "`res_ff` / `res_ss` carry it with the MOS families typical; `fs`, `sf` skew the MOS families only. iref100 spans: "
+          f"MOS alone (tt, fs, sf): {span(['tt', 'fs', 'sf'])}; resistor alone (res_ff, tt, res_ss): {span(['res_ff', 'tt', 'res_ss'])}; "
+          f"both (ff, tt, ss): {span(['ff', 'tt', 'ss'])}.",
+          f"RREF at 27 C / 3.30 V reads {at('ff', '100')} / {at('tt', '100')} / {at('ss', '100')} kohm at ff / tt / ss and "
+          f"{at('res_ff', '100')} / {at('res_ss', '100')} kohm at res_ff / res_ss (from iref10 the same within {100 * same:.3g} %).",
+          "", "Against row 10 of the TX line driver: a 64-code ladder graded around nominal (reaching 0.6 to 1.4 of nominal, "
+          "no step above 1.6 %) admits a unit-current spread of at most (63 + 0.6 S) / (1.4 S) with S >= 62.5 units at nominal, "
+          "that is 1.15x, whatever its offset, unit size or weighting; a reference spanning more than that cannot be trimmed "
+          "to row 10 at both ends, so the real-bias row 10 misses at the driver's ff and ss points (records "
+          "20261228-050549-b92b164, 20261228-064555-67f11b7) are the reference resistor's, not a ladder sizing."]
+    return L
+
+
 def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: dict, git: dict, note: str | None) -> str:
     by = lambda exp: [u for u in units.values() if u["experiment"] == exp]  # noqa: E731
     op, st, dead, eq = (by(b) for b in BIAS_BENCHES)
@@ -293,6 +422,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     for mode in ("100", "10"):
         for label, key, scale in (("phase margin, deg", "pm", 1), ("unity-gain frequency, MHz", "fu", 1e-6), ("DC loop gain, dB", "dcg", 1)):
             L.append(f"| {label} | {mode} | {spread(op, f'{key}_m{mode}', scale)} |")
+    L += resistor_lines(op)
     L += ["", "## Start-up (10 us supply ramp, mode 100; switch to mode 10 at 400 us)", "",
           "Times are the last crossing of the +/-1 % band around the current at 399 us (499 us for mode 10), from the start of the ramp (from 400 us for the switch). Peaks are over the whole run.", "",
           "| quantity | min (corner) | tt / 27 C / 3.30 V | max (corner) |", "|---|---|---|---|"]
@@ -431,6 +561,7 @@ def main() -> int:
     ap.add_argument("command", choices=["stage", "submit", "collect", "codes", "local"])
     ap.add_argument("arg", nargs="?", help="group for `submit`, unit id for `local`")
     ap.add_argument("--codes", type=Path)
+    ap.add_argument("--only", help="submit: launch only these experiments of the group (comma-separated)")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--note")
     args = ap.parse_args()
@@ -439,7 +570,10 @@ def main() -> int:
         stage(json.loads(args.codes.read_text()) if args.codes else None)
         return 0
     if args.command == "submit":
-        return submit(args.arg, args.resume)
+        only = tuple(x for x in (args.only or "").split(",") if x)
+        if only and args.arg not in GROUPS:
+            raise SystemExit("--only names experiments of one group; give the group as the argument")
+        return submit(args.arg, args.resume, only)
     if args.command == "local":
         return run_local(args.arg)
     if args.command == "codes":

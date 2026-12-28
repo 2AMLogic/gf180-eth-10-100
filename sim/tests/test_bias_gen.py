@@ -5,6 +5,7 @@ arithmetic (decks, equilibrium count) is right. Hermetic: no PDK, no ngspice."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -97,6 +98,75 @@ def test_equilibria_counts_every_sign_change(tmp_path):
     assert campaign.equilibria(f) == [1.5]
     f.write_text(" 0.0 -1.0\n 1.0 1.0\n 2.0 -1.0\n")
     assert campaign.equilibria(f) == [0.5, 1.5]
+
+
+def test_only_request_cuts_a_group_to_the_named_experiments(tmp_path):
+    (tmp_path / "units.json").write_text(json.dumps({"bias-gen-op_tt": {"group": "bias", "experiment": "bias-gen-op"},
+                                                     "bias-gen-dead_tt": {"group": "bias", "experiment": "bias-gen-dead"},
+                                                     "bias-tx-trim_tt": {"group": "trim", "experiment": "bias-tx-trim"}}))
+    (tmp_path / "bias.request.json").write_text(json.dumps({"backend": "batch", "options": {"max_workers": 8},
+                                                            "decks": [{"id": "bias-gen-op_tt"}, {"id": "bias-gen-dead_tt"}]}))
+    cut = json.loads(campaign.only_request("bias", ("bias-gen-op",), tmp_path).read_text())
+    assert [d["id"] for d in cut["decks"]] == ["bias-gen-op_tt"] and cut["options"] == {"max_workers": 8}
+    assert len(json.loads((tmp_path / "bias.request.json").read_text())["decks"]) == 2, "the staged request stays whole"
+    with pytest.raises(SystemExit, match="no unit staged for bias-gen-nope"):
+        campaign.only_request("bias", ("bias-gen-op", "bias-gen-nope"), tmp_path)
+    with pytest.raises(SystemExit, match="no bias unit of bias-tx-trim"):
+        campaign.only_request("bias", ("bias-tx-trim",), tmp_path)
+
+
+def test_the_request_does_not_ask_for_a_fleet_runner_option_the_image_predates():
+    """Each deck pins its own num_threads; ``threads_per_worker`` is refused before launch."""
+    request = campaign.group_request("bias", [{"id": "u"}])
+    assert request["decks"] == [{"id": "u"}] and request["options"] == {"timeout_s": 380, "max_workers": 8}
+    assert "threads_per_worker" not in request["options"]
+
+
+def test_the_resistor_seen_by_the_loop_is_the_output_ratio_over_its_current():
+    assert campaign.output_ratio("iref100") == 48 and campaign.output_ratio("iref10") == 120
+    m = {"i100_m100": 2.4e-3, "vfb_m100": 1.2, "i10_m10": 0.0}
+    assert campaign.rref_ohm(m, "100") == pytest.approx(24e3)
+    assert campaign.rref_ohm(m, "10") is None, "an output that is off shows no resistor"
+    assert campaign.rref_ohm({"i10_m10": 6e-3, "vfb_m10": 1.2}, "10") == pytest.approx(24e3)
+
+
+def test_the_sheet_resistance_is_read_from_the_named_library_section(tmp_path, monkeypatch):
+    lib = tmp_path / "sm.ngspice"
+    lib.write_text(".lib res_typical\n.param rsh_ppolyf_u=350\n.endl res_typical\n"
+                   ".lib res_ss\n.param rsh_ppolyf_u=420\n.endl res_ss\n.lib res_ff\n.param rsh_ppolyf_u=280\n.endl res_ff\n")
+
+    class FakePdk:
+        model_lib = lib
+
+    monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda *_: FakePdk())
+    assert [campaign.sheet_resistance(s) for s in ("res_ff", "res_typical", "res_ss")] == [280.0, 350.0, 420.0]
+    assert campaign.sheet_resistance("mimcap_ff") is None
+
+
+def op_unit(corner, i100, vfb=1.2, vref=1.2, temp=27.0, vdd=3.3):
+    m = {"i100_m100": i100, "vfb_m100": vfb, "vref_m100": vref, "dcg_m100": 67.0,
+         "i10_m10": 2.5 * i100, "vfb_m10": vfb, "vref_m10": vref, "dcg_m10": 67.0, "irx_m100": i100 / 48}
+    return {"group": "bias", "experiment": "bias-gen-op", "point": {"corner": corner, "corner_id": f"{corner}_x", "temp_c": temp, "vdd": vdd},
+            "measurements": m, "status": "pass"}
+
+
+def test_the_record_attributes_the_current_spread_to_the_resistor_sections(monkeypatch):
+    monkeypatch.setattr(campaign, "sheet_resistance", lambda s: {"res_ff": 280.0, "res_typical": 350.0, "res_ss": 420.0}.get(s))
+
+    class FakePdk:
+        model_lib = Path("sm141064.ngspice")
+
+    monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda *_: FakePdk())
+    units = [op_unit("tt", 2.4e-3), op_unit("fs", 2.4e-3 * 1.01), op_unit("ff", 3.0e-3), op_unit("ss", 2.0e-3),
+             op_unit("res_ff", 3.0e-3), op_unit("res_ss", 2.0e-3)]
+    text = "\n".join(campaign.resistor_lines(units))
+    assert "| tt | 2.4 | 6 | 24 / 24 | 24 / 24 | 0 | 67 |" in text
+    assert "| ff | 3 | 7.5 | 19.2 / 19.2 | 19.2 / 19.2 |" in text
+    assert "MOS alone (tt, fs, sf): 2 points, 1.01x; resistor alone (res_ff, tt, res_ss): 3 points, 1.5x; both (ff, tt, ss): 3 points, 1.5x" in text
+    assert "RREF at 27 C / 3.30 V reads 19.2 / 24 / 28.8 kohm at ff / tt / ss and 19.2 / 28.8 kohm at res_ff / res_ss" in text
+    assert "`i100` spans 2 mA (res_ss_x) to 3 mA (res_ff_x) over 6 points: 1.5x." in text
+    assert "`rsh_ppolyf_u` 280 / 350 / 420 ohm/sq" in text
+    assert campaign.resistor_lines([{"measurements": {}, "point": {"corner": "tt"}}]) == []
 
 
 def test_real_tx_readiness_shifts_stimuli_and_samples_but_not_code_period():
