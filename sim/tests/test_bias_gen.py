@@ -242,6 +242,14 @@ def test_partial_and_failed_points_are_marked_and_attribute_nothing(monkeypatch)
     assert "Output currents" in campaign.record_text("id", units, [], {}, git, None)
 
 
+def test_the_worker_stamp_is_read_from_one_job_or_from_every_shard():
+    env = lambda stamp: {"worker_environment": {"pdk": {"stamp_sha256": stamp}}}
+    report = lambda remote: {"environment": {"remote": remote}}
+    split = lambda *stamps: report({"shards": [{"remote": env(s)} for s in stamps]})
+    assert campaign.worker_pdk(report(env("a"))) == campaign.worker_pdk(split("a", "a")) == {"stamp_sha256": "a"}
+    assert campaign.worker_pdk(split("a", "b")) is campaign.worker_pdk(split("a", None)) is campaign.worker_pdk({}) is None
+
+
 def test_the_library_is_quoted_only_when_it_matches_the_workers_stamp(monkeypatch):
     monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda *_: None)
     monkeypatch.setattr(campaign.batch, "pin_pdk_sources", lambda pdk: pdk)

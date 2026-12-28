@@ -273,6 +273,14 @@ def verified_stdout(uid: str, meta: dict, tree: Path, reported: dict) -> str:
         raise ValueError(f"no usable receipt: {type(exc).__name__}: {exc}") from exc
 
 
+def worker_pdk(report_: dict) -> dict | None:
+    """The PDK the fleet's workers reported: per shard when the decks were split
+    over several jobs. ``None`` unless every job reports the same stamp."""
+    remote = (report_.get("environment") or {}).get("remote") or {}
+    found = [((s.get("remote") or s).get("worker_environment") or {}).get("pdk") or {} for s in remote.get("shards") or [remote]]
+    return found[0] if found and len({p.get("stamp_sha256") for p in found}) == 1 and found[0].get("stamp_sha256") else None
+
+
 def load_units() -> dict[str, dict]:
     reports = {group: current_report(group) for group in GROUPS}
     units = {}
@@ -292,8 +300,7 @@ def load_units() -> dict[str, dict]:
                 continue
             where, status = tree, "local" if is_local else "pass"
             if not is_local:
-                worker = ((report_.get("environment") or {}).get("remote") or {}).get("worker_environment") or {}
-                stamp = (worker.get("pdk") or {}).get("stamp_sha256")
+                stamp = (worker_pdk(report_) or {}).get("stamp_sha256")
             break
         res = {**{k: v for k, v in meta.items() if k != "inputs"}, "status": status, "pdk_stamp": stamp, "measurements": m}
         exp = meta["experiment"]
@@ -665,7 +672,7 @@ def collect(note: str | None) -> int:
         if rep:
             remote = rep.get("environment", {}).get("remote", {})
             jobs[group] = {"status": rep.get("status"), "request_sha256": read_json(BUILD / f"launch-{group}.json")["request_sha256"],
-                           "worker_pdk": (remote.get("worker_environment") or {}).get("pdk"), "shards": [
+                           "worker_pdk": worker_pdk(rep), "shards": [
                 {"job_id": s.get("job_id"), "state": s.get("state")}
                 for s in remote.get("shards", [])]}
     slim = {uid: {k: v for k, v in u.items() if k != "trim"} for uid, u in units.items()}
