@@ -96,17 +96,19 @@ def fragment(name: str, steps, what: str) -> list[str]:
 
 
 def manifest(name: str, what: str, t_end: float) -> dict:
+    p_measure, p_checks = tx.sink_probes("10", "p")
+    n_measure, n_checks = tx.sink_probes("10", "n")
     # The sinks' source and body sit at vss (0 V): their bias is 0 V by
     # construction, and `v(xdut.vss)` is not a vector every ngspice resolves.
     measure = {"mdi_dis_pos": "dis_pos", "mdi_dis_neg": "dis_neg",
                "vpin_p_max": "vecmax(v(txp))", "vpin_p_min": "vecmin(v(txp))",
                "vpin_n_max": "vecmax(v(txn))", "vpin_n_min": "vecmin(v(txn))",
                "vclamp_max": "vecmax(v(xdut.vgp))",
-               **{k: e for k, e in {**tx.terminal("10", "p"), **tx.terminal("10", "n")}.items() if not k.startswith("vbs")}}
+               **{k: e for k, e in {**p_measure, **n_measure}.items() if not k.startswith("vbs")}}
     checks = {"mdi_dis_pos": {"max": 0.01, "description": "TX disabled (en low): |MDI| <= 10 mV (see tx-driver-mlt3)"},
               "mdi_dis_neg": {"min": -0.01, "description": "TX disabled (en low): |MDI| <= 10 mV"},
               "vclamp_max": {"max": 3.63, "description": "pre-driver clamp: under the 3.63 V thin-oxide bound"},
-              **tx.term_checks("10", "p"), **tx.term_checks("10", "n")}
+              **p_checks, **n_checks}
     checks = {k: c for k, c in checks.items() if k in measure}
     return {
         "name": BENCHES[name].replace("-", "_"),
