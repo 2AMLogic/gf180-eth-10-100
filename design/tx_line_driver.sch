@@ -155,11 +155,11 @@ N 740 60 710 60 {
 lab=pbn}
 C {devices/lab_pin.sym} 710 60 0 0 {name=p0 sig_type=std_logic lab=pbn}
 N 780 30 780 0 {
-lab=pbn}
-C {devices/lab_pin.sym} 780 0 0 0 {name=p1 sig_type=std_logic lab=pbn}
-N 780 90 780 120 {
 lab=avdd}
-C {devices/lab_pin.sym} 780 120 0 0 {name=p2 sig_type=std_logic lab=avdd}
+C {devices/lab_pin.sym} 780 0 0 0 {name=p1 sig_type=std_logic lab=avdd}
+N 780 90 780 120 {
+lab=pbn}
+C {devices/lab_pin.sym} 780 120 0 0 {name=p2 sig_type=std_logic lab=pbn}
 N 780 60 810 60 {
 lab=avdd}
 C {devices/lab_pin.sym} 810 60 0 0 {name=p3 sig_type=std_logic lab=avdd}
@@ -255,11 +255,11 @@ N 1540 60 1510 60 {
 lab=mode10}
 C {devices/lab_pin.sym} 1510 60 0 0 {name=p0 sig_type=std_logic lab=mode10}
 N 1580 30 1580 0 {
-lab=mode100}
-C {devices/lab_pin.sym} 1580 0 0 0 {name=p1 sig_type=std_logic lab=mode100}
-N 1580 90 1580 120 {
 lab=avdd}
-C {devices/lab_pin.sym} 1580 120 0 0 {name=p2 sig_type=std_logic lab=avdd}
+C {devices/lab_pin.sym} 1580 0 0 0 {name=p1 sig_type=std_logic lab=avdd}
+N 1580 90 1580 120 {
+lab=mode100}
+C {devices/lab_pin.sym} 1580 120 0 0 {name=p2 sig_type=std_logic lab=mode100}
 N 1580 60 1610 60 {
 lab=avdd}
 C {devices/lab_pin.sym} 1610 60 0 0 {name=p3 sig_type=std_logic lab=avdd}
@@ -455,11 +455,11 @@ N 1540 800 1510 800 {
 lab=mode10}
 C {devices/lab_pin.sym} 1510 800 0 0 {name=p0 sig_type=std_logic lab=mode10}
 N 1580 770 1580 740 {
-lab=vgp100}
-C {devices/lab_pin.sym} 1580 740 0 0 {name=p1 sig_type=std_logic lab=vgp100}
-N 1580 830 1580 860 {
 lab=vgp}
-C {devices/lab_pin.sym} 1580 860 0 0 {name=p2 sig_type=std_logic lab=vgp}
+C {devices/lab_pin.sym} 1580 740 0 0 {name=p1 sig_type=std_logic lab=vgp}
+N 1580 830 1580 860 {
+lab=vgp100}
+C {devices/lab_pin.sym} 1580 860 0 0 {name=p2 sig_type=std_logic lab=vgp100}
 N 1580 800 1610 800 {
 lab=avdd}
 C {devices/lab_pin.sym} 1610 800 0 0 {name=p3 sig_type=std_logic lab=avdd}
@@ -475,11 +475,11 @@ N 1740 800 1710 800 {
 lab=mode10}
 C {devices/lab_pin.sym} 1710 800 0 0 {name=p0 sig_type=std_logic lab=mode10}
 N 1780 770 1780 740 {
-lab=vgn100}
-C {devices/lab_pin.sym} 1780 740 0 0 {name=p1 sig_type=std_logic lab=vgn100}
-N 1780 830 1780 860 {
 lab=vgn}
-C {devices/lab_pin.sym} 1780 860 0 0 {name=p2 sig_type=std_logic lab=vgn}
+C {devices/lab_pin.sym} 1780 740 0 0 {name=p1 sig_type=std_logic lab=vgn}
+N 1780 830 1780 860 {
+lab=vgn100}
+C {devices/lab_pin.sym} 1780 860 0 0 {name=p2 sig_type=std_logic lab=vgn100}
 N 1780 800 1810 800 {
 lab=avdd}
 C {devices/lab_pin.sym} 1810 800 0 0 {name=p3 sig_type=std_logic lab=avdd}
@@ -495,11 +495,11 @@ N 1940 800 1910 800 {
 lab=mode100}
 C {devices/lab_pin.sym} 1910 800 0 0 {name=p0 sig_type=std_logic lab=mode100}
 N 1980 770 1980 740 {
-lab=vgp10}
-C {devices/lab_pin.sym} 1980 740 0 0 {name=p1 sig_type=std_logic lab=vgp10}
-N 1980 830 1980 860 {
 lab=vgp}
-C {devices/lab_pin.sym} 1980 860 0 0 {name=p2 sig_type=std_logic lab=vgp}
+C {devices/lab_pin.sym} 1980 740 0 0 {name=p1 sig_type=std_logic lab=vgp}
+N 1980 830 1980 860 {
+lab=vgp10}
+C {devices/lab_pin.sym} 1980 860 0 0 {name=p2 sig_type=std_logic lab=vgp10}
 N 1980 800 2010 800 {
 lab=avdd}
 C {devices/lab_pin.sym} 2010 800 0 0 {name=p3 sig_type=std_logic lab=avdd}
@@ -515,18 +515,18 @@ N 2140 800 2110 800 {
 lab=mode100}
 C {devices/lab_pin.sym} 2110 800 0 0 {name=p0 sig_type=std_logic lab=mode100}
 N 2180 770 2180 740 {
-lab=vgn10}
-C {devices/lab_pin.sym} 2180 740 0 0 {name=p1 sig_type=std_logic lab=vgn10}
-N 2180 830 2180 860 {
 lab=vgn}
-C {devices/lab_pin.sym} 2180 860 0 0 {name=p2 sig_type=std_logic lab=vgn}
+C {devices/lab_pin.sym} 2180 740 0 0 {name=p1 sig_type=std_logic lab=vgn}
+N 2180 830 2180 860 {
+lab=vgn10}
+C {devices/lab_pin.sym} 2180 860 0 0 {name=p2 sig_type=std_logic lab=vgn10}
 N 2180 800 2210 800 {
 lab=avdd}
 C {devices/lab_pin.sym} 2210 800 0 0 {name=p3 sig_type=std_logic lab=avdd}
 C {txdrv_bit.sym} 2600 60 0 0 {name=XB100p0
 w=50u
 l=2u
-pw=100u
+pw=3.125u
 pm=1
 cnt=1
 }
@@ -548,7 +548,7 @@ C {devices/lab_pin.sym} 2600 160 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 2880 60 0 0 {name=XB100p1
 w=50u
 l=2u
-pw=100u
+pw=6.25u
 pm=1
 cnt=2
 }
@@ -570,7 +570,7 @@ C {devices/lab_pin.sym} 2880 160 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3160 60 0 0 {name=XB100p2
 w=50u
 l=2u
-pw=100u
+pw=12.5u
 pm=1
 cnt=4
 }
@@ -592,7 +592,7 @@ C {devices/lab_pin.sym} 3160 160 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3440 60 0 0 {name=XB100p3
 w=50u
 l=2u
-pw=100u
+pw=25u
 pm=1
 cnt=8
 }
@@ -614,7 +614,7 @@ C {devices/lab_pin.sym} 3440 160 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3720 60 0 0 {name=XB100p4
 w=50u
 l=2u
-pw=100u
+pw=50u
 pm=1
 cnt=16
 }
@@ -658,7 +658,7 @@ C {devices/lab_pin.sym} 4000 160 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 2600 340 0 0 {name=XB100n0
 w=50u
 l=2u
-pw=100u
+pw=3.125u
 pm=1
 cnt=1
 }
@@ -680,7 +680,7 @@ C {devices/lab_pin.sym} 2600 440 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 2880 340 0 0 {name=XB100n1
 w=50u
 l=2u
-pw=100u
+pw=6.25u
 pm=1
 cnt=2
 }
@@ -702,7 +702,7 @@ C {devices/lab_pin.sym} 2880 440 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3160 340 0 0 {name=XB100n2
 w=50u
 l=2u
-pw=100u
+pw=12.5u
 pm=1
 cnt=4
 }
@@ -724,7 +724,7 @@ C {devices/lab_pin.sym} 3160 440 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3440 340 0 0 {name=XB100n3
 w=50u
 l=2u
-pw=100u
+pw=25u
 pm=1
 cnt=8
 }
@@ -746,7 +746,7 @@ C {devices/lab_pin.sym} 3440 440 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3720 340 0 0 {name=XB100n4
 w=50u
 l=2u
-pw=100u
+pw=50u
 pm=1
 cnt=16
 }
@@ -790,7 +790,7 @@ C {devices/lab_pin.sym} 4000 440 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 2600 620 0 0 {name=XB10p0
 w=62.5u
 l=2u
-pw=100u
+pw=3.125u
 pm=3
 cnt=2
 }
@@ -812,7 +812,7 @@ C {devices/lab_pin.sym} 2600 720 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 2880 620 0 0 {name=XB10p1
 w=62.5u
 l=2u
-pw=100u
+pw=6.25u
 pm=3
 cnt=4
 }
@@ -834,7 +834,7 @@ C {devices/lab_pin.sym} 2880 720 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3160 620 0 0 {name=XB10p2
 w=62.5u
 l=2u
-pw=100u
+pw=12.5u
 pm=3
 cnt=8
 }
@@ -856,7 +856,7 @@ C {devices/lab_pin.sym} 3160 720 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3440 620 0 0 {name=XB10p3
 w=62.5u
 l=2u
-pw=100u
+pw=25u
 pm=3
 cnt=16
 }
@@ -878,7 +878,7 @@ C {devices/lab_pin.sym} 3440 720 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3720 620 0 0 {name=XB10p4
 w=62.5u
 l=2u
-pw=100u
+pw=50u
 pm=3
 cnt=32
 }
@@ -922,7 +922,7 @@ C {devices/lab_pin.sym} 4000 720 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 2600 900 0 0 {name=XB10n0
 w=62.5u
 l=2u
-pw=100u
+pw=3.125u
 pm=3
 cnt=2
 }
@@ -944,7 +944,7 @@ C {devices/lab_pin.sym} 2600 1000 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 2880 900 0 0 {name=XB10n1
 w=62.5u
 l=2u
-pw=100u
+pw=6.25u
 pm=3
 cnt=4
 }
@@ -966,7 +966,7 @@ C {devices/lab_pin.sym} 2880 1000 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3160 900 0 0 {name=XB10n2
 w=62.5u
 l=2u
-pw=100u
+pw=12.5u
 pm=3
 cnt=8
 }
@@ -988,7 +988,7 @@ C {devices/lab_pin.sym} 3160 1000 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3440 900 0 0 {name=XB10n3
 w=62.5u
 l=2u
-pw=100u
+pw=25u
 pm=3
 cnt=16
 }
@@ -1010,7 +1010,7 @@ C {devices/lab_pin.sym} 3440 1000 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3720 900 0 0 {name=XB10n4
 w=62.5u
 l=2u
-pw=100u
+pw=50u
 pm=3
 cnt=32
 }

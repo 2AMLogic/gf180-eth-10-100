@@ -66,11 +66,11 @@ N 660 220 630 220 {
 lab=bn}
 C {devices/lab_pin.sym} 630 220 0 0 {name=p0 sig_type=std_logic lab=bn}
 N 700 190 700 160 {
-lab=g}
-C {devices/lab_pin.sym} 700 160 0 0 {name=p1 sig_type=std_logic lab=g}
-N 700 250 700 280 {
 lab=vb}
-C {devices/lab_pin.sym} 700 280 0 0 {name=p2 sig_type=std_logic lab=vb}
+C {devices/lab_pin.sym} 700 160 0 0 {name=p1 sig_type=std_logic lab=vb}
+N 700 250 700 280 {
+lab=g}
+C {devices/lab_pin.sym} 700 280 0 0 {name=p2 sig_type=std_logic lab=g}
 N 700 220 730 220 {
 lab=avdd}
 C {devices/lab_pin.sym} 730 220 0 0 {name=p3 sig_type=std_logic lab=avdd}
@@ -106,11 +106,11 @@ N 460 220 430 220 {
 lab=b}
 C {devices/lab_pin.sym} 430 220 0 0 {name=p0 sig_type=std_logic lab=b}
 N 500 190 500 160 {
-lab=bn}
-C {devices/lab_pin.sym} 500 160 0 0 {name=p1 sig_type=std_logic lab=bn}
-N 500 250 500 280 {
 lab=avdd}
-C {devices/lab_pin.sym} 500 280 0 0 {name=p2 sig_type=std_logic lab=avdd}
+C {devices/lab_pin.sym} 500 160 0 0 {name=p1 sig_type=std_logic lab=avdd}
+N 500 250 500 280 {
+lab=bn}
+C {devices/lab_pin.sym} 500 280 0 0 {name=p2 sig_type=std_logic lab=bn}
 N 500 220 530 220 {
 lab=avdd}
 C {devices/lab_pin.sym} 530 220 0 0 {name=p3 sig_type=std_logic lab=avdd}

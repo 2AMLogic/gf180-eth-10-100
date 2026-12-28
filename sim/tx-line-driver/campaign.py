@@ -159,6 +159,23 @@ def faulted_fragment(bench: str, fault: str, text: str) -> str:
     return out
 
 
+#: The scalar measurements, written by the deck itself so that the execution
+#: receipt hashes them: the receipt carries no digest of stdout.
+SCALARS = "scalars.txt"
+
+
+def outputs_of(bench: str) -> list[str]:
+    return [SCALARS] if is_trim(bench) else [SCALARS, "mdi.txt"]
+
+
+def with_scalars(deck: str, measure) -> str:
+    """``deck`` with every measurement also appended to :data:`SCALARS`."""
+    head, end, tail = deck.rpartition("\n.endc")
+    if not end:
+        raise SystemExit("composed deck has no .endc")
+    return head + "".join(f"\n  print m_{name} >> {SCALARS}" for name in measure) + end + tail
+
+
 def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -216,7 +233,7 @@ def stage(codes: dict | None, benches: list[str] | None = None) -> Path:
             (stage_dir / path.name).write_bytes(data)
             stage_files[path.name] = path
         dut = next(path for path in tb.subckts if path.name == "tx_line_driver.spice")
-        outputs = [] if is_trim(bench) else ["mdi.txt"]
+        outputs = outputs_of(bench)
         bias = bias_of(bench)
         for point in points():
             uid = unit_id(bench, point)
@@ -232,7 +249,7 @@ def stage(codes: dict | None, benches: list[str] | None = None) -> Path:
                 meta["provisioned"] = codes is not None
             variant = dataclasses.replace(tb, params=params)
             try:
-                deck, _ = batch.relocate(runner.compose_deck(variant, pdk, point, num_threads=1), pdk,
+                deck, _ = batch.relocate(with_scalars(runner.compose_deck(variant, pdk, point, num_threads=1), tb.measure), pdk,
                                          {str(path): name for name, path in stage_files.items()})
             except batch.BatchError as exc:
                 raise SystemExit(f"{uid}: {exc}") from None
@@ -343,7 +360,8 @@ def read_json(path: Path) -> dict:
 
 def successful(unit: dict) -> bool:
     return (unit.get("status") == "pass" and unit.get("exit_code") == 0
-            and unit.get("timed_out") is False and not unit.get("missing_outputs"))
+            and unit.get("timed_out") is False and not unit.get("missing_outputs")
+            and not unit.get("stdout_partial"))
 
 
 class Ungradable(ValueError):
@@ -387,8 +405,10 @@ def matching_result(uid: str, meta: dict, tree: Path, phase: str, reported: dict
             for source in (reported, result):
                 if source.get(f"{stream}_sha256") and sha256_file(path) != source[f"{stream}_sha256"]:
                     raise Ungradable(f"{stream} does not match its digest")
-        if not is_trim(meta["bench"]) and sha256_file(tree / "mdi.txt") != receipt["output_sha256"]["mdi.txt"]:
-            raise Ungradable("MDI waveform does not match its receipt")
+        # The graded scalars and waveform are declared outputs, hashed at execution.
+        for name in outputs_of(meta["bench"]):
+            if sha256_file(tree / name) != receipt["output_sha256"][name]:
+                raise Ungradable(f"{name} does not match its receipt")
     except (KeyError, OSError, TypeError) as exc:
         raise Ungradable(f"missing result provenance or output: {exc}") from exc
     return receipt
@@ -396,7 +416,7 @@ def matching_result(uid: str, meta: dict, tree: Path, phase: str, reported: dict
 
 def grade_candidate(meta: dict, inputs: dict, tree: Path) -> dict:
     """Every expected scalar must be finite and the transient must finish."""
-    measurements = runner.parse_measurements((tree / "stdout.bin").read_text(errors="replace"))
+    measurements = runner.parse_measurements((tree / SCALARS).read_text(errors="replace"))
     missing = [name for name in inputs["measure"] if name not in measurements or not math.isfinite(measurements[name])]
     if missing:
         raise Ungradable(f"{len(missing)} missing/nonfinite measurements: {', '.join(missing[:5])}")
@@ -417,28 +437,7 @@ def grade_candidate(meta: dict, inputs: dict, tree: Path) -> dict:
         t, _ = tw.load_wrdata(tree / "mdi.txt", 1)
         if t[-1] < inputs["stop_s"] - 1e-12:
             raise Ungradable("MDI waveform stopped before the requested end")
-        # The generated waveform starts 40 ns after enable. The first
-        # MLT-3 nonzero hold follows four idle UIs; Manchester's first and
-        # last half-bits have no pair of interior crossings, so sample them
-        # at their scheduled midpoints as well.
-        start = 5.2e-6 if bias_of(meta["bench"]) == "real" else 200e-9
-        boundary = () if base(meta["bench"]) == "mlt3" else (start + 65e-9, start + 3215e-9)
-        result.update(grade_unit(base(meta["bench"]), tree, measurements, start_s=start, boundary_samples=boundary))
-        if base(meta["bench"]) == "mlt3":
-            first = result["first_emission"]
-            if first is None or not start + 72e-9 <= first["t"] <= start + 104e-9:
-                result["row9"]["passed"] = False
-                result["row9"]["failures"].append("row 9: first scheduled nonzero hold was not measured")
-                result["first_emission"] = None
-            if len(result["row9"]["holds"]) != 7:
-                result["row9"]["passed"] = False
-                result["row9"]["failures"].append("row 9: expected seven nonzero qualifying holds")
-            if len(result["row12"]["edges"]) != 23:
-                result["row12"]["passed"] = False
-                result["row12"]["failures"].append(f"row 12: expected 23 pattern edges, measured {len(result['row12']['edges'])}")
-        elif result["row14"]["n_pulses"] != 1:
-            result["row14"]["passed"] = False
-            result["row14"]["failures"].append("row 14: expected one link pulse")
+        result.update(grade_unit(base(meta["bench"]), tree, measurements, bias=bias_of(meta["bench"])))
     return result
 
 

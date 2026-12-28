@@ -29,10 +29,15 @@ main(), so they carry the same probes.
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SIM = HERE.parent
+sys.path.insert(0, str(SIM))
+
+from measure.tx_grade import STARTUP_NS, T_EN_NS  # noqa: E402
+
 DUT = "../../../design/netlist/tx_line_driver.spice"
 MODELS = ["../../models/transformer_ct.spice", "../../models/ref_network.spice"]
 BITS = [f"t100_{k}" for k in range(6)] + [f"t10_{k}" for k in range(6)]
@@ -96,7 +101,7 @@ MLT3_RUNS = [(0, 4), (1, 4), (0, 1), (-1, 3), (0, 2), (1, 1), (0, 1), (-1, 1), (
              (0, 1), (-1, 4), (0, 2), (1, 2), (0, 1), (-1, 3), (0, 3), (1, 3), (0, 1), (-1, 1),
              (0, 2), (1, 4), (0, 1), (-1, 2)]
 UI = 8.0
-T_EN = 200.0
+T_EN = T_EN_NS
 T_PATTERN = 240.0
 T_END_MLT3 = T_PATTERN + UI * sum(n for _, n in MLT3_RUNS) + 40
 
@@ -259,6 +264,15 @@ def driver_terminals() -> tuple[list[str], dict[str, str], dict]:
         analyses += a
         measure.update(m)
         checks.update(c)
+    # Every bank gate is a selector's drain (NMOS body at vss): each bit is
+    # loaded differently, so each is probed on both polarities (row 26).
+    for mode in ("100", "10"):
+        for pol in ("p", "n"):
+            for k in range(6):
+                for ext, fn, limit in (("max", "vecmax", 6.6), ("min", "vecmin", -0.3)):
+                    name = f"cell{mode}{pol}{k}_vdb_{ext}"
+                    measure[name] = f"{fn}(v(xdut.xb{mode}{pol}{k}.g)-v(vss))"
+                    checks[name] = {ext: limit, "description": f"bank gate of bit {k}, {mode} mode, {pol} side: junction {ext} limit (DR-0001 D10)"}
     return analyses, measure, checks
 
 
@@ -331,7 +345,7 @@ def readiness(analyses: list[str], measure: dict, checks: dict, mode: str, enabl
 def main(real_bias: bool = False) -> None:
     # Allow the real generator to settle before enable and after a mode switch.
     # All stimulus and measurement times are derived from these offsets.
-    startup = 5000 if real_bias else 0
+    startup = int(STARTUP_NS["real" if real_bias else "ideal"])
     mode_wait = 2000 if real_bias else 0
     en = T_EN + startup
     pattern_start = T_PATTERN + startup

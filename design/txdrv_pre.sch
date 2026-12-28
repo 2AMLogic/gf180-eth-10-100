@@ -35,11 +35,11 @@ N 220 120 190 120 {
 lab=en}
 C {devices/lab_pin.sym} 190 120 0 0 {name=p0 sig_type=std_logic lab=en}
 N 260 90 260 60 {
-lab=n1}
-C {devices/lab_pin.sym} 260 60 0 0 {name=p1 sig_type=std_logic lab=n1}
-N 260 150 260 180 {
 lab=avdd}
-C {devices/lab_pin.sym} 260 180 0 0 {name=p2 sig_type=std_logic lab=avdd}
+C {devices/lab_pin.sym} 260 60 0 0 {name=p1 sig_type=std_logic lab=avdd}
+N 260 150 260 180 {
+lab=n1}
+C {devices/lab_pin.sym} 260 180 0 0 {name=p2 sig_type=std_logic lab=n1}
 N 260 120 290 120 {
 lab=avdd}
 C {devices/lab_pin.sym} 290 120 0 0 {name=p3 sig_type=std_logic lab=avdd}
@@ -55,11 +55,11 @@ N 400 120 370 120 {
 lab=x}
 C {devices/lab_pin.sym} 370 120 0 0 {name=p0 sig_type=std_logic lab=x}
 N 440 90 440 60 {
-lab=n1}
-C {devices/lab_pin.sym} 440 60 0 0 {name=p1 sig_type=std_logic lab=n1}
-N 440 150 440 180 {
 lab=avdd}
-C {devices/lab_pin.sym} 440 180 0 0 {name=p2 sig_type=std_logic lab=avdd}
+C {devices/lab_pin.sym} 440 60 0 0 {name=p1 sig_type=std_logic lab=avdd}
+N 440 150 440 180 {
+lab=n1}
+C {devices/lab_pin.sym} 440 180 0 0 {name=p2 sig_type=std_logic lab=n1}
 N 440 120 470 120 {
 lab=avdd}
 C {devices/lab_pin.sym} 470 120 0 0 {name=p3 sig_type=std_logic lab=avdd}
@@ -115,11 +115,11 @@ N 680 120 650 120 {
 lab=pbn}
 C {devices/lab_pin.sym} 650 120 0 0 {name=p0 sig_type=std_logic lab=pbn}
 N 720 90 720 60 {
-lab=ps}
-C {devices/lab_pin.sym} 720 60 0 0 {name=p1 sig_type=std_logic lab=ps}
-N 720 150 720 180 {
 lab=avdd}
-C {devices/lab_pin.sym} 720 180 0 0 {name=p2 sig_type=std_logic lab=avdd}
+C {devices/lab_pin.sym} 720 60 0 0 {name=p1 sig_type=std_logic lab=avdd}
+N 720 150 720 180 {
+lab=ps}
+C {devices/lab_pin.sym} 720 180 0 0 {name=p2 sig_type=std_logic lab=ps}
 N 720 120 750 120 {
 lab=avdd}
 C {devices/lab_pin.sym} 750 120 0 0 {name=p3 sig_type=std_logic lab=avdd}
@@ -135,11 +135,11 @@ N 680 300 650 300 {
 lab=n1}
 C {devices/lab_pin.sym} 650 300 0 0 {name=p0 sig_type=std_logic lab=n1}
 N 720 270 720 240 {
-lab=g}
-C {devices/lab_pin.sym} 720 240 0 0 {name=p1 sig_type=std_logic lab=g}
-N 720 330 720 360 {
 lab=ps}
-C {devices/lab_pin.sym} 720 360 0 0 {name=p2 sig_type=std_logic lab=ps}
+C {devices/lab_pin.sym} 720 240 0 0 {name=p1 sig_type=std_logic lab=ps}
+N 720 330 720 360 {
+lab=g}
+C {devices/lab_pin.sym} 720 360 0 0 {name=p2 sig_type=std_logic lab=g}
 N 720 300 750 300 {
 lab=avdd}
 C {devices/lab_pin.sym} 750 300 0 0 {name=p3 sig_type=std_logic lab=avdd}

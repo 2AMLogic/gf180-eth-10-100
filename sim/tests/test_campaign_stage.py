@@ -327,15 +327,16 @@ def test_tx_results_require_matching_successful_complete_receipts(monkeypatch, t
     tree = module.BUILD / f"fleet-{phase}" / uid
     tree.mkdir(parents=True)
     receipt = {"record_version": 1, "key": {"deck": f"{uid}.spice",
-                "deck_sha256": meta["deck_sha256"], "includes": meta["includes"]},
-                "output_sha256": {}}
+                "deck_sha256": meta["deck_sha256"], "includes": meta["includes"]}}
     good = {"id": uid, "status": "pass", "exit_code": 0, "timed_out": False,
             "missing_outputs": [], "deck_sha256": meta["deck_sha256"]}
     report_path = module.BUILD / f"fleet-report-{phase}.json"
 
     def write(result, measurements=values, *, key=receipt["key"]):
-        (tree / "stdout.bin").write_text("".join(f"m_{name} = {value:.15g}\n" for name, value in measurements.items()))
-        (tree / "unit.json").write_text(json.dumps({**receipt, "key": key, "result": result}))
+        for stream in ("stdout.bin", module.SCALARS):
+            (tree / stream).write_text("".join(f"m_{name} = {value:.15g}\n" for name, value in measurements.items()))
+        hashes = {module.SCALARS: module.sha256_file(tree / module.SCALARS)}
+        (tree / "unit.json").write_text(json.dumps({**receipt, "key": key, "result": result, "output_sha256": hashes}))
         report_path.write_text(json.dumps({"units": [result]}))
         (module.BUILD / f"launch-{phase}.json").write_text(json.dumps({
             "request_sha256": module.batch.request_identity(request),
@@ -347,7 +348,7 @@ def test_tx_results_require_matching_successful_complete_receipts(monkeypatch, t
     assert valid[uid]["graded"] and valid[uid]["row26"]["passed"]
     assert module.codes_of(valid)["ideal"]["tt"] == {"100": 31, "10": 31}
     for bad in ({"status": "error"}, {"exit_code": 1}, {"timed_out": True},
-                {"missing_outputs": ["something"]}, {"deck_sha256": "other"}):
+                {"missing_outputs": ["something"]}, {"deck_sha256": "other"}, {"stdout_partial": True}):
         rejected = write({**good, **bad})
         assert not rejected[uid]["graded"] and "trim" not in rejected[uid]
         assert not module.codes_of(rejected)["ideal"]
@@ -357,6 +358,12 @@ def test_tx_results_require_matching_successful_complete_receipts(monkeypatch, t
     short = dict(values, transient_end=inputs["stop_s"] / 2)
     assert not write(good, short)[uid]["graded"]
     assert not write(good, key={**receipt["key"], "includes": {}})[uid]["graded"]
+
+    # Another point's scalar stream is not the one the receipt hashed.
+    write(good)
+    (tree / module.SCALARS).write_text((tree / module.SCALARS).read_text() + "m_c100_0_pos = 0.1\n")
+    assert not module.load_units()[0][uid]["graded"]
+    assert f"print m_vgs100p_min >> {module.SCALARS}" in (module.BUILD / f"stage-{phase}" / f"{uid}.spice").read_text()
 
     # Restaging the same unit ID with changed deck contents cannot lend the old
     # output a code, even if the report and receipt still claim success.
@@ -411,6 +418,6 @@ def test_tx_unsettled_reference_cannot_provision_even_with_all_trim_samples(monk
     measurements["ready100_min_error"] = 0.25
     tree = tmp_path / "sim-result"
     tree.mkdir()
-    (tree / "stdout.bin").write_text("".join(f"m_{k} = {v:.15g}\n" for k, v in measurements.items()))
+    (tree / module.SCALARS).write_text("".join(f"m_{k} = {v:.15g}\n" for k, v in measurements.items()))
     with pytest.raises(module.Ungradable, match="reference not ready"):
         module.grade_candidate(meta, inputs, tree)

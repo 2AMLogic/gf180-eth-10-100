@@ -1153,6 +1153,54 @@
     "bnbn10_vdb_min": "vecmin(v(xdut.xb10p5.bn)-v(vss))",
     "bnbn10_vsb_max": "vecmax(v(vss)-v(vss))",
     "bnbn10_vsb_min": "vecmin(v(vss)-v(vss))",
+    "cell100p0_vdb_max": "vecmax(v(xdut.xb100p0.g)-v(vss))",
+    "cell100p0_vdb_min": "vecmin(v(xdut.xb100p0.g)-v(vss))",
+    "cell100p1_vdb_max": "vecmax(v(xdut.xb100p1.g)-v(vss))",
+    "cell100p1_vdb_min": "vecmin(v(xdut.xb100p1.g)-v(vss))",
+    "cell100p2_vdb_max": "vecmax(v(xdut.xb100p2.g)-v(vss))",
+    "cell100p2_vdb_min": "vecmin(v(xdut.xb100p2.g)-v(vss))",
+    "cell100p3_vdb_max": "vecmax(v(xdut.xb100p3.g)-v(vss))",
+    "cell100p3_vdb_min": "vecmin(v(xdut.xb100p3.g)-v(vss))",
+    "cell100p4_vdb_max": "vecmax(v(xdut.xb100p4.g)-v(vss))",
+    "cell100p4_vdb_min": "vecmin(v(xdut.xb100p4.g)-v(vss))",
+    "cell100p5_vdb_max": "vecmax(v(xdut.xb100p5.g)-v(vss))",
+    "cell100p5_vdb_min": "vecmin(v(xdut.xb100p5.g)-v(vss))",
+    "cell100n0_vdb_max": "vecmax(v(xdut.xb100n0.g)-v(vss))",
+    "cell100n0_vdb_min": "vecmin(v(xdut.xb100n0.g)-v(vss))",
+    "cell100n1_vdb_max": "vecmax(v(xdut.xb100n1.g)-v(vss))",
+    "cell100n1_vdb_min": "vecmin(v(xdut.xb100n1.g)-v(vss))",
+    "cell100n2_vdb_max": "vecmax(v(xdut.xb100n2.g)-v(vss))",
+    "cell100n2_vdb_min": "vecmin(v(xdut.xb100n2.g)-v(vss))",
+    "cell100n3_vdb_max": "vecmax(v(xdut.xb100n3.g)-v(vss))",
+    "cell100n3_vdb_min": "vecmin(v(xdut.xb100n3.g)-v(vss))",
+    "cell100n4_vdb_max": "vecmax(v(xdut.xb100n4.g)-v(vss))",
+    "cell100n4_vdb_min": "vecmin(v(xdut.xb100n4.g)-v(vss))",
+    "cell100n5_vdb_max": "vecmax(v(xdut.xb100n5.g)-v(vss))",
+    "cell100n5_vdb_min": "vecmin(v(xdut.xb100n5.g)-v(vss))",
+    "cell10p0_vdb_max": "vecmax(v(xdut.xb10p0.g)-v(vss))",
+    "cell10p0_vdb_min": "vecmin(v(xdut.xb10p0.g)-v(vss))",
+    "cell10p1_vdb_max": "vecmax(v(xdut.xb10p1.g)-v(vss))",
+    "cell10p1_vdb_min": "vecmin(v(xdut.xb10p1.g)-v(vss))",
+    "cell10p2_vdb_max": "vecmax(v(xdut.xb10p2.g)-v(vss))",
+    "cell10p2_vdb_min": "vecmin(v(xdut.xb10p2.g)-v(vss))",
+    "cell10p3_vdb_max": "vecmax(v(xdut.xb10p3.g)-v(vss))",
+    "cell10p3_vdb_min": "vecmin(v(xdut.xb10p3.g)-v(vss))",
+    "cell10p4_vdb_max": "vecmax(v(xdut.xb10p4.g)-v(vss))",
+    "cell10p4_vdb_min": "vecmin(v(xdut.xb10p4.g)-v(vss))",
+    "cell10p5_vdb_max": "vecmax(v(xdut.xb10p5.g)-v(vss))",
+    "cell10p5_vdb_min": "vecmin(v(xdut.xb10p5.g)-v(vss))",
+    "cell10n0_vdb_max": "vecmax(v(xdut.xb10n0.g)-v(vss))",
+    "cell10n0_vdb_min": "vecmin(v(xdut.xb10n0.g)-v(vss))",
+    "cell10n1_vdb_max": "vecmax(v(xdut.xb10n1.g)-v(vss))",
+    "cell10n1_vdb_min": "vecmin(v(xdut.xb10n1.g)-v(vss))",
+    "cell10n2_vdb_max": "vecmax(v(xdut.xb10n2.g)-v(vss))",
+    "cell10n2_vdb_min": "vecmin(v(xdut.xb10n2.g)-v(vss))",
+    "cell10n3_vdb_max": "vecmax(v(xdut.xb10n3.g)-v(vss))",
+    "cell10n3_vdb_min": "vecmin(v(xdut.xb10n3.g)-v(vss))",
+    "cell10n4_vdb_max": "vecmax(v(xdut.xb10n4.g)-v(vss))",
+    "cell10n4_vdb_min": "vecmin(v(xdut.xb10n4.g)-v(vss))",
+    "cell10n5_vdb_max": "vecmax(v(xdut.xb10n5.g)-v(vss))",
+    "cell10n5_vdb_min": "vecmin(v(xdut.xb10n5.g)-v(vss))",
     "transient_end": "vecmax(time)"
   },
   "checks": {
@@ -3611,6 +3659,198 @@
     "bnbn10_vsb_min": {
       "min": -0.3,
       "description": "bnbn10 (xdut.xb10p5.xmnbn, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "cell100p0_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 0, 100 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell100p0_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 0, 100 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell100p1_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 1, 100 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell100p1_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 1, 100 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell100p2_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 2, 100 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell100p2_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 2, 100 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell100p3_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 3, 100 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell100p3_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 3, 100 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell100p4_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 4, 100 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell100p4_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 4, 100 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell100p5_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 5, 100 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell100p5_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 5, 100 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell100n0_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 0, 100 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell100n0_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 0, 100 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell100n1_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 1, 100 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell100n1_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 1, 100 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell100n2_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 2, 100 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell100n2_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 2, 100 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell100n3_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 3, 100 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell100n3_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 3, 100 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell100n4_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 4, 100 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell100n4_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 4, 100 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell100n5_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 5, 100 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell100n5_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 5, 100 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell10p0_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 0, 10 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell10p0_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 0, 10 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell10p1_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 1, 10 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell10p1_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 1, 10 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell10p2_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 2, 10 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell10p2_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 2, 10 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell10p3_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 3, 10 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell10p3_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 3, 10 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell10p4_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 4, 10 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell10p4_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 4, 10 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell10p5_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 5, 10 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell10p5_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 5, 10 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell10n0_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 0, 10 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell10n0_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 0, 10 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell10n1_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 1, 10 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell10n1_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 1, 10 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell10n2_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 2, 10 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell10n2_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 2, 10 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell10n3_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 3, 10 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell10n3_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 3, 10 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell10n4_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 4, 10 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell10n4_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 4, 10 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell10n5_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 5, 10 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell10n5_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 5, 10 mode, n side: junction min limit (DR-0001 D10)"
     }
   },
   "evidence": {

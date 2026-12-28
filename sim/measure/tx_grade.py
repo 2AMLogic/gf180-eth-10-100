@@ -24,14 +24,39 @@ from . import tx_waveform as tw
 #: reserved for voltage and temperature drift when the code is chosen.
 GUARD_FRAC = 0.4
 
+#: Bench timing, shared by the generator (sim/tx-line-driver/gen_benches.py)
+#: and both campaigns: TX enable, and the extra wait the real bias generator
+#: gets before it.
+T_EN_NS = 200.0
+STARTUP_NS = {"ideal": 0.0, "real": 5000.0}
 
-def grade_unit(bench: str, unit_dir: Path, measurements: dict[str, float], *, start_s: float | None = None, boundary_samples: tuple[float, ...] = ()) -> dict:
-    """One unit's graded result: scalars, the row verdicts, first emission."""
+
+def not_ready(measurements: dict[str, float], mode: str) -> list[str]:
+    """Why the ``mode`` reference was not ready at TX enable (spec section 6.3);
+    a missing measurement is a reason too."""
+    out = []
+    for name, low, high in ((f"ready{mode}_min_error", 0.0, 0.01), (f"ready{mode}_max_error", 0.0, 0.01),
+                            (f"ready{mode}_late", 1e-6, float("inf"))):
+        value = measurements.get(name)
+        if value is None or not low <= value <= high:
+            out.append(f"{name}={value}")
+    return out
+
+
+def grade_unit(bench: str, unit_dir: Path, measurements: dict[str, float], *, bias: str | None) -> dict:
+    """One unit's graded result: scalars, the row verdicts, first emission.
+    Scoring starts at the TX enable of ``bias``'s bench. A real-bias unit
+    whose reference was not ready then fails every row it grades. ``bias``
+    None grades a bare trace that follows no bench schedule."""
     result: dict = {"measurements": measurements}
     t, v = tw.load_wrdata(unit_dir / "mdi.txt", 1)
-    if start_s is not None:
-        first_index = next((i for i, when in enumerate(t) if when >= start_s), len(t))
-        t, v = t[first_index:], v[first_index:]
+    start_s = 0.0 if bias is None else (T_EN_NS + STARTUP_NS[bias]) * 1e-9
+    # The pattern starts 40 ns after enable. Manchester's first and last
+    # half-bits have no pair of interior crossings, so they are sampled at
+    # their scheduled midpoints as well.
+    boundary_samples = (start_s + 65e-9, start_s + 3215e-9) if bench == "10baset" and bias else ()
+    first_index = next((i for i, when in enumerate(t) if when >= start_s), len(t))
+    t, v = t[first_index:], v[first_index:]
     expected = [{"t": when, "v": tw._value_at(t, v, when)} for when in boundary_samples]
     if bench == "mlt3":
         limits = tw.Limits.load()
@@ -93,7 +118,35 @@ def grade_unit(bench: str, unit_dir: Path, measurements: dict[str, float], *, st
             sample = expected[0]
             result["first_emission"] = {"t": sample["t"], "peak": abs(sample["v"]),
                                         "in_window": limits.peak_min_v <= abs(sample["v"]) <= limits.peak_max_v}
+    if bias:
+        _require_schedule(bench, result, start_s)
+    if bias == "real":
+        reasons = not_ready(measurements, "100" if bench == "mlt3" else "10")
+        if reasons:
+            for row in ("row9", "row11", "row12") if bench == "mlt3" else ("row14",):
+                result[row]["passed"] = False
+                result[row]["failures"].append("reference not ready at TX enable: " + ", ".join(reasons))
     return result
+
+
+def _require_schedule(bench: str, result: dict, start_s: float) -> None:
+    """The scheduled emissions were all measured."""
+    def fail(row: str, why: str) -> None:
+        result[row]["passed"] = False
+        result[row]["failures"].append(why)
+
+    if bench == "mlt3":
+        # The first nonzero hold follows four idle UIs.
+        first = result["first_emission"]
+        if first is None or not start_s + 72e-9 <= first["t"] <= start_s + 104e-9:
+            fail("row9", "row 9: first scheduled nonzero hold was not measured")
+            result["first_emission"] = None
+        if len(result["row9"]["holds"]) != 7:
+            fail("row9", "row 9: expected seven nonzero qualifying holds")
+        if len(result["row12"]["edges"]) != 23:
+            fail("row12", f"row 12: expected 23 pattern edges, measured {len(result['row12']['edges'])}")
+    elif result["row14"]["n_pulses"] != 1:
+        fail("row14", "row 14: expected one link pulse")
 
 
 def grade_trim(measurements: dict[str, float]) -> dict[str, tw.VerdictTrim]:
