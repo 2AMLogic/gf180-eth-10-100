@@ -194,23 +194,6 @@ def rx_dibits_10(bits, error: bool = False) -> list[tuple[int, int, int]]:
     return preamble + data
 
 
-def idle(cycles: int) -> list[tuple[int, int, int]]:
-    """``cycles`` RMII receive cycles with carrier sense low."""
-    return [IDLE] * cycles
-
-
-def rx_stream_100(frames) -> list[tuple[int, int, int]]:
-    """Consecutive 100BASE-TX receive frames as one cycle list, each as
-    ``(nibbles, bad_end)``, with nothing between them."""
-    return [cycle for nibbles, bad_end in frames for cycle in rx_dibits_100(nibbles, bad_end=bad_end)]
-
-
-def rx_stream_10(frames) -> list[tuple[int, int, int]]:
-    """Consecutive 10BASE-T receive frames as one cycle list, each as
-    ``(bits, error)``, with nothing between them."""
-    return [cycle for bits, error in frames for cycle in rx_dibits_10(bits, error)]
-
-
 def frame_start(log, start: int = 0) -> int | None:
     """The first index at or after ``start`` whose cycle is not idle: where
     carrier is reported or a frame's first preamble di-bit is presented."""
