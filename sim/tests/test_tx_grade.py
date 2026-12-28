@@ -123,7 +123,7 @@ def sweep(a=0.6, b=0.0127) -> dict[str, float]:
 def write_unit(where: Path, measurements: dict[str, float], mdi: str | None = None) -> Path:
     """A unit's fleet outputs: its scalar measurements and, for a traffic bench, its MDI trace."""
     where.mkdir(parents=True)
-    (where / "stdout.bin").write_text("".join(f"m_{k} = {v!r}\n" for k, v in measurements.items()))
+    (where / "scalars.txt").write_text("".join(f"m_{k} = {v!r}\n" for k, v in measurements.items()))
     if mdi is not None:
         (where / "mdi.txt").write_text(mdi)
     return where
@@ -233,6 +233,25 @@ def test_loading_a_campaign_leaves_the_environment_and_import_path_alone(monkeyp
     assert sys.path == path
 
 
+def record_fleet_run(bias, group: str) -> None:
+    """The launch record, report and receipts a run of ``group`` leaves for the
+    units whose outputs are in place."""
+    request = bias.BUILD / f"{group}.request.json"
+    run = bias.BUILD / f"run-{group}"
+    (bias.BUILD / f"launch-{group}.json").write_text(
+        json.dumps({"request": request.name, "request_sha256": bias.batch.request_identity(request), "run": run.name}))
+    staged = json.loads((bias.BUILD / "units.json").read_text())
+    units = []
+    for tree in (run / "out").iterdir():
+        digest = bias.file_sha256(bias.BUILD / "stage" / f"{tree.name}.spice")
+        unit = {"id": tree.name, "status": "pass", "exit_code": 0, "deck_sha256": digest}
+        (tree / "unit.json").write_text(json.dumps({
+            "key": {"deck": f"{tree.name}.spice", "deck_sha256": digest, "includes": staged[tree.name]["includes"]},
+            "output_sha256": {p.name: bias.file_sha256(p) for p in tree.iterdir() if p.suffix == ".txt"}, "result": unit}))
+        units.append(unit)
+    (run / "report.json").write_text(json.dumps({"units": units}))
+
+
 def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absent(tmp_path, monkeypatch):
     """The bias campaign used to load the TX campaign's command script by path
     to reach its grader, so its help, staging and collection all needed it."""
@@ -245,6 +264,7 @@ def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absen
     assert helped.returncode == 0, helped.stderr
     assert "collect" in helped.stdout
     synthetic_pdk(monkeypatch, tmp_path)
+    (Path(os.environ["GF180_PDK_PATH"]) / "SOURCES").write_text("open_pdks synthetic\n")
     bias = campaign(scratch / "sim", "bias-gen")
     bias.stage(None)
     units = json.loads((bias.BUILD / "units.json").read_text())
@@ -255,12 +275,14 @@ def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absen
              for name, value in (("min_error", 0.0), ("max_error", 0.0), ("late", 2e-3))}
     trims["bias-tx-trim"] |= ready
     for experiment, measurements in trims.items():
-        write_unit(bias.BUILD / "out-trim" / f"{experiment}_{point.corner_id}", measurements)
+        write_unit(bias.BUILD / "run-trim" / "out" / f"{experiment}_{point.corner_id}", measurements)
     real, ideal = scheduled_traces("real", 2.1), scheduled_traces("ideal", 2.5)
     traffic = {"bias-tx-mlt3": real["mlt3"], "tx-driver-mlt3": ideal["mlt3"],
                "bias-tx-10baset": real["10baset"], "tx-driver-10baset": ideal["10baset"]}
     for experiment, trace in traffic.items():
-        write_unit(bias.BUILD / "out-typ" / f"{experiment}_{point.corner_id}", {"mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3, **ready}, trace)
+        write_unit(bias.BUILD / "run-typ" / "out" / f"{experiment}_{point.corner_id}", {"mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3, **ready}, trace)
+    for group in ("trim", "typ"):
+        record_fleet_run(bias, group)
     graded = bias.load_units()
     limits = tw.LimitsTrim.load()
     expected = {mode: tw.grade_trim(tw.TrimSweep(mode, *ladder(mode)), limits, guard_frac=0.4).as_dict()
