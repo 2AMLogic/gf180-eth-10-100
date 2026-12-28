@@ -25,6 +25,7 @@ container as on a developer box.
 from __future__ import annotations
 
 import bisect
+import hashlib
 import json
 import math
 import os
@@ -44,9 +45,12 @@ class WaveformError(ValueError):
 # waveform input
 # ---------------------------------------------------------------------------
 
-def load_wrdata(path: str | os.PathLike[str], column: int = 1) -> tuple[list[float], list[float]]:
+def load_wrdata(
+    path: str | os.PathLike[str], column: int = 1, *, expected_sha256: str | None = None,
+) -> tuple[list[float], list[float]]:
     """``(time, value)`` samples from an ngspice ``wrdata`` file.
 
+    With an execution digest, only the bytes matching it are parsed.
     ``wrdata`` writes one line per time point with ``time value`` pairs for
     every vector it was given; ``column`` (1-based) selects which vector.
     Blank lines are skipped; any other line with fewer than ``2 * column``
@@ -58,12 +62,15 @@ def load_wrdata(path: str | os.PathLike[str], column: int = 1) -> tuple[list[flo
     path = Path(path)
     if column < 1:
         raise WaveformError(f"{path}: column must be >= 1, got {column}")
-    times: list[float] = []
-    values: list[float] = []
     try:
-        text = path.read_text()
+        data = path.read_bytes()
     except OSError as exc:
         raise WaveformError(f"{path}: cannot be read: {exc}") from exc
+    if expected_sha256 is not None and hashlib.sha256(data).hexdigest() != expected_sha256:
+        raise WaveformError(f"{path}: waveform does not match its execution receipt")
+    text = data.decode()
+    times: list[float] = []
+    values: list[float] = []
     for lineno, raw in enumerate(text.splitlines(), start=1):
         parts = raw.split()
         if not parts:

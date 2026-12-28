@@ -27,7 +27,9 @@ and the pin's peak and valley over that code's slot (issue #142): the whole-
 trace extrema cannot say at which code an excursion happens, nor separate the
 reference current, the code and the load swing that add up to it.
 sim/bias-gen/gen_benches.py builds the real-bias twins from this module's
-main(), so they carry the same probes.
+main(), so they carry the same probes.  The MLT-3 bench also times the
+gate-drive path (issue #144, ``gate_drive``): the pre-driver output, the
+mode gate's output and one bank gate against the pon / non edge.
 """
 
 from __future__ import annotations
@@ -40,7 +42,7 @@ HERE = Path(__file__).resolve().parent
 SIM = HERE.parent
 sys.path.insert(0, str(SIM))
 
-from measure.tx_grade import STARTUP_NS, T_EN_NS  # noqa: E402
+from measure.tx_grade import MLT3_RUNS, STARTUP_NS, T_EN_NS, T_PATTERN, UI, switch_times  # noqa: E402
 
 DUT = "../../../design/netlist/tx_line_driver.spice"
 MODELS = ["../../models/transformer_ct.spice", "../../models/ref_network.spice"]
@@ -99,14 +101,7 @@ def pwl(name: str, positive: str, negative: str, segments: list[tuple[float, int
 # 100BASE-TX MLT-3 traffic
 # ---------------------------------------------------------------------------
 
-#: (level, UIs) -- MLT-3 runs with holds of 3 to 5 UI for the row 9 sampling
-#: rule (third UI of a hold of at least three UI) and 1-2 UI short levels.
-MLT3_RUNS = [(0, 4), (1, 4), (0, 1), (-1, 3), (0, 2), (1, 1), (0, 1), (-1, 1), (0, 3), (1, 5),
-             (0, 1), (-1, 4), (0, 2), (1, 2), (0, 1), (-1, 3), (0, 3), (1, 3), (0, 1), (-1, 1),
-             (0, 2), (1, 4), (0, 1), (-1, 2)]
-UI = 8.0
 T_EN = T_EN_NS
-T_PATTERN = 240.0
 T_END_MLT3 = T_PATTERN + UI * sum(n for _, n in MLT3_RUNS) + 40
 
 # (level, ns) Manchester half-bit stream of bytes FF 00 55 01: bit 1 is + then -,
@@ -144,14 +139,6 @@ def sink_probes(mode: str, pol: str) -> tuple[dict, dict]:
             {name(k): v for k, v in checks.items()})
 
 
-def terminal(mode: str, pol: str) -> dict:
-    return sink_probes(mode, pol)[0]
-
-
-def term_checks(mode: str, pol: str) -> dict:
-    return sink_probes(mode, pol)[1]
-
-
 #: The four output sinks: (tag, gate node, drain pin).  Their signed VGD is
 #: brought out as a node so a `.meas ... FROM/TO` can take it per code.
 SINKS = (("100p", "vgp100", "txp"), ("100n", "vgn100", "txn"),
@@ -161,23 +148,42 @@ SLOT = 100.0
 PER = 2 * SLOT
 
 
+def sink_vgd_devices(tag: str) -> list[str]:
+    """The gate node of every device sinking output ``tag``: the fixed offset
+    sink, then the six trim-bank cells, each behind its own selector."""
+    mode, pol = tag[:-1], tag[-1]
+    fixed = next(g for t, g, _ in SINKS if t == tag)
+    return [fixed] + [f"xb{mode}{pol}{bit}.g" for bit in range(6)]
+
+
 def sink_vgd_sources() -> list[str]:
-    """B-sources holding each output sink's signed VGD (issue #142)."""
-    return [f"Bvgd{tag} vgd{tag} 0 V='v(xdut.{g})-v({d})'" for tag, g, d in SINKS]
+    """B-sources holding each output's most negative signed sink VGD over the
+    fixed offset sink and the six trim-bank sinks (issue #142)."""
+    out = []
+    for tag, _, d in SINKS:
+        expr = None
+        for g in sink_vgd_devices(tag):
+            term = f"v(xdut.{g})-v({d})"
+            expr = term if expr is None else f"min({expr},{term})"
+        out.append(f"Bvgd{tag} vgd{tag} 0 V='{expr}'")
+    return out
 
 
-def code_terminals(phase: str, t0: float, analyses: list[str], measure: dict) -> None:
+def code_terminals(phase: str, t0: float, analyses: list[str], measure: dict, checks: dict) -> None:
     """Per code of the ``phase`` sweep, over the code's whole slot: every
-    sink's signed VGD minimum, and the pin's peak (the floating end, which a
+    output's signed VGD minimum over its fixed and
+    trim-bank sinks, and the pin's peak (the floating end, which a
     parked sink's gate at vss sees as -VGD) and valley (the driven end).  The
     parked mode's sinks are included: their gates sit at vss while the other
-    mode drives the shared pins."""
+    mode drives the shared pins.  Each minimum is checked against the
+    6 V gate ceiling, so a bank sink alone can fail row 26."""
     for c in range(64):
         lo, hi = t0 + c * PER, t0 + (c + 1) * PER
         for tag, _, _ in SINKS:
             name = f"vgd{phase}_{tag}_c{c}"
             analyses.append(f"meas tran {name} MIN v(vgd{tag}) FROM={lo:g}n TO={hi:g}n")
             measure[name] = name
+            checks[name] = {"min": -6.0, "description": f"output {tag}, code {c} of the {phase} sweep: lowest VGD of its fixed and trim-bank sinks"}
         for key, fn in (("vpk", "MAX"), ("vly", "MIN")):
             name = f"{key}{phase}_c{c}"
             analyses.append(f"meas tran {name} {fn} v(txp) FROM={lo:g}n TO={hi:g}n")
@@ -225,6 +231,50 @@ def pre_driver(pol: str, mode: str, pattern_start: float = T_PATTERN) -> tuple[l
                  f"meas tran pd{pol}_pcs_margin FIND pd{pol}_sat {at}"]
     checks = {f"pd{pol}_pcs_margin": {"min": 0.0, "description": f"pre-driver {pol}: at its hold the pull-up current source MPcs is in saturation (VSD minus vdsat there); in triode it under-copies the reference mirror and the sinks fall short (issue #132)"}}
     return analyses, measure, checks
+
+
+#: The gate-drive path probes of the MLT-3 bench (issue #144): the time
+#: after the pon / non edge (its 1.4 V crossing) at which the pre-driver output (vgp / vgn), the
+#: mode gate's output (vgp100 / vgn100) and a selected bank gate cross 0.5 V
+#: and 1.0 V, so the mode gate's and the selector's lag show against the
+#: pre-driver current at a low and a high level of the ramp. The bank gate is
+#: that of the highest set bit of the code (:func:`active_bank_source`), so it
+#: exists at every code. The MDI edge that switches a sink on is graded beside
+#: them in the record.
+DRIVE_LEVELS = (("lo", "0.5"), ("hi", "1.0"))
+
+
+def active_bank_source(pol: str) -> str:
+    """A node that copies ``pol``'s 100-mode bank gate of the highest set bit of
+    ``code100``.  Code 0 selects no bank: the node then copies the mode gate's
+    output, and the record reports no bank lag."""
+    expr = f"v(xdut.xb100{pol}5.g)"
+    for k in range(4, -1, -1):
+        expr = f"{{code100}} < {2 ** (k + 1)} ? v(xdut.xb100{pol}{k}.g) : ({expr})"
+    return f"Bdrvgb{pol} drvgb{pol} 0 V='{{code100}} < 1 ? v(xdut.vg{pol}100) : ({expr})'"
+
+
+def gate_drive(pol: str, pattern_start: float) -> tuple[list[str], dict[str, str], dict]:
+    """The first turn-on and turn-off of ``pol``'s gate-drive path: the
+    pre-driver current and the node lags at 0.5 V and 1.0 V (issue #144)."""
+    x, pd = "pon" if pol == "p" else "non", f"xdut.xpd{pol}"
+    on, off = switch_times(pattern_start)
+    t_on = on[0] if pol == "p" else next(t for t in on if t > on[0])
+    t_off = off[0] if pol == "p" else next(t for t in off if t > off[0])
+    nodes = {"gp": f"v(xdut.vg{pol})", "g100": f"v(xdut.vg{pol}100)", "gb": f"v(drvgb{pol})"}
+    analyses = [f"save @m.{pd}.xmnd.m0[id]"]
+    measure = {}
+    for kind, edge, t0, dev in (("on", "RISE", t_on, "xmpcs"), ("off", "FALL", t_off, "xmnd")):
+        name = f"drv_{kind}_{pol}_i"
+        analyses.append(f"meas tran {name} MAX @m.{pd}.{dev}.m0[id] FROM={t0:g}n TO={t0 + 12:g}n")
+        measure[name] = name
+        for node, expr in nodes.items():
+            for tag, level in DRIVE_LEVELS:
+                name = f"drv_{kind}_{pol}_{node}_{tag}"
+                # The trigger level is literal: meas takes no expression in VAL (vdd_val/2 fails silently).
+                analyses.append(f"meas tran {name} TRIG v({x}) VAL=1.4 {edge}=1 TARG {expr} VAL={level} {edge}=1")
+                measure[name] = name
+    return analyses, measure, {}
 
 
 #: Signed terminal voltages of one device of the driver (row 26, DR-0001 D10):
@@ -285,7 +335,8 @@ def driver_devices() -> list[tuple[str, str, str, str, str, str, float, bool]]:
                     (f"pd{mode}{pol}", f"xdut.xmpd{mode}{pol}", mode_node[other], vb, "vss", "vss", 6, True)]
     for mode in ("100", "10"):
         bc = f"xdut.xb{mode}p5"
-        out += [(f"bpass{mode}", f"{bc}.xmpass", f"t{mode}_5", f"{bc}.g", f"xdut.vgp{mode}", "vss", 6, True),
+        # The selector's gate sits behind the cell's control resistor Rb (issue #144).
+        out += [(f"bpass{mode}", f"{bc}.xmpass", f"{bc}.bi", f"{bc}.g", f"xdut.vgp{mode}", "vss", 6, True),
                 (f"bpassp{mode}", f"{bc}.xmpassp", f"{bc}.bn", f"{bc}.g", f"xdut.vgp{mode}", "avdd", 6, False),
                 (f"bpd{mode}", f"{bc}.xmpd", f"{bc}.bn", f"{bc}.g", "vss", "vss", 6, True),
                 (f"bpbn{mode}", f"{bc}.xmpbn", f"t{mode}_5", f"{bc}.bn", "avdd", "avdd", 6, False),
@@ -357,6 +408,12 @@ def with_probes(analyses: list[str], measure: dict, checks: dict, mode: str, pat
     pre += a
     measure.update(m)
     checks.update(c)
+    if mode == "100":
+        for pol in ("p", "n"):
+            a, m, c = gate_drive(pol, pattern_start)
+            pre += a
+            measure.update(m)
+            checks.update(c)
     return [x for x in pre if x.startswith("save ")] + analyses + [x for x in pre if not x.startswith("save ")], measure, checks
 
 
@@ -410,17 +467,20 @@ def main(real_bias: bool = False) -> None:
         pwl("Vnon", "non", "0", segs_n),
     ]
     lines += bit_sources("100", "code100") + bit_sources("10", "code10")
+    lines += [active_bank_source(pol) for pol in ("p", "n")]
     measure = {"mdi_dis_pos": "dis_pos", "mdi_dis_neg": "dis_neg",
                "vpin_p_max": "vecmax(v(txp))", "vpin_p_min": "vecmin(v(txp))",
                "vpin_n_max": "vecmax(v(txn))", "vpin_n_min": "vecmin(v(txn))",
-               "vclamp_max": "vecmax(v(xdut.vgp))", "vclamp_n_max": "vecmax(v(xdut.vgn))",
-               **terminal("100", "p"), **terminal("100", "n")}
+               "vclamp_max": "vecmax(v(xdut.vgp))", "vclamp_n_max": "vecmax(v(xdut.vgn))"}
     checks = {
         "mdi_dis_pos": {"max": 0.01, "description": "TX disabled (en low): |MDI| <= 10 mV -- 30x below the 300 mV the 10BASE-T receiver rejects (row 19) and far under the 0.20 Vpp signal-detect de-assert threshold (row 18), so a disabled driver cannot look like a link"},
         "mdi_dis_neg": {"min": -0.01, "description": "TX disabled (en low): |MDI| <= 10 mV (see mdi_dis_pos)"},
         "vclamp_max": {"max": 3.63, "description": "pre-driver clamp (6 V device): gate/drain at the reference VGS, under the 3.63 V thin-oxide bound"},
-        **term_checks("100", "p"), **term_checks("100", "n"),
     }
+    for pol in ("p", "n"):
+        m, c = sink_probes("100", pol)
+        measure.update(m)
+        checks.update(c)
     analyses = [f"tran 10p {end_mlt3:g}n 0 {50 if real_bias else 20}p",
                 "let mdi = v(mdi_p) - v(mdi_m)",
                 f"meas tran dis_pos MAX v(mdi) FROM=20n TO={en:g}n",
@@ -462,14 +522,16 @@ def main(real_bias: bool = False) -> None:
     measure = {"mdi_dis_pos": "dis_pos", "mdi_dis_neg": "dis_neg",
                "vpin_p_max": "vecmax(v(txp))", "vpin_p_min": "vecmin(v(txp))",
                "vpin_n_max": "vecmax(v(txn))", "vpin_n_min": "vecmin(v(txn))",
-               "vclamp_max": "vecmax(v(xdut.vgp))",
-               **terminal("10", "p"), **terminal("10", "n")}
+               "vclamp_max": "vecmax(v(xdut.vgp))"}
     checks = {
         "mdi_dis_pos": {"max": 0.01, "description": "TX disabled (en low): |MDI| <= 10 mV (see tx-driver-mlt3)"},
         "mdi_dis_neg": {"min": -0.01, "description": "TX disabled (en low): |MDI| <= 10 mV"},
         "vclamp_max": {"max": 3.63, "description": "pre-driver clamp: under the 3.63 V thin-oxide bound"},
-        **term_checks("10", "p"), **term_checks("10", "n"),
     }
+    for pol in ("p", "n"):
+        m, c = sink_probes("10", pol)
+        measure.update(m)
+        checks.update(c)
     analyses = [f"tran 0.5n {end_10:g}n 0 0.5n",
                 "let mdi = v(mdi_p) - v(mdi_m)",
                 f"meas tran dis_pos MAX v(mdi) FROM=20n TO={en:g}n",
@@ -506,24 +568,25 @@ def main(real_bias: bool = False) -> None:
         pwl("Vnon", "non", "0", segs_n),
         f"Bcode code 0 V='max(0,min(63,floor((time-{T0_100:g}n)/{PER:g}n)))'",
         f"Bcode10 code10 0 V='max(0,min(63,floor((time-{T0_10:g}n)/{PER:g}n)))'",
-        "* Each output sink's signed VGD as a node, taken per code below (issue #142).",
+        "* Each output's lowest sink VGD (fixed and bank sinks) as a node, taken per code below (issue #142).",
         *sink_vgd_sources(),
     ]
     lines += bit_sources("100", "v(code)") + bit_sources("10", "v(code10)")
-    measure, analyses = {}, [f"tran 1n {T_END:g}n 0 1n", "let mdi = v(mdi_p) - v(mdi_m)"]
+    measure, checks, analyses = {}, {}, [f"tran 1n {T_END:g}n 0 1n", "let mdi = v(mdi_p) - v(mdi_m)"]
     for mode, t0 in (("100", T0_100), ("10", T0_10)):
         for c in range(64):
             for pol, off in (("neg", 50), ("pos", 150)):
                 name = f"c{mode}_{c}_{pol}"
                 analyses.append(f"meas tran {name} FIND v(mdi) AT={t0 + c * PER + off:g}n")
                 measure[name] = name
-        code_terminals(mode, t0, analyses, measure)
-    checks = {f"c{m}_63_pos": {"min": 0.1, "description": "the top code of each mode drives the load: the sweep reached its last code"} for m in ("100", "10")}
+        code_terminals(mode, t0, analyses, measure, checks)
+    checks.update({f"c{m}_63_pos": {"min": 0.1, "description": "the top code of each mode drives the load: the sweep reached its last code"} for m in ("100", "10")})
     # The sinks' signed terminals over the whole sweep: its top codes take the pins further than traffic does.
     for mode in ("100", "10"):
         for pol in ("p", "n"):
-            measure.update(terminal(mode, pol))
-            checks.update(term_checks(mode, pol))
+            m, c = sink_probes(mode, pol)
+            measure.update(m)
+            checks.update(c)
     _, m, c = driver_terminals()
     measure.update(m)
     checks.update(c)

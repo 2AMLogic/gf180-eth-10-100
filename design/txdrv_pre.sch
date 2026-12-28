@@ -27,7 +27,7 @@ C {symbols/pfet_06v0.sym} 240 120 0 0 {name=MP1
 L=0.55u
 W=60u
 nf=1
-m=4
+m=8
 model=pfet_06v0
 spiceprefix=X
 }
@@ -47,7 +47,7 @@ C {symbols/pfet_06v0.sym} 420 120 0 0 {name=MP2
 L=0.55u
 W=60u
 nf=1
-m=4
+m=8
 model=pfet_06v0
 spiceprefix=X
 }
@@ -67,7 +67,7 @@ C {symbols/nfet_06v0.sym} 240 300 0 0 {name=MN1
 L=0.7u
 W=96u
 nf=1
-m=4
+m=8
 model=nfet_06v0
 spiceprefix=X
 }
@@ -87,7 +87,7 @@ C {symbols/nfet_06v0.sym} 420 300 0 0 {name=MN2
 L=0.7u
 W=96u
 nf=1
-m=4
+m=8
 model=nfet_06v0
 spiceprefix=X
 }
