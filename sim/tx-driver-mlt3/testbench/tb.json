@@ -24,11 +24,39 @@
     "code10": 0
   },
   "analyses": [
+    "save all",
+    "save @m.xdut.xpdp.xmpcs.m0[id] @m.xdut.xpdp.xmclamp.m0[id] @m.xdut.xpdp.xmpcs.m0[vdsat] @m.xdut.xmnsr100.m0[id] @m.xdut.xmpbn.m0[id] @m.xdut.xmoff100p.m0[id] @m.xdut.xmoff100p.m0[vds]",
+    "save all",
+    "save @m.xdut.xpdn.xmpcs.m0[id] @m.xdut.xpdn.xmclamp.m0[id] @m.xdut.xpdn.xmpcs.m0[vdsat] @m.xdut.xmnsr100.m0[id] @m.xdut.xmpbn.m0[id] @m.xdut.xmoff100n.m0[id] @m.xdut.xmoff100n.m0[vds]",
     "tran 10p 720n 0 20p",
     "let mdi = v(mdi_p) - v(mdi_m)",
     "meas tran dis_pos MAX v(mdi) FROM=20n TO=200n",
     "meas tran dis_neg MIN v(mdi) FROM=20n TO=200n",
-    "wrdata mdi.txt mdi"
+    "wrdata mdi.txt mdi",
+    "meas tran pdp_iref FIND v(iref100) AT=292n",
+    "meas tran pdp_pbn FIND v(xdut.pbn) AT=292n",
+    "meas tran pdp_ps FIND v(xdut.xpdp.ps) AT=292n",
+    "meas tran pdp_g FIND v(xdut.vgp) AT=292n",
+    "meas tran pdp_i_mnsr FIND @m.xdut.xmnsr100.m0[id] AT=292n",
+    "meas tran pdp_i_mpbn FIND @m.xdut.xmpbn.m0[id] AT=292n",
+    "meas tran pdp_i_pcs FIND @m.xdut.xpdp.xmpcs.m0[id] AT=292n",
+    "meas tran pdp_i_clamp FIND @m.xdut.xpdp.xmclamp.m0[id] AT=292n",
+    "meas tran pdp_i_off FIND @m.xdut.xmoff100p.m0[id] AT=292n",
+    "meas tran pdp_vds_off FIND @m.xdut.xmoff100p.m0[vds] AT=292n",
+    "let pdp_sat = v(avdd) - v(xdut.xpdp.ps) - @m.xdut.xpdp.xmpcs.m0[vdsat]",
+    "meas tran pdp_pcs_margin FIND pdp_sat AT=292n",
+    "meas tran pdn_iref FIND v(iref100) AT=332n",
+    "meas tran pdn_pbn FIND v(xdut.pbn) AT=332n",
+    "meas tran pdn_ps FIND v(xdut.xpdn.ps) AT=332n",
+    "meas tran pdn_g FIND v(xdut.vgn) AT=332n",
+    "meas tran pdn_i_mnsr FIND @m.xdut.xmnsr100.m0[id] AT=332n",
+    "meas tran pdn_i_mpbn FIND @m.xdut.xmpbn.m0[id] AT=332n",
+    "meas tran pdn_i_pcs FIND @m.xdut.xpdn.xmpcs.m0[id] AT=332n",
+    "meas tran pdn_i_clamp FIND @m.xdut.xpdn.xmclamp.m0[id] AT=332n",
+    "meas tran pdn_i_off FIND @m.xdut.xmoff100n.m0[id] AT=332n",
+    "meas tran pdn_vds_off FIND @m.xdut.xmoff100n.m0[vds] AT=332n",
+    "let pdn_sat = v(avdd) - v(xdut.xpdn.ps) - @m.xdut.xpdn.xmpcs.m0[vdsat]",
+    "meas tran pdn_pcs_margin FIND pdn_sat AT=332n"
   ],
   "options": [
     "method=gear",
@@ -43,18 +71,665 @@
     "vpin_n_min": "vecmin(v(txn))",
     "vclamp_max": "vecmax(v(xdut.vgp))",
     "vclamp_n_max": "vecmax(v(xdut.vgn))",
-    "vgs100p_max": "vecmax(v(xdut.vgp100))",
+    "vgs100p_max": "vecmax(v(xdut.vgp100)-v(vss))",
+    "vgs100p_min": "vecmin(v(xdut.vgp100)-v(vss))",
     "vgd100p_max": "vecmax(v(xdut.vgp100)-v(txp))",
     "vgd100p_min": "vecmin(v(xdut.vgp100)-v(txp))",
-    "vds100p_max": "vecmax(v(txp))",
-    "vds100p_min": "vecmin(v(txp))",
-    "vbs100p_min": "vecmin(v(xdut.vss))",
-    "vgs100n_max": "vecmax(v(xdut.vgn100))",
+    "vgb100p_max": "vecmax(v(xdut.vgp100)-v(vss))",
+    "vgb100p_min": "vecmin(v(xdut.vgp100)-v(vss))",
+    "vds100p_max": "vecmax(v(txp)-v(vss))",
+    "vds100p_min": "vecmin(v(txp)-v(vss))",
+    "vdb100p_max": "vecmax(v(txp)-v(vss))",
+    "vdb100p_min": "vecmin(v(txp)-v(vss))",
+    "vsb100p_max": "vecmax(v(vss)-v(vss))",
+    "vsb100p_min": "vecmin(v(vss)-v(vss))",
+    "vgs100n_max": "vecmax(v(xdut.vgn100)-v(vss))",
+    "vgs100n_min": "vecmin(v(xdut.vgn100)-v(vss))",
     "vgd100n_max": "vecmax(v(xdut.vgn100)-v(txn))",
     "vgd100n_min": "vecmin(v(xdut.vgn100)-v(txn))",
-    "vds100n_max": "vecmax(v(txn))",
-    "vds100n_min": "vecmin(v(txn))",
-    "vbs100n_min": "vecmin(v(xdut.vss))"
+    "vgb100n_max": "vecmax(v(xdut.vgn100)-v(vss))",
+    "vgb100n_min": "vecmin(v(xdut.vgn100)-v(vss))",
+    "vds100n_max": "vecmax(v(txn)-v(vss))",
+    "vds100n_min": "vecmin(v(txn)-v(vss))",
+    "vdb100n_max": "vecmax(v(txn)-v(vss))",
+    "vdb100n_min": "vecmin(v(txn)-v(vss))",
+    "vsb100n_max": "vecmax(v(vss)-v(vss))",
+    "vsb100n_min": "vecmin(v(vss)-v(vss))",
+    "pdp_iref": "pdp_iref",
+    "pdp_pbn": "pdp_pbn",
+    "pdp_ps": "pdp_ps",
+    "pdp_g": "pdp_g",
+    "pdp_i_mnsr": "pdp_i_mnsr",
+    "pdp_i_mpbn": "pdp_i_mpbn",
+    "pdp_i_pcs": "pdp_i_pcs",
+    "pdp_i_clamp": "pdp_i_clamp",
+    "pdp_i_off": "pdp_i_off",
+    "pdp_vds_off": "pdp_vds_off",
+    "pdp_pcs_margin": "pdp_pcs_margin",
+    "pdn_iref": "pdn_iref",
+    "pdn_pbn": "pdn_pbn",
+    "pdn_ps": "pdn_ps",
+    "pdn_g": "pdn_g",
+    "pdn_i_mnsr": "pdn_i_mnsr",
+    "pdn_i_mpbn": "pdn_i_mpbn",
+    "pdn_i_pcs": "pdn_i_pcs",
+    "pdn_i_clamp": "pdn_i_clamp",
+    "pdn_i_off": "pdn_i_off",
+    "pdn_vds_off": "pdn_vds_off",
+    "pdn_pcs_margin": "pdn_pcs_margin",
+    "pd1p_vgs_max": "vecmax(v(en)-v(avdd))",
+    "pd1p_vgs_min": "vecmin(v(en)-v(avdd))",
+    "pd1p_vgd_max": "vecmax(v(en)-v(xdut.xpdp.n1))",
+    "pd1p_vgd_min": "vecmin(v(en)-v(xdut.xpdp.n1))",
+    "pd1p_vgb_max": "vecmax(v(en)-v(avdd))",
+    "pd1p_vgb_min": "vecmin(v(en)-v(avdd))",
+    "pd1p_vds_max": "vecmax(v(xdut.xpdp.n1)-v(avdd))",
+    "pd1p_vds_min": "vecmin(v(xdut.xpdp.n1)-v(avdd))",
+    "pd1p_vdb_max": "vecmax(v(xdut.xpdp.n1)-v(avdd))",
+    "pd1p_vdb_min": "vecmin(v(xdut.xpdp.n1)-v(avdd))",
+    "pd1p_vsb_max": "vecmax(v(avdd)-v(avdd))",
+    "pd1p_vsb_min": "vecmin(v(avdd)-v(avdd))",
+    "pd2p_vgs_max": "vecmax(v(pon)-v(avdd))",
+    "pd2p_vgs_min": "vecmin(v(pon)-v(avdd))",
+    "pd2p_vgd_max": "vecmax(v(pon)-v(xdut.xpdp.n1))",
+    "pd2p_vgd_min": "vecmin(v(pon)-v(xdut.xpdp.n1))",
+    "pd2p_vgb_max": "vecmax(v(pon)-v(avdd))",
+    "pd2p_vgb_min": "vecmin(v(pon)-v(avdd))",
+    "pd2p_vds_max": "vecmax(v(xdut.xpdp.n1)-v(avdd))",
+    "pd2p_vds_min": "vecmin(v(xdut.xpdp.n1)-v(avdd))",
+    "pd2p_vdb_max": "vecmax(v(xdut.xpdp.n1)-v(avdd))",
+    "pd2p_vdb_min": "vecmin(v(xdut.xpdp.n1)-v(avdd))",
+    "pd2p_vsb_max": "vecmax(v(avdd)-v(avdd))",
+    "pd2p_vsb_min": "vecmin(v(avdd)-v(avdd))",
+    "pdn1p_vgs_max": "vecmax(v(en)-v(xdut.xpdp.na))",
+    "pdn1p_vgs_min": "vecmin(v(en)-v(xdut.xpdp.na))",
+    "pdn1p_vgd_max": "vecmax(v(en)-v(xdut.xpdp.n1))",
+    "pdn1p_vgd_min": "vecmin(v(en)-v(xdut.xpdp.n1))",
+    "pdn1p_vgb_max": "vecmax(v(en)-v(vss))",
+    "pdn1p_vgb_min": "vecmin(v(en)-v(vss))",
+    "pdn1p_vds_max": "vecmax(v(xdut.xpdp.n1)-v(xdut.xpdp.na))",
+    "pdn1p_vds_min": "vecmin(v(xdut.xpdp.n1)-v(xdut.xpdp.na))",
+    "pdn1p_vdb_max": "vecmax(v(xdut.xpdp.n1)-v(vss))",
+    "pdn1p_vdb_min": "vecmin(v(xdut.xpdp.n1)-v(vss))",
+    "pdn1p_vsb_max": "vecmax(v(xdut.xpdp.na)-v(vss))",
+    "pdn1p_vsb_min": "vecmin(v(xdut.xpdp.na)-v(vss))",
+    "pdn2p_vgs_max": "vecmax(v(pon)-v(vss))",
+    "pdn2p_vgs_min": "vecmin(v(pon)-v(vss))",
+    "pdn2p_vgd_max": "vecmax(v(pon)-v(xdut.xpdp.na))",
+    "pdn2p_vgd_min": "vecmin(v(pon)-v(xdut.xpdp.na))",
+    "pdn2p_vgb_max": "vecmax(v(pon)-v(vss))",
+    "pdn2p_vgb_min": "vecmin(v(pon)-v(vss))",
+    "pdn2p_vds_max": "vecmax(v(xdut.xpdp.na)-v(vss))",
+    "pdn2p_vds_min": "vecmin(v(xdut.xpdp.na)-v(vss))",
+    "pdn2p_vdb_max": "vecmax(v(xdut.xpdp.na)-v(vss))",
+    "pdn2p_vdb_min": "vecmin(v(xdut.xpdp.na)-v(vss))",
+    "pdn2p_vsb_max": "vecmax(v(vss)-v(vss))",
+    "pdn2p_vsb_min": "vecmin(v(vss)-v(vss))",
+    "pcsp_vgs_max": "vecmax(v(xdut.pbn)-v(avdd))",
+    "pcsp_vgs_min": "vecmin(v(xdut.pbn)-v(avdd))",
+    "pcsp_vgd_max": "vecmax(v(xdut.pbn)-v(xdut.xpdp.ps))",
+    "pcsp_vgd_min": "vecmin(v(xdut.pbn)-v(xdut.xpdp.ps))",
+    "pcsp_vgb_max": "vecmax(v(xdut.pbn)-v(avdd))",
+    "pcsp_vgb_min": "vecmin(v(xdut.pbn)-v(avdd))",
+    "pcsp_vds_max": "vecmax(v(xdut.xpdp.ps)-v(avdd))",
+    "pcsp_vds_min": "vecmin(v(xdut.xpdp.ps)-v(avdd))",
+    "pcsp_vdb_max": "vecmax(v(xdut.xpdp.ps)-v(avdd))",
+    "pcsp_vdb_min": "vecmin(v(xdut.xpdp.ps)-v(avdd))",
+    "pcsp_vsb_max": "vecmax(v(avdd)-v(avdd))",
+    "pcsp_vsb_min": "vecmin(v(avdd)-v(avdd))",
+    "pup_vgs_max": "vecmax(v(xdut.xpdp.n1)-v(xdut.xpdp.ps))",
+    "pup_vgs_min": "vecmin(v(xdut.xpdp.n1)-v(xdut.xpdp.ps))",
+    "pup_vgd_max": "vecmax(v(xdut.xpdp.n1)-v(xdut.vgp))",
+    "pup_vgd_min": "vecmin(v(xdut.xpdp.n1)-v(xdut.vgp))",
+    "pup_vgb_max": "vecmax(v(xdut.xpdp.n1)-v(avdd))",
+    "pup_vgb_min": "vecmin(v(xdut.xpdp.n1)-v(avdd))",
+    "pup_vds_max": "vecmax(v(xdut.vgp)-v(xdut.xpdp.ps))",
+    "pup_vds_min": "vecmin(v(xdut.vgp)-v(xdut.xpdp.ps))",
+    "pup_vdb_max": "vecmax(v(xdut.vgp)-v(avdd))",
+    "pup_vdb_min": "vecmin(v(xdut.vgp)-v(avdd))",
+    "pup_vsb_max": "vecmax(v(xdut.xpdp.ps)-v(avdd))",
+    "pup_vsb_min": "vecmin(v(xdut.xpdp.ps)-v(avdd))",
+    "ndp_vgs_max": "vecmax(v(xdut.xpdp.n1)-v(xdut.xpdp.ns))",
+    "ndp_vgs_min": "vecmin(v(xdut.xpdp.n1)-v(xdut.xpdp.ns))",
+    "ndp_vgd_max": "vecmax(v(xdut.xpdp.n1)-v(xdut.vgp))",
+    "ndp_vgd_min": "vecmin(v(xdut.xpdp.n1)-v(xdut.vgp))",
+    "ndp_vgb_max": "vecmax(v(xdut.xpdp.n1)-v(vss))",
+    "ndp_vgb_min": "vecmin(v(xdut.xpdp.n1)-v(vss))",
+    "ndp_vds_max": "vecmax(v(xdut.vgp)-v(xdut.xpdp.ns))",
+    "ndp_vds_min": "vecmin(v(xdut.vgp)-v(xdut.xpdp.ns))",
+    "ndp_vdb_max": "vecmax(v(xdut.vgp)-v(vss))",
+    "ndp_vdb_min": "vecmin(v(xdut.vgp)-v(vss))",
+    "ndp_vsb_max": "vecmax(v(xdut.xpdp.ns)-v(vss))",
+    "ndp_vsb_min": "vecmin(v(xdut.xpdp.ns)-v(vss))",
+    "ncs1p_vgs_max": "vecmax(v(iref100)-v(vss))",
+    "ncs1p_vgs_min": "vecmin(v(iref100)-v(vss))",
+    "ncs1p_vgd_max": "vecmax(v(iref100)-v(xdut.xpdp.ns))",
+    "ncs1p_vgd_min": "vecmin(v(iref100)-v(xdut.xpdp.ns))",
+    "ncs1p_vgb_max": "vecmax(v(iref100)-v(vss))",
+    "ncs1p_vgb_min": "vecmin(v(iref100)-v(vss))",
+    "ncs1p_vds_max": "vecmax(v(xdut.xpdp.ns)-v(vss))",
+    "ncs1p_vds_min": "vecmin(v(xdut.xpdp.ns)-v(vss))",
+    "ncs1p_vdb_max": "vecmax(v(xdut.xpdp.ns)-v(vss))",
+    "ncs1p_vdb_min": "vecmin(v(xdut.xpdp.ns)-v(vss))",
+    "ncs1p_vsb_max": "vecmax(v(vss)-v(vss))",
+    "ncs1p_vsb_min": "vecmin(v(vss)-v(vss))",
+    "ncs2p_vgs_max": "vecmax(v(iref10)-v(vss))",
+    "ncs2p_vgs_min": "vecmin(v(iref10)-v(vss))",
+    "ncs2p_vgd_max": "vecmax(v(iref10)-v(xdut.xpdp.ns))",
+    "ncs2p_vgd_min": "vecmin(v(iref10)-v(xdut.xpdp.ns))",
+    "ncs2p_vgb_max": "vecmax(v(iref10)-v(vss))",
+    "ncs2p_vgb_min": "vecmin(v(iref10)-v(vss))",
+    "ncs2p_vds_max": "vecmax(v(xdut.xpdp.ns)-v(vss))",
+    "ncs2p_vds_min": "vecmin(v(xdut.xpdp.ns)-v(vss))",
+    "ncs2p_vdb_max": "vecmax(v(xdut.xpdp.ns)-v(vss))",
+    "ncs2p_vdb_min": "vecmin(v(xdut.xpdp.ns)-v(vss))",
+    "ncs2p_vsb_max": "vecmax(v(vss)-v(vss))",
+    "ncs2p_vsb_min": "vecmin(v(vss)-v(vss))",
+    "clampp_vgs_max": "vecmax(v(xdut.vgp)-v(vss))",
+    "clampp_vgs_min": "vecmin(v(xdut.vgp)-v(vss))",
+    "clampp_vgd_max": "vecmax(v(xdut.vgp)-v(xdut.vgp))",
+    "clampp_vgd_min": "vecmin(v(xdut.vgp)-v(xdut.vgp))",
+    "clampp_vgb_max": "vecmax(v(xdut.vgp)-v(vss))",
+    "clampp_vgb_min": "vecmin(v(xdut.vgp)-v(vss))",
+    "clampp_vds_max": "vecmax(v(xdut.vgp)-v(vss))",
+    "clampp_vds_min": "vecmin(v(xdut.vgp)-v(vss))",
+    "clampp_vdb_max": "vecmax(v(xdut.vgp)-v(vss))",
+    "clampp_vdb_min": "vecmin(v(xdut.vgp)-v(vss))",
+    "clampp_vsb_max": "vecmax(v(vss)-v(vss))",
+    "clampp_vsb_min": "vecmin(v(vss)-v(vss))",
+    "pd1n_vgs_max": "vecmax(v(en)-v(avdd))",
+    "pd1n_vgs_min": "vecmin(v(en)-v(avdd))",
+    "pd1n_vgd_max": "vecmax(v(en)-v(xdut.xpdn.n1))",
+    "pd1n_vgd_min": "vecmin(v(en)-v(xdut.xpdn.n1))",
+    "pd1n_vgb_max": "vecmax(v(en)-v(avdd))",
+    "pd1n_vgb_min": "vecmin(v(en)-v(avdd))",
+    "pd1n_vds_max": "vecmax(v(xdut.xpdn.n1)-v(avdd))",
+    "pd1n_vds_min": "vecmin(v(xdut.xpdn.n1)-v(avdd))",
+    "pd1n_vdb_max": "vecmax(v(xdut.xpdn.n1)-v(avdd))",
+    "pd1n_vdb_min": "vecmin(v(xdut.xpdn.n1)-v(avdd))",
+    "pd1n_vsb_max": "vecmax(v(avdd)-v(avdd))",
+    "pd1n_vsb_min": "vecmin(v(avdd)-v(avdd))",
+    "pd2n_vgs_max": "vecmax(v(non)-v(avdd))",
+    "pd2n_vgs_min": "vecmin(v(non)-v(avdd))",
+    "pd2n_vgd_max": "vecmax(v(non)-v(xdut.xpdn.n1))",
+    "pd2n_vgd_min": "vecmin(v(non)-v(xdut.xpdn.n1))",
+    "pd2n_vgb_max": "vecmax(v(non)-v(avdd))",
+    "pd2n_vgb_min": "vecmin(v(non)-v(avdd))",
+    "pd2n_vds_max": "vecmax(v(xdut.xpdn.n1)-v(avdd))",
+    "pd2n_vds_min": "vecmin(v(xdut.xpdn.n1)-v(avdd))",
+    "pd2n_vdb_max": "vecmax(v(xdut.xpdn.n1)-v(avdd))",
+    "pd2n_vdb_min": "vecmin(v(xdut.xpdn.n1)-v(avdd))",
+    "pd2n_vsb_max": "vecmax(v(avdd)-v(avdd))",
+    "pd2n_vsb_min": "vecmin(v(avdd)-v(avdd))",
+    "pdn1n_vgs_max": "vecmax(v(en)-v(xdut.xpdn.na))",
+    "pdn1n_vgs_min": "vecmin(v(en)-v(xdut.xpdn.na))",
+    "pdn1n_vgd_max": "vecmax(v(en)-v(xdut.xpdn.n1))",
+    "pdn1n_vgd_min": "vecmin(v(en)-v(xdut.xpdn.n1))",
+    "pdn1n_vgb_max": "vecmax(v(en)-v(vss))",
+    "pdn1n_vgb_min": "vecmin(v(en)-v(vss))",
+    "pdn1n_vds_max": "vecmax(v(xdut.xpdn.n1)-v(xdut.xpdn.na))",
+    "pdn1n_vds_min": "vecmin(v(xdut.xpdn.n1)-v(xdut.xpdn.na))",
+    "pdn1n_vdb_max": "vecmax(v(xdut.xpdn.n1)-v(vss))",
+    "pdn1n_vdb_min": "vecmin(v(xdut.xpdn.n1)-v(vss))",
+    "pdn1n_vsb_max": "vecmax(v(xdut.xpdn.na)-v(vss))",
+    "pdn1n_vsb_min": "vecmin(v(xdut.xpdn.na)-v(vss))",
+    "pdn2n_vgs_max": "vecmax(v(non)-v(vss))",
+    "pdn2n_vgs_min": "vecmin(v(non)-v(vss))",
+    "pdn2n_vgd_max": "vecmax(v(non)-v(xdut.xpdn.na))",
+    "pdn2n_vgd_min": "vecmin(v(non)-v(xdut.xpdn.na))",
+    "pdn2n_vgb_max": "vecmax(v(non)-v(vss))",
+    "pdn2n_vgb_min": "vecmin(v(non)-v(vss))",
+    "pdn2n_vds_max": "vecmax(v(xdut.xpdn.na)-v(vss))",
+    "pdn2n_vds_min": "vecmin(v(xdut.xpdn.na)-v(vss))",
+    "pdn2n_vdb_max": "vecmax(v(xdut.xpdn.na)-v(vss))",
+    "pdn2n_vdb_min": "vecmin(v(xdut.xpdn.na)-v(vss))",
+    "pdn2n_vsb_max": "vecmax(v(vss)-v(vss))",
+    "pdn2n_vsb_min": "vecmin(v(vss)-v(vss))",
+    "pcsn_vgs_max": "vecmax(v(xdut.pbn)-v(avdd))",
+    "pcsn_vgs_min": "vecmin(v(xdut.pbn)-v(avdd))",
+    "pcsn_vgd_max": "vecmax(v(xdut.pbn)-v(xdut.xpdn.ps))",
+    "pcsn_vgd_min": "vecmin(v(xdut.pbn)-v(xdut.xpdn.ps))",
+    "pcsn_vgb_max": "vecmax(v(xdut.pbn)-v(avdd))",
+    "pcsn_vgb_min": "vecmin(v(xdut.pbn)-v(avdd))",
+    "pcsn_vds_max": "vecmax(v(xdut.xpdn.ps)-v(avdd))",
+    "pcsn_vds_min": "vecmin(v(xdut.xpdn.ps)-v(avdd))",
+    "pcsn_vdb_max": "vecmax(v(xdut.xpdn.ps)-v(avdd))",
+    "pcsn_vdb_min": "vecmin(v(xdut.xpdn.ps)-v(avdd))",
+    "pcsn_vsb_max": "vecmax(v(avdd)-v(avdd))",
+    "pcsn_vsb_min": "vecmin(v(avdd)-v(avdd))",
+    "pun_vgs_max": "vecmax(v(xdut.xpdn.n1)-v(xdut.xpdn.ps))",
+    "pun_vgs_min": "vecmin(v(xdut.xpdn.n1)-v(xdut.xpdn.ps))",
+    "pun_vgd_max": "vecmax(v(xdut.xpdn.n1)-v(xdut.vgn))",
+    "pun_vgd_min": "vecmin(v(xdut.xpdn.n1)-v(xdut.vgn))",
+    "pun_vgb_max": "vecmax(v(xdut.xpdn.n1)-v(avdd))",
+    "pun_vgb_min": "vecmin(v(xdut.xpdn.n1)-v(avdd))",
+    "pun_vds_max": "vecmax(v(xdut.vgn)-v(xdut.xpdn.ps))",
+    "pun_vds_min": "vecmin(v(xdut.vgn)-v(xdut.xpdn.ps))",
+    "pun_vdb_max": "vecmax(v(xdut.vgn)-v(avdd))",
+    "pun_vdb_min": "vecmin(v(xdut.vgn)-v(avdd))",
+    "pun_vsb_max": "vecmax(v(xdut.xpdn.ps)-v(avdd))",
+    "pun_vsb_min": "vecmin(v(xdut.xpdn.ps)-v(avdd))",
+    "ndn_vgs_max": "vecmax(v(xdut.xpdn.n1)-v(xdut.xpdn.ns))",
+    "ndn_vgs_min": "vecmin(v(xdut.xpdn.n1)-v(xdut.xpdn.ns))",
+    "ndn_vgd_max": "vecmax(v(xdut.xpdn.n1)-v(xdut.vgn))",
+    "ndn_vgd_min": "vecmin(v(xdut.xpdn.n1)-v(xdut.vgn))",
+    "ndn_vgb_max": "vecmax(v(xdut.xpdn.n1)-v(vss))",
+    "ndn_vgb_min": "vecmin(v(xdut.xpdn.n1)-v(vss))",
+    "ndn_vds_max": "vecmax(v(xdut.vgn)-v(xdut.xpdn.ns))",
+    "ndn_vds_min": "vecmin(v(xdut.vgn)-v(xdut.xpdn.ns))",
+    "ndn_vdb_max": "vecmax(v(xdut.vgn)-v(vss))",
+    "ndn_vdb_min": "vecmin(v(xdut.vgn)-v(vss))",
+    "ndn_vsb_max": "vecmax(v(xdut.xpdn.ns)-v(vss))",
+    "ndn_vsb_min": "vecmin(v(xdut.xpdn.ns)-v(vss))",
+    "ncs1n_vgs_max": "vecmax(v(iref100)-v(vss))",
+    "ncs1n_vgs_min": "vecmin(v(iref100)-v(vss))",
+    "ncs1n_vgd_max": "vecmax(v(iref100)-v(xdut.xpdn.ns))",
+    "ncs1n_vgd_min": "vecmin(v(iref100)-v(xdut.xpdn.ns))",
+    "ncs1n_vgb_max": "vecmax(v(iref100)-v(vss))",
+    "ncs1n_vgb_min": "vecmin(v(iref100)-v(vss))",
+    "ncs1n_vds_max": "vecmax(v(xdut.xpdn.ns)-v(vss))",
+    "ncs1n_vds_min": "vecmin(v(xdut.xpdn.ns)-v(vss))",
+    "ncs1n_vdb_max": "vecmax(v(xdut.xpdn.ns)-v(vss))",
+    "ncs1n_vdb_min": "vecmin(v(xdut.xpdn.ns)-v(vss))",
+    "ncs1n_vsb_max": "vecmax(v(vss)-v(vss))",
+    "ncs1n_vsb_min": "vecmin(v(vss)-v(vss))",
+    "ncs2n_vgs_max": "vecmax(v(iref10)-v(vss))",
+    "ncs2n_vgs_min": "vecmin(v(iref10)-v(vss))",
+    "ncs2n_vgd_max": "vecmax(v(iref10)-v(xdut.xpdn.ns))",
+    "ncs2n_vgd_min": "vecmin(v(iref10)-v(xdut.xpdn.ns))",
+    "ncs2n_vgb_max": "vecmax(v(iref10)-v(vss))",
+    "ncs2n_vgb_min": "vecmin(v(iref10)-v(vss))",
+    "ncs2n_vds_max": "vecmax(v(xdut.xpdn.ns)-v(vss))",
+    "ncs2n_vds_min": "vecmin(v(xdut.xpdn.ns)-v(vss))",
+    "ncs2n_vdb_max": "vecmax(v(xdut.xpdn.ns)-v(vss))",
+    "ncs2n_vdb_min": "vecmin(v(xdut.xpdn.ns)-v(vss))",
+    "ncs2n_vsb_max": "vecmax(v(vss)-v(vss))",
+    "ncs2n_vsb_min": "vecmin(v(vss)-v(vss))",
+    "clampn_vgs_max": "vecmax(v(xdut.vgn)-v(vss))",
+    "clampn_vgs_min": "vecmin(v(xdut.vgn)-v(vss))",
+    "clampn_vgd_max": "vecmax(v(xdut.vgn)-v(xdut.vgn))",
+    "clampn_vgd_min": "vecmin(v(xdut.vgn)-v(xdut.vgn))",
+    "clampn_vgb_max": "vecmax(v(xdut.vgn)-v(vss))",
+    "clampn_vgb_min": "vecmin(v(xdut.vgn)-v(vss))",
+    "clampn_vds_max": "vecmax(v(xdut.vgn)-v(vss))",
+    "clampn_vds_min": "vecmin(v(xdut.vgn)-v(vss))",
+    "clampn_vdb_max": "vecmax(v(xdut.vgn)-v(vss))",
+    "clampn_vdb_min": "vecmin(v(xdut.vgn)-v(vss))",
+    "clampn_vsb_max": "vecmax(v(vss)-v(vss))",
+    "clampn_vsb_min": "vecmin(v(vss)-v(vss))",
+    "mpbn_vgs_max": "vecmax(v(xdut.pbn)-v(avdd))",
+    "mpbn_vgs_min": "vecmin(v(xdut.pbn)-v(avdd))",
+    "mpbn_vgd_max": "vecmax(v(xdut.pbn)-v(xdut.pbn))",
+    "mpbn_vgd_min": "vecmin(v(xdut.pbn)-v(xdut.pbn))",
+    "mpbn_vgb_max": "vecmax(v(xdut.pbn)-v(avdd))",
+    "mpbn_vgb_min": "vecmin(v(xdut.pbn)-v(avdd))",
+    "mpbn_vds_max": "vecmax(v(xdut.pbn)-v(avdd))",
+    "mpbn_vds_min": "vecmin(v(xdut.pbn)-v(avdd))",
+    "mpbn_vdb_max": "vecmax(v(xdut.pbn)-v(avdd))",
+    "mpbn_vdb_min": "vecmin(v(xdut.pbn)-v(avdd))",
+    "mpbn_vsb_max": "vecmax(v(avdd)-v(avdd))",
+    "mpbn_vsb_min": "vecmin(v(avdd)-v(avdd))",
+    "mnsr100_vgs_max": "vecmax(v(iref100)-v(vss))",
+    "mnsr100_vgs_min": "vecmin(v(iref100)-v(vss))",
+    "mnsr100_vgd_max": "vecmax(v(iref100)-v(xdut.pbn))",
+    "mnsr100_vgd_min": "vecmin(v(iref100)-v(xdut.pbn))",
+    "mnsr100_vgb_max": "vecmax(v(iref100)-v(vss))",
+    "mnsr100_vgb_min": "vecmin(v(iref100)-v(vss))",
+    "mnsr100_vds_max": "vecmax(v(xdut.pbn)-v(vss))",
+    "mnsr100_vds_min": "vecmin(v(xdut.pbn)-v(vss))",
+    "mnsr100_vdb_max": "vecmax(v(xdut.pbn)-v(vss))",
+    "mnsr100_vdb_min": "vecmin(v(xdut.pbn)-v(vss))",
+    "mnsr100_vsb_max": "vecmax(v(vss)-v(vss))",
+    "mnsr100_vsb_min": "vecmin(v(vss)-v(vss))",
+    "mnsr10_vgs_max": "vecmax(v(iref10)-v(vss))",
+    "mnsr10_vgs_min": "vecmin(v(iref10)-v(vss))",
+    "mnsr10_vgd_max": "vecmax(v(iref10)-v(xdut.pbn))",
+    "mnsr10_vgd_min": "vecmin(v(iref10)-v(xdut.pbn))",
+    "mnsr10_vgb_max": "vecmax(v(iref10)-v(vss))",
+    "mnsr10_vgb_min": "vecmin(v(iref10)-v(vss))",
+    "mnsr10_vds_max": "vecmax(v(xdut.pbn)-v(vss))",
+    "mnsr10_vds_min": "vecmin(v(xdut.pbn)-v(vss))",
+    "mnsr10_vdb_max": "vecmax(v(xdut.pbn)-v(vss))",
+    "mnsr10_vdb_min": "vecmin(v(xdut.pbn)-v(vss))",
+    "mnsr10_vsb_max": "vecmax(v(vss)-v(vss))",
+    "mnsr10_vsb_min": "vecmin(v(vss)-v(vss))",
+    "mpmode_vgs_max": "vecmax(v(mode10)-v(avdd))",
+    "mpmode_vgs_min": "vecmin(v(mode10)-v(avdd))",
+    "mpmode_vgd_max": "vecmax(v(mode10)-v(xdut.mode100))",
+    "mpmode_vgd_min": "vecmin(v(mode10)-v(xdut.mode100))",
+    "mpmode_vgb_max": "vecmax(v(mode10)-v(avdd))",
+    "mpmode_vgb_min": "vecmin(v(mode10)-v(avdd))",
+    "mpmode_vds_max": "vecmax(v(xdut.mode100)-v(avdd))",
+    "mpmode_vds_min": "vecmin(v(xdut.mode100)-v(avdd))",
+    "mpmode_vdb_max": "vecmax(v(xdut.mode100)-v(avdd))",
+    "mpmode_vdb_min": "vecmin(v(xdut.mode100)-v(avdd))",
+    "mpmode_vsb_max": "vecmax(v(avdd)-v(avdd))",
+    "mpmode_vsb_min": "vecmin(v(avdd)-v(avdd))",
+    "mnmode_vgs_max": "vecmax(v(mode10)-v(vss))",
+    "mnmode_vgs_min": "vecmin(v(mode10)-v(vss))",
+    "mnmode_vgd_max": "vecmax(v(mode10)-v(xdut.mode100))",
+    "mnmode_vgd_min": "vecmin(v(mode10)-v(xdut.mode100))",
+    "mnmode_vgb_max": "vecmax(v(mode10)-v(vss))",
+    "mnmode_vgb_min": "vecmin(v(mode10)-v(vss))",
+    "mnmode_vds_max": "vecmax(v(xdut.mode100)-v(vss))",
+    "mnmode_vds_min": "vecmin(v(xdut.mode100)-v(vss))",
+    "mnmode_vdb_max": "vecmax(v(xdut.mode100)-v(vss))",
+    "mnmode_vdb_min": "vecmin(v(xdut.mode100)-v(vss))",
+    "mnmode_vsb_max": "vecmax(v(vss)-v(vss))",
+    "mnmode_vsb_min": "vecmin(v(vss)-v(vss))",
+    "pas100p_vgs_max": "vecmax(v(xdut.mode100)-v(xdut.vgp))",
+    "pas100p_vgs_min": "vecmin(v(xdut.mode100)-v(xdut.vgp))",
+    "pas100p_vgd_max": "vecmax(v(xdut.mode100)-v(xdut.vgp100))",
+    "pas100p_vgd_min": "vecmin(v(xdut.mode100)-v(xdut.vgp100))",
+    "pas100p_vgb_max": "vecmax(v(xdut.mode100)-v(vss))",
+    "pas100p_vgb_min": "vecmin(v(xdut.mode100)-v(vss))",
+    "pas100p_vds_max": "vecmax(v(xdut.vgp100)-v(xdut.vgp))",
+    "pas100p_vds_min": "vecmin(v(xdut.vgp100)-v(xdut.vgp))",
+    "pas100p_vdb_max": "vecmax(v(xdut.vgp100)-v(vss))",
+    "pas100p_vdb_min": "vecmin(v(xdut.vgp100)-v(vss))",
+    "pas100p_vsb_max": "vecmax(v(xdut.vgp)-v(vss))",
+    "pas100p_vsb_min": "vecmin(v(xdut.vgp)-v(vss))",
+    "pasp100p_vgs_max": "vecmax(v(mode10)-v(xdut.vgp))",
+    "pasp100p_vgs_min": "vecmin(v(mode10)-v(xdut.vgp))",
+    "pasp100p_vgd_max": "vecmax(v(mode10)-v(xdut.vgp100))",
+    "pasp100p_vgd_min": "vecmin(v(mode10)-v(xdut.vgp100))",
+    "pasp100p_vgb_max": "vecmax(v(mode10)-v(avdd))",
+    "pasp100p_vgb_min": "vecmin(v(mode10)-v(avdd))",
+    "pasp100p_vds_max": "vecmax(v(xdut.vgp100)-v(xdut.vgp))",
+    "pasp100p_vds_min": "vecmin(v(xdut.vgp100)-v(xdut.vgp))",
+    "pasp100p_vdb_max": "vecmax(v(xdut.vgp100)-v(avdd))",
+    "pasp100p_vdb_min": "vecmin(v(xdut.vgp100)-v(avdd))",
+    "pasp100p_vsb_max": "vecmax(v(xdut.vgp)-v(avdd))",
+    "pasp100p_vsb_min": "vecmin(v(xdut.vgp)-v(avdd))",
+    "pd100p_vgs_max": "vecmax(v(mode10)-v(vss))",
+    "pd100p_vgs_min": "vecmin(v(mode10)-v(vss))",
+    "pd100p_vgd_max": "vecmax(v(mode10)-v(xdut.vgp100))",
+    "pd100p_vgd_min": "vecmin(v(mode10)-v(xdut.vgp100))",
+    "pd100p_vgb_max": "vecmax(v(mode10)-v(vss))",
+    "pd100p_vgb_min": "vecmin(v(mode10)-v(vss))",
+    "pd100p_vds_max": "vecmax(v(xdut.vgp100)-v(vss))",
+    "pd100p_vds_min": "vecmin(v(xdut.vgp100)-v(vss))",
+    "pd100p_vdb_max": "vecmax(v(xdut.vgp100)-v(vss))",
+    "pd100p_vdb_min": "vecmin(v(xdut.vgp100)-v(vss))",
+    "pd100p_vsb_max": "vecmax(v(vss)-v(vss))",
+    "pd100p_vsb_min": "vecmin(v(vss)-v(vss))",
+    "pas100n_vgs_max": "vecmax(v(xdut.mode100)-v(xdut.vgn))",
+    "pas100n_vgs_min": "vecmin(v(xdut.mode100)-v(xdut.vgn))",
+    "pas100n_vgd_max": "vecmax(v(xdut.mode100)-v(xdut.vgn100))",
+    "pas100n_vgd_min": "vecmin(v(xdut.mode100)-v(xdut.vgn100))",
+    "pas100n_vgb_max": "vecmax(v(xdut.mode100)-v(vss))",
+    "pas100n_vgb_min": "vecmin(v(xdut.mode100)-v(vss))",
+    "pas100n_vds_max": "vecmax(v(xdut.vgn100)-v(xdut.vgn))",
+    "pas100n_vds_min": "vecmin(v(xdut.vgn100)-v(xdut.vgn))",
+    "pas100n_vdb_max": "vecmax(v(xdut.vgn100)-v(vss))",
+    "pas100n_vdb_min": "vecmin(v(xdut.vgn100)-v(vss))",
+    "pas100n_vsb_max": "vecmax(v(xdut.vgn)-v(vss))",
+    "pas100n_vsb_min": "vecmin(v(xdut.vgn)-v(vss))",
+    "pasp100n_vgs_max": "vecmax(v(mode10)-v(xdut.vgn))",
+    "pasp100n_vgs_min": "vecmin(v(mode10)-v(xdut.vgn))",
+    "pasp100n_vgd_max": "vecmax(v(mode10)-v(xdut.vgn100))",
+    "pasp100n_vgd_min": "vecmin(v(mode10)-v(xdut.vgn100))",
+    "pasp100n_vgb_max": "vecmax(v(mode10)-v(avdd))",
+    "pasp100n_vgb_min": "vecmin(v(mode10)-v(avdd))",
+    "pasp100n_vds_max": "vecmax(v(xdut.vgn100)-v(xdut.vgn))",
+    "pasp100n_vds_min": "vecmin(v(xdut.vgn100)-v(xdut.vgn))",
+    "pasp100n_vdb_max": "vecmax(v(xdut.vgn100)-v(avdd))",
+    "pasp100n_vdb_min": "vecmin(v(xdut.vgn100)-v(avdd))",
+    "pasp100n_vsb_max": "vecmax(v(xdut.vgn)-v(avdd))",
+    "pasp100n_vsb_min": "vecmin(v(xdut.vgn)-v(avdd))",
+    "pd100n_vgs_max": "vecmax(v(mode10)-v(vss))",
+    "pd100n_vgs_min": "vecmin(v(mode10)-v(vss))",
+    "pd100n_vgd_max": "vecmax(v(mode10)-v(xdut.vgn100))",
+    "pd100n_vgd_min": "vecmin(v(mode10)-v(xdut.vgn100))",
+    "pd100n_vgb_max": "vecmax(v(mode10)-v(vss))",
+    "pd100n_vgb_min": "vecmin(v(mode10)-v(vss))",
+    "pd100n_vds_max": "vecmax(v(xdut.vgn100)-v(vss))",
+    "pd100n_vds_min": "vecmin(v(xdut.vgn100)-v(vss))",
+    "pd100n_vdb_max": "vecmax(v(xdut.vgn100)-v(vss))",
+    "pd100n_vdb_min": "vecmin(v(xdut.vgn100)-v(vss))",
+    "pd100n_vsb_max": "vecmax(v(vss)-v(vss))",
+    "pd100n_vsb_min": "vecmin(v(vss)-v(vss))",
+    "pas10p_vgs_max": "vecmax(v(mode10)-v(xdut.vgp))",
+    "pas10p_vgs_min": "vecmin(v(mode10)-v(xdut.vgp))",
+    "pas10p_vgd_max": "vecmax(v(mode10)-v(xdut.vgp10))",
+    "pas10p_vgd_min": "vecmin(v(mode10)-v(xdut.vgp10))",
+    "pas10p_vgb_max": "vecmax(v(mode10)-v(vss))",
+    "pas10p_vgb_min": "vecmin(v(mode10)-v(vss))",
+    "pas10p_vds_max": "vecmax(v(xdut.vgp10)-v(xdut.vgp))",
+    "pas10p_vds_min": "vecmin(v(xdut.vgp10)-v(xdut.vgp))",
+    "pas10p_vdb_max": "vecmax(v(xdut.vgp10)-v(vss))",
+    "pas10p_vdb_min": "vecmin(v(xdut.vgp10)-v(vss))",
+    "pas10p_vsb_max": "vecmax(v(xdut.vgp)-v(vss))",
+    "pas10p_vsb_min": "vecmin(v(xdut.vgp)-v(vss))",
+    "pasp10p_vgs_max": "vecmax(v(xdut.mode100)-v(xdut.vgp))",
+    "pasp10p_vgs_min": "vecmin(v(xdut.mode100)-v(xdut.vgp))",
+    "pasp10p_vgd_max": "vecmax(v(xdut.mode100)-v(xdut.vgp10))",
+    "pasp10p_vgd_min": "vecmin(v(xdut.mode100)-v(xdut.vgp10))",
+    "pasp10p_vgb_max": "vecmax(v(xdut.mode100)-v(avdd))",
+    "pasp10p_vgb_min": "vecmin(v(xdut.mode100)-v(avdd))",
+    "pasp10p_vds_max": "vecmax(v(xdut.vgp10)-v(xdut.vgp))",
+    "pasp10p_vds_min": "vecmin(v(xdut.vgp10)-v(xdut.vgp))",
+    "pasp10p_vdb_max": "vecmax(v(xdut.vgp10)-v(avdd))",
+    "pasp10p_vdb_min": "vecmin(v(xdut.vgp10)-v(avdd))",
+    "pasp10p_vsb_max": "vecmax(v(xdut.vgp)-v(avdd))",
+    "pasp10p_vsb_min": "vecmin(v(xdut.vgp)-v(avdd))",
+    "pd10p_vgs_max": "vecmax(v(xdut.mode100)-v(vss))",
+    "pd10p_vgs_min": "vecmin(v(xdut.mode100)-v(vss))",
+    "pd10p_vgd_max": "vecmax(v(xdut.mode100)-v(xdut.vgp10))",
+    "pd10p_vgd_min": "vecmin(v(xdut.mode100)-v(xdut.vgp10))",
+    "pd10p_vgb_max": "vecmax(v(xdut.mode100)-v(vss))",
+    "pd10p_vgb_min": "vecmin(v(xdut.mode100)-v(vss))",
+    "pd10p_vds_max": "vecmax(v(xdut.vgp10)-v(vss))",
+    "pd10p_vds_min": "vecmin(v(xdut.vgp10)-v(vss))",
+    "pd10p_vdb_max": "vecmax(v(xdut.vgp10)-v(vss))",
+    "pd10p_vdb_min": "vecmin(v(xdut.vgp10)-v(vss))",
+    "pd10p_vsb_max": "vecmax(v(vss)-v(vss))",
+    "pd10p_vsb_min": "vecmin(v(vss)-v(vss))",
+    "pas10n_vgs_max": "vecmax(v(mode10)-v(xdut.vgn))",
+    "pas10n_vgs_min": "vecmin(v(mode10)-v(xdut.vgn))",
+    "pas10n_vgd_max": "vecmax(v(mode10)-v(xdut.vgn10))",
+    "pas10n_vgd_min": "vecmin(v(mode10)-v(xdut.vgn10))",
+    "pas10n_vgb_max": "vecmax(v(mode10)-v(vss))",
+    "pas10n_vgb_min": "vecmin(v(mode10)-v(vss))",
+    "pas10n_vds_max": "vecmax(v(xdut.vgn10)-v(xdut.vgn))",
+    "pas10n_vds_min": "vecmin(v(xdut.vgn10)-v(xdut.vgn))",
+    "pas10n_vdb_max": "vecmax(v(xdut.vgn10)-v(vss))",
+    "pas10n_vdb_min": "vecmin(v(xdut.vgn10)-v(vss))",
+    "pas10n_vsb_max": "vecmax(v(xdut.vgn)-v(vss))",
+    "pas10n_vsb_min": "vecmin(v(xdut.vgn)-v(vss))",
+    "pasp10n_vgs_max": "vecmax(v(xdut.mode100)-v(xdut.vgn))",
+    "pasp10n_vgs_min": "vecmin(v(xdut.mode100)-v(xdut.vgn))",
+    "pasp10n_vgd_max": "vecmax(v(xdut.mode100)-v(xdut.vgn10))",
+    "pasp10n_vgd_min": "vecmin(v(xdut.mode100)-v(xdut.vgn10))",
+    "pasp10n_vgb_max": "vecmax(v(xdut.mode100)-v(avdd))",
+    "pasp10n_vgb_min": "vecmin(v(xdut.mode100)-v(avdd))",
+    "pasp10n_vds_max": "vecmax(v(xdut.vgn10)-v(xdut.vgn))",
+    "pasp10n_vds_min": "vecmin(v(xdut.vgn10)-v(xdut.vgn))",
+    "pasp10n_vdb_max": "vecmax(v(xdut.vgn10)-v(avdd))",
+    "pasp10n_vdb_min": "vecmin(v(xdut.vgn10)-v(avdd))",
+    "pasp10n_vsb_max": "vecmax(v(xdut.vgn)-v(avdd))",
+    "pasp10n_vsb_min": "vecmin(v(xdut.vgn)-v(avdd))",
+    "pd10n_vgs_max": "vecmax(v(xdut.mode100)-v(vss))",
+    "pd10n_vgs_min": "vecmin(v(xdut.mode100)-v(vss))",
+    "pd10n_vgd_max": "vecmax(v(xdut.mode100)-v(xdut.vgn10))",
+    "pd10n_vgd_min": "vecmin(v(xdut.mode100)-v(xdut.vgn10))",
+    "pd10n_vgb_max": "vecmax(v(xdut.mode100)-v(vss))",
+    "pd10n_vgb_min": "vecmin(v(xdut.mode100)-v(vss))",
+    "pd10n_vds_max": "vecmax(v(xdut.vgn10)-v(vss))",
+    "pd10n_vds_min": "vecmin(v(xdut.vgn10)-v(vss))",
+    "pd10n_vdb_max": "vecmax(v(xdut.vgn10)-v(vss))",
+    "pd10n_vdb_min": "vecmin(v(xdut.vgn10)-v(vss))",
+    "pd10n_vsb_max": "vecmax(v(vss)-v(vss))",
+    "pd10n_vsb_min": "vecmin(v(vss)-v(vss))",
+    "bpass100_vgs_max": "vecmax(v(t100_5)-v(xdut.vgp100))",
+    "bpass100_vgs_min": "vecmin(v(t100_5)-v(xdut.vgp100))",
+    "bpass100_vgd_max": "vecmax(v(t100_5)-v(xdut.xb100p5.g))",
+    "bpass100_vgd_min": "vecmin(v(t100_5)-v(xdut.xb100p5.g))",
+    "bpass100_vgb_max": "vecmax(v(t100_5)-v(vss))",
+    "bpass100_vgb_min": "vecmin(v(t100_5)-v(vss))",
+    "bpass100_vds_max": "vecmax(v(xdut.xb100p5.g)-v(xdut.vgp100))",
+    "bpass100_vds_min": "vecmin(v(xdut.xb100p5.g)-v(xdut.vgp100))",
+    "bpass100_vdb_max": "vecmax(v(xdut.xb100p5.g)-v(vss))",
+    "bpass100_vdb_min": "vecmin(v(xdut.xb100p5.g)-v(vss))",
+    "bpass100_vsb_max": "vecmax(v(xdut.vgp100)-v(vss))",
+    "bpass100_vsb_min": "vecmin(v(xdut.vgp100)-v(vss))",
+    "bpassp100_vgs_max": "vecmax(v(xdut.xb100p5.bn)-v(xdut.vgp100))",
+    "bpassp100_vgs_min": "vecmin(v(xdut.xb100p5.bn)-v(xdut.vgp100))",
+    "bpassp100_vgd_max": "vecmax(v(xdut.xb100p5.bn)-v(xdut.xb100p5.g))",
+    "bpassp100_vgd_min": "vecmin(v(xdut.xb100p5.bn)-v(xdut.xb100p5.g))",
+    "bpassp100_vgb_max": "vecmax(v(xdut.xb100p5.bn)-v(avdd))",
+    "bpassp100_vgb_min": "vecmin(v(xdut.xb100p5.bn)-v(avdd))",
+    "bpassp100_vds_max": "vecmax(v(xdut.xb100p5.g)-v(xdut.vgp100))",
+    "bpassp100_vds_min": "vecmin(v(xdut.xb100p5.g)-v(xdut.vgp100))",
+    "bpassp100_vdb_max": "vecmax(v(xdut.xb100p5.g)-v(avdd))",
+    "bpassp100_vdb_min": "vecmin(v(xdut.xb100p5.g)-v(avdd))",
+    "bpassp100_vsb_max": "vecmax(v(xdut.vgp100)-v(avdd))",
+    "bpassp100_vsb_min": "vecmin(v(xdut.vgp100)-v(avdd))",
+    "bpd100_vgs_max": "vecmax(v(xdut.xb100p5.bn)-v(vss))",
+    "bpd100_vgs_min": "vecmin(v(xdut.xb100p5.bn)-v(vss))",
+    "bpd100_vgd_max": "vecmax(v(xdut.xb100p5.bn)-v(xdut.xb100p5.g))",
+    "bpd100_vgd_min": "vecmin(v(xdut.xb100p5.bn)-v(xdut.xb100p5.g))",
+    "bpd100_vgb_max": "vecmax(v(xdut.xb100p5.bn)-v(vss))",
+    "bpd100_vgb_min": "vecmin(v(xdut.xb100p5.bn)-v(vss))",
+    "bpd100_vds_max": "vecmax(v(xdut.xb100p5.g)-v(vss))",
+    "bpd100_vds_min": "vecmin(v(xdut.xb100p5.g)-v(vss))",
+    "bpd100_vdb_max": "vecmax(v(xdut.xb100p5.g)-v(vss))",
+    "bpd100_vdb_min": "vecmin(v(xdut.xb100p5.g)-v(vss))",
+    "bpd100_vsb_max": "vecmax(v(vss)-v(vss))",
+    "bpd100_vsb_min": "vecmin(v(vss)-v(vss))",
+    "bpbn100_vgs_max": "vecmax(v(t100_5)-v(avdd))",
+    "bpbn100_vgs_min": "vecmin(v(t100_5)-v(avdd))",
+    "bpbn100_vgd_max": "vecmax(v(t100_5)-v(xdut.xb100p5.bn))",
+    "bpbn100_vgd_min": "vecmin(v(t100_5)-v(xdut.xb100p5.bn))",
+    "bpbn100_vgb_max": "vecmax(v(t100_5)-v(avdd))",
+    "bpbn100_vgb_min": "vecmin(v(t100_5)-v(avdd))",
+    "bpbn100_vds_max": "vecmax(v(xdut.xb100p5.bn)-v(avdd))",
+    "bpbn100_vds_min": "vecmin(v(xdut.xb100p5.bn)-v(avdd))",
+    "bpbn100_vdb_max": "vecmax(v(xdut.xb100p5.bn)-v(avdd))",
+    "bpbn100_vdb_min": "vecmin(v(xdut.xb100p5.bn)-v(avdd))",
+    "bpbn100_vsb_max": "vecmax(v(avdd)-v(avdd))",
+    "bpbn100_vsb_min": "vecmin(v(avdd)-v(avdd))",
+    "bnbn100_vgs_max": "vecmax(v(t100_5)-v(vss))",
+    "bnbn100_vgs_min": "vecmin(v(t100_5)-v(vss))",
+    "bnbn100_vgd_max": "vecmax(v(t100_5)-v(xdut.xb100p5.bn))",
+    "bnbn100_vgd_min": "vecmin(v(t100_5)-v(xdut.xb100p5.bn))",
+    "bnbn100_vgb_max": "vecmax(v(t100_5)-v(vss))",
+    "bnbn100_vgb_min": "vecmin(v(t100_5)-v(vss))",
+    "bnbn100_vds_max": "vecmax(v(xdut.xb100p5.bn)-v(vss))",
+    "bnbn100_vds_min": "vecmin(v(xdut.xb100p5.bn)-v(vss))",
+    "bnbn100_vdb_max": "vecmax(v(xdut.xb100p5.bn)-v(vss))",
+    "bnbn100_vdb_min": "vecmin(v(xdut.xb100p5.bn)-v(vss))",
+    "bnbn100_vsb_max": "vecmax(v(vss)-v(vss))",
+    "bnbn100_vsb_min": "vecmin(v(vss)-v(vss))",
+    "bpass10_vgs_max": "vecmax(v(t10_5)-v(xdut.vgp10))",
+    "bpass10_vgs_min": "vecmin(v(t10_5)-v(xdut.vgp10))",
+    "bpass10_vgd_max": "vecmax(v(t10_5)-v(xdut.xb10p5.g))",
+    "bpass10_vgd_min": "vecmin(v(t10_5)-v(xdut.xb10p5.g))",
+    "bpass10_vgb_max": "vecmax(v(t10_5)-v(vss))",
+    "bpass10_vgb_min": "vecmin(v(t10_5)-v(vss))",
+    "bpass10_vds_max": "vecmax(v(xdut.xb10p5.g)-v(xdut.vgp10))",
+    "bpass10_vds_min": "vecmin(v(xdut.xb10p5.g)-v(xdut.vgp10))",
+    "bpass10_vdb_max": "vecmax(v(xdut.xb10p5.g)-v(vss))",
+    "bpass10_vdb_min": "vecmin(v(xdut.xb10p5.g)-v(vss))",
+    "bpass10_vsb_max": "vecmax(v(xdut.vgp10)-v(vss))",
+    "bpass10_vsb_min": "vecmin(v(xdut.vgp10)-v(vss))",
+    "bpassp10_vgs_max": "vecmax(v(xdut.xb10p5.bn)-v(xdut.vgp10))",
+    "bpassp10_vgs_min": "vecmin(v(xdut.xb10p5.bn)-v(xdut.vgp10))",
+    "bpassp10_vgd_max": "vecmax(v(xdut.xb10p5.bn)-v(xdut.xb10p5.g))",
+    "bpassp10_vgd_min": "vecmin(v(xdut.xb10p5.bn)-v(xdut.xb10p5.g))",
+    "bpassp10_vgb_max": "vecmax(v(xdut.xb10p5.bn)-v(avdd))",
+    "bpassp10_vgb_min": "vecmin(v(xdut.xb10p5.bn)-v(avdd))",
+    "bpassp10_vds_max": "vecmax(v(xdut.xb10p5.g)-v(xdut.vgp10))",
+    "bpassp10_vds_min": "vecmin(v(xdut.xb10p5.g)-v(xdut.vgp10))",
+    "bpassp10_vdb_max": "vecmax(v(xdut.xb10p5.g)-v(avdd))",
+    "bpassp10_vdb_min": "vecmin(v(xdut.xb10p5.g)-v(avdd))",
+    "bpassp10_vsb_max": "vecmax(v(xdut.vgp10)-v(avdd))",
+    "bpassp10_vsb_min": "vecmin(v(xdut.vgp10)-v(avdd))",
+    "bpd10_vgs_max": "vecmax(v(xdut.xb10p5.bn)-v(vss))",
+    "bpd10_vgs_min": "vecmin(v(xdut.xb10p5.bn)-v(vss))",
+    "bpd10_vgd_max": "vecmax(v(xdut.xb10p5.bn)-v(xdut.xb10p5.g))",
+    "bpd10_vgd_min": "vecmin(v(xdut.xb10p5.bn)-v(xdut.xb10p5.g))",
+    "bpd10_vgb_max": "vecmax(v(xdut.xb10p5.bn)-v(vss))",
+    "bpd10_vgb_min": "vecmin(v(xdut.xb10p5.bn)-v(vss))",
+    "bpd10_vds_max": "vecmax(v(xdut.xb10p5.g)-v(vss))",
+    "bpd10_vds_min": "vecmin(v(xdut.xb10p5.g)-v(vss))",
+    "bpd10_vdb_max": "vecmax(v(xdut.xb10p5.g)-v(vss))",
+    "bpd10_vdb_min": "vecmin(v(xdut.xb10p5.g)-v(vss))",
+    "bpd10_vsb_max": "vecmax(v(vss)-v(vss))",
+    "bpd10_vsb_min": "vecmin(v(vss)-v(vss))",
+    "bpbn10_vgs_max": "vecmax(v(t10_5)-v(avdd))",
+    "bpbn10_vgs_min": "vecmin(v(t10_5)-v(avdd))",
+    "bpbn10_vgd_max": "vecmax(v(t10_5)-v(xdut.xb10p5.bn))",
+    "bpbn10_vgd_min": "vecmin(v(t10_5)-v(xdut.xb10p5.bn))",
+    "bpbn10_vgb_max": "vecmax(v(t10_5)-v(avdd))",
+    "bpbn10_vgb_min": "vecmin(v(t10_5)-v(avdd))",
+    "bpbn10_vds_max": "vecmax(v(xdut.xb10p5.bn)-v(avdd))",
+    "bpbn10_vds_min": "vecmin(v(xdut.xb10p5.bn)-v(avdd))",
+    "bpbn10_vdb_max": "vecmax(v(xdut.xb10p5.bn)-v(avdd))",
+    "bpbn10_vdb_min": "vecmin(v(xdut.xb10p5.bn)-v(avdd))",
+    "bpbn10_vsb_max": "vecmax(v(avdd)-v(avdd))",
+    "bpbn10_vsb_min": "vecmin(v(avdd)-v(avdd))",
+    "bnbn10_vgs_max": "vecmax(v(t10_5)-v(vss))",
+    "bnbn10_vgs_min": "vecmin(v(t10_5)-v(vss))",
+    "bnbn10_vgd_max": "vecmax(v(t10_5)-v(xdut.xb10p5.bn))",
+    "bnbn10_vgd_min": "vecmin(v(t10_5)-v(xdut.xb10p5.bn))",
+    "bnbn10_vgb_max": "vecmax(v(t10_5)-v(vss))",
+    "bnbn10_vgb_min": "vecmin(v(t10_5)-v(vss))",
+    "bnbn10_vds_max": "vecmax(v(xdut.xb10p5.bn)-v(vss))",
+    "bnbn10_vds_min": "vecmin(v(xdut.xb10p5.bn)-v(vss))",
+    "bnbn10_vdb_max": "vecmax(v(xdut.xb10p5.bn)-v(vss))",
+    "bnbn10_vdb_min": "vecmin(v(xdut.xb10p5.bn)-v(vss))",
+    "bnbn10_vsb_max": "vecmax(v(vss)-v(vss))",
+    "bnbn10_vsb_min": "vecmin(v(vss)-v(vss))",
+    "cell100p0_vdb_max": "vecmax(v(xdut.xb100p0.g)-v(vss))",
+    "cell100p0_vdb_min": "vecmin(v(xdut.xb100p0.g)-v(vss))",
+    "cell100p1_vdb_max": "vecmax(v(xdut.xb100p1.g)-v(vss))",
+    "cell100p1_vdb_min": "vecmin(v(xdut.xb100p1.g)-v(vss))",
+    "cell100p2_vdb_max": "vecmax(v(xdut.xb100p2.g)-v(vss))",
+    "cell100p2_vdb_min": "vecmin(v(xdut.xb100p2.g)-v(vss))",
+    "cell100p3_vdb_max": "vecmax(v(xdut.xb100p3.g)-v(vss))",
+    "cell100p3_vdb_min": "vecmin(v(xdut.xb100p3.g)-v(vss))",
+    "cell100p4_vdb_max": "vecmax(v(xdut.xb100p4.g)-v(vss))",
+    "cell100p4_vdb_min": "vecmin(v(xdut.xb100p4.g)-v(vss))",
+    "cell100p5_vdb_max": "vecmax(v(xdut.xb100p5.g)-v(vss))",
+    "cell100p5_vdb_min": "vecmin(v(xdut.xb100p5.g)-v(vss))",
+    "cell100n0_vdb_max": "vecmax(v(xdut.xb100n0.g)-v(vss))",
+    "cell100n0_vdb_min": "vecmin(v(xdut.xb100n0.g)-v(vss))",
+    "cell100n1_vdb_max": "vecmax(v(xdut.xb100n1.g)-v(vss))",
+    "cell100n1_vdb_min": "vecmin(v(xdut.xb100n1.g)-v(vss))",
+    "cell100n2_vdb_max": "vecmax(v(xdut.xb100n2.g)-v(vss))",
+    "cell100n2_vdb_min": "vecmin(v(xdut.xb100n2.g)-v(vss))",
+    "cell100n3_vdb_max": "vecmax(v(xdut.xb100n3.g)-v(vss))",
+    "cell100n3_vdb_min": "vecmin(v(xdut.xb100n3.g)-v(vss))",
+    "cell100n4_vdb_max": "vecmax(v(xdut.xb100n4.g)-v(vss))",
+    "cell100n4_vdb_min": "vecmin(v(xdut.xb100n4.g)-v(vss))",
+    "cell100n5_vdb_max": "vecmax(v(xdut.xb100n5.g)-v(vss))",
+    "cell100n5_vdb_min": "vecmin(v(xdut.xb100n5.g)-v(vss))",
+    "cell10p0_vdb_max": "vecmax(v(xdut.xb10p0.g)-v(vss))",
+    "cell10p0_vdb_min": "vecmin(v(xdut.xb10p0.g)-v(vss))",
+    "cell10p1_vdb_max": "vecmax(v(xdut.xb10p1.g)-v(vss))",
+    "cell10p1_vdb_min": "vecmin(v(xdut.xb10p1.g)-v(vss))",
+    "cell10p2_vdb_max": "vecmax(v(xdut.xb10p2.g)-v(vss))",
+    "cell10p2_vdb_min": "vecmin(v(xdut.xb10p2.g)-v(vss))",
+    "cell10p3_vdb_max": "vecmax(v(xdut.xb10p3.g)-v(vss))",
+    "cell10p3_vdb_min": "vecmin(v(xdut.xb10p3.g)-v(vss))",
+    "cell10p4_vdb_max": "vecmax(v(xdut.xb10p4.g)-v(vss))",
+    "cell10p4_vdb_min": "vecmin(v(xdut.xb10p4.g)-v(vss))",
+    "cell10p5_vdb_max": "vecmax(v(xdut.xb10p5.g)-v(vss))",
+    "cell10p5_vdb_min": "vecmin(v(xdut.xb10p5.g)-v(vss))",
+    "cell10n0_vdb_max": "vecmax(v(xdut.xb10n0.g)-v(vss))",
+    "cell10n0_vdb_min": "vecmin(v(xdut.xb10n0.g)-v(vss))",
+    "cell10n1_vdb_max": "vecmax(v(xdut.xb10n1.g)-v(vss))",
+    "cell10n1_vdb_min": "vecmin(v(xdut.xb10n1.g)-v(vss))",
+    "cell10n2_vdb_max": "vecmax(v(xdut.xb10n2.g)-v(vss))",
+    "cell10n2_vdb_min": "vecmin(v(xdut.xb10n2.g)-v(vss))",
+    "cell10n3_vdb_max": "vecmax(v(xdut.xb10n3.g)-v(vss))",
+    "cell10n3_vdb_min": "vecmin(v(xdut.xb10n3.g)-v(vss))",
+    "cell10n4_vdb_max": "vecmax(v(xdut.xb10n4.g)-v(vss))",
+    "cell10n4_vdb_min": "vecmin(v(xdut.xb10n4.g)-v(vss))",
+    "cell10n5_vdb_max": "vecmax(v(xdut.xb10n5.g)-v(vss))",
+    "cell10n5_vdb_min": "vecmin(v(xdut.xb10n5.g)-v(vss))",
+    "transient_end": "vecmax(time)"
   },
   "checks": {
     "mdi_dis_pos": {
@@ -71,51 +746,2555 @@
     },
     "vgs100p_max": {
       "max": 6.0,
-      "description": "VGS max of the 100-mode p sink (a 6 V device at the pin): |gate-to-node| <= 6.0 V (DR-0001 D10, DRM 14.1.4.2)"
+      "description": "sink (xdut.xmoff100p, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "vgs100p_min": {
+      "min": -6.0,
+      "description": "sink (xdut.xmoff100p, a 6 V device): VGS min limit (DR-0001 D10)"
     },
     "vgd100p_max": {
       "max": 6.0,
-      "description": "VGD max of the 100-mode p sink (a 6 V device at the pin): |gate-to-node| <= 6.0 V (DR-0001 D10)"
+      "description": "sink (xdut.xmoff100p, a 6 V device): VGD max limit (DR-0001 D10)"
     },
     "vgd100p_min": {
       "min": -6.0,
-      "description": "VGD min of the 100-mode p sink (a 6 V device at the pin): |gate-to-node| <= 6.0 V (DR-0001 D10)"
+      "description": "sink (xdut.xmoff100p, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "vgb100p_max": {
+      "max": 6.0,
+      "description": "sink (xdut.xmoff100p, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "vgb100p_min": {
+      "min": -6.0,
+      "description": "sink (xdut.xmoff100p, a 6 V device): VGB min limit (DR-0001 D10)"
     },
     "vds100p_max": {
       "max": 6.6,
-      "description": "VDS max of the 100-mode p sink (a 6 V device at the pin): |VDS| <= 6.6 V drain-bias screen (DR-0001 D10)"
+      "description": "sink (xdut.xmoff100p, a 6 V device): VDS max limit (DR-0001 D10)"
     },
     "vds100p_min": {
-      "min": -0.3,
-      "description": "VDS min of the 100-mode p sink (a 6 V device at the pin): the drain never forward-biases its body junction"
+      "min": -6.6,
+      "description": "sink (xdut.xmoff100p, a 6 V device): VDS min limit (DR-0001 D10)"
     },
-    "vbs100p_min": {
+    "vdb100p_max": {
+      "max": 6.6,
+      "description": "sink (xdut.xmoff100p, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "vdb100p_min": {
       "min": -0.3,
-      "description": "source-body bias of the 100-mode p sink (a 6 V device at the pin) (source and body at vss)"
+      "description": "sink (xdut.xmoff100p, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "vsb100p_max": {
+      "max": 6.6,
+      "description": "sink (xdut.xmoff100p, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "vsb100p_min": {
+      "min": -0.3,
+      "description": "sink (xdut.xmoff100p, a 6 V device): VSB min limit (DR-0001 D10)"
     },
     "vgs100n_max": {
       "max": 6.0,
-      "description": "VGS max of the 100-mode n sink (a 6 V device at the pin): |gate-to-node| <= 6.0 V (DR-0001 D10, DRM 14.1.4.2)"
+      "description": "sink (xdut.xmoff100n, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "vgs100n_min": {
+      "min": -6.0,
+      "description": "sink (xdut.xmoff100n, a 6 V device): VGS min limit (DR-0001 D10)"
     },
     "vgd100n_max": {
       "max": 6.0,
-      "description": "VGD max of the 100-mode n sink (a 6 V device at the pin): |gate-to-node| <= 6.0 V (DR-0001 D10)"
+      "description": "sink (xdut.xmoff100n, a 6 V device): VGD max limit (DR-0001 D10)"
     },
     "vgd100n_min": {
       "min": -6.0,
-      "description": "VGD min of the 100-mode n sink (a 6 V device at the pin): |gate-to-node| <= 6.0 V (DR-0001 D10)"
+      "description": "sink (xdut.xmoff100n, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "vgb100n_max": {
+      "max": 6.0,
+      "description": "sink (xdut.xmoff100n, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "vgb100n_min": {
+      "min": -6.0,
+      "description": "sink (xdut.xmoff100n, a 6 V device): VGB min limit (DR-0001 D10)"
     },
     "vds100n_max": {
       "max": 6.6,
-      "description": "VDS max of the 100-mode n sink (a 6 V device at the pin): |VDS| <= 6.6 V drain-bias screen (DR-0001 D10)"
+      "description": "sink (xdut.xmoff100n, a 6 V device): VDS max limit (DR-0001 D10)"
     },
     "vds100n_min": {
-      "min": -0.3,
-      "description": "VDS min of the 100-mode n sink (a 6 V device at the pin): the drain never forward-biases its body junction"
+      "min": -6.6,
+      "description": "sink (xdut.xmoff100n, a 6 V device): VDS min limit (DR-0001 D10)"
     },
-    "vbs100n_min": {
+    "vdb100n_max": {
+      "max": 6.6,
+      "description": "sink (xdut.xmoff100n, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "vdb100n_min": {
       "min": -0.3,
-      "description": "source-body bias of the 100-mode n sink (a 6 V device at the pin) (source and body at vss)"
+      "description": "sink (xdut.xmoff100n, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "vsb100n_max": {
+      "max": 6.6,
+      "description": "sink (xdut.xmoff100n, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "vsb100n_min": {
+      "min": -0.3,
+      "description": "sink (xdut.xmoff100n, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pdp_pcs_margin": {
+      "min": 0.0,
+      "description": "pre-driver p: at its hold the pull-up current source MPcs is in saturation (VSD minus vdsat there); in triode it under-copies the reference mirror and the sinks fall short (issue #132)"
+    },
+    "pdn_pcs_margin": {
+      "min": 0.0,
+      "description": "pre-driver n: at its hold the pull-up current source MPcs is in saturation (VSD minus vdsat there); in triode it under-copies the reference mirror and the sinks fall short (issue #132)"
+    },
+    "pd1p_vgs_max": {
+      "max": 6.0,
+      "description": "pd1p (xdut.xpdp.xmp1, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pd1p_vgs_min": {
+      "min": -6.0,
+      "description": "pd1p (xdut.xpdp.xmp1, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pd1p_vgd_max": {
+      "max": 6.0,
+      "description": "pd1p (xdut.xpdp.xmp1, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pd1p_vgd_min": {
+      "min": -6.0,
+      "description": "pd1p (xdut.xpdp.xmp1, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pd1p_vgb_max": {
+      "max": 6.0,
+      "description": "pd1p (xdut.xpdp.xmp1, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pd1p_vgb_min": {
+      "min": -6.0,
+      "description": "pd1p (xdut.xpdp.xmp1, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pd1p_vds_max": {
+      "max": 6.6,
+      "description": "pd1p (xdut.xpdp.xmp1, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pd1p_vds_min": {
+      "min": -6.6,
+      "description": "pd1p (xdut.xpdp.xmp1, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pd1p_vdb_max": {
+      "max": 0.3,
+      "description": "pd1p (xdut.xpdp.xmp1, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pd1p_vdb_min": {
+      "min": -6.6,
+      "description": "pd1p (xdut.xpdp.xmp1, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pd1p_vsb_max": {
+      "max": 0.3,
+      "description": "pd1p (xdut.xpdp.xmp1, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pd1p_vsb_min": {
+      "min": -6.6,
+      "description": "pd1p (xdut.xpdp.xmp1, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pd2p_vgs_max": {
+      "max": 6.0,
+      "description": "pd2p (xdut.xpdp.xmp2, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pd2p_vgs_min": {
+      "min": -6.0,
+      "description": "pd2p (xdut.xpdp.xmp2, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pd2p_vgd_max": {
+      "max": 6.0,
+      "description": "pd2p (xdut.xpdp.xmp2, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pd2p_vgd_min": {
+      "min": -6.0,
+      "description": "pd2p (xdut.xpdp.xmp2, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pd2p_vgb_max": {
+      "max": 6.0,
+      "description": "pd2p (xdut.xpdp.xmp2, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pd2p_vgb_min": {
+      "min": -6.0,
+      "description": "pd2p (xdut.xpdp.xmp2, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pd2p_vds_max": {
+      "max": 6.6,
+      "description": "pd2p (xdut.xpdp.xmp2, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pd2p_vds_min": {
+      "min": -6.6,
+      "description": "pd2p (xdut.xpdp.xmp2, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pd2p_vdb_max": {
+      "max": 0.3,
+      "description": "pd2p (xdut.xpdp.xmp2, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pd2p_vdb_min": {
+      "min": -6.6,
+      "description": "pd2p (xdut.xpdp.xmp2, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pd2p_vsb_max": {
+      "max": 0.3,
+      "description": "pd2p (xdut.xpdp.xmp2, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pd2p_vsb_min": {
+      "min": -6.6,
+      "description": "pd2p (xdut.xpdp.xmp2, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pdn1p_vgs_max": {
+      "max": 6.0,
+      "description": "pdn1p (xdut.xpdp.xmn1, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pdn1p_vgs_min": {
+      "min": -6.0,
+      "description": "pdn1p (xdut.xpdp.xmn1, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pdn1p_vgd_max": {
+      "max": 6.0,
+      "description": "pdn1p (xdut.xpdp.xmn1, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pdn1p_vgd_min": {
+      "min": -6.0,
+      "description": "pdn1p (xdut.xpdp.xmn1, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pdn1p_vgb_max": {
+      "max": 6.0,
+      "description": "pdn1p (xdut.xpdp.xmn1, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pdn1p_vgb_min": {
+      "min": -6.0,
+      "description": "pdn1p (xdut.xpdp.xmn1, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pdn1p_vds_max": {
+      "max": 6.6,
+      "description": "pdn1p (xdut.xpdp.xmn1, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pdn1p_vds_min": {
+      "min": -6.6,
+      "description": "pdn1p (xdut.xpdp.xmn1, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pdn1p_vdb_max": {
+      "max": 6.6,
+      "description": "pdn1p (xdut.xpdp.xmn1, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pdn1p_vdb_min": {
+      "min": -0.3,
+      "description": "pdn1p (xdut.xpdp.xmn1, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pdn1p_vsb_max": {
+      "max": 6.6,
+      "description": "pdn1p (xdut.xpdp.xmn1, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pdn1p_vsb_min": {
+      "min": -0.3,
+      "description": "pdn1p (xdut.xpdp.xmn1, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pdn2p_vgs_max": {
+      "max": 6.0,
+      "description": "pdn2p (xdut.xpdp.xmn2, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pdn2p_vgs_min": {
+      "min": -6.0,
+      "description": "pdn2p (xdut.xpdp.xmn2, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pdn2p_vgd_max": {
+      "max": 6.0,
+      "description": "pdn2p (xdut.xpdp.xmn2, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pdn2p_vgd_min": {
+      "min": -6.0,
+      "description": "pdn2p (xdut.xpdp.xmn2, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pdn2p_vgb_max": {
+      "max": 6.0,
+      "description": "pdn2p (xdut.xpdp.xmn2, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pdn2p_vgb_min": {
+      "min": -6.0,
+      "description": "pdn2p (xdut.xpdp.xmn2, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pdn2p_vds_max": {
+      "max": 6.6,
+      "description": "pdn2p (xdut.xpdp.xmn2, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pdn2p_vds_min": {
+      "min": -6.6,
+      "description": "pdn2p (xdut.xpdp.xmn2, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pdn2p_vdb_max": {
+      "max": 6.6,
+      "description": "pdn2p (xdut.xpdp.xmn2, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pdn2p_vdb_min": {
+      "min": -0.3,
+      "description": "pdn2p (xdut.xpdp.xmn2, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pdn2p_vsb_max": {
+      "max": 6.6,
+      "description": "pdn2p (xdut.xpdp.xmn2, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pdn2p_vsb_min": {
+      "min": -0.3,
+      "description": "pdn2p (xdut.xpdp.xmn2, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pcsp_vgs_max": {
+      "max": 3.63,
+      "description": "pcsp (xdut.xpdp.xmpcs, a 3.3 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pcsp_vgs_min": {
+      "min": -3.63,
+      "description": "pcsp (xdut.xpdp.xmpcs, a 3.3 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pcsp_vgd_max": {
+      "max": 3.63,
+      "description": "pcsp (xdut.xpdp.xmpcs, a 3.3 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pcsp_vgd_min": {
+      "min": -3.63,
+      "description": "pcsp (xdut.xpdp.xmpcs, a 3.3 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pcsp_vgb_max": {
+      "max": 3.63,
+      "description": "pcsp (xdut.xpdp.xmpcs, a 3.3 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pcsp_vgb_min": {
+      "min": -3.63,
+      "description": "pcsp (xdut.xpdp.xmpcs, a 3.3 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pcsp_vds_max": {
+      "max": 3.63,
+      "description": "pcsp (xdut.xpdp.xmpcs, a 3.3 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pcsp_vds_min": {
+      "min": -3.63,
+      "description": "pcsp (xdut.xpdp.xmpcs, a 3.3 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pcsp_vdb_max": {
+      "max": 0.3,
+      "description": "pcsp (xdut.xpdp.xmpcs, a 3.3 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pcsp_vdb_min": {
+      "min": -3.63,
+      "description": "pcsp (xdut.xpdp.xmpcs, a 3.3 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pcsp_vsb_max": {
+      "max": 0.3,
+      "description": "pcsp (xdut.xpdp.xmpcs, a 3.3 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pcsp_vsb_min": {
+      "min": -3.63,
+      "description": "pcsp (xdut.xpdp.xmpcs, a 3.3 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pup_vgs_max": {
+      "max": 6.0,
+      "description": "pup (xdut.xpdp.xmpu, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pup_vgs_min": {
+      "min": -6.0,
+      "description": "pup (xdut.xpdp.xmpu, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pup_vgd_max": {
+      "max": 6.0,
+      "description": "pup (xdut.xpdp.xmpu, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pup_vgd_min": {
+      "min": -6.0,
+      "description": "pup (xdut.xpdp.xmpu, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pup_vgb_max": {
+      "max": 6.0,
+      "description": "pup (xdut.xpdp.xmpu, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pup_vgb_min": {
+      "min": -6.0,
+      "description": "pup (xdut.xpdp.xmpu, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pup_vds_max": {
+      "max": 6.6,
+      "description": "pup (xdut.xpdp.xmpu, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pup_vds_min": {
+      "min": -6.6,
+      "description": "pup (xdut.xpdp.xmpu, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pup_vdb_max": {
+      "max": 0.3,
+      "description": "pup (xdut.xpdp.xmpu, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pup_vdb_min": {
+      "min": -6.6,
+      "description": "pup (xdut.xpdp.xmpu, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pup_vsb_max": {
+      "max": 0.3,
+      "description": "pup (xdut.xpdp.xmpu, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pup_vsb_min": {
+      "min": -6.6,
+      "description": "pup (xdut.xpdp.xmpu, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "ndp_vgs_max": {
+      "max": 6.0,
+      "description": "ndp (xdut.xpdp.xmnd, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "ndp_vgs_min": {
+      "min": -6.0,
+      "description": "ndp (xdut.xpdp.xmnd, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "ndp_vgd_max": {
+      "max": 6.0,
+      "description": "ndp (xdut.xpdp.xmnd, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "ndp_vgd_min": {
+      "min": -6.0,
+      "description": "ndp (xdut.xpdp.xmnd, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "ndp_vgb_max": {
+      "max": 6.0,
+      "description": "ndp (xdut.xpdp.xmnd, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "ndp_vgb_min": {
+      "min": -6.0,
+      "description": "ndp (xdut.xpdp.xmnd, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "ndp_vds_max": {
+      "max": 6.6,
+      "description": "ndp (xdut.xpdp.xmnd, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "ndp_vds_min": {
+      "min": -6.6,
+      "description": "ndp (xdut.xpdp.xmnd, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "ndp_vdb_max": {
+      "max": 6.6,
+      "description": "ndp (xdut.xpdp.xmnd, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "ndp_vdb_min": {
+      "min": -0.3,
+      "description": "ndp (xdut.xpdp.xmnd, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "ndp_vsb_max": {
+      "max": 6.6,
+      "description": "ndp (xdut.xpdp.xmnd, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "ndp_vsb_min": {
+      "min": -0.3,
+      "description": "ndp (xdut.xpdp.xmnd, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "ncs1p_vgs_max": {
+      "max": 6.0,
+      "description": "ncs1p (xdut.xpdp.xmncs1, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "ncs1p_vgs_min": {
+      "min": -6.0,
+      "description": "ncs1p (xdut.xpdp.xmncs1, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "ncs1p_vgd_max": {
+      "max": 6.0,
+      "description": "ncs1p (xdut.xpdp.xmncs1, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "ncs1p_vgd_min": {
+      "min": -6.0,
+      "description": "ncs1p (xdut.xpdp.xmncs1, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "ncs1p_vgb_max": {
+      "max": 6.0,
+      "description": "ncs1p (xdut.xpdp.xmncs1, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "ncs1p_vgb_min": {
+      "min": -6.0,
+      "description": "ncs1p (xdut.xpdp.xmncs1, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "ncs1p_vds_max": {
+      "max": 6.6,
+      "description": "ncs1p (xdut.xpdp.xmncs1, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "ncs1p_vds_min": {
+      "min": -6.6,
+      "description": "ncs1p (xdut.xpdp.xmncs1, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "ncs1p_vdb_max": {
+      "max": 6.6,
+      "description": "ncs1p (xdut.xpdp.xmncs1, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "ncs1p_vdb_min": {
+      "min": -0.3,
+      "description": "ncs1p (xdut.xpdp.xmncs1, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "ncs1p_vsb_max": {
+      "max": 6.6,
+      "description": "ncs1p (xdut.xpdp.xmncs1, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "ncs1p_vsb_min": {
+      "min": -0.3,
+      "description": "ncs1p (xdut.xpdp.xmncs1, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "ncs2p_vgs_max": {
+      "max": 6.0,
+      "description": "ncs2p (xdut.xpdp.xmncs2, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "ncs2p_vgs_min": {
+      "min": -6.0,
+      "description": "ncs2p (xdut.xpdp.xmncs2, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "ncs2p_vgd_max": {
+      "max": 6.0,
+      "description": "ncs2p (xdut.xpdp.xmncs2, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "ncs2p_vgd_min": {
+      "min": -6.0,
+      "description": "ncs2p (xdut.xpdp.xmncs2, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "ncs2p_vgb_max": {
+      "max": 6.0,
+      "description": "ncs2p (xdut.xpdp.xmncs2, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "ncs2p_vgb_min": {
+      "min": -6.0,
+      "description": "ncs2p (xdut.xpdp.xmncs2, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "ncs2p_vds_max": {
+      "max": 6.6,
+      "description": "ncs2p (xdut.xpdp.xmncs2, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "ncs2p_vds_min": {
+      "min": -6.6,
+      "description": "ncs2p (xdut.xpdp.xmncs2, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "ncs2p_vdb_max": {
+      "max": 6.6,
+      "description": "ncs2p (xdut.xpdp.xmncs2, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "ncs2p_vdb_min": {
+      "min": -0.3,
+      "description": "ncs2p (xdut.xpdp.xmncs2, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "ncs2p_vsb_max": {
+      "max": 6.6,
+      "description": "ncs2p (xdut.xpdp.xmncs2, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "ncs2p_vsb_min": {
+      "min": -0.3,
+      "description": "ncs2p (xdut.xpdp.xmncs2, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "clampp_vgs_max": {
+      "max": 6.0,
+      "description": "clampp (xdut.xpdp.xmclamp, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "clampp_vgs_min": {
+      "min": -6.0,
+      "description": "clampp (xdut.xpdp.xmclamp, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "clampp_vgd_max": {
+      "max": 6.0,
+      "description": "clampp (xdut.xpdp.xmclamp, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "clampp_vgd_min": {
+      "min": -6.0,
+      "description": "clampp (xdut.xpdp.xmclamp, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "clampp_vgb_max": {
+      "max": 6.0,
+      "description": "clampp (xdut.xpdp.xmclamp, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "clampp_vgb_min": {
+      "min": -6.0,
+      "description": "clampp (xdut.xpdp.xmclamp, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "clampp_vds_max": {
+      "max": 6.6,
+      "description": "clampp (xdut.xpdp.xmclamp, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "clampp_vds_min": {
+      "min": -6.6,
+      "description": "clampp (xdut.xpdp.xmclamp, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "clampp_vdb_max": {
+      "max": 6.6,
+      "description": "clampp (xdut.xpdp.xmclamp, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "clampp_vdb_min": {
+      "min": -0.3,
+      "description": "clampp (xdut.xpdp.xmclamp, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "clampp_vsb_max": {
+      "max": 6.6,
+      "description": "clampp (xdut.xpdp.xmclamp, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "clampp_vsb_min": {
+      "min": -0.3,
+      "description": "clampp (xdut.xpdp.xmclamp, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pd1n_vgs_max": {
+      "max": 6.0,
+      "description": "pd1n (xdut.xpdn.xmp1, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pd1n_vgs_min": {
+      "min": -6.0,
+      "description": "pd1n (xdut.xpdn.xmp1, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pd1n_vgd_max": {
+      "max": 6.0,
+      "description": "pd1n (xdut.xpdn.xmp1, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pd1n_vgd_min": {
+      "min": -6.0,
+      "description": "pd1n (xdut.xpdn.xmp1, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pd1n_vgb_max": {
+      "max": 6.0,
+      "description": "pd1n (xdut.xpdn.xmp1, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pd1n_vgb_min": {
+      "min": -6.0,
+      "description": "pd1n (xdut.xpdn.xmp1, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pd1n_vds_max": {
+      "max": 6.6,
+      "description": "pd1n (xdut.xpdn.xmp1, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pd1n_vds_min": {
+      "min": -6.6,
+      "description": "pd1n (xdut.xpdn.xmp1, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pd1n_vdb_max": {
+      "max": 0.3,
+      "description": "pd1n (xdut.xpdn.xmp1, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pd1n_vdb_min": {
+      "min": -6.6,
+      "description": "pd1n (xdut.xpdn.xmp1, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pd1n_vsb_max": {
+      "max": 0.3,
+      "description": "pd1n (xdut.xpdn.xmp1, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pd1n_vsb_min": {
+      "min": -6.6,
+      "description": "pd1n (xdut.xpdn.xmp1, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pd2n_vgs_max": {
+      "max": 6.0,
+      "description": "pd2n (xdut.xpdn.xmp2, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pd2n_vgs_min": {
+      "min": -6.0,
+      "description": "pd2n (xdut.xpdn.xmp2, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pd2n_vgd_max": {
+      "max": 6.0,
+      "description": "pd2n (xdut.xpdn.xmp2, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pd2n_vgd_min": {
+      "min": -6.0,
+      "description": "pd2n (xdut.xpdn.xmp2, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pd2n_vgb_max": {
+      "max": 6.0,
+      "description": "pd2n (xdut.xpdn.xmp2, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pd2n_vgb_min": {
+      "min": -6.0,
+      "description": "pd2n (xdut.xpdn.xmp2, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pd2n_vds_max": {
+      "max": 6.6,
+      "description": "pd2n (xdut.xpdn.xmp2, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pd2n_vds_min": {
+      "min": -6.6,
+      "description": "pd2n (xdut.xpdn.xmp2, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pd2n_vdb_max": {
+      "max": 0.3,
+      "description": "pd2n (xdut.xpdn.xmp2, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pd2n_vdb_min": {
+      "min": -6.6,
+      "description": "pd2n (xdut.xpdn.xmp2, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pd2n_vsb_max": {
+      "max": 0.3,
+      "description": "pd2n (xdut.xpdn.xmp2, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pd2n_vsb_min": {
+      "min": -6.6,
+      "description": "pd2n (xdut.xpdn.xmp2, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pdn1n_vgs_max": {
+      "max": 6.0,
+      "description": "pdn1n (xdut.xpdn.xmn1, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pdn1n_vgs_min": {
+      "min": -6.0,
+      "description": "pdn1n (xdut.xpdn.xmn1, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pdn1n_vgd_max": {
+      "max": 6.0,
+      "description": "pdn1n (xdut.xpdn.xmn1, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pdn1n_vgd_min": {
+      "min": -6.0,
+      "description": "pdn1n (xdut.xpdn.xmn1, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pdn1n_vgb_max": {
+      "max": 6.0,
+      "description": "pdn1n (xdut.xpdn.xmn1, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pdn1n_vgb_min": {
+      "min": -6.0,
+      "description": "pdn1n (xdut.xpdn.xmn1, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pdn1n_vds_max": {
+      "max": 6.6,
+      "description": "pdn1n (xdut.xpdn.xmn1, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pdn1n_vds_min": {
+      "min": -6.6,
+      "description": "pdn1n (xdut.xpdn.xmn1, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pdn1n_vdb_max": {
+      "max": 6.6,
+      "description": "pdn1n (xdut.xpdn.xmn1, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pdn1n_vdb_min": {
+      "min": -0.3,
+      "description": "pdn1n (xdut.xpdn.xmn1, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pdn1n_vsb_max": {
+      "max": 6.6,
+      "description": "pdn1n (xdut.xpdn.xmn1, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pdn1n_vsb_min": {
+      "min": -0.3,
+      "description": "pdn1n (xdut.xpdn.xmn1, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pdn2n_vgs_max": {
+      "max": 6.0,
+      "description": "pdn2n (xdut.xpdn.xmn2, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pdn2n_vgs_min": {
+      "min": -6.0,
+      "description": "pdn2n (xdut.xpdn.xmn2, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pdn2n_vgd_max": {
+      "max": 6.0,
+      "description": "pdn2n (xdut.xpdn.xmn2, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pdn2n_vgd_min": {
+      "min": -6.0,
+      "description": "pdn2n (xdut.xpdn.xmn2, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pdn2n_vgb_max": {
+      "max": 6.0,
+      "description": "pdn2n (xdut.xpdn.xmn2, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pdn2n_vgb_min": {
+      "min": -6.0,
+      "description": "pdn2n (xdut.xpdn.xmn2, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pdn2n_vds_max": {
+      "max": 6.6,
+      "description": "pdn2n (xdut.xpdn.xmn2, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pdn2n_vds_min": {
+      "min": -6.6,
+      "description": "pdn2n (xdut.xpdn.xmn2, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pdn2n_vdb_max": {
+      "max": 6.6,
+      "description": "pdn2n (xdut.xpdn.xmn2, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pdn2n_vdb_min": {
+      "min": -0.3,
+      "description": "pdn2n (xdut.xpdn.xmn2, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pdn2n_vsb_max": {
+      "max": 6.6,
+      "description": "pdn2n (xdut.xpdn.xmn2, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pdn2n_vsb_min": {
+      "min": -0.3,
+      "description": "pdn2n (xdut.xpdn.xmn2, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pcsn_vgs_max": {
+      "max": 3.63,
+      "description": "pcsn (xdut.xpdn.xmpcs, a 3.3 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pcsn_vgs_min": {
+      "min": -3.63,
+      "description": "pcsn (xdut.xpdn.xmpcs, a 3.3 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pcsn_vgd_max": {
+      "max": 3.63,
+      "description": "pcsn (xdut.xpdn.xmpcs, a 3.3 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pcsn_vgd_min": {
+      "min": -3.63,
+      "description": "pcsn (xdut.xpdn.xmpcs, a 3.3 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pcsn_vgb_max": {
+      "max": 3.63,
+      "description": "pcsn (xdut.xpdn.xmpcs, a 3.3 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pcsn_vgb_min": {
+      "min": -3.63,
+      "description": "pcsn (xdut.xpdn.xmpcs, a 3.3 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pcsn_vds_max": {
+      "max": 3.63,
+      "description": "pcsn (xdut.xpdn.xmpcs, a 3.3 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pcsn_vds_min": {
+      "min": -3.63,
+      "description": "pcsn (xdut.xpdn.xmpcs, a 3.3 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pcsn_vdb_max": {
+      "max": 0.3,
+      "description": "pcsn (xdut.xpdn.xmpcs, a 3.3 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pcsn_vdb_min": {
+      "min": -3.63,
+      "description": "pcsn (xdut.xpdn.xmpcs, a 3.3 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pcsn_vsb_max": {
+      "max": 0.3,
+      "description": "pcsn (xdut.xpdn.xmpcs, a 3.3 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pcsn_vsb_min": {
+      "min": -3.63,
+      "description": "pcsn (xdut.xpdn.xmpcs, a 3.3 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pun_vgs_max": {
+      "max": 6.0,
+      "description": "pun (xdut.xpdn.xmpu, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pun_vgs_min": {
+      "min": -6.0,
+      "description": "pun (xdut.xpdn.xmpu, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pun_vgd_max": {
+      "max": 6.0,
+      "description": "pun (xdut.xpdn.xmpu, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pun_vgd_min": {
+      "min": -6.0,
+      "description": "pun (xdut.xpdn.xmpu, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pun_vgb_max": {
+      "max": 6.0,
+      "description": "pun (xdut.xpdn.xmpu, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pun_vgb_min": {
+      "min": -6.0,
+      "description": "pun (xdut.xpdn.xmpu, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pun_vds_max": {
+      "max": 6.6,
+      "description": "pun (xdut.xpdn.xmpu, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pun_vds_min": {
+      "min": -6.6,
+      "description": "pun (xdut.xpdn.xmpu, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pun_vdb_max": {
+      "max": 0.3,
+      "description": "pun (xdut.xpdn.xmpu, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pun_vdb_min": {
+      "min": -6.6,
+      "description": "pun (xdut.xpdn.xmpu, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pun_vsb_max": {
+      "max": 0.3,
+      "description": "pun (xdut.xpdn.xmpu, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pun_vsb_min": {
+      "min": -6.6,
+      "description": "pun (xdut.xpdn.xmpu, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "ndn_vgs_max": {
+      "max": 6.0,
+      "description": "ndn (xdut.xpdn.xmnd, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "ndn_vgs_min": {
+      "min": -6.0,
+      "description": "ndn (xdut.xpdn.xmnd, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "ndn_vgd_max": {
+      "max": 6.0,
+      "description": "ndn (xdut.xpdn.xmnd, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "ndn_vgd_min": {
+      "min": -6.0,
+      "description": "ndn (xdut.xpdn.xmnd, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "ndn_vgb_max": {
+      "max": 6.0,
+      "description": "ndn (xdut.xpdn.xmnd, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "ndn_vgb_min": {
+      "min": -6.0,
+      "description": "ndn (xdut.xpdn.xmnd, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "ndn_vds_max": {
+      "max": 6.6,
+      "description": "ndn (xdut.xpdn.xmnd, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "ndn_vds_min": {
+      "min": -6.6,
+      "description": "ndn (xdut.xpdn.xmnd, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "ndn_vdb_max": {
+      "max": 6.6,
+      "description": "ndn (xdut.xpdn.xmnd, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "ndn_vdb_min": {
+      "min": -0.3,
+      "description": "ndn (xdut.xpdn.xmnd, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "ndn_vsb_max": {
+      "max": 6.6,
+      "description": "ndn (xdut.xpdn.xmnd, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "ndn_vsb_min": {
+      "min": -0.3,
+      "description": "ndn (xdut.xpdn.xmnd, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "ncs1n_vgs_max": {
+      "max": 6.0,
+      "description": "ncs1n (xdut.xpdn.xmncs1, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "ncs1n_vgs_min": {
+      "min": -6.0,
+      "description": "ncs1n (xdut.xpdn.xmncs1, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "ncs1n_vgd_max": {
+      "max": 6.0,
+      "description": "ncs1n (xdut.xpdn.xmncs1, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "ncs1n_vgd_min": {
+      "min": -6.0,
+      "description": "ncs1n (xdut.xpdn.xmncs1, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "ncs1n_vgb_max": {
+      "max": 6.0,
+      "description": "ncs1n (xdut.xpdn.xmncs1, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "ncs1n_vgb_min": {
+      "min": -6.0,
+      "description": "ncs1n (xdut.xpdn.xmncs1, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "ncs1n_vds_max": {
+      "max": 6.6,
+      "description": "ncs1n (xdut.xpdn.xmncs1, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "ncs1n_vds_min": {
+      "min": -6.6,
+      "description": "ncs1n (xdut.xpdn.xmncs1, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "ncs1n_vdb_max": {
+      "max": 6.6,
+      "description": "ncs1n (xdut.xpdn.xmncs1, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "ncs1n_vdb_min": {
+      "min": -0.3,
+      "description": "ncs1n (xdut.xpdn.xmncs1, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "ncs1n_vsb_max": {
+      "max": 6.6,
+      "description": "ncs1n (xdut.xpdn.xmncs1, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "ncs1n_vsb_min": {
+      "min": -0.3,
+      "description": "ncs1n (xdut.xpdn.xmncs1, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "ncs2n_vgs_max": {
+      "max": 6.0,
+      "description": "ncs2n (xdut.xpdn.xmncs2, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "ncs2n_vgs_min": {
+      "min": -6.0,
+      "description": "ncs2n (xdut.xpdn.xmncs2, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "ncs2n_vgd_max": {
+      "max": 6.0,
+      "description": "ncs2n (xdut.xpdn.xmncs2, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "ncs2n_vgd_min": {
+      "min": -6.0,
+      "description": "ncs2n (xdut.xpdn.xmncs2, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "ncs2n_vgb_max": {
+      "max": 6.0,
+      "description": "ncs2n (xdut.xpdn.xmncs2, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "ncs2n_vgb_min": {
+      "min": -6.0,
+      "description": "ncs2n (xdut.xpdn.xmncs2, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "ncs2n_vds_max": {
+      "max": 6.6,
+      "description": "ncs2n (xdut.xpdn.xmncs2, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "ncs2n_vds_min": {
+      "min": -6.6,
+      "description": "ncs2n (xdut.xpdn.xmncs2, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "ncs2n_vdb_max": {
+      "max": 6.6,
+      "description": "ncs2n (xdut.xpdn.xmncs2, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "ncs2n_vdb_min": {
+      "min": -0.3,
+      "description": "ncs2n (xdut.xpdn.xmncs2, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "ncs2n_vsb_max": {
+      "max": 6.6,
+      "description": "ncs2n (xdut.xpdn.xmncs2, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "ncs2n_vsb_min": {
+      "min": -0.3,
+      "description": "ncs2n (xdut.xpdn.xmncs2, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "clampn_vgs_max": {
+      "max": 6.0,
+      "description": "clampn (xdut.xpdn.xmclamp, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "clampn_vgs_min": {
+      "min": -6.0,
+      "description": "clampn (xdut.xpdn.xmclamp, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "clampn_vgd_max": {
+      "max": 6.0,
+      "description": "clampn (xdut.xpdn.xmclamp, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "clampn_vgd_min": {
+      "min": -6.0,
+      "description": "clampn (xdut.xpdn.xmclamp, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "clampn_vgb_max": {
+      "max": 6.0,
+      "description": "clampn (xdut.xpdn.xmclamp, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "clampn_vgb_min": {
+      "min": -6.0,
+      "description": "clampn (xdut.xpdn.xmclamp, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "clampn_vds_max": {
+      "max": 6.6,
+      "description": "clampn (xdut.xpdn.xmclamp, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "clampn_vds_min": {
+      "min": -6.6,
+      "description": "clampn (xdut.xpdn.xmclamp, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "clampn_vdb_max": {
+      "max": 6.6,
+      "description": "clampn (xdut.xpdn.xmclamp, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "clampn_vdb_min": {
+      "min": -0.3,
+      "description": "clampn (xdut.xpdn.xmclamp, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "clampn_vsb_max": {
+      "max": 6.6,
+      "description": "clampn (xdut.xpdn.xmclamp, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "clampn_vsb_min": {
+      "min": -0.3,
+      "description": "clampn (xdut.xpdn.xmclamp, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "mpbn_vgs_max": {
+      "max": 3.63,
+      "description": "mpbn (xdut.xmpbn, a 3.3 V device): VGS max limit (DR-0001 D10)"
+    },
+    "mpbn_vgs_min": {
+      "min": -3.63,
+      "description": "mpbn (xdut.xmpbn, a 3.3 V device): VGS min limit (DR-0001 D10)"
+    },
+    "mpbn_vgd_max": {
+      "max": 3.63,
+      "description": "mpbn (xdut.xmpbn, a 3.3 V device): VGD max limit (DR-0001 D10)"
+    },
+    "mpbn_vgd_min": {
+      "min": -3.63,
+      "description": "mpbn (xdut.xmpbn, a 3.3 V device): VGD min limit (DR-0001 D10)"
+    },
+    "mpbn_vgb_max": {
+      "max": 3.63,
+      "description": "mpbn (xdut.xmpbn, a 3.3 V device): VGB max limit (DR-0001 D10)"
+    },
+    "mpbn_vgb_min": {
+      "min": -3.63,
+      "description": "mpbn (xdut.xmpbn, a 3.3 V device): VGB min limit (DR-0001 D10)"
+    },
+    "mpbn_vds_max": {
+      "max": 3.63,
+      "description": "mpbn (xdut.xmpbn, a 3.3 V device): VDS max limit (DR-0001 D10)"
+    },
+    "mpbn_vds_min": {
+      "min": -3.63,
+      "description": "mpbn (xdut.xmpbn, a 3.3 V device): VDS min limit (DR-0001 D10)"
+    },
+    "mpbn_vdb_max": {
+      "max": 0.3,
+      "description": "mpbn (xdut.xmpbn, a 3.3 V device): VDB max limit (DR-0001 D10)"
+    },
+    "mpbn_vdb_min": {
+      "min": -3.63,
+      "description": "mpbn (xdut.xmpbn, a 3.3 V device): VDB min limit (DR-0001 D10)"
+    },
+    "mpbn_vsb_max": {
+      "max": 0.3,
+      "description": "mpbn (xdut.xmpbn, a 3.3 V device): VSB max limit (DR-0001 D10)"
+    },
+    "mpbn_vsb_min": {
+      "min": -3.63,
+      "description": "mpbn (xdut.xmpbn, a 3.3 V device): VSB min limit (DR-0001 D10)"
+    },
+    "mnsr100_vgs_max": {
+      "max": 6.0,
+      "description": "mnsr100 (xdut.xmnsr100, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "mnsr100_vgs_min": {
+      "min": -6.0,
+      "description": "mnsr100 (xdut.xmnsr100, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "mnsr100_vgd_max": {
+      "max": 6.0,
+      "description": "mnsr100 (xdut.xmnsr100, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "mnsr100_vgd_min": {
+      "min": -6.0,
+      "description": "mnsr100 (xdut.xmnsr100, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "mnsr100_vgb_max": {
+      "max": 6.0,
+      "description": "mnsr100 (xdut.xmnsr100, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "mnsr100_vgb_min": {
+      "min": -6.0,
+      "description": "mnsr100 (xdut.xmnsr100, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "mnsr100_vds_max": {
+      "max": 6.6,
+      "description": "mnsr100 (xdut.xmnsr100, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "mnsr100_vds_min": {
+      "min": -6.6,
+      "description": "mnsr100 (xdut.xmnsr100, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "mnsr100_vdb_max": {
+      "max": 6.6,
+      "description": "mnsr100 (xdut.xmnsr100, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "mnsr100_vdb_min": {
+      "min": -0.3,
+      "description": "mnsr100 (xdut.xmnsr100, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "mnsr100_vsb_max": {
+      "max": 6.6,
+      "description": "mnsr100 (xdut.xmnsr100, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "mnsr100_vsb_min": {
+      "min": -0.3,
+      "description": "mnsr100 (xdut.xmnsr100, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "mnsr10_vgs_max": {
+      "max": 6.0,
+      "description": "mnsr10 (xdut.xmnsr10, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "mnsr10_vgs_min": {
+      "min": -6.0,
+      "description": "mnsr10 (xdut.xmnsr10, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "mnsr10_vgd_max": {
+      "max": 6.0,
+      "description": "mnsr10 (xdut.xmnsr10, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "mnsr10_vgd_min": {
+      "min": -6.0,
+      "description": "mnsr10 (xdut.xmnsr10, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "mnsr10_vgb_max": {
+      "max": 6.0,
+      "description": "mnsr10 (xdut.xmnsr10, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "mnsr10_vgb_min": {
+      "min": -6.0,
+      "description": "mnsr10 (xdut.xmnsr10, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "mnsr10_vds_max": {
+      "max": 6.6,
+      "description": "mnsr10 (xdut.xmnsr10, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "mnsr10_vds_min": {
+      "min": -6.6,
+      "description": "mnsr10 (xdut.xmnsr10, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "mnsr10_vdb_max": {
+      "max": 6.6,
+      "description": "mnsr10 (xdut.xmnsr10, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "mnsr10_vdb_min": {
+      "min": -0.3,
+      "description": "mnsr10 (xdut.xmnsr10, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "mnsr10_vsb_max": {
+      "max": 6.6,
+      "description": "mnsr10 (xdut.xmnsr10, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "mnsr10_vsb_min": {
+      "min": -0.3,
+      "description": "mnsr10 (xdut.xmnsr10, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "mpmode_vgs_max": {
+      "max": 6.0,
+      "description": "mpmode (xdut.xmpmode, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "mpmode_vgs_min": {
+      "min": -6.0,
+      "description": "mpmode (xdut.xmpmode, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "mpmode_vgd_max": {
+      "max": 6.0,
+      "description": "mpmode (xdut.xmpmode, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "mpmode_vgd_min": {
+      "min": -6.0,
+      "description": "mpmode (xdut.xmpmode, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "mpmode_vgb_max": {
+      "max": 6.0,
+      "description": "mpmode (xdut.xmpmode, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "mpmode_vgb_min": {
+      "min": -6.0,
+      "description": "mpmode (xdut.xmpmode, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "mpmode_vds_max": {
+      "max": 6.6,
+      "description": "mpmode (xdut.xmpmode, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "mpmode_vds_min": {
+      "min": -6.6,
+      "description": "mpmode (xdut.xmpmode, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "mpmode_vdb_max": {
+      "max": 0.3,
+      "description": "mpmode (xdut.xmpmode, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "mpmode_vdb_min": {
+      "min": -6.6,
+      "description": "mpmode (xdut.xmpmode, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "mpmode_vsb_max": {
+      "max": 0.3,
+      "description": "mpmode (xdut.xmpmode, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "mpmode_vsb_min": {
+      "min": -6.6,
+      "description": "mpmode (xdut.xmpmode, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "mnmode_vgs_max": {
+      "max": 6.0,
+      "description": "mnmode (xdut.xmnmode, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "mnmode_vgs_min": {
+      "min": -6.0,
+      "description": "mnmode (xdut.xmnmode, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "mnmode_vgd_max": {
+      "max": 6.0,
+      "description": "mnmode (xdut.xmnmode, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "mnmode_vgd_min": {
+      "min": -6.0,
+      "description": "mnmode (xdut.xmnmode, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "mnmode_vgb_max": {
+      "max": 6.0,
+      "description": "mnmode (xdut.xmnmode, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "mnmode_vgb_min": {
+      "min": -6.0,
+      "description": "mnmode (xdut.xmnmode, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "mnmode_vds_max": {
+      "max": 6.6,
+      "description": "mnmode (xdut.xmnmode, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "mnmode_vds_min": {
+      "min": -6.6,
+      "description": "mnmode (xdut.xmnmode, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "mnmode_vdb_max": {
+      "max": 6.6,
+      "description": "mnmode (xdut.xmnmode, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "mnmode_vdb_min": {
+      "min": -0.3,
+      "description": "mnmode (xdut.xmnmode, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "mnmode_vsb_max": {
+      "max": 6.6,
+      "description": "mnmode (xdut.xmnmode, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "mnmode_vsb_min": {
+      "min": -0.3,
+      "description": "mnmode (xdut.xmnmode, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pas100p_vgs_max": {
+      "max": 6.0,
+      "description": "pas100p (xdut.xmpas100p, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pas100p_vgs_min": {
+      "min": -6.0,
+      "description": "pas100p (xdut.xmpas100p, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pas100p_vgd_max": {
+      "max": 6.0,
+      "description": "pas100p (xdut.xmpas100p, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pas100p_vgd_min": {
+      "min": -6.0,
+      "description": "pas100p (xdut.xmpas100p, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pas100p_vgb_max": {
+      "max": 6.0,
+      "description": "pas100p (xdut.xmpas100p, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pas100p_vgb_min": {
+      "min": -6.0,
+      "description": "pas100p (xdut.xmpas100p, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pas100p_vds_max": {
+      "max": 6.6,
+      "description": "pas100p (xdut.xmpas100p, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pas100p_vds_min": {
+      "min": -6.6,
+      "description": "pas100p (xdut.xmpas100p, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pas100p_vdb_max": {
+      "max": 6.6,
+      "description": "pas100p (xdut.xmpas100p, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pas100p_vdb_min": {
+      "min": -0.3,
+      "description": "pas100p (xdut.xmpas100p, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pas100p_vsb_max": {
+      "max": 6.6,
+      "description": "pas100p (xdut.xmpas100p, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pas100p_vsb_min": {
+      "min": -0.3,
+      "description": "pas100p (xdut.xmpas100p, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pasp100p_vgs_max": {
+      "max": 6.0,
+      "description": "pasp100p (xdut.xmpasp100p, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pasp100p_vgs_min": {
+      "min": -6.0,
+      "description": "pasp100p (xdut.xmpasp100p, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pasp100p_vgd_max": {
+      "max": 6.0,
+      "description": "pasp100p (xdut.xmpasp100p, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pasp100p_vgd_min": {
+      "min": -6.0,
+      "description": "pasp100p (xdut.xmpasp100p, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pasp100p_vgb_max": {
+      "max": 6.0,
+      "description": "pasp100p (xdut.xmpasp100p, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pasp100p_vgb_min": {
+      "min": -6.0,
+      "description": "pasp100p (xdut.xmpasp100p, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pasp100p_vds_max": {
+      "max": 6.6,
+      "description": "pasp100p (xdut.xmpasp100p, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pasp100p_vds_min": {
+      "min": -6.6,
+      "description": "pasp100p (xdut.xmpasp100p, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pasp100p_vdb_max": {
+      "max": 0.3,
+      "description": "pasp100p (xdut.xmpasp100p, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pasp100p_vdb_min": {
+      "min": -6.6,
+      "description": "pasp100p (xdut.xmpasp100p, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pasp100p_vsb_max": {
+      "max": 0.3,
+      "description": "pasp100p (xdut.xmpasp100p, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pasp100p_vsb_min": {
+      "min": -6.6,
+      "description": "pasp100p (xdut.xmpasp100p, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pd100p_vgs_max": {
+      "max": 6.0,
+      "description": "pd100p (xdut.xmpd100p, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pd100p_vgs_min": {
+      "min": -6.0,
+      "description": "pd100p (xdut.xmpd100p, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pd100p_vgd_max": {
+      "max": 6.0,
+      "description": "pd100p (xdut.xmpd100p, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pd100p_vgd_min": {
+      "min": -6.0,
+      "description": "pd100p (xdut.xmpd100p, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pd100p_vgb_max": {
+      "max": 6.0,
+      "description": "pd100p (xdut.xmpd100p, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pd100p_vgb_min": {
+      "min": -6.0,
+      "description": "pd100p (xdut.xmpd100p, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pd100p_vds_max": {
+      "max": 6.6,
+      "description": "pd100p (xdut.xmpd100p, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pd100p_vds_min": {
+      "min": -6.6,
+      "description": "pd100p (xdut.xmpd100p, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pd100p_vdb_max": {
+      "max": 6.6,
+      "description": "pd100p (xdut.xmpd100p, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pd100p_vdb_min": {
+      "min": -0.3,
+      "description": "pd100p (xdut.xmpd100p, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pd100p_vsb_max": {
+      "max": 6.6,
+      "description": "pd100p (xdut.xmpd100p, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pd100p_vsb_min": {
+      "min": -0.3,
+      "description": "pd100p (xdut.xmpd100p, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pas100n_vgs_max": {
+      "max": 6.0,
+      "description": "pas100n (xdut.xmpas100n, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pas100n_vgs_min": {
+      "min": -6.0,
+      "description": "pas100n (xdut.xmpas100n, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pas100n_vgd_max": {
+      "max": 6.0,
+      "description": "pas100n (xdut.xmpas100n, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pas100n_vgd_min": {
+      "min": -6.0,
+      "description": "pas100n (xdut.xmpas100n, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pas100n_vgb_max": {
+      "max": 6.0,
+      "description": "pas100n (xdut.xmpas100n, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pas100n_vgb_min": {
+      "min": -6.0,
+      "description": "pas100n (xdut.xmpas100n, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pas100n_vds_max": {
+      "max": 6.6,
+      "description": "pas100n (xdut.xmpas100n, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pas100n_vds_min": {
+      "min": -6.6,
+      "description": "pas100n (xdut.xmpas100n, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pas100n_vdb_max": {
+      "max": 6.6,
+      "description": "pas100n (xdut.xmpas100n, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pas100n_vdb_min": {
+      "min": -0.3,
+      "description": "pas100n (xdut.xmpas100n, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pas100n_vsb_max": {
+      "max": 6.6,
+      "description": "pas100n (xdut.xmpas100n, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pas100n_vsb_min": {
+      "min": -0.3,
+      "description": "pas100n (xdut.xmpas100n, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pasp100n_vgs_max": {
+      "max": 6.0,
+      "description": "pasp100n (xdut.xmpasp100n, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pasp100n_vgs_min": {
+      "min": -6.0,
+      "description": "pasp100n (xdut.xmpasp100n, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pasp100n_vgd_max": {
+      "max": 6.0,
+      "description": "pasp100n (xdut.xmpasp100n, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pasp100n_vgd_min": {
+      "min": -6.0,
+      "description": "pasp100n (xdut.xmpasp100n, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pasp100n_vgb_max": {
+      "max": 6.0,
+      "description": "pasp100n (xdut.xmpasp100n, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pasp100n_vgb_min": {
+      "min": -6.0,
+      "description": "pasp100n (xdut.xmpasp100n, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pasp100n_vds_max": {
+      "max": 6.6,
+      "description": "pasp100n (xdut.xmpasp100n, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pasp100n_vds_min": {
+      "min": -6.6,
+      "description": "pasp100n (xdut.xmpasp100n, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pasp100n_vdb_max": {
+      "max": 0.3,
+      "description": "pasp100n (xdut.xmpasp100n, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pasp100n_vdb_min": {
+      "min": -6.6,
+      "description": "pasp100n (xdut.xmpasp100n, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pasp100n_vsb_max": {
+      "max": 0.3,
+      "description": "pasp100n (xdut.xmpasp100n, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pasp100n_vsb_min": {
+      "min": -6.6,
+      "description": "pasp100n (xdut.xmpasp100n, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pd100n_vgs_max": {
+      "max": 6.0,
+      "description": "pd100n (xdut.xmpd100n, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pd100n_vgs_min": {
+      "min": -6.0,
+      "description": "pd100n (xdut.xmpd100n, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pd100n_vgd_max": {
+      "max": 6.0,
+      "description": "pd100n (xdut.xmpd100n, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pd100n_vgd_min": {
+      "min": -6.0,
+      "description": "pd100n (xdut.xmpd100n, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pd100n_vgb_max": {
+      "max": 6.0,
+      "description": "pd100n (xdut.xmpd100n, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pd100n_vgb_min": {
+      "min": -6.0,
+      "description": "pd100n (xdut.xmpd100n, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pd100n_vds_max": {
+      "max": 6.6,
+      "description": "pd100n (xdut.xmpd100n, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pd100n_vds_min": {
+      "min": -6.6,
+      "description": "pd100n (xdut.xmpd100n, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pd100n_vdb_max": {
+      "max": 6.6,
+      "description": "pd100n (xdut.xmpd100n, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pd100n_vdb_min": {
+      "min": -0.3,
+      "description": "pd100n (xdut.xmpd100n, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pd100n_vsb_max": {
+      "max": 6.6,
+      "description": "pd100n (xdut.xmpd100n, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pd100n_vsb_min": {
+      "min": -0.3,
+      "description": "pd100n (xdut.xmpd100n, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pas10p_vgs_max": {
+      "max": 6.0,
+      "description": "pas10p (xdut.xmpas10p, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pas10p_vgs_min": {
+      "min": -6.0,
+      "description": "pas10p (xdut.xmpas10p, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pas10p_vgd_max": {
+      "max": 6.0,
+      "description": "pas10p (xdut.xmpas10p, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pas10p_vgd_min": {
+      "min": -6.0,
+      "description": "pas10p (xdut.xmpas10p, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pas10p_vgb_max": {
+      "max": 6.0,
+      "description": "pas10p (xdut.xmpas10p, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pas10p_vgb_min": {
+      "min": -6.0,
+      "description": "pas10p (xdut.xmpas10p, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pas10p_vds_max": {
+      "max": 6.6,
+      "description": "pas10p (xdut.xmpas10p, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pas10p_vds_min": {
+      "min": -6.6,
+      "description": "pas10p (xdut.xmpas10p, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pas10p_vdb_max": {
+      "max": 6.6,
+      "description": "pas10p (xdut.xmpas10p, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pas10p_vdb_min": {
+      "min": -0.3,
+      "description": "pas10p (xdut.xmpas10p, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pas10p_vsb_max": {
+      "max": 6.6,
+      "description": "pas10p (xdut.xmpas10p, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pas10p_vsb_min": {
+      "min": -0.3,
+      "description": "pas10p (xdut.xmpas10p, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pasp10p_vgs_max": {
+      "max": 6.0,
+      "description": "pasp10p (xdut.xmpasp10p, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pasp10p_vgs_min": {
+      "min": -6.0,
+      "description": "pasp10p (xdut.xmpasp10p, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pasp10p_vgd_max": {
+      "max": 6.0,
+      "description": "pasp10p (xdut.xmpasp10p, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pasp10p_vgd_min": {
+      "min": -6.0,
+      "description": "pasp10p (xdut.xmpasp10p, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pasp10p_vgb_max": {
+      "max": 6.0,
+      "description": "pasp10p (xdut.xmpasp10p, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pasp10p_vgb_min": {
+      "min": -6.0,
+      "description": "pasp10p (xdut.xmpasp10p, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pasp10p_vds_max": {
+      "max": 6.6,
+      "description": "pasp10p (xdut.xmpasp10p, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pasp10p_vds_min": {
+      "min": -6.6,
+      "description": "pasp10p (xdut.xmpasp10p, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pasp10p_vdb_max": {
+      "max": 0.3,
+      "description": "pasp10p (xdut.xmpasp10p, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pasp10p_vdb_min": {
+      "min": -6.6,
+      "description": "pasp10p (xdut.xmpasp10p, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pasp10p_vsb_max": {
+      "max": 0.3,
+      "description": "pasp10p (xdut.xmpasp10p, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pasp10p_vsb_min": {
+      "min": -6.6,
+      "description": "pasp10p (xdut.xmpasp10p, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pd10p_vgs_max": {
+      "max": 6.0,
+      "description": "pd10p (xdut.xmpd10p, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pd10p_vgs_min": {
+      "min": -6.0,
+      "description": "pd10p (xdut.xmpd10p, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pd10p_vgd_max": {
+      "max": 6.0,
+      "description": "pd10p (xdut.xmpd10p, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pd10p_vgd_min": {
+      "min": -6.0,
+      "description": "pd10p (xdut.xmpd10p, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pd10p_vgb_max": {
+      "max": 6.0,
+      "description": "pd10p (xdut.xmpd10p, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pd10p_vgb_min": {
+      "min": -6.0,
+      "description": "pd10p (xdut.xmpd10p, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pd10p_vds_max": {
+      "max": 6.6,
+      "description": "pd10p (xdut.xmpd10p, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pd10p_vds_min": {
+      "min": -6.6,
+      "description": "pd10p (xdut.xmpd10p, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pd10p_vdb_max": {
+      "max": 6.6,
+      "description": "pd10p (xdut.xmpd10p, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pd10p_vdb_min": {
+      "min": -0.3,
+      "description": "pd10p (xdut.xmpd10p, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pd10p_vsb_max": {
+      "max": 6.6,
+      "description": "pd10p (xdut.xmpd10p, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pd10p_vsb_min": {
+      "min": -0.3,
+      "description": "pd10p (xdut.xmpd10p, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pas10n_vgs_max": {
+      "max": 6.0,
+      "description": "pas10n (xdut.xmpas10n, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pas10n_vgs_min": {
+      "min": -6.0,
+      "description": "pas10n (xdut.xmpas10n, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pas10n_vgd_max": {
+      "max": 6.0,
+      "description": "pas10n (xdut.xmpas10n, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pas10n_vgd_min": {
+      "min": -6.0,
+      "description": "pas10n (xdut.xmpas10n, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pas10n_vgb_max": {
+      "max": 6.0,
+      "description": "pas10n (xdut.xmpas10n, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pas10n_vgb_min": {
+      "min": -6.0,
+      "description": "pas10n (xdut.xmpas10n, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pas10n_vds_max": {
+      "max": 6.6,
+      "description": "pas10n (xdut.xmpas10n, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pas10n_vds_min": {
+      "min": -6.6,
+      "description": "pas10n (xdut.xmpas10n, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pas10n_vdb_max": {
+      "max": 6.6,
+      "description": "pas10n (xdut.xmpas10n, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pas10n_vdb_min": {
+      "min": -0.3,
+      "description": "pas10n (xdut.xmpas10n, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pas10n_vsb_max": {
+      "max": 6.6,
+      "description": "pas10n (xdut.xmpas10n, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pas10n_vsb_min": {
+      "min": -0.3,
+      "description": "pas10n (xdut.xmpas10n, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pasp10n_vgs_max": {
+      "max": 6.0,
+      "description": "pasp10n (xdut.xmpasp10n, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pasp10n_vgs_min": {
+      "min": -6.0,
+      "description": "pasp10n (xdut.xmpasp10n, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pasp10n_vgd_max": {
+      "max": 6.0,
+      "description": "pasp10n (xdut.xmpasp10n, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pasp10n_vgd_min": {
+      "min": -6.0,
+      "description": "pasp10n (xdut.xmpasp10n, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pasp10n_vgb_max": {
+      "max": 6.0,
+      "description": "pasp10n (xdut.xmpasp10n, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pasp10n_vgb_min": {
+      "min": -6.0,
+      "description": "pasp10n (xdut.xmpasp10n, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pasp10n_vds_max": {
+      "max": 6.6,
+      "description": "pasp10n (xdut.xmpasp10n, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pasp10n_vds_min": {
+      "min": -6.6,
+      "description": "pasp10n (xdut.xmpasp10n, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pasp10n_vdb_max": {
+      "max": 0.3,
+      "description": "pasp10n (xdut.xmpasp10n, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pasp10n_vdb_min": {
+      "min": -6.6,
+      "description": "pasp10n (xdut.xmpasp10n, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pasp10n_vsb_max": {
+      "max": 0.3,
+      "description": "pasp10n (xdut.xmpasp10n, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pasp10n_vsb_min": {
+      "min": -6.6,
+      "description": "pasp10n (xdut.xmpasp10n, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "pd10n_vgs_max": {
+      "max": 6.0,
+      "description": "pd10n (xdut.xmpd10n, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "pd10n_vgs_min": {
+      "min": -6.0,
+      "description": "pd10n (xdut.xmpd10n, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "pd10n_vgd_max": {
+      "max": 6.0,
+      "description": "pd10n (xdut.xmpd10n, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "pd10n_vgd_min": {
+      "min": -6.0,
+      "description": "pd10n (xdut.xmpd10n, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "pd10n_vgb_max": {
+      "max": 6.0,
+      "description": "pd10n (xdut.xmpd10n, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "pd10n_vgb_min": {
+      "min": -6.0,
+      "description": "pd10n (xdut.xmpd10n, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "pd10n_vds_max": {
+      "max": 6.6,
+      "description": "pd10n (xdut.xmpd10n, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "pd10n_vds_min": {
+      "min": -6.6,
+      "description": "pd10n (xdut.xmpd10n, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "pd10n_vdb_max": {
+      "max": 6.6,
+      "description": "pd10n (xdut.xmpd10n, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "pd10n_vdb_min": {
+      "min": -0.3,
+      "description": "pd10n (xdut.xmpd10n, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "pd10n_vsb_max": {
+      "max": 6.6,
+      "description": "pd10n (xdut.xmpd10n, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "pd10n_vsb_min": {
+      "min": -0.3,
+      "description": "pd10n (xdut.xmpd10n, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "bpass100_vgs_max": {
+      "max": 6.0,
+      "description": "bpass100 (xdut.xb100p5.xmpass, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "bpass100_vgs_min": {
+      "min": -6.0,
+      "description": "bpass100 (xdut.xb100p5.xmpass, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "bpass100_vgd_max": {
+      "max": 6.0,
+      "description": "bpass100 (xdut.xb100p5.xmpass, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "bpass100_vgd_min": {
+      "min": -6.0,
+      "description": "bpass100 (xdut.xb100p5.xmpass, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "bpass100_vgb_max": {
+      "max": 6.0,
+      "description": "bpass100 (xdut.xb100p5.xmpass, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "bpass100_vgb_min": {
+      "min": -6.0,
+      "description": "bpass100 (xdut.xb100p5.xmpass, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "bpass100_vds_max": {
+      "max": 6.6,
+      "description": "bpass100 (xdut.xb100p5.xmpass, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "bpass100_vds_min": {
+      "min": -6.6,
+      "description": "bpass100 (xdut.xb100p5.xmpass, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "bpass100_vdb_max": {
+      "max": 6.6,
+      "description": "bpass100 (xdut.xb100p5.xmpass, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "bpass100_vdb_min": {
+      "min": -0.3,
+      "description": "bpass100 (xdut.xb100p5.xmpass, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "bpass100_vsb_max": {
+      "max": 6.6,
+      "description": "bpass100 (xdut.xb100p5.xmpass, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "bpass100_vsb_min": {
+      "min": -0.3,
+      "description": "bpass100 (xdut.xb100p5.xmpass, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "bpassp100_vgs_max": {
+      "max": 6.0,
+      "description": "bpassp100 (xdut.xb100p5.xmpassp, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "bpassp100_vgs_min": {
+      "min": -6.0,
+      "description": "bpassp100 (xdut.xb100p5.xmpassp, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "bpassp100_vgd_max": {
+      "max": 6.0,
+      "description": "bpassp100 (xdut.xb100p5.xmpassp, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "bpassp100_vgd_min": {
+      "min": -6.0,
+      "description": "bpassp100 (xdut.xb100p5.xmpassp, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "bpassp100_vgb_max": {
+      "max": 6.0,
+      "description": "bpassp100 (xdut.xb100p5.xmpassp, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "bpassp100_vgb_min": {
+      "min": -6.0,
+      "description": "bpassp100 (xdut.xb100p5.xmpassp, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "bpassp100_vds_max": {
+      "max": 6.6,
+      "description": "bpassp100 (xdut.xb100p5.xmpassp, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "bpassp100_vds_min": {
+      "min": -6.6,
+      "description": "bpassp100 (xdut.xb100p5.xmpassp, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "bpassp100_vdb_max": {
+      "max": 0.3,
+      "description": "bpassp100 (xdut.xb100p5.xmpassp, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "bpassp100_vdb_min": {
+      "min": -6.6,
+      "description": "bpassp100 (xdut.xb100p5.xmpassp, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "bpassp100_vsb_max": {
+      "max": 0.3,
+      "description": "bpassp100 (xdut.xb100p5.xmpassp, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "bpassp100_vsb_min": {
+      "min": -6.6,
+      "description": "bpassp100 (xdut.xb100p5.xmpassp, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "bpd100_vgs_max": {
+      "max": 6.0,
+      "description": "bpd100 (xdut.xb100p5.xmpd, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "bpd100_vgs_min": {
+      "min": -6.0,
+      "description": "bpd100 (xdut.xb100p5.xmpd, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "bpd100_vgd_max": {
+      "max": 6.0,
+      "description": "bpd100 (xdut.xb100p5.xmpd, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "bpd100_vgd_min": {
+      "min": -6.0,
+      "description": "bpd100 (xdut.xb100p5.xmpd, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "bpd100_vgb_max": {
+      "max": 6.0,
+      "description": "bpd100 (xdut.xb100p5.xmpd, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "bpd100_vgb_min": {
+      "min": -6.0,
+      "description": "bpd100 (xdut.xb100p5.xmpd, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "bpd100_vds_max": {
+      "max": 6.6,
+      "description": "bpd100 (xdut.xb100p5.xmpd, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "bpd100_vds_min": {
+      "min": -6.6,
+      "description": "bpd100 (xdut.xb100p5.xmpd, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "bpd100_vdb_max": {
+      "max": 6.6,
+      "description": "bpd100 (xdut.xb100p5.xmpd, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "bpd100_vdb_min": {
+      "min": -0.3,
+      "description": "bpd100 (xdut.xb100p5.xmpd, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "bpd100_vsb_max": {
+      "max": 6.6,
+      "description": "bpd100 (xdut.xb100p5.xmpd, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "bpd100_vsb_min": {
+      "min": -0.3,
+      "description": "bpd100 (xdut.xb100p5.xmpd, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "bpbn100_vgs_max": {
+      "max": 6.0,
+      "description": "bpbn100 (xdut.xb100p5.xmpbn, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "bpbn100_vgs_min": {
+      "min": -6.0,
+      "description": "bpbn100 (xdut.xb100p5.xmpbn, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "bpbn100_vgd_max": {
+      "max": 6.0,
+      "description": "bpbn100 (xdut.xb100p5.xmpbn, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "bpbn100_vgd_min": {
+      "min": -6.0,
+      "description": "bpbn100 (xdut.xb100p5.xmpbn, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "bpbn100_vgb_max": {
+      "max": 6.0,
+      "description": "bpbn100 (xdut.xb100p5.xmpbn, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "bpbn100_vgb_min": {
+      "min": -6.0,
+      "description": "bpbn100 (xdut.xb100p5.xmpbn, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "bpbn100_vds_max": {
+      "max": 6.6,
+      "description": "bpbn100 (xdut.xb100p5.xmpbn, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "bpbn100_vds_min": {
+      "min": -6.6,
+      "description": "bpbn100 (xdut.xb100p5.xmpbn, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "bpbn100_vdb_max": {
+      "max": 0.3,
+      "description": "bpbn100 (xdut.xb100p5.xmpbn, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "bpbn100_vdb_min": {
+      "min": -6.6,
+      "description": "bpbn100 (xdut.xb100p5.xmpbn, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "bpbn100_vsb_max": {
+      "max": 0.3,
+      "description": "bpbn100 (xdut.xb100p5.xmpbn, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "bpbn100_vsb_min": {
+      "min": -6.6,
+      "description": "bpbn100 (xdut.xb100p5.xmpbn, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "bnbn100_vgs_max": {
+      "max": 6.0,
+      "description": "bnbn100 (xdut.xb100p5.xmnbn, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "bnbn100_vgs_min": {
+      "min": -6.0,
+      "description": "bnbn100 (xdut.xb100p5.xmnbn, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "bnbn100_vgd_max": {
+      "max": 6.0,
+      "description": "bnbn100 (xdut.xb100p5.xmnbn, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "bnbn100_vgd_min": {
+      "min": -6.0,
+      "description": "bnbn100 (xdut.xb100p5.xmnbn, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "bnbn100_vgb_max": {
+      "max": 6.0,
+      "description": "bnbn100 (xdut.xb100p5.xmnbn, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "bnbn100_vgb_min": {
+      "min": -6.0,
+      "description": "bnbn100 (xdut.xb100p5.xmnbn, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "bnbn100_vds_max": {
+      "max": 6.6,
+      "description": "bnbn100 (xdut.xb100p5.xmnbn, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "bnbn100_vds_min": {
+      "min": -6.6,
+      "description": "bnbn100 (xdut.xb100p5.xmnbn, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "bnbn100_vdb_max": {
+      "max": 6.6,
+      "description": "bnbn100 (xdut.xb100p5.xmnbn, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "bnbn100_vdb_min": {
+      "min": -0.3,
+      "description": "bnbn100 (xdut.xb100p5.xmnbn, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "bnbn100_vsb_max": {
+      "max": 6.6,
+      "description": "bnbn100 (xdut.xb100p5.xmnbn, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "bnbn100_vsb_min": {
+      "min": -0.3,
+      "description": "bnbn100 (xdut.xb100p5.xmnbn, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "bpass10_vgs_max": {
+      "max": 6.0,
+      "description": "bpass10 (xdut.xb10p5.xmpass, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "bpass10_vgs_min": {
+      "min": -6.0,
+      "description": "bpass10 (xdut.xb10p5.xmpass, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "bpass10_vgd_max": {
+      "max": 6.0,
+      "description": "bpass10 (xdut.xb10p5.xmpass, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "bpass10_vgd_min": {
+      "min": -6.0,
+      "description": "bpass10 (xdut.xb10p5.xmpass, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "bpass10_vgb_max": {
+      "max": 6.0,
+      "description": "bpass10 (xdut.xb10p5.xmpass, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "bpass10_vgb_min": {
+      "min": -6.0,
+      "description": "bpass10 (xdut.xb10p5.xmpass, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "bpass10_vds_max": {
+      "max": 6.6,
+      "description": "bpass10 (xdut.xb10p5.xmpass, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "bpass10_vds_min": {
+      "min": -6.6,
+      "description": "bpass10 (xdut.xb10p5.xmpass, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "bpass10_vdb_max": {
+      "max": 6.6,
+      "description": "bpass10 (xdut.xb10p5.xmpass, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "bpass10_vdb_min": {
+      "min": -0.3,
+      "description": "bpass10 (xdut.xb10p5.xmpass, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "bpass10_vsb_max": {
+      "max": 6.6,
+      "description": "bpass10 (xdut.xb10p5.xmpass, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "bpass10_vsb_min": {
+      "min": -0.3,
+      "description": "bpass10 (xdut.xb10p5.xmpass, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "bpassp10_vgs_max": {
+      "max": 6.0,
+      "description": "bpassp10 (xdut.xb10p5.xmpassp, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "bpassp10_vgs_min": {
+      "min": -6.0,
+      "description": "bpassp10 (xdut.xb10p5.xmpassp, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "bpassp10_vgd_max": {
+      "max": 6.0,
+      "description": "bpassp10 (xdut.xb10p5.xmpassp, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "bpassp10_vgd_min": {
+      "min": -6.0,
+      "description": "bpassp10 (xdut.xb10p5.xmpassp, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "bpassp10_vgb_max": {
+      "max": 6.0,
+      "description": "bpassp10 (xdut.xb10p5.xmpassp, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "bpassp10_vgb_min": {
+      "min": -6.0,
+      "description": "bpassp10 (xdut.xb10p5.xmpassp, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "bpassp10_vds_max": {
+      "max": 6.6,
+      "description": "bpassp10 (xdut.xb10p5.xmpassp, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "bpassp10_vds_min": {
+      "min": -6.6,
+      "description": "bpassp10 (xdut.xb10p5.xmpassp, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "bpassp10_vdb_max": {
+      "max": 0.3,
+      "description": "bpassp10 (xdut.xb10p5.xmpassp, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "bpassp10_vdb_min": {
+      "min": -6.6,
+      "description": "bpassp10 (xdut.xb10p5.xmpassp, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "bpassp10_vsb_max": {
+      "max": 0.3,
+      "description": "bpassp10 (xdut.xb10p5.xmpassp, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "bpassp10_vsb_min": {
+      "min": -6.6,
+      "description": "bpassp10 (xdut.xb10p5.xmpassp, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "bpd10_vgs_max": {
+      "max": 6.0,
+      "description": "bpd10 (xdut.xb10p5.xmpd, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "bpd10_vgs_min": {
+      "min": -6.0,
+      "description": "bpd10 (xdut.xb10p5.xmpd, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "bpd10_vgd_max": {
+      "max": 6.0,
+      "description": "bpd10 (xdut.xb10p5.xmpd, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "bpd10_vgd_min": {
+      "min": -6.0,
+      "description": "bpd10 (xdut.xb10p5.xmpd, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "bpd10_vgb_max": {
+      "max": 6.0,
+      "description": "bpd10 (xdut.xb10p5.xmpd, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "bpd10_vgb_min": {
+      "min": -6.0,
+      "description": "bpd10 (xdut.xb10p5.xmpd, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "bpd10_vds_max": {
+      "max": 6.6,
+      "description": "bpd10 (xdut.xb10p5.xmpd, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "bpd10_vds_min": {
+      "min": -6.6,
+      "description": "bpd10 (xdut.xb10p5.xmpd, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "bpd10_vdb_max": {
+      "max": 6.6,
+      "description": "bpd10 (xdut.xb10p5.xmpd, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "bpd10_vdb_min": {
+      "min": -0.3,
+      "description": "bpd10 (xdut.xb10p5.xmpd, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "bpd10_vsb_max": {
+      "max": 6.6,
+      "description": "bpd10 (xdut.xb10p5.xmpd, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "bpd10_vsb_min": {
+      "min": -0.3,
+      "description": "bpd10 (xdut.xb10p5.xmpd, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "bpbn10_vgs_max": {
+      "max": 6.0,
+      "description": "bpbn10 (xdut.xb10p5.xmpbn, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "bpbn10_vgs_min": {
+      "min": -6.0,
+      "description": "bpbn10 (xdut.xb10p5.xmpbn, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "bpbn10_vgd_max": {
+      "max": 6.0,
+      "description": "bpbn10 (xdut.xb10p5.xmpbn, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "bpbn10_vgd_min": {
+      "min": -6.0,
+      "description": "bpbn10 (xdut.xb10p5.xmpbn, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "bpbn10_vgb_max": {
+      "max": 6.0,
+      "description": "bpbn10 (xdut.xb10p5.xmpbn, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "bpbn10_vgb_min": {
+      "min": -6.0,
+      "description": "bpbn10 (xdut.xb10p5.xmpbn, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "bpbn10_vds_max": {
+      "max": 6.6,
+      "description": "bpbn10 (xdut.xb10p5.xmpbn, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "bpbn10_vds_min": {
+      "min": -6.6,
+      "description": "bpbn10 (xdut.xb10p5.xmpbn, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "bpbn10_vdb_max": {
+      "max": 0.3,
+      "description": "bpbn10 (xdut.xb10p5.xmpbn, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "bpbn10_vdb_min": {
+      "min": -6.6,
+      "description": "bpbn10 (xdut.xb10p5.xmpbn, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "bpbn10_vsb_max": {
+      "max": 0.3,
+      "description": "bpbn10 (xdut.xb10p5.xmpbn, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "bpbn10_vsb_min": {
+      "min": -6.6,
+      "description": "bpbn10 (xdut.xb10p5.xmpbn, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "bnbn10_vgs_max": {
+      "max": 6.0,
+      "description": "bnbn10 (xdut.xb10p5.xmnbn, a 6 V device): VGS max limit (DR-0001 D10)"
+    },
+    "bnbn10_vgs_min": {
+      "min": -6.0,
+      "description": "bnbn10 (xdut.xb10p5.xmnbn, a 6 V device): VGS min limit (DR-0001 D10)"
+    },
+    "bnbn10_vgd_max": {
+      "max": 6.0,
+      "description": "bnbn10 (xdut.xb10p5.xmnbn, a 6 V device): VGD max limit (DR-0001 D10)"
+    },
+    "bnbn10_vgd_min": {
+      "min": -6.0,
+      "description": "bnbn10 (xdut.xb10p5.xmnbn, a 6 V device): VGD min limit (DR-0001 D10)"
+    },
+    "bnbn10_vgb_max": {
+      "max": 6.0,
+      "description": "bnbn10 (xdut.xb10p5.xmnbn, a 6 V device): VGB max limit (DR-0001 D10)"
+    },
+    "bnbn10_vgb_min": {
+      "min": -6.0,
+      "description": "bnbn10 (xdut.xb10p5.xmnbn, a 6 V device): VGB min limit (DR-0001 D10)"
+    },
+    "bnbn10_vds_max": {
+      "max": 6.6,
+      "description": "bnbn10 (xdut.xb10p5.xmnbn, a 6 V device): VDS max limit (DR-0001 D10)"
+    },
+    "bnbn10_vds_min": {
+      "min": -6.6,
+      "description": "bnbn10 (xdut.xb10p5.xmnbn, a 6 V device): VDS min limit (DR-0001 D10)"
+    },
+    "bnbn10_vdb_max": {
+      "max": 6.6,
+      "description": "bnbn10 (xdut.xb10p5.xmnbn, a 6 V device): VDB max limit (DR-0001 D10)"
+    },
+    "bnbn10_vdb_min": {
+      "min": -0.3,
+      "description": "bnbn10 (xdut.xb10p5.xmnbn, a 6 V device): VDB min limit (DR-0001 D10)"
+    },
+    "bnbn10_vsb_max": {
+      "max": 6.6,
+      "description": "bnbn10 (xdut.xb10p5.xmnbn, a 6 V device): VSB max limit (DR-0001 D10)"
+    },
+    "bnbn10_vsb_min": {
+      "min": -0.3,
+      "description": "bnbn10 (xdut.xb10p5.xmnbn, a 6 V device): VSB min limit (DR-0001 D10)"
+    },
+    "cell100p0_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 0, 100 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell100p0_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 0, 100 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell100p1_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 1, 100 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell100p1_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 1, 100 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell100p2_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 2, 100 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell100p2_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 2, 100 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell100p3_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 3, 100 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell100p3_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 3, 100 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell100p4_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 4, 100 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell100p4_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 4, 100 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell100p5_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 5, 100 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell100p5_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 5, 100 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell100n0_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 0, 100 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell100n0_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 0, 100 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell100n1_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 1, 100 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell100n1_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 1, 100 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell100n2_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 2, 100 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell100n2_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 2, 100 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell100n3_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 3, 100 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell100n3_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 3, 100 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell100n4_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 4, 100 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell100n4_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 4, 100 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell100n5_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 5, 100 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell100n5_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 5, 100 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell10p0_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 0, 10 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell10p0_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 0, 10 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell10p1_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 1, 10 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell10p1_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 1, 10 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell10p2_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 2, 10 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell10p2_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 2, 10 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell10p3_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 3, 10 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell10p3_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 3, 10 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell10p4_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 4, 10 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell10p4_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 4, 10 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell10p5_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 5, 10 mode, p side: junction max limit (DR-0001 D10)"
+    },
+    "cell10p5_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 5, 10 mode, p side: junction min limit (DR-0001 D10)"
+    },
+    "cell10n0_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 0, 10 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell10n0_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 0, 10 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell10n1_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 1, 10 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell10n1_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 1, 10 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell10n2_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 2, 10 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell10n2_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 2, 10 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell10n3_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 3, 10 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell10n3_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 3, 10 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell10n4_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 4, 10 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell10n4_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 4, 10 mode, n side: junction min limit (DR-0001 D10)"
+    },
+    "cell10n5_vdb_max": {
+      "max": 6.6,
+      "description": "bank gate of bit 5, 10 mode, n side: junction max limit (DR-0001 D10)"
+    },
+    "cell10n5_vdb_min": {
+      "min": -0.3,
+      "description": "bank gate of bit 5, 10 mode, n side: junction min limit (DR-0001 D10)"
     }
   },
   "evidence": {

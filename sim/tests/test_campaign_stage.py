@@ -12,14 +12,15 @@ naming a file that is neither, stops ``stage`` with a one-line refusal.
 ``local <unit-id>`` is the one run a shared host allows. Each campaign names
 the request its unit was staged in -- bias-gen and rx-front-end look the
 unit's group up in ``units.json`` through ``harness.batch.run_grouped_local``
-(issue #117) -- and ``harness.batch.run_local`` (issue #81) cuts that request
-to the one deck and runs it.
+(issue #117), tx-line-driver the phase in ``units-<phase>.json`` (issue #132)
+-- and ``harness.batch.run_local`` (issue #81) cuts that request to the one
+deck and runs it.
 
 ``submit`` of the two TX campaigns (``sim/tx-line-driver`` and
 ``sim/tx-edge-10baset``) goes through one executor, ``harness.batch.run_fleet``
-(issue #140): the command prefix, the output flags and the capture of both
-streams are compared here campaign by campaign, with ``klt sim`` stubbed, and
-differ only in the job flags each campaign passes.
+(issue #140): the command and the capture of both streams are compared here
+campaign by campaign, with ``klt sim`` stubbed. The line driver's ``submit``
+is per phase and resumable, and keeps a launch record around that executor.
 """
 
 from __future__ import annotations
@@ -60,10 +61,11 @@ def _stage(module, campaign_name: str):
 
 
 def _staged(module):
-    """``(request, [(unit id, deck text)])`` for every request ``stage`` wrote."""
+    """``(request, [(unit id, deck text, deck directory)])`` for every request ``stage`` wrote."""
     for path in sorted(module.BUILD.glob("*.request.json")):
         request = json.loads(path.read_text())
-        yield request, [(unit["id"], (module.BUILD / unit["deck"]).read_text()) for unit in request["decks"]]
+        yield request, [(unit["id"], (module.BUILD / unit["deck"]).read_text(), (module.BUILD / unit["deck"]).parent)
+                        for unit in request["decks"]]
 
 
 @pytest.mark.parametrize("campaign_name", CAMPAIGNS)
@@ -74,12 +76,12 @@ def test_staged_decks_include_only_pdk_files_and_staged_inputs(campaign_name, mo
     pdk_root = f"$PDK_ROOT/{module.PDK_REL}/"
     for request, units in _staged(module):
         assert request["backend"] == "batch" and request["models"]["pdk"] == module.PDK_REL
-        for uid, deck in units:
+        for uid, deck, deck_dir in units:
             decks += 1
             targets = INCLUDE.findall(deck)
             assert any(t.startswith(pdk_root) for t in targets), uid
             for target in targets:
-                in_pdk, staged = target.startswith(pdk_root), ("/" not in target and (module.STAGE / target).is_file())
+                in_pdk, staged = target.startswith(pdk_root), ("/" not in target and deck_dir.joinpath(target).is_file())
                 assert in_pdk or staged, (uid, target)
             assert not re.findall(r'"(/[^"]*)"', deck), uid
     assert decks
@@ -206,53 +208,88 @@ def test_local_refuses_a_unit_that_was_not_staged(campaign_name, own, monkeypatc
     assert str(refused.value) == "no unit 'zzz'"
 
 
-#: The TX campaigns' ``submit`` and the job flags each adds to the shared
-#: command; the edge campaign alone caps concurrent jobs (issue #140).
-TX_SUBMITS = (("tx-line-driver", ["--max-units-per-job", "17"]),
-              ("tx-edge-10baset", ["--max-units-per-job", "16", "--max-concurrent-jobs", "2"]))
+#: The TX campaigns' ``submit``: the job flags each adds to the shared command,
+#: and where its run goes under the build tree (units, report, transcript,
+#: stdout).  The line driver submits one phase at a time (issue #132).
+TX_SUBMITS = (
+    ("tx-line-driver", ["--max-units-per-job", "91", "--max-concurrent-jobs", "2"],
+     ("fleet-trim", "fleet-report-trim.json", "transcript-trim.log", "stdout-trim.json"), "klt sim trim"),
+    ("tx-edge-10baset", ["--max-units-per-job", "16", "--max-concurrent-jobs", "2"],
+     ("fleet", "fleet-report.json", "fleet-transcript.log", "fleet-stdout.json"), "klt sim"))
 #: (klt exit, klt stdout, klt stderr): a run that returned, and a launch the
 #: fleet refused before writing a report.
-OUTCOMES = ((0, '{"units": []}', "klt: launched\n"), (4, "", "batch_no_capacity: full\n"))
+OUTCOMES = ((0, '{"units": []}', "klt: launched\n"), (4, "", '{"message": "batch_no_capacity: full"}\n'))
 
 
-def _submitted(module, monkeypatch, code, stdout, stderr):
-    """The campaign's ``submit`` on a staged request with ``klt sim`` stubbed:
-    what the stub was given."""
-    module.BUILD.mkdir(parents=True)
-    request = module.BUILD / "tx.request.json"
-    request.write_text("{}")
-    (module.BUILD / "fleet-transcript.log").write_text("stale\n")
+def _klt_stub(module, monkeypatch, code, stdout, stderr, report=None):
+    """Stub ``klt sim`` for the campaign's ``submit``; returns what it was given."""
     seen = {}
 
     def fake_run(command, **kwargs):
         seen.update(command=command, **kwargs)
         kwargs["stderr"].write(stderr)
+        if report is not None:
+            Path(command[command.index("--report-out") + 1]).write_text(report)
         return SimpleNamespace(returncode=code, stdout=stdout)
 
     monkeypatch.setattr(module.batch.subprocess, "run", fake_run)
-    assert module.submit(request) == code
     return seen
 
 
-@pytest.mark.parametrize("campaign_name, job_flags", TX_SUBMITS)
+@pytest.mark.parametrize("campaign_name, job_flags, paths, label", TX_SUBMITS)
 @pytest.mark.parametrize("code, stdout, stderr", OUTCOMES)
 def test_submit_runs_the_staged_request_on_the_fleet_and_keeps_klts_streams(
-        campaign_name, job_flags, code, stdout, stderr, monkeypatch, tmp_path, capsys):
+        campaign_name, job_flags, paths, label, code, stdout, stderr, monkeypatch, tmp_path, capsys):
     """Both TX campaigns share ``harness.batch.run_fleet``: the same command
-    prefix, output flags and capture under the build tree, run from the repo,
-    and only their job flags differ. A nonzero exit that left no report comes
-    back as the code with the transcript of why, in place of the previous one."""
+    prefix, output flags and capture, run from the repo. A nonzero exit that
+    left no report comes back as the code with the transcript of why."""
     module = _campaign(campaign_name, monkeypatch, tmp_path)
-    seen = _submitted(module, monkeypatch, code, stdout, stderr)
+    module.BUILD.mkdir(parents=True)
+    outdir, report, transcript, stdout_name = (module.BUILD / name for name in paths)
+    request = module.BUILD / "trim.request.json"
+    request.write_text('{"decks": []}')
+    seen = _klt_stub(module, monkeypatch, code, stdout, stderr)
+    assert module.submit("trim" if campaign_name == "tx-line-driver" else request) == code
     assert seen["command"] == [
-        "klt", "sim", str(module.BUILD / "tx.request.json"), "--backend", "batch", "--wait-for-capacity", "600",
-        *job_flags, "--format", "json", "-o", str(module.OUT), "--report-out", str(module.BUILD / "fleet-report.json")]
+        "klt", "sim", str(request), "--backend", "batch", "--wait-for-capacity", "600",
+        *job_flags, "--format", "json", "-o", str(outdir), "--report-out", str(report)]
     assert seen["cwd"] == module.REPO and seen["check"] is False
-    assert ("--max-concurrent-jobs" in seen["command"]) == (campaign_name == "tx-edge-10baset")
-    assert not (module.BUILD / "fleet-report.json").exists()
-    assert (module.BUILD / "fleet-transcript.log").read_text() == stderr
-    assert (module.BUILD / "fleet-stdout.json").read_text() == stdout
-    assert capsys.readouterr().out == f"klt sim exit {code}; transcript {module.BUILD / 'fleet-transcript.log'}\n"
+    assert not report.exists()
+    assert transcript.read_text() == stderr
+    assert stdout_name.read_text() == stdout
+    assert capsys.readouterr().out == f"{label} exit {code}; transcript {transcript}\n"
+
+
+def test_tx_line_driver_submit_keeps_its_launch_record_and_resume_guard(monkeypatch, tmp_path):
+    """The transcript is appended across launches and only this launch's error
+    is recorded; a report is bound to the launch that wrote it; ``--resume`` is
+    passed through, and refused once the staged request has changed."""
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    module.BUILD.mkdir(parents=True)
+    request = module.BUILD / "trim.request.json"
+    request.write_text('{"decks": []}')
+    identity = module.batch.request_identity(request)
+    launch = module.BUILD / "launch-trim.json"
+
+    _klt_stub(module, monkeypatch, 4, "", '{"message": "full"}\n')
+    assert module.submit("trim") == 4
+    assert json.loads(launch.read_text()) == {"request_sha256": identity, "exit_code": 4, "error": "full"}
+
+    _klt_stub(module, monkeypatch, 3, "", "klt: died\n")
+    assert module.submit("trim") == 3
+    assert json.loads(launch.read_text()) == {"request_sha256": identity, "exit_code": 3}
+    assert (module.BUILD / "transcript-trim.log").read_text() == '{"message": "full"}\nklt: died\n'
+
+    seen = _klt_stub(module, monkeypatch, 0, "", "", report='{"units": []}')
+    assert module.submit("trim", resume=True) == 0
+    assert "--resume" in seen["command"]
+    assert json.loads(launch.read_text())["report_sha256"] == module.sha256_file(module.BUILD / "fleet-report-trim.json")
+
+    request.write_text('{"decks": [], "changed": true}')
+    seen = _klt_stub(module, monkeypatch, 0, "", "")
+    with pytest.raises(SystemExit, match="Refusing resume"):
+        module.submit("trim", resume=True)
+    assert not seen
 
 
 def test_rx_local_refuses_a_replay_unit_before_line_waveforms_exist(monkeypatch, tmp_path):
@@ -333,9 +370,10 @@ def test_the_tx_record_reads_the_shared_fleet_summary(monkeypatch, tmp_path):
               "environment": {"remote": {"shards": [{"job_id": "klt-sim-1", "state": "done"},
                                                     {"job_id": "klt-sim-2", "state": "failed",
                                                      "remote": {"error": "shared vCPU budget exceeded"}}]}}}
-    assert module.grid_lines(module.fleet_summary(report), {}) == [
-        "- **Fleet grid**: error: 45 submitted / 40 passed / 5 errored / 0 timed out; "
-        "1 of 2 shards reported an error, 1 of them the shared vCPU budget",
+    assert module.grid_lines({"trim+trim_real": report, "mlt3": {}}, {}) == [
+        "- **Fleet grid (trim+trim_real)**: error: 45 submitted / 40 passed / 5 errored / 0 timed out; "
+        "1 of 2 shards reported an error, 1 of them the fleet's capacity; jobs klt-sim-1, klt-sim-2",
+        "- **Fleet grid (mlt3)**: not submitted; pending, not passed",
         "- **Units tabulated below**: 0, of which 0 are single local debug points"]
 
 
@@ -359,3 +397,117 @@ def test_rx_stage_hashes_the_bytes_it_composed_from(monkeypatch, tmp_path):
     module.stage()
     inputs = json.loads((module.STAGE / module.INPUTS).read_text())["ac_tt_27c_3.30v"]["files"]
     assert inputs[module.repo_path(manifest)] == hashlib.sha256(original).hexdigest()
+
+
+def test_tx_results_require_matching_successful_complete_receipts(monkeypatch, tmp_path):
+    """A failed retry or a partial stdout cannot qualify a code or count toward coverage."""
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    phase = "trim"
+    request = module.stage(None, [phase])
+    uid = "trim_tt_27c_3.30v"
+    units = json.loads((module.BUILD / f"units-{phase}.json").read_text())
+    meta = units[uid]
+    inputs = json.loads((module.BUILD / f"inputs-{phase}.json").read_text())[phase]
+    values = {key: 0.0 for key in inputs["measure"]}
+    values["transient_end"] = inputs["stop_s"]
+    for mode, nominal in (("100", 1.0), ("10", 2.5)):
+        for c in range(64):
+            for pol, sign in (("pos", 1), ("neg", -1)):
+                values[f"c{mode}_{c}_{pol}"] = sign * nominal * (0.55 + 0.0145 * c)
+    tree = module.BUILD / f"fleet-{phase}" / uid
+    tree.mkdir(parents=True)
+    receipt = {"record_version": 1, "key": {"deck": f"{uid}.spice",
+                "deck_sha256": meta["deck_sha256"], "includes": meta["includes"]}}
+    good = {"id": uid, "status": "pass", "exit_code": 0, "timed_out": False,
+            "missing_outputs": [], "deck_sha256": meta["deck_sha256"]}
+    report_path = module.BUILD / f"fleet-report-{phase}.json"
+
+    def write(result, measurements=values, *, key=receipt["key"]):
+        for stream in ("stdout.bin", module.SCALARS):
+            (tree / stream).write_text("".join(f"m_{name} = {value:.15g}\n" for name, value in measurements.items()))
+        hashes = {module.SCALARS: module.sha256_file(tree / module.SCALARS)}
+        (tree / "unit.json").write_text(json.dumps({**receipt, "key": key, "result": result, "output_sha256": hashes}))
+        report_path.write_text(json.dumps({"units": [result]}))
+        (module.BUILD / f"launch-{phase}.json").write_text(json.dumps({
+            "request_sha256": module.batch.request_identity(request),
+            "report_sha256": module.sha256_file(report_path),
+        }))
+        return module.load_units()[0]
+
+    valid = write(good)
+    assert valid[uid]["graded"] and valid[uid]["row26"]["passed"]
+    assert module.codes_of(valid)["ideal"]["tt"] == {"100": 31, "10": 31}
+    for bad in ({"status": "error"}, {"exit_code": 1}, {"timed_out": True},
+                {"missing_outputs": ["something"]}, {"deck_sha256": "other"}, {"stdout_partial": True}):
+        rejected = write({**good, **bad})
+        assert not rejected[uid]["graded"] and "trim" not in rejected[uid]
+        assert not module.codes_of(rejected)["ideal"]
+    missing = dict(values)
+    missing.pop("vgs100p_min")
+    assert not write(good, missing)[uid]["graded"]
+    short = dict(values, transient_end=inputs["stop_s"] / 2)
+    assert not write(good, short)[uid]["graded"]
+    assert not write(good, key={**receipt["key"], "includes": {}})[uid]["graded"]
+
+    # Another point's scalar stream is not the one the receipt hashed.
+    write(good)
+    (tree / module.SCALARS).write_text((tree / module.SCALARS).read_text() + "m_c100_0_pos = 0.1\n")
+    assert not module.load_units()[0][uid]["graded"]
+    assert f"print m_vgs100p_min >> {module.SCALARS}" in (module.BUILD / f"stage-{phase}" / f"{uid}.spice").read_text()
+
+    # Restaging the same unit ID with changed deck contents cannot lend the old
+    # output a code, even if the report and receipt still claim success.
+    write(good)
+    deck = module.BUILD / f"stage-{phase}" / f"{uid}.spice"
+    deck.write_text(deck.read_text() + "\n* changed deck\n")
+    assert not module.load_units()[0][uid]["graded"]
+
+
+def test_tx_missing_code_pair_never_stages_enabled_traffic(monkeypatch, tmp_path):
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    path = module.stage({"ideal": {"tt": {"100": 30, "10": None}}}, ["mlt3", "10baset_real"])
+    assert json.loads(path.read_text())["decks"] == []
+    assert all(meta["unprovisioned"] for meta in json.loads((module.BUILD / "units-mlt3+10baset_real.json").read_text()).values())
+
+
+def test_tx_signed_limits_and_missing_terminals(monkeypatch, tmp_path):
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    tb = module.tb_mod.load(SIM_DIR / "tx-driver-mlt3/testbench")
+    checks = tb.checks
+    assert checks["pcsp_vgs_min"]["min"] == -3.63
+    assert checks["pas100n_vdb_min"]["min"] == -0.3
+    assert checks["mpmode_vdb_max"]["max"] == 0.3
+    assert checks["pas100n_vgb_max"]["max"] == 6.0
+    selected = {key: checks[key] for key in ("pcsp_vgs_min", "pas100n_vdb_min", "mpmode_vdb_max")}
+    valid = {"pcsp_vgs_min": -1.8, "pas100n_vdb_min": -0.1, "mpmode_vdb_max": 0.1}
+    assert not module.check_failures(selected, valid)
+    assert set(module.check_failures(selected, {**valid, "pas100n_vdb_min": -0.31})) == {"pas100n_vdb_min"}
+    assert set(module.check_failures(selected, {"pcsp_vgs_min": -1.8})) == {"pas100n_vdb_min", "mpmode_vdb_max"}
+
+
+def test_tx_miss_sizes_and_equal_code_mean_step(monkeypatch, tmp_path):
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    assert module.amplitude_misses("row 9", [{"v": 0.905224, "t": 1e-6}], 0.95, 1.05, "hold")[0][-1] == "44.8 mV under"
+    assert module.amplitude_misses("row 14", [{"v": -2.9, "t": 1e-6}], 2.2, 2.8, "link pulse")[0][-1] == "100 mV over"
+    assert module.mean_step({"c100_63_pos": 1.6, "c100_0_pos": 0.5,
+                             "c100_63_neg": -1.7, "c100_0_neg": -0.5}, "100", 1.0) == pytest.approx(2.3 / 126)
+
+
+def test_tx_unsettled_reference_cannot_provision_even_with_all_trim_samples(monkeypatch, tmp_path):
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    module.stage(None, ["trim_real"])
+    uid = "trim_real_fs_27c_3.30v"
+    meta = json.loads((module.BUILD / "units-trim_real.json").read_text())[uid]
+    inputs = json.loads((module.BUILD / "inputs-trim_real.json").read_text())["trim_real"]
+    measurements = {key: 0.0 for key in inputs["measure"]}
+    measurements["transient_end"] = inputs["stop_s"]
+    for mode in ("100", "10"):
+        measurements[f"ready{mode}_late"] = 0.002
+        measurements[f"ready{mode}_min"] = 0.002
+        measurements[f"ready{mode}_max"] = 0.002
+    measurements["ready100_min_error"] = 0.25
+    tree = tmp_path / "sim-result"
+    tree.mkdir()
+    (tree / module.SCALARS).write_text("".join(f"m_{k} = {v:.15g}\n" for k, v in measurements.items()))
+    with pytest.raises(module.Ungradable, match="reference not ready"):
+        module.grade_candidate(meta, inputs, tree)

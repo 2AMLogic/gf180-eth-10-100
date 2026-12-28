@@ -189,9 +189,11 @@ def stage() -> Path:
 
 
 def submit(request_path: Path) -> int:
-    return batch.run_fleet(request_path, BUILD, REPO,
-                           job_flags=("--max-units-per-job", str(DECKS_PER_JOB),
-                                      "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS)))
+    code, _ = batch.run_fleet(
+        request_path, REPO, outdir=OUT, report_path=BUILD / "fleet-report.json",
+        transcript=BUILD / "fleet-transcript.log", stdout_path=BUILD / "fleet-stdout.json",
+        job_flags=("--max-units-per-job", str(DECKS_PER_JOB), "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS)))
+    return code
 
 
 def run_local(unit: str) -> int:
