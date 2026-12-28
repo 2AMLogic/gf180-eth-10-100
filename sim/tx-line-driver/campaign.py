@@ -549,7 +549,7 @@ def grid_lines(fleets: dict[str, dict], units: dict[str, dict]) -> list[str]:
     lines = [] if fleets else ["- **Fleet grid**: not submitted for this record. The 45-point grid is pending, not passed."]
     for phase, fleet in fleets.items():
         if fleet.get("status") == "launch failed":
-            lines.append(f"- **Fleet grid ({phase})**: launch failed: {fleet.get('error')}; 0 units executed, grid pending.")
+            lines.append(f"- **Fleet grid ({phase})**: launch failed: {fleet.get('error')}; 0 verified fleet units, grid pending.")
             continue
         summary = fleet_summary(fleet)
         if summary is None:
