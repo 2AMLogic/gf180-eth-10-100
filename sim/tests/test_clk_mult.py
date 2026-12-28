@@ -1008,7 +1008,7 @@ def test_early_pulse_narrowing_is_not_reported_as_acquisition(tmp_path):
     width, so it goes quiet at reset release, long before L4 is met."""
     lock = testbench.load(SIM_DIR / "clk-mult-lock")
     discriminator = [line for line in gen_tb.circuit()
-                     if line.split()[0] in ("Eup", "Edn", "Tup", "Tdn", "Rdup", "Rddn", "Bgl")]
+                     if line.split()[0] in ("Eup", "Edn", "Bup", "Bdn", "Cup", "Cdn", "Bgl")]
     analyses = [*gen_tb.sample_intervals(), *gen_tb.last_wide_pulse_lines(),
                 next(line for line in lock.analyses if line.startswith("let t_wide_last_rel ="))]
     got = measure(tmp_path, [
@@ -1126,7 +1126,7 @@ def test_the_headroom_bench_bids_the_pump_copies_from_the_design_bias_up_to_the_
     assert "{vdd_val" not in "\n".join(line for line in lines if not line.startswith("Vdd "))
     assert "MBN nb nb 0 0 nfet_03v3 w=20u l=1u" in lines and "XB nb pb vdd 0 pll_bias" in lines
     spec = headroom.manifest(3.63)
-    assert spec["analyses"][0] == "op" and len(spec["measure"]) == len(headroom.STEPS) * 10
+    assert spec["analyses"][0] == "op" and len(spec["measure"]) == len(headroom.STEPS) * 11
     assert spec["analyses"].count("op") == len(headroom.STEPS) and "alter vctl dc = 3.43" in spec["analyses"]
     assert "let src_vds = abs(@m.xpup.mpl[vds])" in spec["analyses"] and "let i_dn5 = op6.i_dn" in spec["analyses"]
     assert [spec["analyses"].index(f"let {name}0 = op1.{name}") < spec["analyses"].index("let i_dn5 = op6.i_dn")

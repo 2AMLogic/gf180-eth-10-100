@@ -65,7 +65,9 @@ def fragment(vdd: float) -> str:
              "Vdd vdd 0 {vdd_val}", "Iunit 0 nb 50u", "MBN nb nb 0 0 nfet_03v3 w=20u l=1u",
              "XB nb pb vdd 0 pll_bias",
              f"Vctl ctl 0 {controls(vdd)[0]!r}", "Vcup cup ctl 0", "Vcdn cdn ctl 0",
-             "Xpup vdd 0 nb pb cup vdd 0 pll_cp", "Xpdn 0 vdd nb pb cdn vdd 0 pll_cp"]
+             "Xpup vdd 0 nb pb cup vdd 0 pll_cp", "Xpdn 0 vdd nb pb cdn vdd 0 pll_cp",
+             "* an idle copy, both halves turned to the dummy node, as between pulses in the loop",
+             "Vci ci ctl 0", "Xidle 0 0 nb pb ci vdd 0 pll_cp"]
     return "\n".join(lines) + "\n"
 
 
@@ -77,7 +79,8 @@ READINGS = (
     ("src_vds", "abs(@m.xpup.mpl[vds])"), ("src_vdsat", "abs(@m.xpup.mpl[vdsat])"),
     ("srcsw_vds", "abs(@m.xpup.mpu[vds])"), ("srcsw_vdsat", "abs(@m.xpup.mpu[vdsat])"),
     ("snksw_vds", "abs(@m.xpdn.mnu[vds])"), ("snksw_vdsat", "abs(@m.xpdn.mnu[vdsat])"),
-    ("snk_vds", "abs(@m.xpdn.mns[vds])"), ("snk_vdsat", "abs(@m.xpdn.mns[vdsat])"))
+    ("snk_vds", "abs(@m.xpdn.mns[vds])"), ("snk_vdsat", "abs(@m.xpdn.mns[vdsat])"),
+    ("dm_err", "v(xidle.dm)-v(ci)"))
 
 
 def manifest(vdd: float) -> dict:
@@ -183,12 +186,15 @@ def collect(units=None) -> int:
              "from an ideal 50 uA. A device is in saturation while |VDS| exceeds |VDSAT| (ngspice's operating-point "
              "`vdsat`). The M4 upper control limit holds at a point when, at VDD - 0.2 V, the source mirror is in "
              f"saturation and both halves deliver within {PLATEAU_TOL:.0%} of their current at "
-             f"{STEPS[REFERENCE_STEP]:g} V.", "",
+             f"{STEPS[REFERENCE_STEP]:g} V. A third, idle copy gives the error of the follower that holds "
+             "the dummy node at the control voltage.", "",
              "| point | control (V) | I up (µA) | I dn (µA) | source mirror \\|VDS\\| / \\|VDSAT\\| (V) | "
              "source pair \\|VDS\\| / \\|VDSAT\\| (V) | sink pair \\|VDS\\| / \\|VDSAT\\| (V) | "
-             "sink mirror \\|VDS\\| / \\|VDSAT\\| (V) | in saturation (source mirror, source pair, sink pair, sink mirror) | "
-             f"currents within {PLATEAU_TOL:.0%} of the {STEPS[REFERENCE_STEP]:g} V row; on the M4 limit row, whether the limit holds |",
-             "|" + "---|" * 10]
+             "sink mirror \\|VDS\\| / \\|VDSAT\\| (V) | in saturation (source mirror, source pair, sink pair, sink mirror; "
+             "a pair in its triode region is a closed switch) | "
+             f"currents within {PLATEAU_TOL:.0%} of the {STEPS[REFERENCE_STEP]:g} V row; on the M4 limit row, whether the limit holds | "
+             "idle dummy node minus control (mV) |",
+             "|" + "---|" * 11]
     last = len(STEPS) - 1
     for point, ref, vdd in units:
         row = rows.get(point.corner_id) or {"status": "missing", "measurements": {}}
@@ -200,7 +206,10 @@ def collect(units=None) -> int:
             control = vdd - 0.2 if vctl is None else vctl
             try:
                 pairs = [(m[f"{name}_vds{k}"], m[f"{name}_vdsat{k}"]) for name in ("src", "srcsw", "snksw", "snk")]
-                flags = ["yes" if vds > vdsat else "**no**" for vds, vdsat in pairs]
+                # a pair's output transistor is a closed switch over most of the
+                # range, so its triode region is not a loss; a mirror's is
+                flags = ["yes" if vds > vdsat else label for (vds, vdsat), label in
+                         zip(pairs, ("**no**", "triode", "triode", "**no**"))]
                 ref_up, ref_dn = m[f"i_up{REFERENCE_STEP}"], m[f"i_dn{REFERENCE_STEP}"]
                 up, dn = m[f"i_up{k}"], m[f"i_dn{k}"]
                 plateau = abs(up - ref_up) <= PLATEAU_TOL * abs(ref_up) and abs(dn - ref_dn) <= PLATEAU_TOL * abs(ref_dn)
@@ -211,7 +220,7 @@ def collect(units=None) -> int:
                     '**M4 limit holds**' if flags[0] == "yes" and plateau else '**M4 limit does not hold**')
                 lines.append(f"| {point.corner_id} | {control:.2f}{', M4 limit' if vctl is None else ''} | "
                              f"{up * 1e6:.3f} | {dn * 1e6:.3f} | " + " | ".join(cells)
-                             + f" | {', '.join(flags)} | {verdict} |")
+                             + f" | {', '.join(flags)} | {verdict} | {m[f'dm_err{k}'] * 1e3:+.1f} |")
             except (KeyError, ZeroDivisionError) as exc:
                 lines.append(f"| {point.corner_id} | {control:.2f} | — | — | — | — | — | — | missing {exc} |")
     records = SIM / "clk-mult-lock" / "records"

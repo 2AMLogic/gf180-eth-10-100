@@ -85,24 +85,45 @@ XNB na rst_n clr vdd vss pll_nand2
 * Current-steering pump keyed to the bias entry: NB is the NMOS mirror gate,
 * PB the PMOS one. Each half is a 1:16 copy of the 50 uA reference (drawn
 * 3.125 uA) feeding a differential pair that sends its current to the output
-* or to a dummy load that is a copy of the other half's mirror, so no node
-* between a mirror and the output swings rail to rail and the charge per pulse
-* follows the pulse width (DR-0005 L1). UP turns the source pair to OUT, DN
-* the sink pair; each gate drive passes through one inverter of its own, so
-* the halves switch alike. The source half needs VDD - VCTL above its
-* mirror's saturation voltage, the sink half VCTL above the sink mirror's.
+* or to the dummy node DM. UP turns the source pair to OUT, DN the sink pair;
+* each gate drive passes through one inverter of its own, so the halves
+* switch alike (DR-0005 L1).
+*
+* DM is shared by both halves and held at OUT by a unity-gain follower, so a
+* pair's common source does not move when its current changes sides. Without
+* the follower the two mirrors' mismatch drives a dummy node to a rail and
+* every pulse then charges that pair's common source from the filter. The
+* follower is two five-transistor amplifiers in parallel, one with an NMOS
+* input pair and one with a PMOS pair, to cover the control range; the MIM
+* capacitor on DM (about 2 pF) supplies the switching charge. The source half
+* needs VDD - VCTL above its mirror's saturation voltage, the sink half VCTL
+* above the sink mirror's.
 .subckt pll_cp up dn nb pb out vdd vss
 XIUP up upb vdd vss pll_inv p_wn=2u p_wp=5u
 XIDN dn dnb vdd vss pll_inv p_wn=2u p_wp=5u
 MPL ps pb vdd vdd pfet_03v3 w=80u l=10u
-MPU out upb ps vdd pfet_03v3 w=12u l=0.5u
-MPD pd up ps vdd pfet_03v3 w=12u l=0.5u
-MND pd nb vss vss nfet_03v3 w=12.5u l=10u
+MPU out upb ps vdd pfet_03v3 w=2u l=0.3u
+MPD dm up ps vdd pfet_03v3 w=2u l=0.3u
 MNS ns nb vss vss nfet_03v3 w=12.5u l=10u
-MNU out dn ns vss nfet_03v3 w=6u l=0.5u
-MNL nd dnb ns vss nfet_03v3 w=6u l=0.5u
-MPB nd pb vdd vdd pfet_03v3 w=80u l=10u
+MNU out dn ns vss nfet_03v3 w=1u l=0.3u
+MNL dm dnb ns vss nfet_03v3 w=1u l=0.3u
+XF out dm nb pb vdd vss pll_follow
+XCD dm vss cap_mim_2f0_m3m4_noshield c_width=32u c_length=32u m=1
 .ends pll_cp
+
+* Unity-gain follower of the pump's dummy node, about 10 uA in each tail.
+.subckt pll_follow in out nb pb vdd vss
+MNT tn nb vss vss nfet_03v3 w=4u l=1u
+MN1 a in tn vss nfet_03v3 w=8u l=1u
+MN2 out out tn vss nfet_03v3 w=8u l=1u
+MP3 a a vdd vdd pfet_03v3 w=10u l=1u
+MP4 out a vdd vdd pfet_03v3 w=10u l=1u
+MPT tp pb vdd vdd pfet_03v3 w=25.6u l=1u
+MP1 b in tp vdd pfet_03v3 w=20u l=1u
+MP2 out out tp vdd pfet_03v3 w=20u l=1u
+MN3 b b vss vss nfet_03v3 w=4u l=1u
+MN4 out b vss vss nfet_03v3 w=4u l=1u
+.ends pll_follow
 
 * ------------------------------------------------------------------ bias entry
 

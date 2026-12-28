@@ -15,8 +15,8 @@ in 20 ns, no ``.ic``, no ``uic``).
 filter capacitors at the specified start voltage:
 
 * a pulse-width discriminator (``Bgl``): ``g`` is high while ``RST_N`` is low
-  or while an UP or DN pulse has lasted ``lock_tol`` (an ideal delay line
-  holds the pulse back by ``lock_tol``); ``t_wide_last``, the last falling
+  or while an UP or DN pulse has lasted ``lock_tol`` (the pulse
+  charges a capacitor whose voltage passes a threshold after ``lock_tol``); ``t_wide_last``, the last falling
   edge of ``g``, is one of the three inputs of the lock time below;
 * the lock time: over every comparison slot from the reset release to the
   reference step, each slot's paired phase error, every 256-period CLK0 mean
@@ -247,14 +247,16 @@ def circuit(freeze_vctl: float | None = None, with_step: bool = True, t_stop: fl
         ]
     half = "{vdd_val/2}"
     lines += [
-        "* pulse-width discriminator: g is high in reset and while UP or DN has lasted lock_tol",
+        "* pulse-width discriminator: g is high in reset and while UP or DN has lasted lock_tol.",
+        "* Each pulse charges 1 pF at 1 mA (1 V per ns) and a 10 ps discharge follows its end.",
+        "* No delay line: its breakpoints are kept out of the adaptive step.",
         "Eup upc 0 xdut.up 0 1",
         "Edn dnc 0 xdut.dn 0 1",
-        f"Tup upc 0 dup 0 z0=1k td={_e(LOCK_TOL)}",
-        f"Tdn dnc 0 ddn 0 z0=1k td={_e(LOCK_TOL)}",
-        "Rdup dup 0 1k",
-        "Rddn ddn 0 1k",
-        f"Bgl g 0 V = ((v(upc)>{half}) && (v(dup)>{half})) || ((v(dnc)>{half}) && (v(ddn)>{half})) "
+        f"Bup 0 rup I = v(upc)>{half} ? 1m : -0.1*v(rup)",
+        f"Bdn 0 rdn I = v(dnc)>{half} ? 1m : -0.1*v(rdn)",
+        "Cup rup 0 1p",
+        "Cdn rdn 0 1p",
+        f"Bgl g 0 V = (v(rup)>{_e(round(LOCK_TOL * 1e9, 6))}) || (v(rdn)>{_e(round(LOCK_TOL * 1e9, 6))}) "
         "|| (v(rst_n)<0.8) ? 1 : 0",
     ]
     if with_step:
@@ -278,7 +280,9 @@ def circuit(freeze_vctl: float | None = None, with_step: bool = True, t_stop: fl
             "Xcal calp calp oc_p oc_n calvdd 0 ctlc vco_delay_cell",
             "Ical oc_p oc_n dc 0 ac 1",
             "* Held-on pump replicas for the DC plateau at the measured pre-step bias.",
-            "Vnbcal nbcal 0 0", "Vpbcal pbcal 0 0",
+            "* off during the transient (NMOS gate low, PMOS gate at the rail); the",
+            "* operating point alters both to the measured bias",
+            "Vnbcal nbcal 0 0", "Vpbcal pbcal 0 {vdd_val}",
             "Xpup calvdd 0 nbcal pbcal cup calvdd 0 pll_cp",
             "Xpdn 0 calvdd nbcal pbcal cdn calvdd 0 pll_cp",
             "Vcup cup ctlc 0", "Vcdn cdn ctlc 0",
