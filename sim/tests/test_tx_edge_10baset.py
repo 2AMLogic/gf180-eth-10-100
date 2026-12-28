@@ -585,7 +585,7 @@ def test_campaign_record_tabulates_frames_pulses_the_control_and_the_half_step(m
     t, v = pulses(2)
     link = tw.grade_10baset_timing(tw.measure_pulse_timing(t, v, limits, levels=[-A, A]), limits).as_dict()
     units[campaign.uid("link", base)] = {"bench": "link", "experiment": "tx-edge-link", "point": base.as_dict(),
-                                         "params": {"code100": 0, "code10": 37}, "status": "pass", "measurements": {}, "row15": link}
+                                         "params": {"code100": 0, "code10": campaign.CODES["tt"]}, "status": "pass", "measurements": {}, "row15": link}
     rising = [k for k in range(1, len(LEVELS)) if LEVELS[k] > LEVELS[k - 1]]
     units[f"{campaign.uid('prbs', base)}_rise6"] = {**units[campaign.uid("prbs", base)], "fault": "rise6", "baseline": campaign.uid("prbs", base),
                                                      "row15": _graded(LEVELS, delays={k: 6 * NS for k in rising})}
@@ -595,7 +595,7 @@ def test_campaign_record_tabulates_frames_pulses_the_control_and_the_half_step(m
              "environment": {"engine_version": "47", "remote": {"shards": [{"job_id": "klt-sim-x", "state": "passed"}]}}}
     text = campaign.write_record(fleet, units, "why").read_text()
     assert "28 submitted / 28 passed / 0 errored / 0 timed out; 0 of 1 shard(s)" in text
-    assert "| pseudorandom | ss | 125 C | 2.97 V | 44 | 1024 |" in text
+    assert "| pseudorandom | ss | 125 C | 2.97 V | 31 | 1024 |" in text
     assert text.count("| pass |") == 20    # the twenty frame units; the link pulses are tabulated, not verdicted
     assert "| FLP |" in text and "| NLP |" in text
     assert "| rising edges +6 ns |" in text and "a difference of 6.0" in text and "reports the shifted unit as a jitter miss" in text
