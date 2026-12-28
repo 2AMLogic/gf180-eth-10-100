@@ -118,7 +118,13 @@ but that record's bench stepped the reference at 42 µs, which left 1.3 µs of
 the 5 µs hold: **recorded as a miss** there. The step was moved to 52 µs and
 the group run again (see below); the criterion is unchanged.
 
-@@FLOOR@@
+With the 52 µs step, record
+[`20261228-203044-284724b`](../../sim/clk-mult-lock/records/20261228-203044-284724b.md)
+passes as a whole: every near-lock start and the 0.9 V start meet L4 (the
+latter after 40.7 µs, held 11.3 µs, mean phase error −0.12 ns, VCTL 1.867 V,
+ripple 0.3 mV) and every R = 0 twin fails on the same bench and criterion. The
+near-lock figures in the table above are unchanged in it. The netlist is the
+same in both records.
 
 ### L2 — Dividers and buffers
 
@@ -131,7 +137,7 @@ record's control voltage the buffered ring runs 24 % slower than the bare one
 (95 MHz against 125 MHz at tt, 1.52 V), putting the estimated TT lock point
 about 0.2 V higher than the bare-ring value. The lock bench measures the
 buffered gain and control voltage (`kvco`, `vctl_avg`). In lock record
-`20261228-195347-671acc1` the control voltage is 1.776 V at tt, 1.335 V at
+`20261228-203044-284724b` the control voltage is 1.776 V at tt, 1.335 V at
 ff / −40 °C / 3.63 V, 2.442 V at ss / 125 °C / 3.63 V and 1.867 V at ss /
 −40 °C / 2.97 V. By DR-0002 M4's reckoning, the span from 0.9 V to VDD − 0.2 V,
 those leave 60 %, 83 %, 39 % and 48 % of the span above them and 40 %, 17 %,
@@ -154,7 +160,7 @@ the first trailing sample in the 5% band (±75 ps about the pre-step phase
 mean). If the final sample lies outside the band, the settling time is
 censored at the end of the window.
 
-**Measured.** Lock record `20261228-195347-671acc1` gives, at each locked
+**Measured.** Lock record `20261228-203044-284724b` gives, at each locked
 point, the pump plateaus, the buffered gain, and R, C1 and C2 measured on
 copies in the deck. The linear model on those values (lower figure with the
 source current, upper with the sink current) gives:
@@ -200,8 +206,7 @@ feedback edge within 2 ns with no slip, every complete 256-period CLK0 mean
 bounded by crossings in the interval lies within 500 ppm and no pump pulse is
 wide; a discriminator still high at the step leaves no lock. The loop counts
 as locked when that interval is at least 5 µs long (`lock_hold`); the near-
-lock benches step at 20 µs and the 0.9 V starts at 42 µs. In the lock record
-no unit holds the interval at all. The lock bench scores the final 64
+lock benches step at 20 µs and the 0.9 V starts at 52 µs. The lock bench scores the final 64
 comparison slots before the reference step. The discriminator must stay low
 throughout this interval. Each 40 ns slot must contain one REF-DIV and one
 feedback rising edge, and their absolute separation must be within 2 ns (a
@@ -297,7 +302,8 @@ Records of the current design (follower pump), all from the batch fleet:
 - `sim/clk-mult-lock/records/20261228-195347-671acc1` — lock at the four MOS
   and four passive points with R = 0 twins, and the 0.9 V start with the 42 µs
   step (L1, L3).
-@@EVID@@
+- `sim/clk-mult-lock/records/20261228-203044-284724b` — the same group with
+  the 0.9 V start's step at 52 µs: the lock record of this design (L1, L3).
 - `sim/clk-mult-jitter/records/20261228-200850-671acc1` — all 20 jitter units,
   with the noise densities of the standalone probe; superseded by the record
   with the measured densities for the figures, kept (L5).
