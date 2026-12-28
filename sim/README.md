@@ -318,13 +318,13 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   oscillator gain at the lock point, the filter's R and C measured on copies
   in the deck, and the delay cell's output-referred noise current there from
   `.noise`. Its corner set is tt, both gain extremes of the oscillator record
-  and ss / −40 °C / 2.97 V, each with an R = 0 twin, plus the four passive
-  corners at tt. `clk-mult-jitter/` starts from the lock point with one
-  `trnoise` current source per phase node (the delay cell's output-referred
-  thermal noise) and scores 2047 periods of CLK0 against the fitted grid: row
-  13's definition on the multiplier's clock, with a noise-off floor, a halved
-  timestep and a free-running oscillator as controls. Both are schematic
-  evidence and score no row.
+  and ss / −40 °C / 2.97 V, plus the four passive corners at TT. A separate
+  slow-cold unit starts both filter nodes at 0.9 V. Each has an R = 0 twin.
+  `clk-mult-jitter/` injects one seeded Gaussian current across each delay
+  cell's differential output. It qualifies lock over the same 2047 CLK0
+  periods used for the fitted-grid jitter measurement. The TT controls are
+  a noise-off floor, a halved timestep with the nominal noise realization,
+  and a free-running oscillator. Row 13 awaits a valid measurement.
 
 ## Running it
 

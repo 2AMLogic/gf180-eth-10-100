@@ -8,18 +8,18 @@
   python3 sim/clk-mult/campaign.py local <uid>    # one debug unit on this host
   python3 sim/clk-mult/campaign.py collect lock   # grade and write the record
 
-Groups: ``lock`` (the eight lock points of DR-0004 and their R = 0 twins) and
+Groups: ``lock`` (the eight near-lock starts, a 0.9 V slow-cold start and their R = 0 twins) and
 ``jitter`` (one noise realization at each of the four MOS lock points, the noise-off
-numerical floor at each, a tighter timestep at TT and a free-running
+numerical floor at TT, a paired tighter timestep at TT and a free-running
 oscillator at TT for context). The jitter decks take the clamp voltage and the
 noise density from ``gen_tb.py``'s estimate of the buffered ring's lock point;
-the lock record measures both, and the jitter record scales its figures by the
-measured density when the two differ.
+the lock bench measures both for comparison before the estimates are used as evidence.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import math
 import os
@@ -39,7 +39,7 @@ SIM = HERE.parent
 REPO = SIM.parent
 sys.path.insert(0, str(SIM))
 
-from harness import batch, pdk as pdk_mod, report, runner, testbench as tb_mod  # noqa: E402
+from harness import batch, pdk as pdk_mod, report, runner, testbench as tb_mod, toolchain  # noqa: E402
 from harness.corners import CORNERS, PvtPoint  # noqa: E402
 
 
@@ -65,7 +65,6 @@ CAPACITY_REFUSALS = {"batch_no_capacity", "batch_concurrency_cap"}
 JOB_ID = r"klt-sim-[0-9a-f]+"
 CAPACITY_WAIT_S = "1800"
 WORKERS = 8
-PDK = "gf180mcuD"
 REALIZATIONS = 1
 PDKT = {"tt": "typical", "ff": "ff", "ss": "ss", "res_ff": "typical", "res_ss": "typical",
         "mimcap_ff": "typical", "mimcap_ss": "typical"}
@@ -87,6 +86,10 @@ def lock_units() -> list[tuple[str, PvtPoint, dict]]:
         vc = gen_tb.clamp_voltage(vc_target, gen_tb.KVCO[ref])
         units.append((f"lock_{point.corner_id}", point, {"vc_start": vc, "r_zero": False}))
         units.append((f"rzero_{point.corner_id}", point, {"vc_start": vc, "r_zero": True}))
+        if ref == "ss_-40c_2.97v":
+            for prefix, r_zero in (("lock", False), ("rzero", True)):
+                units.append((f"{prefix}_floor_{point.corner_id}", point,
+                              {"vc_start": gen_tb.VC_LO, "r_zero": r_zero}))
     return units
 
 
@@ -97,12 +100,13 @@ def jitter_units() -> list[tuple[str, PvtPoint, dict]]:
         vc = gen_tb.clamp_voltage(vc_target, gen_tb.KVCO[ref])
         s1 = S_IN_ESTIMATE[ref]
         na = math.sqrt(s1 / (2 * gen_tb.JIT_NT))
-        for r in range(1, REALIZATIONS + 1):
-            units.append((f"jit_{point.corner_id}_r{r}", point, {"vc0": vc, "na": na, "tmax": gen_tb.JIT_TMAX}))
+        nominal = {"vc0": vc, "na": na, "tmax": gen_tb.JIT_TMAX, "seed": gen_tb.JIT_SEED}
+        for r in range(REALIZATIONS):
+            units.append((f"jit_{point.corner_id}_r{r + 1}", point, {**nominal, "seed": gen_tb.JIT_SEED + r}))
         if ref == "tt_27c_3.30v":
-            units.append((f"floor_{point.corner_id}", point, {"vc0": vc, "na": 0.0, "tmax": gen_tb.JIT_TMAX}))
-            units.append((f"fine_{point.corner_id}", point, {"vc0": vc, "na": na, "tmax": gen_tb.JIT_TMAX / 2}))
-            units.append((f"free_{point.corner_id}", point, {"vc0": vc, "na": na, "tmax": gen_tb.JIT_TMAX, "free": True}))
+            units.append((f"floor_{point.corner_id}", point, {**nominal, "na": 0.0}))
+            units.append((f"fine_{point.corner_id}", point, {**nominal, "tmax": gen_tb.JIT_TMAX / 2}))
+            units.append((f"free_{point.corner_id}", point, {**nominal, "free": True}))
     return units
 
 
@@ -117,21 +121,20 @@ def rzero_design() -> bytes:
     return text.replace(old, "VR vctl vz 0").encode()
 
 
-def compose(experiment: str, point: PvtPoint, options: dict, uid: str, staged_dir: Path) -> None:
+def compose(pdk: pdk_mod.Pdk, experiment: str, point: PvtPoint, options: dict, uid: str, staged_dir: Path) -> None:
     """Compose one unit's deck from this unit's own fragment and design
     variant, relocate its includes for the fleet, and write the fragment, the
     design files and the deck into ``staged_dir``."""
     tb = tb_mod.load(SIM / experiment / "testbench")
-    pdk = batch.pin_pdk_sources(pdk_mod.find_pdk(SIM))
     subckts, subbytes = list(tb.subckts), list(tb.captured_subckts())
     if experiment == "clk-mult-lock":
         fragment = gen_tb.lock_fragment(options["vc_start"], options["r_zero"])
         if options["r_zero"]:
             subckts[1], subbytes[1] = SIM / "clk-mult-lock" / "testbench" / "pll_rzero.spice", rzero_design()
     else:
-        fragment = gen_tb.jitter_fragment(options["vc0"], options["na"], release=not options.get("free"),
-                                          tmax=options["tmax"])
-        tb = replace(tb, analyses=(gen_tb.tran_line(options["tmax"]), *tb.analyses[1:]))
+        fragment = gen_tb.jitter_fragment(options["vc0"], options["na"], release=not options.get("free"))
+        manifest = gen_tb.jitter_manifest(tmax=options["tmax"], seed=options["seed"])
+        tb = replace(tb, analyses=tuple(manifest["analyses"]), options=tuple(manifest["options"]))
     unique = f"{uid}.spice"
     tb = replace(tb, netlist=SIM / experiment / "testbench" / unique, netlist_bytes=fragment.encode(),
                  subckts=tuple(subckts), subckt_bytes=tuple(subbytes), manifest_bytes=None)
@@ -147,6 +150,12 @@ def compose(experiment: str, point: PvtPoint, options: dict, uid: str, staged_di
 
 
 def stage() -> None:
+    pdk = batch.pin_pdk_sources(pdk_mod.find_pdk(SIM))
+    pins = toolchain.load_pins(SIM)
+    drifts = toolchain.check(pdk.version, runner.ngspice_version(), sys.version.split()[0], pins)
+    if drifts:
+        raise SystemExit(toolchain.format_drifts(drifts))
+    models = batch.request_models(pdk)
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
@@ -156,11 +165,11 @@ def stage() -> None:
         staged_dir = STAGE / group
         staged_dir.mkdir()
         for uid, point, options in units():
-            compose(experiment, point, options, uid, staged_dir)
+            compose(pdk, experiment, point, options, uid, staged_dir)
             decks.append({"id": uid, "deck": f"{group}/{uid}.deck.spice", "timeout_s": timeout})
             index[uid] = {"group": group, "experiment": experiment, "corner": point.corner.name,
                           "temp_c": point.temp_c, "vdd": point.vdd, "options": options}
-        request = {"backend": "batch", "models": {"pdk": PDK}, "decks": decks,
+        request = {"backend": "batch", "models": models, "decks": decks,
                    "options": {"max_workers": WORKERS, "require_pdk_match": True},
                    "batch": {"job_timeout_s": 3500}}
         # beside the group's directory: deck paths resolve against the request
@@ -168,7 +177,9 @@ def stage() -> None:
     (STAGE / "units.json").write_text(json.dumps(index, indent=1, default=str) + "\n")
     manifests = {experiment: json.loads((SIM / experiment / "testbench" / "tb.json").read_text())
                  for experiment, _, _ in GROUPS.values()}
-    (STAGE / "frozen.json").write_text(json.dumps({"head": git_short(), "manifests": manifests}) + "\n")
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=REPO, text=True).strip()
+    frozen = {"head": head, "manifests": manifests, "models": models, "pdk_revision": pdk.version}
+    (STAGE / "frozen.json").write_text(json.dumps(frozen) + "\n")
 
 
 def klt(cmd: list[str], stem: Path) -> int:
@@ -299,6 +310,10 @@ def unit_results(group: str) -> dict[str, dict]:
         base = bases[-1] if bases else None
     index = json.loads((attempt / "units.json").read_text())
     frozen = json.loads((attempt / "frozen.json").read_text())
+    models = frozen.get("models", {})
+    expected_stamp = models.get("pdk_expect", {}).get("stamp_sha256")
+    worker = remote.get("worker_environment") or {}
+    actual_stamp = (worker.get("pdk") or {}).get("stamp_sha256")
     results = {}
     for unit in fleet.get("units") or []:
         uid = unit["id"]
@@ -306,6 +321,8 @@ def unit_results(group: str) -> dict[str, dict]:
         stream = base / uid / "stdout.bin" if base else None
         text = stream.read_text(errors="replace") if stream and stream.is_file() else ""
         verdict, message = batch.unit_verdict(unit)
+        if verdict == "ok" and (not expected_stamp or actual_stamp != expected_stamp):
+            verdict, message = "unverified", "worker PDK stamp does not match a pinned submission"
         measurements = runner.parse_measurements(text) if verdict == "ok" else {}
         manifest = frozen["manifests"][meta["experiment"]]
         free = bool(meta["options"].get("free"))
@@ -325,8 +342,9 @@ def unit_results(group: str) -> dict[str, dict]:
                         "missing": missing, "failures": failures, "seconds": unit.get("duration_s"),
                         "options": meta["options"], "corner": meta["corner"], "temp_c": meta["temp_c"],
                         "vdd": meta["vdd"]}
-    return {"job_id": job, "head": frozen["head"], "expected": [u for u, m in index.items() if m["group"] == group],
-            "fleet": batch.fleet_summary(fleet), "environment": remote.get("worker_environment") or {},
+    return {"job_id": job, "head": frozen["head"], "models": models,
+            "pdk_revision": frozen.get("pdk_revision"), "expected": [u for u, m in index.items() if m["group"] == group],
+            "fleet": batch.fleet_summary(fleet), "environment": worker,
             "engine": (fleet.get("environment") or {}).get("engine_version"), "units": results}
 
 
@@ -359,129 +377,134 @@ def campaign_passes(group: str, results: dict) -> bool:
     return True
 
 
-def _f(x, sig=4):
-    if x is None:
+def _f(value, digits=4):
+    return "n/a" if value is None else f"{value:.{digits}g}"
+
+
+def reading(measurements, name, scale=1, digits=4):
+    value = measurements.get(name)
+    return _f(value * scale if value is not None else None, digits)
+
+
+def record_id(head: str) -> str:
+    return report.format_record_id(head[:7], dt.datetime.now(dt.timezone.utc))
+
+
+def record_header(group, title, results, identifier):
+    job = results.get("job_id") or results.get("job") or next(
+        (s.get("job_id") for s in (results.get("fleet") or {}).get("shards", [])), None)
+    expected_stamp = results.get("models", {}).get("pdk_expect", {}).get("stamp_sha256")
+    worker = results.get("environment", {}).get("pdk") or {}
+    return [f"# {identifier} -- {title}", "",
+            "**Status**: " + ("pass" if campaign_passes(group, results) else "fail"),
+            f"**Experiment**: clk-mult-{group}",
+            "**Claim**: None. Schematic clock-multiplier bench for DR-0004.", "",
+            f"- Submitted DUT: `{results.get('head', 'unknown')}` (vco.spice and pll.spice).",
+            f"- Fleet job: `{job or 'unknown'}`, ngspice-{results.get('engine') or 'unknown'}.",
+            f"- Submitted PDK revision: {results.get('pdk_revision') or 'not recorded'}. "
+            f"Expected SOURCES SHA-256: {expected_stamp or 'not recorded'}.",
+            f"- Worker PDK: {worker.get('stamp_text', 'not reported')}. "
+            f"SOURCES SHA-256: {worker.get('stamp_sha256', 'not reported')}.", ""]
+
+
+def expected_units(group, results):
+    # Older launch-only records carry no index. Show the absent data explicitly.
+    return results.get("expected") or list(results["units"]) or [uid for uid, _, _ in GROUPS[group][1]()]
+
+
+def unit_verdict(unit, negative=False, free=False):
+    if unit is None:
+        return "missing"
+    if unit["status"] == "unverified":
+        return unit["message"]
+    if unit["status"] != "ok":
+        return f"simulation error: {unit['message']}"
+    failures = unit["failures"]
+    if negative:
+        evidence = [f for f in failures if f["measurement"] in LOCK_CRITERIA]
+        if evidence:
+            return "does not lock: " + "; ".join(report.describe_failure(f) for f in evidence)
+        return "lock criteria passed (negative control failed)"
+    if failures:
+        return "; ".join(report.describe_failure(f) for f in failures)
+    return "free-running" if free else "in lock"
+
+
+def model_columns(m, r_zero):
+    """UP and DN separately bound the model for an asymmetric pump."""
+    r = 0.0 if r_zero else m.get("r_lf")
+    if r is None or r < 0 or any(m.get(k, 0) <= 0 for k in ("kvco", "c1", "c2")):
         return "n/a"
-    if isinstance(x, str):
-        return x
-    return f"{x:.{sig}g}"
+    estimates = []
+    for current in ("i_up", "i_dn"):
+        if m.get(current, 0) <= 0:
+            return "n/a"
+        fc, zeta, _ = loopmath.loop(m[current], m["kvco"], r, m["c1"], m["c2"])
+        estimates.append(f"{fc/1e3:.3g}, {zeta:.3g}")
+    return " / ".join(estimates)
 
 
-def lock_record(results: dict) -> str:
-    rows = {uid: r for uid, r in results["units"].items()}
-    lines = [f"# {RECORD_ID} -- lock of the 125 MHz clock multiplier (DR-0004)", "",
-             "**Status**: " + ("pass" if campaign_passes("lock", results) else "fail"),
-             "**Experiment**: clk-mult-lock",
-             "**Claim**: None -- closed-loop schematic evidence for DR-0004. Interim per spec 2.3; it scores no row "
-             "and does not claim row 13.", "",
-             "Fleet job: " + _f((results["fleet"] or {}).get("shards", [{}])[0].get("job_id")) +
-             f"; engine ngspice-{results['engine']}; {len(rows)} units.", "",
-             "## Locked loop (pump pulses under 3.5 ns held to the end of the run)", "",
-             "| point | t_lock (us) | phase error mean / max (ns) | vctl (V) | ripple (mV) | f err (ppm) | "
-             "step: overshoot (ns), settle 5 % (us) | K_vco (MHz/V) | R (kohm), C1, C2 (pF) | I_up, I_dn (nA) | "
-             "I_dd (uA) | spacing err (ps) | S_i 10 MHz (A^2/Hz) | f_c (kHz), zeta (model, drawn I_cp) |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
-    for corner, temp, vdd, ref, vc_target in gen_tb.LOCK_POINTS:
-        uid = f"lock_tt_{temp:g}c_{vdd:.2f}v".replace("lock_tt", f"lock_{corner}") if corner != "tt" else f"lock_tt_{temp:g}c_{vdd:.2f}v"
-        if uid not in rows:
-            uid = next((u for u in rows if u.startswith("lock_") and rows[u]["corner"] == corner
-                        and rows[u]["temp_c"] == temp and abs(rows[u]["vdd"] - vdd) < 1e-6), None)
-        r = rows.get(uid)
-        if r is None:
-            lines.append(f"| {corner}/{temp:g} C/{vdd:.2f} V | missing |"); continue
-        m = r["measurements"]
-        fc, zeta, wn = (float("nan"),) * 3
-        if m.get("kvco") and m.get("c1") and m.get("c2") and m.get("r_lf"):
-            # the drawn pump current: i_up / i_dn are peaks that catch the switch-on spike
-            fc, zeta, wn = loopmath.loop(loopmath.ICP, m["kvco"], m["r_lf"], m["c1"], m["c2"], 5)
-        lines.append(
-            f"| {corner}/{temp:g} C/{vdd:.2f} V | {_f(m.get('t_lock_rel', float('nan')) * 1e6, 3)} | "
-            f"{_f(m.get('dt0_mean', float('nan')) * 1e9, 3)} / {_f(m.get('dt0_maxabs', float('nan')) * 1e9, 3)} | "
-            f"{_f(m.get('vctl_avg'), 4)} | {_f((m.get('vctl_pp') or float('nan')) * 1e3, 3)} | "
-            f"{_f(m.get('f_err_ppm'), 4)} | {_f((m.get('e_pos') or float('nan')) * 1e9, 3)}, "
-            f"{_f((m.get('t_settle') or float('nan')) * 1e6, 3)} | {_f((m.get('kvco') or float('nan')) / 1e6, 4)} | "
-            f"{_f((m.get('r_lf') or float('nan')) / 1e3, 4)}, {_f((m.get('c1') or float('nan')) * 1e12, 3)}, "
-            f"{_f((m.get('c2') or float('nan')) * 1e12, 3)} | {_f((m.get('i_up') or float('nan')) * 1e9, 3)}, "
-            f"{_f((m.get('i_dn') or float('nan')) * 1e9, 3)} | {_f((m.get('i_dd') or float('nan')) * 1e6, 4)} | "
-            f"{_f((m.get('perr') or float('nan')) * 1e12, 3)} | {_f(m.get('s_in_10m'), 4)} | "
-            f"{_f(fc / 1e3 if fc == fc else float('nan'), 3)}, {_f(zeta, 3)} |"
-            + ("" if r["status"] == "ok" and not r["failures"] else f" **{r['status']}**: {r['message']} "
-               + "; ".join(report.describe_failure(f) for f in r["failures"])))
-    lines += ["", "## R = 0 control (same bench, same criterion; the filter resistor is a short)", "",
-              "| point | t_lock (us) | phase error max (ns) | f err (ppm) | f_c (kHz), zeta (model) | verdict |", "|---|---|---|---|---|---|"]
-    for corner, temp, vdd, ref, vc_target in gen_tb.LOCK_POINTS:
-        uid = f"rzero_{corner}_{temp:g}c_{vdd:.2f}v"
-        r = rows.get(uid)
-        if r is None:
-            lines.append(f"| {corner}/{temp:g} C/{vdd:.2f} V | missing |"); continue
-        m = r["measurements"]
-        verdict = ("locked (control fails to ring)" if r["status"] == "ok" and not r["failures"]
-                   else "rings or does not lock: " + "; ".join(report.describe_failure(f) for f in r["failures"] + [{"measurement": "", "kind": "", "note": r["message"]}] * (r["status"] != "ok")))
-        fc, zeta = (float("nan"), float("nan"))
-        if m.get("kvco") and m.get("c1") and m.get("c2"):
-            fc, zeta, _ = loopmath.loop(loopmath.ICP, m["kvco"], 0.0, m["c1"], m["c2"], 5)
-        lines.append(f"| {corner}/{temp:g} C/{vdd:.2f} V | {_f((m.get('t_lock_rel') or float('nan')) * 1e6, 3)} | "
-                     f"{_f((m.get('dt0_maxabs') or float('nan')) * 1e9, 3)} | {_f(m.get('f_err_ppm'), 4)} | "
-                     f"{_f(fc / 1e3 if fc == fc else float('nan'), 3)}, {_f(zeta, 3)} | {verdict} |")
-    lines += ["", "## Environment", "",
-              f"- ngspice-{results['engine']} on the batch fleet; PDK stamp "
-              f"{(results['environment'].get('pdk') or {}).get('stamp_text', 'not reported')}",
-              f"- Design: design/clock_multiplier/vco.spice and pll.spice at `{results['head']}`; "
-              "schematic netlists, ideal 50 MHz reference and 50 uA bias input.",
-              "- Per-unit raw streams and decks: `_build/` (git-ignored) and the fleet job.", ""]
+def lock_record(results: dict, identifier: str | None = None) -> str:
+    lines = record_header("lock", "lock of the 125 MHz clock multiplier (DR-0004)", results,
+                          identifier or record_id(results.get("head", "unknown")))
+    lines += ["R=0 units short the damping resistor. The model uses the measured UP and DN "
+              "current plateaus at the pre-step mean VCTL. A negative settling-time sentinel "
+              "in the raw data means the observation window ended before settling.", "",
+              "| unit | start (V) | last wide pulse after reset (µs) | phase mean / max (ns) | "
+              "VCTL (V) | ripple (mV) | f err (ppm) | overshoot (ns) | 5% settling (µs) | "
+              "Kvco (MHz/V) | R (kΩ), C1, C2 (pF) | UP / DN (µA) | IDD (µA) | spacing error (ps) | "
+              "Sᵢ at 10 MHz (A²/Hz) | UP / DN model (kHz, ζ) | verdict |",
+              "|" + "---|" * 17]
+    for uid in expected_units("lock", results):
+        unit = results["units"].get(uid)
+        negative = uid.startswith("rzero_")
+        verdict = unit_verdict(unit, negative=negative)
+        if not unit or unit["status"] != "ok":
+            lines.append("| " + " | ".join([uid, *(["—"] * 15), verdict]) + " |")
+            continue
+        m = unit["measurements"]
+        settle = reading(m, "t_settle", 1e6)
+        if m.get("n_ok") == 0:
+            window = m.get("settle_window", m.get("t_settle"))
+            settle = (f"did not settle within {window * 1e6:g} µs" if window and window > 0
+                      else "did not settle within the observation window")
+        cols = [uid, _f(unit["options"].get("vc_start")), reading(m, "t_lock_rel", 1e6),
+                f"{reading(m, 'dt0_mean', 1e9)} / {reading(m, 'dt0_maxabs', 1e9)}",
+                reading(m, "vctl_avg"), reading(m, "vctl_pp", 1e3), reading(m, "f_err_ppm"),
+                reading(m, "e_pos", 1e9), settle, reading(m, "kvco", 1e-6),
+                ", ".join(("0" if negative else reading(m, "r_lf", 1e-3),
+                           reading(m, "c1", 1e12), reading(m, "c2", 1e12))),
+                f"{reading(m, 'i_up', 1e6)} / {reading(m, 'i_dn', 1e6)}", reading(m, "i_dd", 1e6),
+                reading(m, "perr", 1e12), reading(m, "s_in_10m"), model_columns(m, negative), verdict]
+        lines.append("| " + " | ".join(cols) + " |")
     return "\n".join(lines) + "\n"
 
 
-def jitter_record(results: dict) -> str:
-    rows = results["units"]
-    lines = [f"# {RECORD_ID} -- jitter of the locked 125 MHz clock (DR-0004, the multiplier's part of row 13)", "",
-             "**Status**: " + ("pass" if campaign_passes("jitter", results) else "fail"),
-             "**Experiment**: clk-mult-jitter",
-             "**Claim**: None -- the clock multiplier's contribution to row 13's jitter on the schematic "
-             "netlist with injected thermal noise. Interim per spec 2.3; it is not row 13 at the MDI and "
-             "scores no row.", "",
-             "Fleet job: " + _f((results["fleet"] or {}).get("shards", [{}])[0].get("job_id")) +
-             f"; engine ngspice-{results['engine']}; {len(rows)} units.", "",
-             "Residuals of CLK0's 50 % crossings against the fitted 8 ns grid over 2047 periods, 10 us "
-             "after a clamped start; row 13's definition on the multiplier's clock. 1.4 ns is row 13's "
-             "limit; 0.30 ns is DR-0002 M7's allocation for the oscillator inside the loop bandwidth.", "",
-             "| point | realizations p-p (ps) | mean, min-max (ps) | rms residual (ps) | cycle jitter rms (ps) | "
-             "floor p-p (ps) | tighter step p-p (ps) | free-running p-p (ps) | vctl (V) | verdict |",
-             "|---|---|---|---|---|---|---|---|---|---|"]
-    for corner, temp, vdd, ref, vc_target in gen_tb.JIT_POINTS:
-        tag = f"{corner}_{temp:g}c_{vdd:.2f}v"
-        jit = [rows[u] for u in rows if u.startswith(f"jit_{tag}_r")]
-        ok = [r["measurements"]["jit8_pp"] * 1e12 for r in jit if "jit8_pp" in r["measurements"]]
-        floor = rows.get(f"floor_{tag}", {}).get("measurements", {}).get("jit8_pp")
-        fine = rows.get(f"fine_{tag}", {}).get("measurements", {}).get("jit8_pp")
-        free = rows.get(f"free_{tag}", {}).get("measurements", {}).get("jit8_pp")
-        rms = [r["measurements"].get("jit8_rms", float("nan")) * 1e12 for r in jit]
-        cc = [r["measurements"].get("per_rms", float("nan")) * 1e12 for r in jit]
-        vc = [r["measurements"].get("vctl_avg", float("nan")) for r in jit]
-        bad = [r for r in jit if r["status"] != "ok" or r["failures"]]
-        verdict = "in lock" if not bad else "; ".join(r["message"] or report.describe_failure(r["failures"][0]) for r in bad)
-        lines.append(
-            f"| {corner}/{temp:g} C/{vdd:.2f} V | {', '.join(_f(x, 3) for x in ok) or 'missing'} | "
-            f"{_f(sum(ok) / len(ok), 3) if ok else 'n/a'}, {_f(min(ok), 3) if ok else 'n/a'}-{_f(max(ok), 3) if ok else 'n/a'} | "
-            f"{_f(sum(rms) / len(rms), 3) if rms else 'n/a'} | {_f(sum(cc) / len(cc), 3) if cc else 'n/a'} | "
-            f"{_f(floor * 1e12 if floor is not None else float('nan'), 3)} | "
-            f"{_f(fine * 1e12 if fine is not None else float('nan'), 3)} | "
-            f"{_f(free * 1e12 if free is not None else float('nan'), 3)} | {_f(sum(vc) / len(vc), 4) if vc else 'n/a'} | {verdict} |")
-    lines += ["", "## Environment", "",
-              f"- ngspice-{results['engine']} on the batch fleet; PDK stamp "
-              f"{(results['environment'].get('pdk') or {}).get('stamp_text', 'not reported')}",
-              "- Noise: `trnoise(NA 100 ps 0 0)` on PH0..PH7, NA = sqrt(S1 / (2 NT)) with S1 the delay cell's "
-              "output-referred noise current at 10 MHz at the estimated lock point (standalone `.noise` probe: "
-              + ", ".join(f"{k} {v:.3g}" for k, v in S_IN_ESTIMATE.items()) + " A^2/Hz); white, flicker not injected.",
-              "- Method error: the noise-off floor (numerical) and the halved maximum timestep at TT; both in the table.", ""]
+def jitter_record(results: dict, identifier: str | None = None) -> str:
+    lines = record_header("jitter", "jitter of the 125 MHz clock (DR-0004)", results,
+                          identifier or record_id(results.get("head", "unknown")))
+    lines += ["CLK0 residuals use a fitted grid over 2047 periods. Only an L4-qualified "
+              "window measures locked jitter. The oscillator allocation is 0.30 ns p-p "
+              "of the 1.4 ns MDI limit. Each nominal unit is one thermal-noise realization.", "",
+              "At TT, floor is the zero-current control, fine halves the maximum timestep with "
+              "the nominal realization, and free holds the detector in reset.", "",
+              "| unit | seed | max step (ps) | noise σ (A) | window p-p (ps) | rms (ps) | "
+              "cycle rms (ps) | fitted period offset (ps) | L4 period error (ppm) | "
+              "max phase error (ns) | slip violations | VCTL (V) | verdict |", "|" + "---|" * 13]
+    for uid in expected_units("jitter", results):
+        unit = results["units"].get(uid)
+        verdict = unit_verdict(unit, free=uid.startswith("free_"))
+        if not unit or unit["status"] != "ok":
+            lines.append("| " + " | ".join([uid, *(["—"] * 11), verdict]) + " |")
+            continue
+        m, opt = unit["measurements"], unit["options"]
+        cols = [uid, str(opt.get("seed", "not recorded")), reading(opt, "tmax", 1e12),
+                reading(opt, "na"), reading(m, "jit8_pp", 1e12), reading(m, "jit8_rms", 1e12),
+                reading(m, "per_rms", 1e12), reading(m, "per_fit_ps"), reading(m, "f_err_ppm"),
+                reading(m, "phase_max", 1e9) if m.get("phase_max", -1) >= 0 else "n/a",
+                reading(m, "slips"), reading(m, "vctl_avg"), verdict]
+        lines.append("| " + " | ".join(cols) + " |")
     return "\n".join(lines) + "\n"
-
-
-def git_short() -> str:
-    return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=REPO, capture_output=True, text=True).stdout.strip()
-
-
-RECORD_ID = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S") + f"-{git_short()}"
 
 
 def collect(group: str) -> int:
@@ -489,13 +512,14 @@ def collect(group: str) -> int:
     experiment = GROUPS[group][0]
     records = SIM / experiment / "records"
     records.mkdir(parents=True, exist_ok=True)
-    text = (lock_record if group == "lock" else jitter_record)(results)
+    identifier = record_id(results["head"])
+    text = (lock_record if group == "lock" else jitter_record)(results, identifier)
     # exclusive creation: a record is append-only evidence, never overwritten
-    with (records / f"{RECORD_ID}.md").open("x") as out:
+    with (records / f"{identifier}.md").open("x") as out:
         out.write(text)
-    with (records / f"{RECORD_ID}.json").open("x") as out:
+    with (records / f"{identifier}.json").open("x") as out:
         out.write(json.dumps(results, indent=1, default=str) + "\n")
-    print(f"wrote {records / (RECORD_ID + '.md')}")
+    print(f"wrote {records / (identifier + '.md')}")
     for uid, r in results["units"].items():
         print(f"{uid:28s} {r['status']:7s} " + ("; ".join(report.describe_failure(f) for f in r["failures"]) or r["message"]))
     return 0 if campaign_passes(group, results) else 1
@@ -512,25 +536,30 @@ def record_pending(group: str, job: str) -> int:
         raise SystemExit(f"{job} is not the submitted job {receipt['job_id']}")
     attempt = BUILD / receipt["attempt"]
     decks = json.loads((attempt / REQUEST.format(group=group)).read_text())["decks"]
-    head = json.loads((attempt / "frozen.json").read_text())["head"]
-    import hashlib
-    lines = [f"# {RECORD_ID} -- {group} of the clock multiplier: launched, no units returned", "",
+    frozen = json.loads((attempt / "frozen.json").read_text())
+    head = frozen["head"]
+    identifier = record_id(head)
+    lines = [f"# {identifier} -- {group} of the clock multiplier: launched, no units returned", "",
              "**Status**: error (pending on the batch fleet)", f"**Experiment**: {experiment}",
              "**Claim**: None. No unit of this launch has returned; this record holds the launch "
              "so a later attach completes it.", "",
-             f"- Fleet job: `{job}` (state pending at record time, {RECORD_ID[:15]} UTC).",
+             f"- Fleet job: `{job}` (state pending at record time, {identifier[:15]} UTC).",
+             f"- Submitted PDK revision: {frozen.get('pdk_revision') or 'not recorded'}. "
+             f"Expected SOURCES SHA-256: {frozen.get('models', {}).get('pdk_expect', {}).get('stamp_sha256', 'not recorded')}.",
              f"- Staged decks ({len(decks)}): " + ", ".join(d["id"] for d in decks) + ".",
              "- Deck digests (sha256 of `_build/stage/<group>/<uid>.deck.spice`):", ""]
     for d in decks:
         path = attempt / group / f"{d['id']}.deck.spice"
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16] if path.is_file() else "staged"
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16] if path.is_file() else "missing"
         lines.append(f"  - `{d['id']}`: {digest}")
     lines += ["", f"- Design: design/clock_multiplier/vco.spice and pll.spice at `{head}`.", ""]
-    with (records / f"{RECORD_ID}.md").open("x") as out:
+    with (records / f"{identifier}.md").open("x") as out:
         out.write("\n".join(lines) + "\n")
-    with (records / f"{RECORD_ID}.json").open("x") as out:
-        out.write(json.dumps({"status": "pending", "job": job, "units": {}}, indent=1) + "\n")
-    print(f"wrote {records / (RECORD_ID + '.md')}")
+    with (records / f"{identifier}.json").open("x") as out:
+        out.write(json.dumps({"status": "pending", "job": job, "head": head,
+                              "models": frozen.get("models", {}), "pdk_revision": frozen.get("pdk_revision"),
+                              "expected": [d["id"] for d in decks], "units": {}}, indent=1) + "\n")
+    print(f"wrote {records / (identifier + '.md')}")
     return 1
 
 

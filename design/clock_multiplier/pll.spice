@@ -85,11 +85,10 @@ XNB na rst_n clr vdd vss pll_nand2
 * --------------------------------------------------------------- charge pump
 
 * Current mirrors keyed to the bias entry: NB is the NMOS mirror gate, PB the
-* PMOS one. The sink (DN high) and the source (UP high) each put a mirror
-* device at the supply side and a switch at the output, so the mirror stays
-* in saturation over the whole control range. 1:16 against the 50 uA
-* reference: 3.125 uA either way (about 2 pi x 0.5 uA; a tri-state detector's
-* average gain is Icp / 2 pi per radian).
+* PMOS one. UP switches the source mirror at its drain; DN switches the sink
+* mirror at its source. The drawn ratio to the 50 uA reference is 1:16.
+* The delivered currents depend on VCTL and bias. At TT and VCTL = VDD - 0.2 V
+* the source mirror leaves saturation (DR-0004 L1).
 .subckt pll_cp up dn nb pb out vdd vss
 XIUP up upb vdd vss pll_inv
 MNL out nb ns vss nfet_03v3 w=12.5u l=10u

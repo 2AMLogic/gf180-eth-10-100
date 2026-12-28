@@ -3,12 +3,11 @@
 * Netlist FRAGMENT. The harness supplies the models, corner sections, the design
 * (design/clock_multiplier/vco.spice and pll.spice, named in tb.json's "subckts"),
 * .temp, the .control block and .end. Parameters from the harness: vdd_val, vdd_nom,
-* temp_c; from tb.json: tmax.
+* temp_c. The manifest sets the seed and maximum timestep.
 *
-* The loop starts from the lock record's control voltage (clamped until RST_N
-* releases at 50 ns) and the window opens at 10 us. One trnoise current source per
-* phase node carries the delay cell's output-referred noise; NA and the maximum
-* timestep are this deck's instance parameters. A NA of 0 is the noise-off control.
+* The loop starts from the estimated lock voltage (clamped until RST_N
+* releases at 50 ns) and the window opens at 10 us. Each delay cell's differential
+* output has one sampled Gaussian current source. NA = 0 selects the noise-off control.
 
 Vavdd avdd 0 PWL(0.0 0 2e-08 {vdd_val} 2.7684000000000005e-05 {vdd_val})
 Iref 0 iref DC 5e-05
@@ -18,16 +17,11 @@ Xdut ref iref rst_n avdd 0 vctl vz ph0 ph1 ph2 ph3 ph4 ph5 ph6 ph7 clk0 clk1 clk
 * DC path the design has no need for in the bench: the bleed a pad or a test
 * buffer would give the node; at 1 Gohm it draws 2 pA at the lock point.
 Rbleed vctl 0 1g
-* output-referred noise current of every delay cell, one source per phase
-In0 ph0 0 trnoise(1.3940229553346675e-07 1e-10 0 0)
-In1 ph1 0 trnoise(1.3940229553346675e-07 1e-10 0 0)
-In2 ph2 0 trnoise(1.3940229553346675e-07 1e-10 0 0)
-In3 ph3 0 trnoise(1.3940229553346675e-07 1e-10 0 0)
-In4 ph4 0 trnoise(1.3940229553346675e-07 1e-10 0 0)
-In5 ph5 0 trnoise(1.3940229553346675e-07 1e-10 0 0)
-In6 ph6 0 trnoise(1.3940229553346675e-07 1e-10 0 0)
-In7 ph7 0 trnoise(1.3940229553346675e-07 1e-10 0 0)
-* near-locked start: the filter is clamped to the lock record's control voltage
+In0 ph0 ph4 trrandom(2 1e-10 0 1.3940229553346675e-07 0)
+In1 ph1 ph5 trrandom(2 1e-10 0 1.3940229553346675e-07 0)
+In2 ph2 ph6 trrandom(2 1e-10 0 1.3940229553346675e-07 0)
+In3 ph3 ph7 trrandom(2 1e-10 0 1.3940229553346675e-07 0)
+* acquisition start: both filter nodes are clamped to the selected bias
 * and released with the reset.
 Vclamp clamp 0 PWL(0.0 0 2e-08 1.6843269291610625 2.7684000000000005e-05 1.6843269291610625)
 Vcl ctl 0 PWL(0.0 5 5e-08 5 5.0499999999999996e-08 0 2.7684000000000005e-05 0)

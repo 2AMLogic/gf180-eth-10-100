@@ -6,9 +6,8 @@
 * temp_c.
 *
 * Every source starts at zero and the supply ramps in 20 ns: the ring starts from its
-* quiet state. Both filter nodes are clamped to a voltage just under the lock point
-* until RST_N releases at 50 ns, so the loop acquires from a frequency offset of a
-* few per cent with the detector slipping cycles. See gen_tb.py for the windows.
+* quiet state. Both filter nodes are clamped to 1.68433 V until RST_N releases
+* at 50 ns. See gen_tb.py for the observation windows.
 
 Vavdd avdd 0 PWL(0.0 0 2e-08 {vdd_val} 4.96e-05 {vdd_val})
 Iref 0 iref DC 5e-05
@@ -18,7 +17,7 @@ Xdut ref iref rst_n avdd 0 vctl vz ph0 ph1 ph2 ph3 ph4 ph5 ph6 ph7 clk0 clk1 clk
 * DC path the design has no need for in the bench: the bleed a pad or a test
 * buffer would give the node; at 1 Gohm it draws 2 pA at the lock point.
 Rbleed vctl 0 1g
-* near-locked start: the filter is clamped to the lock record's control voltage
+* acquisition start: both filter nodes are clamped to the selected bias
 * and released with the reset.
 Vclamp clamp 0 PWL(0.0 0 2e-08 1.6843269291610625 4.96e-05 1.6843269291610625)
 Vcl ctl 0 PWL(0.0 5 5e-08 5 5.0499999999999996e-08 0 4.96e-05 0)
@@ -52,3 +51,10 @@ Vcal calp 0 1.5
 Vcctl ctlc 0 1.5
 Xcal calp calp oc_p oc_n calvdd 0 ctlc vco_delay_cell
 Ical oc_p oc_n dc 0 ac 1
+* Held-on pump replicas for the DC plateau at the measured pre-step bias.
+Vnbcal nbcal 0 0
+Vpbcal pbcal 0 0
+Xpup calvdd 0 nbcal pbcal cup calvdd 0 pll_cp
+Xpdn 0 calvdd nbcal pbcal cdn calvdd 0 pll_cp
+Vcup cup ctlc 0
+Vcdn cdn ctlc 0

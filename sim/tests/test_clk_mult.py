@@ -11,7 +11,10 @@ corner grids run on the batch fleet through ``sim/clk-mult/campaign.py``.
 
 from __future__ import annotations
 
+import cmath
+import hashlib
 import json
+import math
 import re
 import shutil
 import sys
@@ -297,9 +300,25 @@ def test_the_staged_jitter_decks_carry_their_own_timestep_and_the_local_path_res
     tag = "tt_27c_3.30v"
     for uid, tmax in ((f"jit_{tag}_r1", gen_tb.JIT_TMAX), (f"fine_{tag}", gen_tb.JIT_TMAX / 2)):
         assert gen_tb.tran_line(tmax) in (tmp_path / "stage" / "jitter" / f"{uid}.deck.spice").read_text()
+    stage = tmp_path / "stage"
+    index = json.loads((stage / "units.json").read_text())
+    frozen = json.loads((stage / "frozen.json").read_text())
+    kit = campaign.batch.pin_pdk_sources(pdk.find_pdk(SIM_DIR))
+    stamp = hashlib.sha256(kit.sources_snapshot.encode()).hexdigest()
+    assert frozen["pdk_revision"] == kit.version
+    assert index[f"jit_{tag}_r1"]["options"]["seed"] == index[f"fine_{tag}"]["options"]["seed"]
+    for uid in (f"jit_{tag}_r1", f"fine_{tag}"):
+        assert f".options seed={index[uid]['options']['seed']}" in (stage / "jitter" / f"{uid}.deck.spice").read_text()
+    for prefix in ("lock", "rzero"):
+        start = f"{prefix}_floor_ss_-40c_2.97v"
+        assert index[start]["options"]["vc_start"] == 0.9
+        assert "2e-08 0.9" in (stage / "lock" / f"{start}.spice").read_text()
+        assert index[f"{prefix}_ss_-40c_2.97v"]["options"]["vc_start"] > 1.8
     for group in ("lock", "jitter"):
-        request = json.loads((tmp_path / "stage" / f"{group}.request.json").read_text())
-        assert all((tmp_path / "stage" / d["deck"]).is_file() for d in request["decks"])
+        request = json.loads((stage / f"{group}.request.json").read_text())
+        assert request["models"] == frozen["models"] == {"pdk": kit.variant, "pdk_expect": {"stamp_sha256": stamp}}
+        assert request["options"]["require_pdk_match"]
+        assert all((stage / d["deck"]).is_file() for d in request["decks"])
 
 
 def test_collection_refuses_a_report_from_another_job(tmp_path, monkeypatch):
@@ -309,3 +328,202 @@ def test_collection_refuses_a_report_from_another_job(tmp_path, monkeypatch):
     (tmp_path / "a" / "report.json").write_text(json.dumps({"environment": {"remote": {"job_id": "klt-sim-bbbb"}}}))
     with pytest.raises(SystemExit, match="not the submitted"):
         campaign.unit_results("lock")
+
+
+@pytest.mark.parametrize(("offset_ns", "period_ns", "skip_fb", "locked"), [
+    (1.5, 8, False, 1),
+    (2.6, 8, False, 0),
+    (0, 8.008, False, 0),
+    (0, 8, True, 0),
+])
+def test_jitter_qualifies_the_actual_scored_crossings(tmp_path, monkeypatch, offset_ns, period_ns, skip_fb, locked):
+    monkeypatch.setattr(gen_tb, "JIT_T_W0", 100e-9)
+    monkeypatch.setattr(gen_tb, "JIT_N", 64)
+    monkeypatch.setattr(gen_tb, "JIT_TSTOP", 700e-9)
+    tb = gen_tb.jitter_manifest()
+
+    # One REF edge precedes the first scored CLK edge by 1 ns. Its FB partner
+    # can be inside the window. A brief wide pulse *before* that CLK edge is OK.
+    edges = [t + offset_ns for t in range(20, 700, 40) if not (skip_fb and t == 420)]
+    fb = "Vfb xdut.fb 0 PWL(0 0 " + " ".join(
+        f"{t:g}n 0 {t+.2:g}n 3.3 {t+20:g}n 3.3 {t+20.2:g}n 0" for t in edges) + ")"
+    sources = ["Vrail avdd 0 3.3", "Vctl vctl 0 1.7",
+               "Vg g 0 PWL(0 0 100.1n 0 100.2n 1 100.4n 1 100.5n 0)",
+               "Vr xdut.refd 0 pulse(0 3.3 20n .2n .2n 19.8n 40n)", fb,
+               f"Vc clk0 0 pulse(0 3.3 5n .2n .2n 3.8n {period_ns}n)"]
+    got = measure(tmp_path, sources, tb["analyses"], list(tb["measure"]))
+    assert got.keys() >= tb["measure"].keys()
+    assert got["locked"] == locked and got["jit8_pp"] < 1e-12
+    if skip_fb:
+        assert got["slips"] >= 1
+    else:
+        assert got["phase_max"] == pytest.approx(offset_ns * 1e-9, abs=1e-12)
+        assert got["f_err_ppm"] == pytest.approx((period_ns / 8 - 1) * 1e6, abs=1)
+    assert got["vctl_avg"] == pytest.approx(1.7)
+
+
+def test_timestep_pair_replays_the_calibrated_differential_noise(tmp_path):
+    """Measure the injected spectrum near 10 MHz and compare both timestep streams."""
+    if shutil.which(runner.NGSPICE) is None:
+        pytest.skip("ngspice is not on PATH")
+    tag = "tt_27c_3.30v"
+    units = {uid: options for uid, _, options in campaign.jitter_units()}
+    n = 32768
+    streams = []
+    for uid in (f"jit_{tag}_r1", f"fine_{tag}"):
+        opt = units[uid]
+        # Each side has 1 ohm to ground. A differential drive sees 2 ohms.
+        spice = gen_tb.jitter_fragment(opt["vc0"], opt["na"])
+        sources = [line for line in spice.splitlines() if re.match(r"^In\d+ ", line)]
+        assert len(sources) == 4
+        options = gen_tb.jitter_manifest(opt["tmax"], opt["seed"])["options"]
+        deck = tmp_path / "noise.spice"
+        deck.write_text("\n".join(["* four loaded differential ports",
+            *[f"R{k} ph{k} 0 1" for k in range(8)], *sources, *[f".options {s}" for s in options],
+            ".control", f"tran 50p {(n + 1) * gen_tb.JIT_NT} 0 {opt['tmax']}", "linearize",
+            "set wr_singlescale", "wrdata samples " + " ".join(f"v(ph{k},ph{k+4})" for k in range(4)),
+            ".endc", ".end"]))
+        subprocess_run(runner.NGSPICE, "-b", str(deck), cwd=tmp_path)
+        # Take the middle of each 100 ps hold, clear of the step discontinuity.
+        lines = (tmp_path / "samples").read_text().splitlines()
+        streams.append([[float(x)/2 for x in line.split()[1:]] for line in lines[3:3+2*n:2]])
+    assert len(streams[0]) == len(streams[1]) == n
+    assert max(abs(x-y) for a, b in zip(*streams) for x, y in zip(a, b)) < 1e-5 * opt["na"]
+
+    # Non-overlapping 1024-sample periodograms at 9.766 MHz: 32 segments for
+    # each of 4 independent cells. The target is the one-sided A^2/Hz estimate.
+    length = 1024
+    twiddles = [cmath.exp(-2j*math.pi*k/length) for k in range(length)]
+    spectra = []
+    for channel in zip(*streams[0]):
+        for i in range(0, n, length):
+            coefficient = sum(v*w for v, w in zip(channel[i:i+length], twiddles))
+            spectra.append(2 * gen_tb.JIT_NT / length * abs(coefficient)**2)
+    assert sum(spectra)/len(spectra) == pytest.approx(campaign.S_IN_ESTIMATE[tag], rel=0.25)
+
+
+def test_pump_plateaus_and_source_compliance_at_tt(tmp_path):
+    require_tools()
+    kit = pdk.find_pdk(SIM_DIR)
+    header = [f'.include "{kit.design_include}"', *[
+        f'.lib "{kit.model_lib}" {s}' for s in corners.CORNERS["tt"].sections], f'.include "{PLL}"', ".temp 27"]
+    # Use the production replicas and measured-current expressions; drive their
+    # mirror gates from the design's own 50 µA bias entry.
+    replicas = [line for line in gen_tb.circuit() if line.startswith(("Xpup ", "Xpdn ", "Vcup ", "Vcdn "))]
+    plateau = [s for s in gen_tb.lock_manifest()["analyses"] if s.startswith(("let i_up = i(", "let i_dn = -i("))]
+    assert len(replicas) == 4 and len(plateau) == 2
+    got = measure(tmp_path, [*header, "Vdd calvdd 0 3.3", "Iunit 0 nbcal 50u",
+        "Mbn nbcal nbcal 0 0 nfet_03v3 w=20u l=1u", "XB nbcal pbcal calvdd 0 pll_bias",
+        "Vc ctlc 0 1.7", *replicas],
+        ["op", *plateau, "alter vc dc=3.1", "op", "let vds = abs(@m.xpup.mpl[vds])",
+         "let vdsat = abs(@m.xpup.mpl[vdsat])", "let i_up = op1.i_up", "let i_dn = op1.i_dn"],
+        ["i_up", "i_dn", "vds", "vdsat"])
+    assert got["i_up"] == pytest.approx(2.94e-6, rel=0.03)
+    assert got["i_dn"] == pytest.approx(3.45e-6, rel=0.03)
+    assert 0 < got["vds"] < got["vdsat"]
+
+
+def test_unsettled_response_has_no_numeric_settling_time(tmp_path):
+    n = gen_tb.N_POST
+    got = measure(tmp_path, ["V1 a 0 1", "R1 a 0 1k"],
+                  ["op", "let dt0_mean = 0", "let err = 1.5e-9",
+                   *gen_tb.settle_lines(["err"] * n, "n_ok", "t_settle")], ["n_ok", "t_settle"])
+    assert got == {"n_ok": 0, "t_settle": -1}
+
+
+def test_report_separates_censored_missing_and_errored_measurements():
+    legacy = json.loads((SIM_DIR / "clk-mult-lock/records/20261228-034021-41588ec.json").read_text())
+    uid, control = "lock_tt_27c_3.30v", "rzero_tt_27c_3.30v"
+    m = dict(n_ok=0, t_settle=-1, settle_window=gen_tb.N_POST*gen_tb.T_CMP, kvco=160e6, c1=68e-12, c2=6.8e-12, r_lf=25e3,
+             i_up=2.94e-6, i_dn=3.45e-6)
+    rows = {uid: dict(_unit(), options={"vc_start": 1.7}, measurements=m), control: legacy["units"][control]}
+    results = dict(legacy, head="41588ec", expected=[uid, control, "lock_absent"], units=rows)
+    record = campaign.lock_record(results)
+    assert "did not settle within 5.12 µs" in record
+    assert "simulation error" in record and "does not lock" not in record and "missing" in record
+    for name in ("i_up", "i_dn"):
+        fc, zeta, _ = loopmath.loop(m[name], m["kvco"], m["r_lf"], m["c1"], m["c2"])
+        assert f"{fc/1e3:.3g}, {zeta:.3g}" in record
+
+    jitter = campaign.jitter_record(dict(results, expected=["jit_tt_27c_3.30v_r1"], units={}))
+    assert "missing" in jitter and "in lock" not in jitter and "41588ec" in jitter.splitlines()[0]
+
+
+def test_staging_rejects_a_drifted_pdk_before_writing(tmp_path, monkeypatch):
+    kit = pdk.Pdk("gf180", tmp_path, "gf180mcuD", "test", "models.lib")
+    (tmp_path / "SOURCES").write_text(f"open_pdks {'0'*40}\n")
+    monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda _: kit)
+    monkeypatch.setattr(campaign.runner, "ngspice_version", lambda: "ngspice-47")
+    monkeypatch.setattr(campaign, "STAGE", tmp_path / "stage")
+    with pytest.raises(SystemExit, match="toolchain drift"):
+        campaign.stage()
+    assert not campaign.STAGE.exists()
+
+
+def test_calibration_and_injection_have_the_same_differential_transimpedance(tmp_path):
+    require_tools()
+    kit = pdk.find_pdk(SIM_DIR)
+    cal = [s for s in gen_tb.circuit() if s.startswith(("Vcalvdd ", "Vcal ", "Vcctl ", "Xcal ", "Ical "))]
+    drive_port = gen_tb.noise_sources(1)[0].split(" trrandom")[0]
+    got = measure(tmp_path, [
+        f'.include "{kit.design_include}"',
+        *[f'.lib "{kit.model_lib}" {s}' for s in corners.CORNERS["tt"].sections],
+        f'.include "{VCO}"', ".temp 27", ".param vdd_val=3.3", *cal,
+        "Xdriven calp calp ph0 ph4 calvdd 0 ctlc vco_delay_cell", f"{drive_port} dc 0 ac 1",
+    ], ["noise v(oc_p,oc_n) ical dec 1 10meg 100meg", "setplot noise1",
+        "let s_input = inoise_spectrum[0]^2", "let s_device = onoise_spectrum[0]^2",
+        "ac lin 1 10meg 10meg", "let s_injected = mag(v(ph0,ph4))^2 * noise1.s_input",
+        "let s_device = noise1.s_device"], ["s_injected", "s_device"])
+    assert got["s_device"] > 0
+    assert got["s_injected"] == pytest.approx(got["s_device"], rel=1e-5, abs=0)
+
+
+def test_collection_uses_submitted_dut_and_model_stamp(tmp_path, monkeypatch):
+    uid = "jit_tt_27c_3.30v_r1"
+    job = "klt-sim-abcd"
+    head = "41588ec9654a6875903afb72a84432318cc991a8"
+    stamp = "a"*64
+    models = {"pdk": "gf180mcuD", "pdk_expect": {"stamp_sha256": stamp}}
+    attempt = tmp_path / "attempt"
+    attempt.mkdir()
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign, "SIM", tmp_path / "sim")
+    (tmp_path / "jitter.submit.json").write_text(json.dumps({"job_id": job, "attempt": attempt.name}))
+    manifest = {"measure": {"locked": "locked"}, "checks": {"locked": {"min": 1}}}
+    frozen = {"head": head, "models": models, "pdk_revision": "test-revision",
+              "manifests": {"clk-mult-jitter": manifest}}
+    (attempt / "frozen.json").write_text(json.dumps(frozen))
+    unit = {"group": "jitter", "experiment": "clk-mult-jitter", "options": {"seed": 12345},
+            "corner": "tt", "temp_c": 27., "vdd": 3.3}
+    (attempt / "units.json").write_text(json.dumps({uid: unit}))
+    stream_dir = tmp_path / "worker" / uid
+    stream_dir.mkdir(parents=True)
+    (stream_dir / "stdout.bin").write_text("m_locked = 1\n")
+    worker_pdk = {"stamp_sha256": stamp}
+    fleet = {"environment": {"remote": {"job_id": job, "worker_environment": {"pdk": worker_pdk}}},
+             "units": [{"id": uid, "status": "pass", "exit_code": 0}], "outdir": str(stream_dir.parent)}
+    report_path = attempt / "report.json"
+    report_path.write_text(json.dumps(fleet))
+    assert campaign.collect("jitter") == 0
+    records = campaign.SIM / "clk-mult-jitter" / "records"
+    [record] = records.glob("*-41588ec.md")
+    md = record.read_text()
+    assert record.stem in md.splitlines()[0] and head in md and stamp in md and "12345" in md
+    result = json.loads(record.with_suffix(".json").read_text())
+    assert result["head"] == head and result["models"] == models
+    worker_pdk["stamp_sha256"] = "b"*64
+    report_path.write_text(json.dumps(fleet))
+    result = campaign.unit_results("jitter")
+    assert result["units"][uid]["status"] == "unverified"
+    assert not campaign.campaign_passes("jitter", result)
+
+
+def test_incomplete_clock_window_has_no_jitter_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(gen_tb, "JIT_N", 16)
+    monkeypatch.setattr(gen_tb, "JIT_T_W0", 100e-9)
+    monkeypatch.setattr(gen_tb, "JIT_TSTOP", 180e-9)
+    tb = gen_tb.jitter_manifest()
+    sources = ["Vrail avdd 0 3.3", "Vg g 0 PWL(0 1 50n 1 50.2n 0)",
+               "Vc clk0 0 pulse(0 3.3 5n .1n .1n 3.9n 8n)"]
+    got = measure(tmp_path, sources, tb["analyses"] + ["print locked"], ["jit8_pp"])
+    assert got["locked"] == 0 and "jit8_pp" not in got

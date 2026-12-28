@@ -1,8 +1,6 @@
 # DR-0004: Clock multiplier — detector, pump, filter, dividers, the closed loop and its jitter
 
-- **Status**: proposed — closed-loop schematic evidence (`sim/clk-mult-lock`,
-  `sim/clk-mult-jitter`; records under their `records/`). No spec row is
-  claimed; this is interim evidence under spec §2.3.
+- **Status**: proposed — closed-loop schematic measurements pending on #131.
 - **Date**: 2026-12-28
 - **Proposed in**: issue #131
 - **Related**: [DR-0002](DR-0002-clock-multiplier-oscillator.md) (M1, M4, M5,
@@ -28,17 +26,20 @@ closes is what decides whether that allocation holds.
 | L2 | Reference ÷2 and feedback ÷5 as transmission-gate flip-flops in 3.3 V CMOS; eight differential-to-CMOS phase buffers | 13, 20 |
 | L3 | Loop crossover 358 kHz and damping 0.99 at the nominal oscillator gain; 204 kHz / 0.71 at the slow extreme and 581 kHz / 1.33 at the fast one, inside DR-0002 M6 (linear model) | 13 |
 | L4 | "Locked" means every pump pulse under 3.5 ns throughout the scoring window with no cycle slip inside it, with the mean clock period within 500 ppm of 8 ns and every comparison phase error within 2 ns | — |
-| L5 | The multiplier's part of row 13 is measured by injecting the delay cell's output-referred thermal noise on the eight phase nodes and scoring 2047 periods of the 125 MHz clock against the fitted timing grid, frequency offset reported separately | 13 |
+| L5 | The multiplier's part of row 13 is measured by injecting each delay cell's output-referred thermal noise across its differential port and scoring 2047 periods of the 125 MHz clock against the fitted timing grid, frequency offset reported separately | 13 |
 
 ### L1 — Detector, pump and filter
 
 The detector is the conventional tri-state phase-frequency detector: two
 master-slave flip-flops set by the divided reference and the divided
 oscillator, cleared when both outputs are high or while `RST_N` is low. The
-pump has a mirror device at the supply side of each switch so it stays in
-saturation over the whole control range (which confirms DR-0002 M4's
-assumption about the top of the range). At 3.125 µA it is a 1:16 copy of the
-bias generator's 50 µA unit, the bias entry being one NMOS diode on `IREF`.
+pump is sized for a 1:16 copy (3.125 µA) of the 50 µA bias unit. The source
+mirror connects to VDD through its source terminal. The sink mirror has a
+switch between its source and VSS. DR-0002 M4 headroom remains open. At
+TT, 3.30 V supply and 3.10 V control, the held-on source mirror has
+|VDS| ≈ 0.194 V against |VDSAT| ≈ 0.218 V, outside saturation. The
+measured source and sink plateaus near 1.70 V control are about 2.94 µA and
+3.45 µA respectively. The full control range across corners is unverified.
 
 The pump drives the control node itself. That node carries C2 to ground and,
 in parallel, the series branch of R and C1, so that
@@ -76,18 +77,21 @@ an asynchronous clear, in 3.3 V CMOS. Eight identical differential-to-CMOS
 buffers, one per phase, take the ring's outputs to the rails for the CDR and
 the PCS and keep the ring's loading symmetric. They load the ring: at the
 record's control voltage the buffered ring runs 24 % slower than the bare one
-(95 MHz against 125 MHz at tt, 1.52 V), so the loop locks about 0.2 V higher
-than DR-0002 M4's control voltage and the gain at the lock point is a little
-lower; the lock record measures both (`kvco`, `vctl_avg`). The control range
-still holds: the lock point moves away from the floor and the ceiling margin
-stays above a quarter of the span at the slow corner.
+(95 MHz against 125 MHz at tt, 1.52 V), putting the estimated TT lock point about 0.2 V higher
+than the bare-ring value. The lock bench measures the buffered gain and control
+voltage (`kvco`, `vctl_avg`). The available control margin across corners
+awaits those measurements and the M4 headroom check.
 
 ### L3 — Bandwidth and damping
 
-Stated above and recorded per point from the as-measured pump current,
-oscillator gain and filter values (`f_c`, `ζ` columns of the lock record),
-with the loop's own response to a 1.5 ns reference step (overshoot and 5 %
-settling) as the cross-check. The R = 0 control (the filter resistor shorted)
+The sizing estimates above use the drawn 3.125 µA. For each lock unit, the
+bench measures the pre-step mean VCTL and NMOS/PMOS gate biases, then applies
+them in a DC operating-point analysis to two isolated copies of the pump.
+One sources continuously and the other sinks continuously. The report
+evaluates crossover and ζ for each measured current with the point's measured
+oscillator gain, R, C1 and C2. The 1.5 ns reference step checks the predicted
+response. If no trailing post-step sample lies within 5% of the step, the
+settling time is censored at the observation window (128 comparisons, 5.12 µs). The R = 0 control (the filter resistor shorted)
 removes the zero: a double integrator with no damping, crossover 185 kHz and
 ζ = 0; no lock record shows yet what it does. The control counts only if it
 returns a valid measurement that fails a lock criterion.
@@ -103,32 +107,40 @@ comparison phase error over 64 cycles is within 2 ns (a quarter of the 125 MHz
 unit interval) and no cycle slips inside the window. Phase error pairs the
 reference and feedback edges counted from the start of the window, so a slip
 during startup is not read as static error. All 50 % crossings use half of the
-point's supply. The loop is started with both filter nodes clamped just under
-the lock point and released at 50 ns; the corner set is tt, both gain extremes
-and ss / −40 °C / 2.97 V (the point whose oscillator starts at 3 MHz), each
-with an R = 0 twin, plus the four passive corners at tt.
+point's supply. The acquisition bench releases both filter nodes at 50 ns.
+It exercises near-lock starts at TT, the gain extremes, ss / −40 °C / 2.97 V
+and the four passive corners at TT. A separate slow-cold unit starts at
+0.9 V on both nodes, the bias where the bare oscillator ran at about 3 MHz.
+Every start has an R = 0 twin.
+
+For jitter, the first and last of the 2048 measured CLK0 edges bound all
+four L4 checks. The mean period uses their actual elapsed time. Each rising
+edge of either divider in this interval needs exactly one partner within
+half a comparison period, with absolute time difference at most 2 ns.
+The pairing includes potential partners just outside the endpoints.
 
 ### L5 — The jitter method
 
 Row 13 is defined at the MDI on the transmit waveform; applied to the 125 MHz
 clock it is the peak-to-peak residual of the 50 % crossings against the fitted
 timing grid (phase and period both fitted) over 2047 periods; the offset of the
-fitted period from 8 ns is reported separately. The jitter bench injects noise where the
-oscillator's own noise is: one `trnoise` current source per phase node, each
-carrying the delay cell's output-referred noise current at its locked
-operating point, from a `.noise` run with a 1 A AC probe across the cell's
-differential output (the lock record's `s_in` columns; tt 3.9e-24, ff / −40 °C
-6.3e-24, ss / 125 °C 2.6e-24, ss / −40 °C 3.7e-24 A²/Hz at 10 MHz). The
-amplitude is `sqrt(S1 / (2 NT))` for a 100 ps sample interval (the
-one-sided density of ngspice's `trnoise`). Only the white part is injected;
-the cells' flicker (3.5× the white density at 1 MHz) is not, and inside the
-loop bandwidth the loop suppresses slow noise anyway, so the figure is the
-thermal contribution. The number is the multiplier's contribution only, not a
-row 13 result at the MDI, which also carries the driver, the PCS and the
-reference. Its method error is checked two ways in the same grid: the same
-deck with the sources at zero amplitude (the numerical floor) and with the
-maximum timestep halved at tt; the free-running oscillator with the same
-sources at tt shows what the loop suppresses.
+fitted period from 8 ns is reported separately. Each of the four delay cells has one independent
+Gaussian current source across its complementary outputs (PH0–PH4 through
+PH3–PH7). This is the same two-terminal port as the 1 A AC probe used in
+`.noise`. For differential transimpedance Z, injecting the input-referred
+current density Sᵢ produces a differential voltage density |Z|² Sᵢ.
+The initial 10 MHz current-density estimates at TT, fast-cold, slow-hot and
+slow-cold are 3.9, 6.3, 2.6 and 3.7 × 10⁻²⁴ A²/Hz. The lock deck measures
+the density at the observed common-mode and control voltage for comparison.
+
+The source holds an independent normal draw for NT = 100 ps with standard
+deviation `sqrt(Sᵢ/(2 NT))`. Its one-sided spectrum is
+`Sᵢ sinc²(π f NT)`, where sinc(x) = sin(x)/x. This models the white
+component at the calibration frequency. Flicker noise and jitter from the
+driver, PCS and reference are outside this measurement. The TT nominal and
+25 ps maximum-timestep units use the same recorded ngspice seed, sampling
+interval and source order. A zero-current unit measures the numerical floor.
+The free-running TT unit supplies context with the detector held in reset.
 
 ## Evidence
 
@@ -140,13 +152,14 @@ result exists yet for the design as described here.
 - `design/clock_multiplier/pll.spice` — the hand-netlisted loop blocks:
   logic cells, `pll_pfd`, `pll_cp`, `pll_bias`, `pll_lf`, `pll_div2`,
   `pll_div5`, `pll_phbuf` and the top `clock_multiplier` (ports `ref iref
-  rst_n vdd vss vctl cpi ph0..7 clk0..7`). `vco.spice` is DR-0002's.
+  rst_n vdd vss vctl vz ph0..7 clk0..7`). `vco.spice` is DR-0002's.
 - `sim/clk-mult/` — `gen_tb.py` (both benches from one definition),
   `loopmath.py` (the linear loop maths), `campaign.py` (stage, submit, attach,
   collect on the batch fleet). `sim/tests/test_clk_mult.py`.
 - `sim/clk-mult-lock/records/` — lock, phase error, ripple, pump currents,
   the step response, the gain at lock, the filter as modelled and the noise
-  density, at the eight points and the R = 0 twins.
+  density. The staged campaign includes eight near-lock starts, the slow-cold
+  floor start and their R = 0 twins.
 - `sim/clk-mult-jitter/records/` — the jitter over 2047 periods at the four
   MOS points, one realization each, with the floor and timestep controls
   and the free-running context.

@@ -83,6 +83,12 @@ def pin_pdk_sources(pdk: Pdk) -> Pdk:
     return replace(pdk, sources_snapshot=normalized)
 
 
+def request_models(pdk: Pdk) -> dict:
+    """Identify the worker models by the same SOURCES snapshot used for preflight."""
+    stamp = hashlib.sha256(pin_pdk_sources(pdk).sources_snapshot.encode("utf-8")).hexdigest()
+    return {"pdk": pdk.variant, "pdk_expect": {"stamp_sha256": stamp}}
+
+
 def relocate(deck: str, pdk: Pdk, staged: dict[str, str]) -> tuple[str, list[str]]:
     """Rewrite ``deck``'s absolute include targets for the fleet.
 
@@ -184,7 +190,6 @@ def build_request(
     ``klt sim`` deck-list request (saved beside ``decks_dir``) and the deck
     paths by corner id."""
     pdk = pin_pdk_sources(pdk)
-    expected = hashlib.sha256(pdk.sources_snapshot.encode("utf-8")).hexdigest()
     units = []
     decks: dict[str, str] = {}
     for point in points:
@@ -204,7 +209,7 @@ def build_request(
         })
     request = {
         "backend": "batch",
-        "models": {"pdk": pdk.variant, "pdk_expect": {"stamp_sha256": expected}},
+        "models": request_models(pdk),
         "decks": units,
         "options": {"threads_per_worker": num_threads, "require_pdk_match": True},
         # One instance for the whole grid (sharding asks the fleet for one per
