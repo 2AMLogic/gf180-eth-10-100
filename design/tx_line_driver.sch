@@ -107,7 +107,7 @@ C {symbols/nfet_06v0.sym} 560 60 0 0 {name=MNsr100
 L=2u
 W=70u
 nf=1
-m=15
+m=30
 model=nfet_06v0
 spiceprefix=X
 }
@@ -127,7 +127,7 @@ C {symbols/nfet_06v0.sym} 560 240 0 0 {name=MNsr10
 L=2u
 W=70u
 nf=1
-m=15
+m=30
 model=nfet_06v0
 spiceprefix=X
 }
@@ -147,7 +147,7 @@ C {symbols/pfet_03v3.sym} 760 60 0 0 {name=MPbn
 L=1u
 W=100u
 nf=1
-m=24
+m=48
 model=pfet_03v3
 spiceprefix=X
 }
@@ -243,12 +243,12 @@ C {devices/lab_pin.sym} 1380 300 0 0 {name=p2 sig_type=std_logic lab=vss}
 N 1380 240 1410 240 {
 lab=vss}
 C {devices/lab_pin.sym} 1410 240 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/pfet_03v3.sym} 1560 60 0 0 {name=MPmode
-L=0.3u
-W=4u
+C {symbols/pfet_06v0.sym} 1560 60 0 0 {name=MPmode
+L=0.55u
+W=60u
 nf=1
 m=1
-model=pfet_03v3
+model=pfet_06v0
 spiceprefix=X
 }
 N 1540 60 1510 60 {
@@ -263,12 +263,12 @@ C {devices/lab_pin.sym} 1580 120 0 0 {name=p2 sig_type=std_logic lab=avdd}
 N 1580 60 1610 60 {
 lab=avdd}
 C {devices/lab_pin.sym} 1610 60 0 0 {name=p3 sig_type=std_logic lab=avdd}
-C {symbols/nfet_03v3.sym} 1560 240 0 0 {name=MNmode
-L=0.3u
-W=4u
+C {symbols/nfet_06v0.sym} 1560 240 0 0 {name=MNmode
+L=0.7u
+W=20u
 nf=1
 m=1
-model=nfet_03v3
+model=nfet_06v0
 spiceprefix=X
 }
 N 1540 240 1510 240 {
@@ -283,12 +283,12 @@ C {devices/lab_pin.sym} 1580 300 0 0 {name=p2 sig_type=std_logic lab=vss}
 N 1580 240 1610 240 {
 lab=vss}
 C {devices/lab_pin.sym} 1610 240 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 1560 420 0 0 {name=MPas100p
-L=0.3u
-W=80u
+C {symbols/nfet_06v0.sym} 1560 420 0 0 {name=MPas100p
+L=0.7u
+W=100u
 nf=1
-m=1
-model=nfet_03v3
+m=2
+model=nfet_06v0
 spiceprefix=X
 }
 N 1540 420 1510 420 {
@@ -303,12 +303,12 @@ C {devices/lab_pin.sym} 1580 480 0 0 {name=p2 sig_type=std_logic lab=vgp}
 N 1580 420 1610 420 {
 lab=vss}
 C {devices/lab_pin.sym} 1610 420 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 1760 420 0 0 {name=MPas100n
-L=0.3u
-W=80u
+C {symbols/nfet_06v0.sym} 1760 420 0 0 {name=MPas100n
+L=0.7u
+W=100u
 nf=1
-m=1
-model=nfet_03v3
+m=2
+model=nfet_06v0
 spiceprefix=X
 }
 N 1740 420 1710 420 {
@@ -323,12 +323,12 @@ C {devices/lab_pin.sym} 1780 480 0 0 {name=p2 sig_type=std_logic lab=vgn}
 N 1780 420 1810 420 {
 lab=vss}
 C {devices/lab_pin.sym} 1810 420 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 1960 420 0 0 {name=MPas10p
-L=0.3u
+C {symbols/nfet_06v0.sym} 1960 420 0 0 {name=MPas10p
+L=0.7u
 W=100u
 nf=1
-m=2
-model=nfet_03v3
+m=5
+model=nfet_06v0
 spiceprefix=X
 }
 N 1940 420 1910 420 {
@@ -343,12 +343,12 @@ C {devices/lab_pin.sym} 1980 480 0 0 {name=p2 sig_type=std_logic lab=vgp}
 N 1980 420 2010 420 {
 lab=vss}
 C {devices/lab_pin.sym} 2010 420 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 2160 420 0 0 {name=MPas10n
-L=0.3u
+C {symbols/nfet_06v0.sym} 2160 420 0 0 {name=MPas10n
+L=0.7u
 W=100u
 nf=1
-m=2
-model=nfet_03v3
+m=5
+model=nfet_06v0
 spiceprefix=X
 }
 N 2140 420 2110 420 {
@@ -363,12 +363,12 @@ C {devices/lab_pin.sym} 2180 480 0 0 {name=p2 sig_type=std_logic lab=vgn}
 N 2180 420 2210 420 {
 lab=vss}
 C {devices/lab_pin.sym} 2210 420 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 1560 600 0 0 {name=MPd100p
-L=0.3u
-W=10u
+C {symbols/nfet_06v0.sym} 1560 600 0 0 {name=MPd100p
+L=0.7u
+W=20u
 nf=1
 m=1
-model=nfet_03v3
+model=nfet_06v0
 spiceprefix=X
 }
 N 1540 600 1510 600 {
@@ -383,12 +383,12 @@ C {devices/lab_pin.sym} 1580 660 0 0 {name=p2 sig_type=std_logic lab=vss}
 N 1580 600 1610 600 {
 lab=vss}
 C {devices/lab_pin.sym} 1610 600 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 1760 600 0 0 {name=MPd100n
-L=0.3u
-W=10u
+C {symbols/nfet_06v0.sym} 1760 600 0 0 {name=MPd100n
+L=0.7u
+W=20u
 nf=1
 m=1
-model=nfet_03v3
+model=nfet_06v0
 spiceprefix=X
 }
 N 1740 600 1710 600 {
@@ -403,12 +403,12 @@ C {devices/lab_pin.sym} 1780 660 0 0 {name=p2 sig_type=std_logic lab=vss}
 N 1780 600 1810 600 {
 lab=vss}
 C {devices/lab_pin.sym} 1810 600 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 1960 600 0 0 {name=MPd10p
-L=0.3u
-W=10u
+C {symbols/nfet_06v0.sym} 1960 600 0 0 {name=MPd10p
+L=0.7u
+W=20u
 nf=1
 m=1
-model=nfet_03v3
+model=nfet_06v0
 spiceprefix=X
 }
 N 1940 600 1910 600 {
@@ -423,12 +423,12 @@ C {devices/lab_pin.sym} 1980 660 0 0 {name=p2 sig_type=std_logic lab=vss}
 N 1980 600 2010 600 {
 lab=vss}
 C {devices/lab_pin.sym} 2010 600 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 2160 600 0 0 {name=MPd10n
-L=0.3u
-W=10u
+C {symbols/nfet_06v0.sym} 2160 600 0 0 {name=MPd10n
+L=0.7u
+W=20u
 nf=1
 m=1
-model=nfet_03v3
+model=nfet_06v0
 spiceprefix=X
 }
 N 2140 600 2110 600 {
@@ -443,10 +443,91 @@ C {devices/lab_pin.sym} 2180 660 0 0 {name=p2 sig_type=std_logic lab=vss}
 N 2180 600 2210 600 {
 lab=vss}
 C {devices/lab_pin.sym} 2210 600 0 0 {name=p3 sig_type=std_logic lab=vss}
+C {symbols/pfet_06v0.sym} 1560 800 0 0 {name=MPasp100p
+L=0.55u
+W=100u
+nf=1
+m=2
+model=pfet_06v0
+spiceprefix=X
+}
+N 1540 800 1510 800 {
+lab=mode10}
+C {devices/lab_pin.sym} 1510 800 0 0 {name=p0 sig_type=std_logic lab=mode10}
+N 1580 770 1580 740 {
+lab=vgp100}
+C {devices/lab_pin.sym} 1580 740 0 0 {name=p1 sig_type=std_logic lab=vgp100}
+N 1580 830 1580 860 {
+lab=vgp}
+C {devices/lab_pin.sym} 1580 860 0 0 {name=p2 sig_type=std_logic lab=vgp}
+N 1580 800 1610 800 {
+lab=avdd}
+C {devices/lab_pin.sym} 1610 800 0 0 {name=p3 sig_type=std_logic lab=avdd}
+C {symbols/pfet_06v0.sym} 1760 800 0 0 {name=MPasp100n
+L=0.55u
+W=100u
+nf=1
+m=2
+model=pfet_06v0
+spiceprefix=X
+}
+N 1740 800 1710 800 {
+lab=mode10}
+C {devices/lab_pin.sym} 1710 800 0 0 {name=p0 sig_type=std_logic lab=mode10}
+N 1780 770 1780 740 {
+lab=vgn100}
+C {devices/lab_pin.sym} 1780 740 0 0 {name=p1 sig_type=std_logic lab=vgn100}
+N 1780 830 1780 860 {
+lab=vgn}
+C {devices/lab_pin.sym} 1780 860 0 0 {name=p2 sig_type=std_logic lab=vgn}
+N 1780 800 1810 800 {
+lab=avdd}
+C {devices/lab_pin.sym} 1810 800 0 0 {name=p3 sig_type=std_logic lab=avdd}
+C {symbols/pfet_06v0.sym} 1960 800 0 0 {name=MPasp10p
+L=0.55u
+W=100u
+nf=1
+m=5
+model=pfet_06v0
+spiceprefix=X
+}
+N 1940 800 1910 800 {
+lab=mode100}
+C {devices/lab_pin.sym} 1910 800 0 0 {name=p0 sig_type=std_logic lab=mode100}
+N 1980 770 1980 740 {
+lab=vgp10}
+C {devices/lab_pin.sym} 1980 740 0 0 {name=p1 sig_type=std_logic lab=vgp10}
+N 1980 830 1980 860 {
+lab=vgp}
+C {devices/lab_pin.sym} 1980 860 0 0 {name=p2 sig_type=std_logic lab=vgp}
+N 1980 800 2010 800 {
+lab=avdd}
+C {devices/lab_pin.sym} 2010 800 0 0 {name=p3 sig_type=std_logic lab=avdd}
+C {symbols/pfet_06v0.sym} 2160 800 0 0 {name=MPasp10n
+L=0.55u
+W=100u
+nf=1
+m=5
+model=pfet_06v0
+spiceprefix=X
+}
+N 2140 800 2110 800 {
+lab=mode100}
+C {devices/lab_pin.sym} 2110 800 0 0 {name=p0 sig_type=std_logic lab=mode100}
+N 2180 770 2180 740 {
+lab=vgn10}
+C {devices/lab_pin.sym} 2180 740 0 0 {name=p1 sig_type=std_logic lab=vgn10}
+N 2180 830 2180 860 {
+lab=vgn}
+C {devices/lab_pin.sym} 2180 860 0 0 {name=p2 sig_type=std_logic lab=vgn}
+N 2180 800 2210 800 {
+lab=avdd}
+C {devices/lab_pin.sym} 2210 800 0 0 {name=p3 sig_type=std_logic lab=avdd}
 C {txdrv_bit.sym} 2600 60 0 0 {name=XB100p0
 w=50u
 l=2u
-pw=40u
+pw=100u
+pm=1
 cnt=1
 }
 N 2500 90 2470 120 {
@@ -467,7 +548,8 @@ C {devices/lab_pin.sym} 2600 160 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 2880 60 0 0 {name=XB100p1
 w=50u
 l=2u
-pw=40u
+pw=100u
+pm=1
 cnt=2
 }
 N 2780 90 2750 120 {
@@ -488,7 +570,8 @@ C {devices/lab_pin.sym} 2880 160 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3160 60 0 0 {name=XB100p2
 w=50u
 l=2u
-pw=40u
+pw=100u
+pm=1
 cnt=4
 }
 N 3060 90 3030 120 {
@@ -509,7 +592,8 @@ C {devices/lab_pin.sym} 3160 160 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3440 60 0 0 {name=XB100p3
 w=50u
 l=2u
-pw=40u
+pw=100u
+pm=1
 cnt=8
 }
 N 3340 90 3310 120 {
@@ -530,7 +614,8 @@ C {devices/lab_pin.sym} 3440 160 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3720 60 0 0 {name=XB100p4
 w=50u
 l=2u
-pw=40u
+pw=100u
+pm=1
 cnt=16
 }
 N 3620 90 3590 120 {
@@ -551,7 +636,8 @@ C {devices/lab_pin.sym} 3720 160 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 4000 60 0 0 {name=XB100p5
 w=50u
 l=2u
-pw=40u
+pw=100u
+pm=1
 cnt=32
 }
 N 3900 90 3870 120 {
@@ -572,7 +658,8 @@ C {devices/lab_pin.sym} 4000 160 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 2600 340 0 0 {name=XB100n0
 w=50u
 l=2u
-pw=40u
+pw=100u
+pm=1
 cnt=1
 }
 N 2500 370 2470 400 {
@@ -593,7 +680,8 @@ C {devices/lab_pin.sym} 2600 440 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 2880 340 0 0 {name=XB100n1
 w=50u
 l=2u
-pw=40u
+pw=100u
+pm=1
 cnt=2
 }
 N 2780 370 2750 400 {
@@ -614,7 +702,8 @@ C {devices/lab_pin.sym} 2880 440 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3160 340 0 0 {name=XB100n2
 w=50u
 l=2u
-pw=40u
+pw=100u
+pm=1
 cnt=4
 }
 N 3060 370 3030 400 {
@@ -635,7 +724,8 @@ C {devices/lab_pin.sym} 3160 440 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3440 340 0 0 {name=XB100n3
 w=50u
 l=2u
-pw=40u
+pw=100u
+pm=1
 cnt=8
 }
 N 3340 370 3310 400 {
@@ -656,7 +746,8 @@ C {devices/lab_pin.sym} 3440 440 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 3720 340 0 0 {name=XB100n4
 w=50u
 l=2u
-pw=40u
+pw=100u
+pm=1
 cnt=16
 }
 N 3620 370 3590 400 {
@@ -677,7 +768,8 @@ C {devices/lab_pin.sym} 3720 440 0 0 {name=p4 sig_type=std_logic lab=vss}
 C {txdrv_bit.sym} 4000 340 0 0 {name=XB100n5
 w=50u
 l=2u
-pw=40u
+pw=100u
+pm=1
 cnt=32
 }
 N 3900 370 3870 400 {
@@ -699,6 +791,7 @@ C {txdrv_bit.sym} 2600 620 0 0 {name=XB10p0
 w=62.5u
 l=2u
 pw=100u
+pm=3
 cnt=2
 }
 N 2500 650 2470 680 {
@@ -720,6 +813,7 @@ C {txdrv_bit.sym} 2880 620 0 0 {name=XB10p1
 w=62.5u
 l=2u
 pw=100u
+pm=3
 cnt=4
 }
 N 2780 650 2750 680 {
@@ -741,6 +835,7 @@ C {txdrv_bit.sym} 3160 620 0 0 {name=XB10p2
 w=62.5u
 l=2u
 pw=100u
+pm=3
 cnt=8
 }
 N 3060 650 3030 680 {
@@ -762,6 +857,7 @@ C {txdrv_bit.sym} 3440 620 0 0 {name=XB10p3
 w=62.5u
 l=2u
 pw=100u
+pm=3
 cnt=16
 }
 N 3340 650 3310 680 {
@@ -783,6 +879,7 @@ C {txdrv_bit.sym} 3720 620 0 0 {name=XB10p4
 w=62.5u
 l=2u
 pw=100u
+pm=3
 cnt=32
 }
 N 3620 650 3590 680 {
@@ -804,6 +901,7 @@ C {txdrv_bit.sym} 4000 620 0 0 {name=XB10p5
 w=62.5u
 l=2u
 pw=100u
+pm=3
 cnt=64
 }
 N 3900 650 3870 680 {
@@ -825,6 +923,7 @@ C {txdrv_bit.sym} 2600 900 0 0 {name=XB10n0
 w=62.5u
 l=2u
 pw=100u
+pm=3
 cnt=2
 }
 N 2500 930 2470 960 {
@@ -846,6 +945,7 @@ C {txdrv_bit.sym} 2880 900 0 0 {name=XB10n1
 w=62.5u
 l=2u
 pw=100u
+pm=3
 cnt=4
 }
 N 2780 930 2750 960 {
@@ -867,6 +967,7 @@ C {txdrv_bit.sym} 3160 900 0 0 {name=XB10n2
 w=62.5u
 l=2u
 pw=100u
+pm=3
 cnt=8
 }
 N 3060 930 3030 960 {
@@ -888,6 +989,7 @@ C {txdrv_bit.sym} 3440 900 0 0 {name=XB10n3
 w=62.5u
 l=2u
 pw=100u
+pm=3
 cnt=16
 }
 N 3340 930 3310 960 {
@@ -909,6 +1011,7 @@ C {txdrv_bit.sym} 3720 900 0 0 {name=XB10n4
 w=62.5u
 l=2u
 pw=100u
+pm=3
 cnt=32
 }
 N 3620 930 3590 960 {
@@ -930,6 +1033,7 @@ C {txdrv_bit.sym} 4000 900 0 0 {name=XB10n5
 w=62.5u
 l=2u
 pw=100u
+pm=3
 cnt=64
 }
 N 3900 930 3870 960 {

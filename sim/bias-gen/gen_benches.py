@@ -177,7 +177,7 @@ def tx_benches(sim: Path) -> None:
         lines = [x for x in ideal_header(name, what) if not x.startswith(("Biref", "* The reference currents are IDEAL", "* scope (issue #48)",
                                                                            "* mode10 is a logic", "* its level", "* 3.3x"))]
         at = lines.index("Vvss vss 0 0") + 1
-        return lines[:at] + [*GENERATOR, "Vbvdd bvdd 0 {vdd_val}", "Xbias bvdd 0 vref mode10 iref100 iref10 irx bias_gen",
+        return lines[:at] + [*GENERATOR, "Vbvdd bvdd 0 {vdd_val}", "Xbias bvdd 0 vref mode10 bias100 bias10 irx bias_gen", "Vi100 bias100 iref100 0", "Vi10 bias10 iref10 0",
                              "* the generator's receive output into a diode-like load (no RX in this bench)",
                              "Vrx irx 0 0.75"] + lines[at:]
 
@@ -187,29 +187,11 @@ def tx_benches(sim: Path) -> None:
         captured.append((exp, what, [x for x in lines if x != "let_mdi_placeholder"], analyses, measure, checks, params))
 
     tx.header, tx.write = header, capture
-    tx.main()
+    tx.main(real_bias=True)
     short = {"tx-driver-trim": "bias-tx-trim", "tx-driver-mlt3": "bias-tx-mlt3", "tx-driver-10baset": "bias-tx-10baset"}
     for exp, what, lines, analyses, measure, checks, params in captured:
-        if exp == "tx-driver-trim":
-            lines, analyses = delay_mode10_phase(lines), delay_mode10_phase(analyses)
         write(sim, short[exp], what + " With the real bias generator (issue #65).", lines,
               [*tx.MODELS, BANDGAP, BIAS, TXDUT], analyses, measure, params, checks)
-
-
-#: The mode switch at 13.1 us reaches 1 % of its current in about 0.5 us with a
-#: real generator, and the issue #48 trim bench reads the first 10BASE-TX code
-#: 100 ns after it. Everything from the start of the mode-10 phase moves later.
-MODE10_PHASE_NS, MODE10_DELAY_NS = 13_199.0, 2000.0
-
-
-def delay_mode10_phase(lines: list[str]) -> list[str]:
-    """``lines`` with every time of the mode-10 phase ``MODE10_DELAY_NS`` later
-    (the mode switch itself, at 13.1 us, stays)."""
-    def shift(match: "re.Match[str]") -> str:
-        t = float(match.group(1))
-        return f"{t + MODE10_DELAY_NS:.10g}n" if t >= MODE10_PHASE_NS else match.group(0)
-
-    return [re.sub(r"(?<![\w.])(\d+(?:\.\d+)?)n\b", shift, x) for x in lines]
 
 
 def rx_fragments() -> dict[str, tuple]:

@@ -307,3 +307,110 @@ def test_rx_stage_hashes_the_bytes_it_composed_from(monkeypatch, tmp_path):
     module.stage()
     inputs = json.loads((module.STAGE / module.INPUTS).read_text())["ac_tt_27c_3.30v"]["files"]
     assert inputs[module.repo_path(manifest)] == hashlib.sha256(original).hexdigest()
+
+
+def test_tx_results_require_matching_successful_complete_receipts(monkeypatch, tmp_path):
+    """A failed retry or a partial stdout cannot qualify a code or count toward coverage."""
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    phase = "trim"
+    request = module.stage(None, [phase])
+    uid = "trim_tt_27c_3.30v"
+    units = json.loads((module.BUILD / f"units-{phase}.json").read_text())
+    meta = units[uid]
+    inputs = json.loads((module.BUILD / f"inputs-{phase}.json").read_text())[phase]
+    values = {key: 0.0 for key in inputs["measure"]}
+    values["transient_end"] = inputs["stop_s"]
+    for mode, nominal in (("100", 1.0), ("10", 2.5)):
+        for c in range(64):
+            for pol, sign in (("pos", 1), ("neg", -1)):
+                values[f"c{mode}_{c}_{pol}"] = sign * nominal * (0.55 + 0.0145 * c)
+    tree = module.BUILD / f"fleet-{phase}" / uid
+    tree.mkdir(parents=True)
+    receipt = {"record_version": 1, "key": {"deck": f"{uid}.spice",
+                "deck_sha256": meta["deck_sha256"], "includes": meta["includes"]},
+                "output_sha256": {}}
+    good = {"id": uid, "status": "pass", "exit_code": 0, "timed_out": False,
+            "missing_outputs": [], "deck_sha256": meta["deck_sha256"]}
+    report_path = module.BUILD / f"fleet-report-{phase}.json"
+
+    def write(result, measurements=values, *, key=receipt["key"]):
+        (tree / "stdout.bin").write_text("".join(f"m_{name} = {value:.15g}\n" for name, value in measurements.items()))
+        (tree / "unit.json").write_text(json.dumps({**receipt, "key": key, "result": result}))
+        report_path.write_text(json.dumps({"units": [result]}))
+        (module.BUILD / f"launch-{phase}.json").write_text(json.dumps({
+            "request_sha256": module.batch.request_identity(request),
+            "report_sha256": module.sha256_file(report_path),
+        }))
+        return module.load_units()[0]
+
+    valid = write(good)
+    assert valid[uid]["graded"] and valid[uid]["row26"]["passed"]
+    assert module.codes_of(valid)["ideal"]["tt"] == {"100": 31, "10": 31}
+    for bad in ({"status": "error"}, {"exit_code": 1}, {"timed_out": True},
+                {"missing_outputs": ["something"]}, {"deck_sha256": "other"}):
+        rejected = write({**good, **bad})
+        assert not rejected[uid]["graded"] and "trim" not in rejected[uid]
+        assert not module.codes_of(rejected)["ideal"]
+    missing = dict(values)
+    missing.pop("vgs100p_min")
+    assert not write(good, missing)[uid]["graded"]
+    short = dict(values, transient_end=inputs["stop_s"] / 2)
+    assert not write(good, short)[uid]["graded"]
+    assert not write(good, key={**receipt["key"], "includes": {}})[uid]["graded"]
+
+    # Restaging the same unit ID with changed deck contents cannot lend the old
+    # output a code, even if the report and receipt still claim success.
+    write(good)
+    deck = module.BUILD / f"stage-{phase}" / f"{uid}.spice"
+    deck.write_text(deck.read_text() + "\n* changed deck\n")
+    assert not module.load_units()[0][uid]["graded"]
+
+
+def test_tx_missing_code_pair_never_stages_enabled_traffic(monkeypatch, tmp_path):
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    path = module.stage({"ideal": {"tt": {"100": 30, "10": None}}}, ["mlt3", "10baset_real"])
+    assert json.loads(path.read_text())["decks"] == []
+    assert all(meta["unprovisioned"] for meta in json.loads((module.BUILD / "units-mlt3+10baset_real.json").read_text()).values())
+
+
+def test_tx_signed_limits_and_missing_terminals(monkeypatch, tmp_path):
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    tb = module.tb_mod.load(SIM_DIR / "tx-driver-mlt3/testbench")
+    checks = tb.checks
+    assert checks["pcsp_vgs_min"]["min"] == -3.63
+    assert checks["pas100n_vdb_min"]["min"] == -0.3
+    assert checks["mpmode_vdb_max"]["max"] == 0.3
+    assert checks["pas100n_vgb_max"]["max"] == 6.0
+    selected = {key: checks[key] for key in ("pcsp_vgs_min", "pas100n_vdb_min", "mpmode_vdb_max")}
+    valid = {"pcsp_vgs_min": -1.8, "pas100n_vdb_min": -0.1, "mpmode_vdb_max": 0.1}
+    assert not module.check_failures(selected, valid)
+    assert set(module.check_failures(selected, {**valid, "pas100n_vdb_min": -0.31})) == {"pas100n_vdb_min"}
+    assert set(module.check_failures(selected, {"pcsp_vgs_min": -1.8})) == {"pas100n_vdb_min", "mpmode_vdb_max"}
+
+
+def test_tx_miss_sizes_and_equal_code_mean_step(monkeypatch, tmp_path):
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    assert module.amplitude_misses("row 9", [{"v": 0.905224, "t": 1e-6}], 0.95, 1.05, "hold")[0][-1] == "44.8 mV under"
+    assert module.amplitude_misses("row 14", [{"v": -2.9, "t": 1e-6}], 2.2, 2.8, "link pulse")[0][-1] == "100 mV over"
+    assert module.mean_step({"c100_63_pos": 1.6, "c100_0_pos": 0.5,
+                             "c100_63_neg": -1.7, "c100_0_neg": -0.5}, "100", 1.0) == pytest.approx(2.3 / 126)
+
+
+def test_tx_unsettled_reference_cannot_provision_even_with_all_trim_samples(monkeypatch, tmp_path):
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    module.stage(None, ["trim_real"])
+    uid = "trim_real_fs_27c_3.30v"
+    meta = json.loads((module.BUILD / "units-trim_real.json").read_text())[uid]
+    inputs = json.loads((module.BUILD / "inputs-trim_real.json").read_text())["trim_real"]
+    measurements = {key: 0.0 for key in inputs["measure"]}
+    measurements["transient_end"] = inputs["stop_s"]
+    for mode in ("100", "10"):
+        measurements[f"ready{mode}_late"] = 0.002
+        measurements[f"ready{mode}_min"] = 0.002
+        measurements[f"ready{mode}_max"] = 0.002
+    measurements["ready100_min_error"] = 0.25
+    tree = tmp_path / "sim-result"
+    tree.mkdir()
+    (tree / "stdout.bin").write_text("".join(f"m_{k} = {v:.15g}\n" for k, v in measurements.items()))
+    with pytest.raises(module.Ungradable, match="reference not ready"):
+        module.grade_candidate(meta, inputs, tree)

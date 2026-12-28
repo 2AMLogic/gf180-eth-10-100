@@ -7,7 +7,7 @@ V {}
 S {}
 E {}
 T {txdrv_bit -- one trim bit: cnt unit nfet_06v0 sinks (gates at vb) selected by b} 0 -140 0 0 0.3 0.3 {layer=15}
-T {b=1: Mpass passes vb to the bank gate.  b=0: Mpd pulls it to vss (the sinks carry no current).} 0 -110 0 0 0.3 0.3 {layer=15}
+T {b=1: Mpass/Mpassp connect vb to the bank gate.  b=0: Mpd pulls it to vss (the sinks carry no current).} 0 -110 0 0 0.3 0.3 {layer=15}
 T {The bank current is cnt x the reference-diode current: a ratio, not an absolute value.} 0 -85 0 0 0.3 0.3 {layer=15}
 C {devices/iopin.sym} -100 30 0 0 {name=p_vb lab=vb}
 C {devices/ipin.sym} -100 0 0 0 {name=p_b lab=b}
@@ -34,12 +34,12 @@ C {devices/lab_pin.sym} 260 100 0 0 {name=p2 sig_type=std_logic lab=vss}
 N 260 40 290 40 {
 lab=vss}
 C {devices/lab_pin.sym} 290 40 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 240 220 0 0 {name=Mpass
-L=0.3u
+C {symbols/nfet_06v0.sym} 240 220 0 0 {name=Mpass
+L=0.7u
 W=pw
 nf=1
-m=1
-model=nfet_03v3
+m=pm
+model=nfet_06v0
 spiceprefix=X
 }
 N 220 220 190 220 {
@@ -54,12 +54,32 @@ C {devices/lab_pin.sym} 260 280 0 0 {name=p2 sig_type=std_logic lab=vb}
 N 260 220 290 220 {
 lab=vss}
 C {devices/lab_pin.sym} 290 220 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 240 360 0 0 {name=Mpd
-L=0.3u
+C {symbols/pfet_06v0.sym} 680 220 0 0 {name=Mpassp
+L=0.55u
+W=pw
+nf=1
+m=pm
+model=pfet_06v0
+spiceprefix=X
+}
+N 660 220 630 220 {
+lab=bn}
+C {devices/lab_pin.sym} 630 220 0 0 {name=p0 sig_type=std_logic lab=bn}
+N 700 190 700 160 {
+lab=g}
+C {devices/lab_pin.sym} 700 160 0 0 {name=p1 sig_type=std_logic lab=g}
+N 700 250 700 280 {
+lab=vb}
+C {devices/lab_pin.sym} 700 280 0 0 {name=p2 sig_type=std_logic lab=vb}
+N 700 220 730 220 {
+lab=avdd}
+C {devices/lab_pin.sym} 730 220 0 0 {name=p3 sig_type=std_logic lab=avdd}
+C {symbols/nfet_06v0.sym} 240 360 0 0 {name=Mpd
+L=0.7u
 W=10u
 nf=1
 m=1
-model=nfet_03v3
+model=nfet_06v0
 spiceprefix=X
 }
 N 220 360 190 360 {
@@ -74,12 +94,12 @@ C {devices/lab_pin.sym} 260 420 0 0 {name=p2 sig_type=std_logic lab=vss}
 N 260 360 290 360 {
 lab=vss}
 C {devices/lab_pin.sym} 290 360 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/pfet_03v3.sym} 480 220 0 0 {name=MPbn
-L=0.3u
-W=2u
+C {symbols/pfet_06v0.sym} 480 220 0 0 {name=MPbn
+L=0.55u
+W=8u
 nf=1
 m=1
-model=pfet_03v3
+model=pfet_06v0
 spiceprefix=X
 }
 N 460 220 430 220 {
@@ -94,12 +114,12 @@ C {devices/lab_pin.sym} 500 280 0 0 {name=p2 sig_type=std_logic lab=avdd}
 N 500 220 530 220 {
 lab=avdd}
 C {devices/lab_pin.sym} 530 220 0 0 {name=p3 sig_type=std_logic lab=avdd}
-C {symbols/nfet_03v3.sym} 480 360 0 0 {name=MNbn
-L=0.3u
-W=2u
+C {symbols/nfet_06v0.sym} 480 360 0 0 {name=MNbn
+L=0.7u
+W=8u
 nf=1
 m=1
-model=nfet_03v3
+model=nfet_06v0
 spiceprefix=X
 }
 N 460 360 430 360 {
