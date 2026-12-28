@@ -1,8 +1,10 @@
-# DR-0004: Clock multiplier — detector, pump, filter, dividers, the closed loop and its jitter
+# DR-0005: Clock multiplier — detector, pump, filter, dividers, the closed loop and its jitter
 
 - **Status**: proposed — closed-loop schematic measurements pending on #131.
 - **Date**: 2026-12-28
-- **Proposed in**: issue #131
+- **Proposed in**: issue #131. Numbered DR-0004 while proposed; renumbered
+  because `main` took that number first. Run records written before then cite
+  it as DR-0004 and are left as written.
 - **Related**: [DR-0002](DR-0002-clock-multiplier-oscillator.md) (M1, M4, M5,
   M6, M7); [DR-0001](DR-0001-target-spec.md) D6, D7, D11, D12;
   [`spec/target-spec.md`](../target-spec.md) row 13

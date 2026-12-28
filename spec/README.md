@@ -13,7 +13,11 @@
   [`DR-0003-100basetx-cdr.md`](decision-records/DR-0003-100basetx-cdr.md)
   selects eight sampling phases for 100BASE-TX clock and data recovery
   and records the digital loop, phase wraps and timing reserve.
-  [`DR-0004-clock-multiplier-loop.md`](decision-records/DR-0004-clock-multiplier-loop.md)
+  [`DR-0004-tx-sink-vgd-at-unprovisioned-codes.md`](decision-records/DR-0004-tx-sink-vgd-at-unprovisioned-codes.md)
+  attributes the TX output sinks' VGD excursion of the trim sweep to its
+  codes and scopes the row 26 TX fixture to the provisioned code's maximum
+  launch; no limit changes.
+  [`DR-0005-clock-multiplier-loop.md`](decision-records/DR-0005-clock-multiplier-loop.md)
   closes the multiplier's loop (detector, pump, filter, dividers, phase
   buffers), states its bandwidth and damping at both oscillator gain
   extremes, its lock criterion and the method that measures the

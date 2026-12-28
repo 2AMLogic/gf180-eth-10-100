@@ -405,7 +405,7 @@ that uses it through the manifest's `subckts`:
   (NMOS pair, PMOS diode loads, cross-coupled PMOS latch). Sizing is the
   `.param` line in the cell. Simulated open-loop by `sim/vco-tuning/`.
 - [`clock_multiplier/pll.spice`](clock_multiplier/pll.spice) — the loop that
-  closes around it ([DR-0004](../spec/decision-records/DR-0004-clock-multiplier-loop.md)):
+  closes around it ([DR-0005](../spec/decision-records/DR-0005-clock-multiplier-loop.md)):
   `pll_inv`/`pll_nand2`/`pll_nor2`/`pll_tg`/`pll_mux2`/`pll_dff` (3.3 V CMOS
   logic, a transmission-gate master-slave flip-flop with an asynchronous
   clear), `pll_pfd` (tri-state phase-frequency detector), `pll_cp` (3.125 µA
@@ -417,5 +417,5 @@ that uses it through the manifest's `subckts`:
   top `clock_multiplier` with ports `ref iref rst_n vdd vss vctl vz ph0..7
   clk0..7`. `VSENSE` is a 0 V source in series with the pump output so a bench
   can read the pump current. The phase buffers load the ring by about a
-  quarter of its frequency (DR-0004 L2). Simulated closed-loop by
+  quarter of its frequency (DR-0005 L2). Simulated closed-loop by
   `sim/clk-mult/`. Sizing is each cell's device line.

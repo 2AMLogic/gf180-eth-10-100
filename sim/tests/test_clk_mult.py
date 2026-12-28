@@ -1,4 +1,4 @@
-"""The closed-loop benches of DR-0004 (``sim/clk-mult``): the committed decks are
+"""The closed-loop benches of DR-0005 (``sim/clk-mult``): the committed decks are
 what their generator writes, the loop as sized stays inside DR-0002 M6's
 bandwidth at both gain extremes of the oscillator record, every subcircuit
 port of the hand-netlisted design is connected, and the cells behave.

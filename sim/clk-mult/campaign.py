@@ -456,7 +456,7 @@ def record_header(group, title, results, identifier):
     return [f"# {identifier} -- {title}", "",
             "**Status**: " + ("pass" if campaign_passes(group, results) else "fail"),
             f"**Experiment**: clk-mult-{group}",
-            "**Claim**: None. Schematic clock-multiplier bench for DR-0004.", "",
+            "**Claim**: None. Schematic clock-multiplier bench for DR-0005.", "",
             *dut_provenance(results),
             f"- Submitted request SHA-256: {results.get('request_sha256') or 'not recorded'}.",
             f"- Fleet job: `{job or 'unknown'}`, ngspice-{results.get('engine') or 'unknown'}.",
@@ -505,7 +505,7 @@ def model_columns(m, r_zero):
 
 
 def lock_record(results: dict, identifier: str | None = None) -> str:
-    lines = record_header("lock", "lock of the 125 MHz clock multiplier (DR-0004)", results,
+    lines = record_header("lock", "lock of the 125 MHz clock multiplier (DR-0005)", results,
                           identifier or record_id(results.get("head", "unknown")))
     lines += ["R=0 units short the damping resistor. The model uses the measured UP and DN "
               "current plateaus at the pre-step mean VCTL. A negative settling-time sentinel "
@@ -541,7 +541,7 @@ def lock_record(results: dict, identifier: str | None = None) -> str:
 
 
 def jitter_record(results: dict, identifier: str | None = None) -> str:
-    lines = record_header("jitter", "jitter of the 125 MHz clock (DR-0004)", results,
+    lines = record_header("jitter", "jitter of the 125 MHz clock (DR-0005)", results,
                           identifier or record_id(results.get("head", "unknown")))
     lines += ["CLK0 residuals use a fitted grid over 2047 periods. Only an L4-qualified "
               "window measures locked jitter. The oscillator allocation is 0.30 ns p-p "

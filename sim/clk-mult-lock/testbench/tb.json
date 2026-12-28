@@ -1,7 +1,7 @@
 {
   "name": "clk-mult-lock",
-  "description": "Closed loop of the 125 MHz clock multiplier (DR-0004): lock from an unlocked start at the selected clamp voltage, comparison phase error, ripple, pump currents, the response to a reference phase step, the oscillator gain at the lock point, the filter as modelled and the delay cell's output-referred noise there.",
-  "claim": "None -- closed-loop schematic evidence for DR-0004. Interim per spec 2.3; it scores no row and does not claim row 13.",
+  "description": "Closed loop of the 125 MHz clock multiplier (DR-0005): lock from an unlocked start at the selected clamp voltage, comparison phase error, ripple, pump currents, the response to a reference phase step, the oscillator gain at the lock point, the filter as modelled and the delay cell's output-referred noise there.",
+  "claim": "None -- closed-loop schematic evidence for DR-0005. Interim per spec 2.3; it scores no row and does not claim row 13.",
   "netlist": "clk_mult_lock.spice",
   "subckts": [
     "../../../design/clock_multiplier/vco.spice",

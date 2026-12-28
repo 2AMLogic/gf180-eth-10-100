@@ -511,3 +511,86 @@ def test_tx_unsettled_reference_cannot_provision_even_with_all_trim_samples(monk
     (tree / module.SCALARS).write_text("".join(f"m_{k} = {v:.15g}\n" for k, v in measurements.items()))
     with pytest.raises(module.Ungradable, match="reference not ready"):
         module.grade_candidate(meta, inputs, tree)
+
+
+def _sweep(vdd: float, unit_a: float, over: dict[tuple[str, int], float] | None = None) -> dict[str, float]:
+    """Per-code measurements of a trim sweep: every sink's VGD at ``code`` is
+    minus the floating end, VDD + (36 + code) x ``unit_a`` x 12.5 ohm, less a
+    0.1 V switching overshoot, with the 100-mode sweep at 2/5 of the 10-mode
+    current, unless ``over`` replaces a (mode, code) value.  The MDI sample is
+    24.99 ohm x the current."""
+    m = {"transient_end": 1.0}
+    tags = _tx_module().SINK_TAGS
+    for mode, scale in (("100", 1.0), ("10", 2.5)):
+        for code in range(64):
+            current = (36 + code) * scale * unit_a
+            vgd = (over or {}).get((mode, code), -(vdd + current * 12.5 + 0.1))
+            for tag in tags:
+                m[f"vgd{mode}_{tag}_c{code}"] = vgd
+            m[f"vpk{mode}_c{code}"] = -vgd
+            m[f"vly{mode}_c{code}"] = vdd - current * 12.5
+            m[f"c{mode}_{code}_pos"] = current * 24.99
+            m[f"c{mode}_{code}_neg"] = -current * 24.99
+    return m
+
+
+def _tx_module():
+    """The tx-line-driver campaign, loaded without a PDK or build tree."""
+    spec = importlib.util.spec_from_file_location("tx_campaign_codes", SIM_DIR / "tx-line-driver" / "campaign.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_tx_code_attribution_finds_the_code_of_an_excursion():
+    module = _tx_module()
+    # Ideal unit current 0.6 mA: the floating end at code 63 is 3.63 + 99 x 2.5 x 0.6 mA x 12.5 ohm = 5.49 V.
+    ideal = {"graded": True, "measurements": _sweep(3.63, 0.6e-3), "bench": "trim", "point": {"corner": "ff", "temp_c": 27.0, "vdd": 3.63}}
+    # Real generator at ff: 1.27x the unit current, 5.98 V at code 63, past the ceiling from code 60.
+    real = {"graded": True, "measurements": _sweep(3.63, 0.761e-3), "bench": "trim_real", "point": {"corner": "ff", "temp_c": 27.0, "vdd": 3.63}}
+    assert module.worst_vgd(real, "10", 63) == pytest.approx(-(3.63 + 99 * 2.5 * 0.761e-3 * 12.5 + 0.1))
+    assert module.first_code_under(real, "10", module.GATE_CEILING_V) == 60
+    assert module.first_code_under(real, "100", module.GATE_CEILING_V) is None
+    assert module.first_code_under(ideal, "10", module.GATE_CEILING_V) is None
+    assert module.worst_vgd({**ideal, "measurements": {k: v for k, v in ideal["measurements"].items() if not k.startswith("vgd10_10n")}}, "10", 63) is None
+    cell = module.code_cell(real, "10", 16, 3.63)
+    assert cell.split(" | ")[0] == "16"
+    assert cell.split(" | ")[3] == "60"
+    assert float(cell.split(" | ")[4].removesuffix(" V")) == pytest.approx(3.63 + 99 * 2.5 * 0.761e-3 * 12.5 + 0.1, rel=1e-3)
+    assert float(cell.split(" | ")[5].removesuffix(" V")) == pytest.approx(3.63 + 99 * 2.5 * 0.761e-3 * 24.99 / 2, rel=1e-3)
+    assert cell.split(" | ")[1] == "-4.967 V" and cell.split(" | ")[2] == "-6.084 V"
+    assert module.code_cell({"graded": False}, "10", 16, 3.63).startswith("-- |")
+    units = {"trim_ff_27c_3.63v": ideal, "trim_real_ff_27c_3.63v": real}
+    codes = {"ideal": {"ff": {"100": 28, "10": 29}}, "real": {"ff": {"100": 16, "10": 16}}}
+    lines = module.code_attribution_lines(units, codes)
+    row = next(line for line in lines if line.startswith("| ff | 27 C | 3.63 V | 10 |"))
+    assert row.split(" | ")[4:10] == ["29", "-4.949 V", "-5.586 V", "none", "5.586 V", "5.486 V"]
+    assert row.split(" | ")[10:16] == ["16", "-4.967 V", "-6.084 V", "60", "6.084 V", "5.983 V |"]
+    summary = [line for line in lines if line.startswith("- real, 10 mode")]
+    assert len(summary) == 1 and "the ceiling is passed at 1 of 1 points, from code 60 (trim_real_ff_27c_3.63v); at those first codes the worst VGD is -6.013 V" in summary[0]
+    assert "at code 63 the worst VGD is -6.084 V" in summary[0]
+    assert "at the held code of each corner the worst VGD is -4.967 V (trim_real_ff_27c_3.63v), 1033 mV inside the ceiling" in summary[0]
+    assert any(line.startswith("- ideal, 100 mode") and "no complete per-code sweep" in line for line in lines) is False
+    assert any(line.startswith("- ideal, 100 mode, 1 points: no point passes the ceiling at any code") for line in lines)
+
+
+@pytest.mark.parametrize("experiment", ["tx-driver-trim", "bias-tx-trim"])
+def test_trim_benches_probe_every_sink_per_code(experiment):
+    """The committed trim benches carry the per-code VGD of all four sinks
+    and the pin's peak and valley per code and mode, on the four VGD nodes the
+    fragment brings out (issue #142); the traffic benches do not."""
+    tb = json.loads((SIM_DIR / experiment / "testbench" / "tb.json").read_text())
+    names = set(tb["measure"])
+    for mode in ("100", "10"):
+        for code in range(64):
+            for tag in ("100p", "100n", "10p", "10n"):
+                assert f"vgd{mode}_{tag}_c{code}" in names
+            assert {f"vpk{mode}_c{code}", f"vly{mode}_c{code}"} <= names
+    fragment = (SIM_DIR / experiment / "testbench" / tb["netlist"]).read_text()
+    for tag, gate, drain in (("100p", "vgp100", "txp"), ("100n", "vgn100", "txn"), ("10p", "vgp10", "txp"), ("10n", "vgn10", "txn")):
+        assert f"Bvgd{tag} vgd{tag} 0 V='v(xdut.{gate})-v({drain})'" in fragment
+    for card in tb["analyses"]:
+        if card.startswith("meas tran vgd10_100p_c63 "):
+            assert card.endswith("FROM=32800n TO=33000n") if experiment == "bias-tx-trim" else card.endswith("FROM=25800n TO=26000n")
+    traffic = json.loads((SIM_DIR / experiment.replace("trim", "mlt3") / "testbench" / "tb.json").read_text())
+    assert not any(re.fullmatch(r"(?:vgd.+|vpk|vly|c\d+)_c\d+", name) for name in traffic["measure"])

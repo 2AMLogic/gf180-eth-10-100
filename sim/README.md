@@ -342,7 +342,7 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   supersedes both with the lengthened lowest-step windows: all 45 points from
   one fleet job (klt-sim-26f083489ae8) pass every check.
 - `clk-mult/` — the closed loop of the clock multiplier
-  ([DR-0004](../spec/decision-records/DR-0004-clock-multiplier-loop.md),
+  ([DR-0005](../spec/decision-records/DR-0005-clock-multiplier-loop.md),
   issue #131): `gen_tb.py` writes two benches from one stimulus definition
   (never edit them by hand) and `campaign.py` stages, submits, attaches and
   records them on the batch fleet (`stage`, `submit <group>`, `status`,

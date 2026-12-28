@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the closed-loop benches of the 125 MHz clock multiplier (DR-0004, #131).
+"""Generate the closed-loop benches of the 125 MHz clock multiplier (DR-0005, #131).
 
 Writes ``sim/clk-mult-lock/testbench/`` and ``sim/clk-mult-jitter/testbench/``
 (``tb.json`` and the netlist fragment each) from one stimulus definition, so
@@ -467,13 +467,13 @@ def lock_manifest(r_zero: bool = False) -> dict:
     return {
         "name": "clk-mult-lock",
         "description": (
-            "Closed loop of the 125 MHz clock multiplier (DR-0004): lock from an unlocked "
+            "Closed loop of the 125 MHz clock multiplier (DR-0005): lock from an unlocked "
             "start at the selected clamp voltage, comparison phase error, ripple, "
             "pump currents, the response to a reference phase step, the oscillator gain at "
             "the lock point, the filter as modelled and the delay cell's output-referred "
             "noise there."),
         "claim": (
-            "None -- closed-loop schematic evidence for DR-0004. Interim per spec 2.3; it "
+            "None -- closed-loop schematic evidence for DR-0005. Interim per spec 2.3; it "
             "scores no row and does not claim row 13."),
         "netlist": "clk_mult_lock.spice",
         "subckts": [VCO, PLL],
@@ -501,7 +501,7 @@ def lock_manifest(r_zero: bool = False) -> dict:
 
 def lock_fragment(vc_start: float, r_zero: bool = False) -> str:
     lines = [
-        "* clk-mult-lock -- closed-loop lock bench (DR-0004, issue #131)",
+        "* clk-mult-lock -- closed-loop lock bench (DR-0005, issue #131)",
         "*",
         "* Netlist FRAGMENT. The harness supplies the models, corner sections, the design",
         "* (design/clock_multiplier/vco.spice and pll.spice, named in tb.json's \"subckts\"),",
@@ -629,11 +629,11 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
     return {
         "name": "clk-mult-jitter",
         "description": (
-            "Jitter of the locked 125 MHz clock (DR-0004): output-referred thermal noise "
+            "Jitter of the locked 125 MHz clock (DR-0005): output-referred thermal noise "
             "of each delay cell injected across its differential output; "
             "2047 periods of CLK0 scored against the fitted timing grid."),
         "claim": (
-            "None -- closed-loop schematic evidence for DR-0004, the multiplier's "
+            "None -- closed-loop schematic evidence for DR-0005, the multiplier's "
             "contribution to row 13's jitter only. Interim per spec 2.3; it scores no row "
             "and does not claim row 13."),
         "netlist": "clk_mult_jitter.spice",
@@ -659,7 +659,7 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
 
 def jitter_fragment(freeze_vctl: float, na: float, *, free: bool = False) -> str:
     lines = [
-        "* clk-mult-jitter -- locked-clock jitter bench (DR-0004, issue #131)",
+        "* clk-mult-jitter -- locked-clock jitter bench (DR-0005, issue #131)",
         "*",
         "* Netlist FRAGMENT. The harness supplies the models, corner sections, the design",
         "* (design/clock_multiplier/vco.spice and pll.spice, named in tb.json's \"subckts\"),",

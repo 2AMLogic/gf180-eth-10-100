@@ -1,4 +1,4 @@
-* clk-mult-jitter -- locked-clock jitter bench (DR-0004, issue #131)
+* clk-mult-jitter -- locked-clock jitter bench (DR-0005, issue #131)
 *
 * Netlist FRAGMENT. The harness supplies the models, corner sections, the design
 * (design/clock_multiplier/vco.spice and pll.spice, named in tb.json's "subckts"),

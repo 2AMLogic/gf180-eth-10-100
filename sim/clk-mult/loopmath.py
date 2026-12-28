@@ -1,4 +1,4 @@
-"""Linear design maths of the charge-pump loop of DR-0004 (standard library only).
+"""Linear design maths of the charge-pump loop of DR-0005 (standard library only).
 
 The open-loop gain of a type-II charge-pump loop with a series-R, shunt-C1,
 shunt-C2 filter, an oscillator of ``kvco`` Hz/V and a feedback divide ``n``.

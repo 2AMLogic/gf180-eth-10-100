@@ -1,4 +1,4 @@
-* gf180-eth-10-100 -- clock multiplier, loop blocks (DR-0004)
+* gf180-eth-10-100 -- clock multiplier, loop blocks (DR-0005)
 *
 * Hand-netlisted schematic netlist (no xschem capture yet): the phase-frequency
 * detector, the charge pump, the loop filter, the reference and feedback
@@ -88,7 +88,7 @@ XNB na rst_n clr vdd vss pll_nand2
 * PMOS one. UP switches the source mirror at its drain; DN switches the sink
 * mirror at its source. The drawn ratio to the 50 uA reference is 1:16.
 * The delivered currents depend on VCTL and bias. At TT and VCTL = VDD - 0.2 V
-* the source mirror leaves saturation (DR-0004 L1).
+* the source mirror leaves saturation (DR-0005 L1).
 .subckt pll_cp up dn nb pb out vdd vss
 XIUP up upb vdd vss pll_inv
 MNL out nb ns vss nfet_03v3 w=12.5u l=10u

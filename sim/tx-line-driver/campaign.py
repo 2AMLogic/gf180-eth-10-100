@@ -113,6 +113,11 @@ OFFSET_UNITS = 36
 #: The negative controls: unit-id suffix -> (bench, fault).
 CONTROLS = {"p95": ("mlt3", "p_current_0.95"), "stuck5": ("trim", "stuck_bit_100_5")}
 CONTROL_POINT = ("tt", 27.0, 3.3)
+#: The output sinks the trim sweep probes per code (gen_benches.SINKS), and
+#: DR-0001 D10's gate ceiling of the 6 V devices: a parked sink's gate sits at
+#: vss, so its VGD is minus the floating end of the center-tapped primary.
+SINK_TAGS = ("100p", "100n", "10p", "10n")
+GATE_CEILING_V = 6.0
 
 
 def base(bench: str) -> str:
@@ -814,6 +819,7 @@ def write_record(fleets: dict[str, dict], units: dict[str, dict], codes: dict | 
                 lines.append(f"| {uid} | {mode} | {1e3*m[prefix+'_min']:.5g} / {1e3*m[prefix+'_max']:.5g} | {1e3*m[prefix+'_late']:.5g} | {100*max(m[prefix+'_min_error'],m[prefix+'_max_error']):.3g} % |")
     lines += attribution_lines(units)
     lines += row26_lines(units)
+    lines += code_attribution_lines(units, codes)
     lines += comparison_lines(units)
     # ---- disabled -------------------------------------------------------------------------
     dis = [(res["bias"], max(abs(res["measurements"].get("mdi_dis_pos", 0)), abs(res["measurements"].get("mdi_dis_neg", 0))))
@@ -995,6 +1001,83 @@ def row26_lines(units: dict[str, dict]) -> list[str]:
             lines.append(f"| {uid} | within recorded limits | -- | -- | -- | -- |")
         for name, failure in sorted(r["check_failures"].items()):
             lines.append(f"| {uid} | FAIL | {name} | {fmt(failure['value'])} | {fmt(failure['min'])} | {fmt(failure['max'])} |")
+    return lines
+
+
+def worst_vgd(res: dict, mode: str, code: int) -> float | None:
+    """The most negative signed VGD over the four output sinks at ``code``
+    of the ``mode`` sweep; None unless every sink was probed."""
+    m = res.get("measurements", {})
+    values = [m.get(f"vgd{mode}_{tag}_c{code}") for tag in SINK_TAGS]
+    return min(values) if all(v is not None for v in values) else None
+
+
+def first_code_under(res: dict, mode: str, ceiling: float) -> int | None:
+    """The lowest code of the ``mode`` sweep at which any sink's VGD passes
+    the gate ceiling, None when none does."""
+    for code in range(64):
+        value = worst_vgd(res, mode, code)
+        if value is not None and value < -ceiling:
+            return code
+    return None
+
+
+def code_cell(res: dict, mode: str, held: int | None, vdd: float) -> str:
+    """Held code, worst VGD at it and at code 63, the first code past the
+    ceiling, and the floating end's peak and steady state at code 63."""
+    if not res.get("graded") or worst_vgd(res, mode, 0) is None:
+        return "-- | -- | -- | -- | -- | --"
+    m = res["measurements"]
+    at_held = worst_vgd(res, mode, held) if held is not None else None
+    mdi = m[f"c{mode}_63_pos"]
+    steady = vdd + mdi / 2
+    return (f"{'--' if held is None else held} | {'--' if at_held is None else fmt(at_held)} V | {fmt(worst_vgd(res, mode, 63))} V | "
+            f"{'none' if (c := first_code_under(res, mode, GATE_CEILING_V)) is None else c} | {fmt(m[f'vpk{mode}_c63'])} V | {fmt(steady)} V")
+
+
+def code_attribution_lines(units: dict[str, dict], codes: dict) -> list[str]:
+    """Attribute a row 26 excursion of the trim sweep to its code (issue
+    #142).  The per-code probes give every sink's VGD minimum over each
+    code's slot and the pin's peak; the steady-state floating end follows
+    DR-0001 D8 (VDD plus half the MDI), so the peak over it is the switching
+    overshoot, and the three contributions -- reference current, trim code
+    and load swing -- can be read apart."""
+    lines = ["", "## Row 26 by trim code -- attribution of the sink VGD excursion (issue #142)", "",
+             "From the trim sweep's per-code probes: every output sink's signed VGD minimum over each code's 200 ns slot (the parked mode's sinks included: their gates sit at vss while the other mode drives the shared pins), and the pin's peak over the slot. "
+             "The floating end of the center-tapped primary settles at VDD + |MDI| / 2 (DR-0001 D8: I_pin = 2 |V_MDI| (1/R_back + n^2/R_load), so the rise is I_pin x 12.5 ohm = |V_MDI| / 2); a parked sink's gate is at vss, so its VGD is minus the floating end. "
+             "\"Peak at 63\" is the largest floating-end voltage over the slot, \"steady at 63\" the D8 value at the sampled MDI; their difference is the switching overshoot. "
+             "\"First code\" is the lowest code at which any sink's VGD passes the 6.0 V gate ceiling. Held code: the corner's 27 C / 3.30 V code of the bias.", "",
+             "| corner | T | VDD | mode | ideal: held | VGD at held | VGD at 63 | first code | peak at 63 | steady at 63 | real: held | VGD at held | VGD at 63 | first code | peak at 63 | steady at 63 |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    real = {uid: res for uid, res in units.items() if res["bench"] == "trim_real"}
+    for uid, res in sorted_units(units, "trim"):
+        pt = res["point"]
+        twin = real.get(uid.replace("trim_", "trim_real_", 1), {})
+        for mode in ("100", "10"):
+            held = codes.get("ideal", {}).get(pt["corner"], {}).get(mode)
+            held_real = codes.get("real", {}).get(pt["corner"], {}).get(mode)
+            lines.append(f"| {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {mode} | {code_cell(res, mode, held, pt['vdd'])} | {code_cell(twin, mode, held_real, pt['vdd'])} |")
+    lines += ["", "### What the codes say", ""]
+    for bias, bench in (("ideal", "trim"), ("real", "trim_real")):
+        for mode in ("100", "10"):
+            swept = [(uid, r) for uid, r in sorted_units(units, bench) if r.get("graded") and worst_vgd(r, mode, 0) is not None]
+            if not swept:
+                lines.append(f"- {bias}, {mode} mode: no complete per-code sweep.")
+                continue
+            over = [(uid, c, worst_vgd(r, mode, c)) for uid, r in swept for c in [first_code_under(r, mode, GATE_CEILING_V)] if c is not None]
+            worst63 = min((worst_vgd(r, mode, 63), uid) for uid, r in swept)
+            held_of = codes.get(bias, {})
+            at_held = [(worst_vgd(r, mode, held_of.get(r["point"]["corner"], {}).get(mode)), uid) for uid, r in swept
+                       if held_of.get(r["point"]["corner"], {}).get(mode) is not None]
+            held_text = (f"at the held code of each corner the worst VGD is {fmt(min(at_held)[0])} V ({min(at_held)[1]}), "
+                         f"{1e3 * abs(GATE_CEILING_V + min(at_held)[0]):.0f} mV {'inside' if min(at_held)[0] >= -GATE_CEILING_V else 'beyond'} the ceiling"
+                         if at_held else "no held code")
+            over_text = (f"the ceiling is passed at {len(over)} of {len(swept)} points, from code {min(c for _, c, _ in over)} ({', '.join(sorted({u for u, _, _ in over}))}); "
+                         f"at those first codes the worst VGD is {fmt(min(v for _, _, v in over))} V; " if over else "no point passes the ceiling at any code; ")
+            lines.append(f"- {bias}, {mode} mode, {len(swept)} points: {over_text}at code 63 the worst VGD is {fmt(worst63[0])} V ({worst63[1]}); {held_text}.")
+    lines += ["", "The three contributions, read from the table: the real generator's unit current against the ideal one is the quotient of the two VGD at the same code (the ratio the \"Bias contribution\" section tabulates at code 32); "
+              "the code scales it as (36 + code) units, so the held code and code 63 differ by (36 + 63) / (36 + held); "
+              "and the load swing is the D8 term, |MDI| / 2, the same for both biases, plus the switching overshoot that is the peak over the steady value.", ""]
     return lines
 
 
