@@ -557,7 +557,7 @@ def write_record(fleet: dict, units: dict[str, dict], note: str | None = None) -
              f"- **Bias**: IDEAL reference current ({I_REF10} into iref10, mode10 high; sim/tx-line-driver/gen_benches.py header); the bias generator is not in this bench",
              f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
              f"- **Engine**: {engine_line(env, units, runner.ngspice_version() if shutil.which('ngspice') else 'ngspice')}",
-             "- **Trim codes**: 10-mode, per process corner, provisioned at 27 C / 3.30 V: " + ", ".join(f"{c} {n}" for c, n in CODES.items()) + " ({TRIM_RECORD_NAME}, ideal bias)",
+             "- **Trim codes**: 10-mode, per process corner, provisioned at 27 C / 3.30 V: " + ", ".join(f"{c} {n}" for c, n in CODES.items()) + f" ({TRIM_RECORD_NAME}, ideal bias)",
              "- **Points**: " + "; ".join(f"{c} / {t:g} C / {v:g} V" for c, t, v in POINTS) + ". The other 40 points of M45 were not run.",
              f"- **Payload**: 1024 bits in each of the four patterns (all-zero, all-one, alternating, pseudorandom, seed {st.PRBS_SEED}), the row's length, not shortened: a frame is {frame_ns:g} ns of transient{durations_line(fleet)}; the time step is {gb.DT_NS:g} ns (tstep and tmax).",
              f"- **Bounds**: rise and fall <= {ns(limits.rise_max_s, 0)} ns, jitter <= {ns(limits.jitter_max_s, 0)} ns peak-to-peak (sim/limits/tx_10baset_timing.json, {limits.status}).",
