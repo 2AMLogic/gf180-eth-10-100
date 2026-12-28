@@ -548,12 +548,12 @@ def grid_lines(fleets: dict[str, dict], units: dict[str, dict]) -> list[str]:
     """Status of the fleet grid per phase, and of the local debug points, kept apart."""
     lines = [] if fleets else ["- **Fleet grid**: not submitted for this record. The 45-point grid is pending, not passed."]
     for phase, fleet in fleets.items():
+        if fleet.get("status") == "launch failed":
+            lines.append(f"- **Fleet grid ({phase})**: launch failed: {fleet.get('error')}; 0 units executed, grid pending.")
+            continue
         summary = fleet_summary(fleet)
         if summary is None:
-            if fleet.get("status") == "launch failed":
-                lines.append(f"- **Fleet grid ({phase})**: launch failed: {fleet.get('error')}; pending, not passed")
-            else:
-                lines.append(f"- **Fleet grid ({phase})**: not submitted; pending, not passed")
+            lines.append(f"- **Fleet grid ({phase})**: not submitted; pending, not passed")
             continue
         errors = [sh["error"] for sh in summary["shards"] if sh["error"]]
         refused = sum("shared vCPU budget exceeded" in e or "batch_no_capacity" in e for e in errors)
@@ -675,7 +675,7 @@ def diagnosis_lines(units: dict[str, dict]) -> list[str]:
         "Historical diagnosis: the pre-resize driver at ss / 125 C / 2.97 V had 0.51 V of MPcs VSD against 1.14 V of vdsat. "
         "See record 20261228-024313-44597cc for the original resize and its measured comparison with the earlier DUT. "
         "The following table is recomputed from each complete traffic unit of the present DUT at the first hold of pon in its active mode.", "",
-        "| bench | corner | T | VDD | bias | reference VGS | clamp | clamp - reference | MPcs VSD at hold | VSD - vdsat | MPcs current | of MNsr's | sink mA per unit |",
+        "| bench | corner | T | VDD | bias | reference VGS | clamp | clamp - reference | MPcs VSD at hold | VSD - vdsat | MPcs current | of MNsr's | sink mA per physical device |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for bench in ("mlt3", "mlt3_real", "10baset", "10baset_real"):
