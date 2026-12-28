@@ -7,6 +7,16 @@ both: an OTA drives a PMOS source until the voltage across an on-chip poly
 resistor equals ``vref``, so the bandgap sees one MOS gate and the current is
 ``vref / R``. Every output is a unit-ratio copy of that PMOS.
 
+The current therefore inherits the absolute spread of R (issue #132): the
+library's resistor sections set ``rsh_ppolyf_u`` to 280 / 350 / 420 ohm/sq at
+``res_ff`` / typical / ``res_ss``, and the global ``ff`` / ``ss`` corners carry
+those sections, so the unit current spans 1.5x over the corners while the MOS
+families alone move it about 1 % (sim/bias-gen/records). DR-0001 D8 lets a
+resistor set an absolute value only behind the TX trim; row 10's 64-code ladder
+admits about 1.15x of unit-current spread, so the TX line driver's row 10 at its
+ff and ss points with this generator is a decision on the reference, not a
+sizing of this loop (vfb sits within 0.3 mV of vref at all 81 points).
+
     python3 design/gen_bias_gen.py
     cd design && klt netlist bias_gen.sch -o netlist/bias_gen.spice --block \\
         --rcfile xschemrc --pdk gf180mcuD --pdk-root <pinned open_pdks root> \\

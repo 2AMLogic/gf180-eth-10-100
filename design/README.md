@@ -272,6 +272,17 @@ each length, and every code fails at 100 m (their eyes differ).
   (DR-0001 D12). The upstream netlist is committed verbatim under
   `third_party/`; `gen_bandgap_include.py` derives the includable
   `netlist/bandgap_top.inc.spice`. Decks that include it need `.options wnflag=1`.
+- The unit current is `vref / R`, so it inherits R's absolute spread: the
+  library's resistor sections (`rsh_ppolyf_u` 280 / 350 / 420 ohm/sq at
+  `res_ff` / typical / `res_ss`, which the global `ff` / `ss` corners carry)
+  move it by ±20 %, the MOS families by about 1 %; over M81 `iref100` spans
+  1.975 to 3.019 mA, 1.53x, with the loop closed (`vfb` within 0.3 mV of
+  `vref`, gain at least 64.5 dB; the record under `sim/bias-gen/records/`,
+  issue #132). DR-0001 D8 lets a resistor set an absolute value only behind
+  the TX trim; row 10's 64-code ladder graded around nominal admits about
+  1.15x of unit-current spread, so the TX line driver's row 10 at its ff and
+  ss points with this generator is a decision on the reference (a trim of
+  RREF, or row 10 read as D8 sizes it), not a sizing of this loop.
 - Regenerate with `python3 gen_bias_gen.py`, then the `klt netlist` commands
   above on `bias_gen.sch`, output `netlist/bias_gen.spice`.
 - Evidence: `sim/bias-gen/records/` (benches `sim/bias-*/`, run with

@@ -85,6 +85,20 @@ def pin_pdk_sources(pdk: Pdk) -> Pdk:
     return replace(pdk, sources_snapshot=normalized)
 
 
+#: A campaign's scalar measurements, written by the deck itself and declared as
+#: an output so that the execution receipt hashes them: the receipt need not
+#: carry a digest of stdout.
+SCALARS = "scalars.txt"
+
+
+def with_scalars(deck: str, measure) -> str:
+    """``deck`` with every measurement also appended to :data:`SCALARS`."""
+    head, end, tail = deck.rpartition("\n.endc")
+    if not end:
+        raise SystemExit("composed deck has no .endc")
+    return head + "".join(f"\n  print m_{name} >> {SCALARS}" for name in measure) + end + tail
+
+
 def request_models(pdk: Pdk) -> dict:
     """Identify the worker models by the same SOURCES snapshot used for preflight."""
     stamp = hashlib.sha256(pin_pdk_sources(pdk).sources_snapshot.encode("utf-8")).hexdigest()
@@ -333,7 +347,7 @@ def run_local(
     return proc.returncode
 
 
-def run_grouped_local(build: Path, uid: str, *, cwd: Path | None = None) -> int:
+def run_grouped_local(build: Path, uid: str, *, cwd: Path | None = None, drop_pdk_match: bool = False) -> int:
     """Run one debug unit of a campaign that stages one request per group.
 
     ``build`` holds the index ``units.json`` (unit id -> ``group``) and
@@ -346,7 +360,7 @@ def run_grouped_local(build: Path, uid: str, *, cwd: Path | None = None) -> int:
     meta = json.loads((build / "units.json").read_text())
     if uid not in meta:
         raise SystemExit(f"no unit {uid!r}")
-    return run_local(build / f"{meta[uid]['group']}.request.json", uid, cwd=cwd)
+    return run_local(build / f"{meta[uid]['group']}.request.json", uid, cwd=cwd, drop_pdk_match=drop_pdk_match)
 
 
 def _diagnostics(entry: dict) -> str:

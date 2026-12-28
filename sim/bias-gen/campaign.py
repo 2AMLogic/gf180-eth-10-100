@@ -12,9 +12,21 @@ with the real and with the ideal bias over M81), `typ` (TX traffic and RX
 benches, real and ideal, at tt / 27 C / 3.30 V; TX codes from --codes).
 
   python3 sim/bias-gen/campaign.py stage [--codes codes.json]
-  python3 sim/bias-gen/campaign.py submit bias|trim|typ
+  python3 sim/bias-gen/campaign.py submit bias|trim|typ [--only bias-gen-op,...]
   python3 sim/bias-gen/campaign.py collect [--note TEXT]
   python3 sim/bias-gen/campaign.py local <unit-id>
+
+`submit --only` launches the named experiments of a group alone (issue #132:
+the generator's op bench over M81, with the other benches left as not run);
+the units stay planned, so the record counts them as missing, not as passed.
+
+Each launch writes its report and outputs to its own directory (`--resume`
+reuses the last one), and `collect` reads only the group's latest launch: the
+request must still be the one submitted, the report must name only its units,
+the report and the unit's receipt must both show a completed run of the staged
+deck with the includes captured at `stage`, the values must come from declared
+outputs that the receipt hashes, and the benches and netlists must be the ones
+staged. Anything else is listed as having no measurements, with why.
 """
 
 from __future__ import annotations
@@ -25,9 +37,11 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 os.environ.setdefault("GF180_PDK_PATH", str(Path.home() / ".ciel" / "gf180mcuD"))
@@ -100,6 +114,8 @@ def stage(codes: dict | None) -> None:
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
+    pdk = batch.pin_pdk_sources(pdk)
+    models = batch.request_models(pdk)
     files: dict[str, Path] = {}
     decks: dict[str, list] = {g: [] for g in GROUPS}
     units, benches = {}, {}
@@ -107,57 +123,138 @@ def stage(codes: dict | None) -> None:
         if exp not in benches:
             benches[exp] = tb_mod.load(SIM / exp / "testbench")
         tb = benches[exp]
-        for path in (tb.netlist, *tb.subckts):
+        sources = dict(zip((tb.netlist, *tb.subckts), (tb.captured_netlist(), *tb.captured_subckts()), strict=True))
+        for path, data in sources.items():
             if path.name not in files:
-                shutil.copyfile(path, STAGE / path.name)
+                (STAGE / path.name).write_bytes(data)
                 files[path.name] = path
-            elif files[path.name].read_bytes() != path.read_bytes():
+            elif (STAGE / path.name).read_bytes() != data:
                 raise SystemExit(f"two different inputs are both named {path.name}")
         variant = dataclasses.replace(tb, params={**tb.params, **over})
-        deck, _ = batch.relocate(runner.compose_deck(variant, pdk, point, num_threads=1), pdk,
-                                 {str(path): name for name, path in files.items()})
+        deck, included = batch.relocate(batch.with_scalars(runner.compose_deck(variant, pdk, point, num_threads=1), tb.measure),
+                                        pdk, {str(path): name for name, path in files.items()})
         (STAGE / f"{uid}.spice").write_text(deck)
-        units[uid] = {"group": group, "experiment": exp, "point": point.as_dict(), "params": dict(variant.params)}
-        decks[group].append({"id": uid, "deck": f"stage/{uid}.spice", "outputs": OUTPUTS.get(exp, []),
+        digests = {path: hashlib.sha256(data).hexdigest() for path, data in sources.items()}
+        digests[SIM / exp / "testbench" / "tb.json"] = tb.manifest_sha256
+        units[uid] = {"group": group, "experiment": exp, "point": point.as_dict(), "params": dict(variant.params),
+                      "deck_sha256": file_sha256(STAGE / f"{uid}.spice"),
+                      "includes": {name: digests[files[name]] for name in included},
+                      "inputs": {os.path.relpath(path, REPO): digest for path, digest in digests.items()}}
+        decks[group].append({"id": uid, "deck": f"stage/{uid}.spice", "outputs": outputs_of(exp),
                              "timeout_s": GROUPS[group][0]})
     for group, items in decks.items():
-        request = {"backend": "batch", "models": {"pdk": "gf180mcuD"}, "decks": items,
-                   "options": {"timeout_s": GROUPS[group][0], "threads_per_worker": 1, "max_workers": POOL},
-                   "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
-        (BUILD / f"{group}.request.json").write_text(json.dumps(request, indent=1) + "\n")
+        (BUILD / f"{group}.request.json").write_text(json.dumps(group_request(group, items, models), indent=1) + "\n")
     (BUILD / "units.json").write_text(json.dumps(units, indent=1) + "\n")
     print({g: len(v) for g, v in decks.items()})
 
 
-def submit(group: str, resume: bool) -> int:
-    cmd = ["klt", "sim", str(BUILD / f"{group}.request.json"), "--backend", "batch",
+def outputs_of(experiment: str) -> list[str]:
+    """The files a unit of ``experiment`` declares, so that its receipt hashes them."""
+    return [batch.SCALARS, *OUTPUTS.get(experiment, [])]
+
+
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def group_request(group: str, items: list[dict], models: dict) -> dict:
+    """One `klt sim` request for a group's decks.
+
+    The fleet worker must carry the PDK stamp of the staging host, so that the
+    library the record quotes is the one simulated.
+
+    No ``options.threads_per_worker``: every deck pins its own
+    ``set num_threads=1`` (compose_deck), and the option needs a fleet
+    runner the published image (klt 0.10.0) predates, so under the client's
+    default version check the submit is refused before launch
+    (``batch_runner_feature_unsupported``).
+    """
+    return {"backend": "batch", "models": models, "decks": items,
+            "options": {"timeout_s": GROUPS[group][0], "max_workers": POOL, "require_pdk_match": True},
+            "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
+
+
+def only_request(group: str, only: tuple[str, ...], build: Path = BUILD) -> Path:
+    """The group's staged request cut down to the decks of the named experiments.
+
+    Every name must be an experiment of this group. The full request and
+    ``units.json`` stay as staged, so the record still counts every unit of the
+    group; the cut request is written beside it, one file per selection.
+    """
+    units = json.loads((build / "units.json").read_text())
+    full = json.loads((build / f"{group}.request.json").read_text())
+    if not only or not all(only):
+        raise SystemExit("--only needs a comma-separated list of experiment names, none empty")
+    unknown = set(only) - {units[d["id"]]["experiment"] for d in full["decks"]}
+    if unknown:
+        raise SystemExit(f"no {group} unit of {', '.join(sorted(unknown))}")
+    cut = {**full, "decks": [d for d in full["decks"] if units[d["id"]]["experiment"] in only]}
+    path = build / f"{group}-only-{'+'.join(sorted(set(only)))}.request.json"
+    path.write_text(json.dumps(cut, indent=1) + "\n")
+    return path
+
+
+def read_json(path: Path) -> dict:
+    """A JSON object, or ``{}`` when there is none to read."""
+    try:
+        value = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def submit(group: str, resume: bool, only: tuple[str, ...] | None = None) -> int:
+    request = BUILD / f"{group}.request.json" if only is None else only_request(group, only, BUILD)
+    launch = {"request": request.name, "request_sha256": batch.request_identity(request)}
+    launch_path = BUILD / f"launch-{group}.json"
+    if resume:
+        last = read_json(launch_path)
+        if any(last.get(k) != v for k, v in launch.items()) or not last.get("run"):
+            raise SystemExit(f"refusing --resume: the {group} request is not the one last launched")
+        launch = last
+    else:
+        launch["run"] = f"run-{group}-{uuid.uuid4().hex}"  # never shared, even by overlapping submits
+    run = BUILD / launch["run"]
+    run.mkdir(parents=True, exist_ok=True)
+    launch_path.write_text(json.dumps(launch) + "\n")
+    cmd = ["klt", "sim", str(request), "--backend", "batch",
            "--wait-for-capacity", str(CAPACITY_WAIT_S), "--max-units-per-job", str(GROUPS[group][1]),
            "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS),
-           "--format", "json", "-o", str(BUILD / f"out-{group}"), "--report-out", str(BUILD / f"report-{group}.json"),
+           "--format", "json", "-o", str(run / "out"), "--report-out", str(run / "report.json"),
            *(["--resume"] if resume else [])]
-    with open(BUILD / f"transcript-{group}.log", "a") as fh:
+    with open(run / "transcript.log", "a") as fh:
         done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
-    (BUILD / f"stdout-{group}.json").write_text(done.stdout)
-    print(f"klt sim {group} exit {done.returncode}")
+    (run / "stdout.json").write_text(done.stdout)
+    print(f"klt sim {group}{' (' + ', '.join(only) + ')' if only else ''} exit {done.returncode}; {run}")
     return done.returncode
+
+
+def current_launch(group: str) -> tuple[dict, Path]:
+    """The report of the group's latest launch and that launch's output tree.
+
+    The report is ``{}`` unless the launched request and its decks are still the
+    ones on disk and the report names no unit outside that request.
+    """
+    launch = read_json(BUILD / f"launch-{group}.json")
+    request = BUILD / str(launch.get("request"))
+    run = BUILD / str(launch.get("run"))
+    if not launch.get("run") or not request.is_file() or batch.request_identity(request) != launch.get("request_sha256"):
+        return {}, run / "out"
+    found = read_json(run / "report.json")
+    selected = {d.get("id") for d in read_json(request).get("decks") or []}
+    if any(u.get("id") not in selected for u in found.get("units") or []):
+        return {}, run / "out"
+    return found, run / "out"
 
 
 def run_local(uid: str) -> int:
     """One debug point locally (allowed: a single unit, never a grid)."""
-    return batch.run_grouped_local(BUILD, uid, cwd=REPO)
+    return batch.run_grouped_local(BUILD, uid, cwd=REPO, drop_pdk_match=True)
 
 
 # ---------------------------------------------------------------------------
 # grading
 # ---------------------------------------------------------------------------
-
-def unit_dir(group: str, uid: str) -> tuple[Path, bool]:
-    """A unit's output directory: the fleet's, else a local debug point's."""
-    fleet = BUILD / f"out-{group}" / uid
-    if (fleet / "stdout.bin").exists():
-        return fleet, False
-    return BUILD / f"local-{uid}" / uid, True
-
 
 def equilibria(path: Path) -> list[float]:
     """vfb values where the forcing source's current changes sign."""
@@ -165,18 +262,67 @@ def equilibria(path: Path) -> list[float]:
     return [x1 - y1 * (x1 - x0) / (y1 - y0) for (x0, y0), (x1, y1) in zip(rows, rows[1:]) if (y0 > 0) != (y1 > 0)]
 
 
+def verified_scalars(uid: str, meta: dict, tree: Path, reported: dict) -> str:
+    """The scalar output of a completed run of exactly this staged unit, or ``ValueError``.
+
+    The report's unit and the receipt beside the outputs must both show a
+    completed run of the staged deck; the receipt's include map and the staged
+    files must be the netlists captured at ``stage``; every declared output must
+    have the digest the run recorded; and the benches and netlists in this
+    checkout must still be the staged ones.
+    """
+    receipt = read_json(tree / "unit.json")
+    try:
+        key, result = receipt["key"], receipt["result"]
+        for entry in (reported, result):
+            status, why = batch.unit_verdict(entry)
+            if status != "ok":
+                raise ValueError(why)
+        deck = BUILD / "stage" / f"{uid}.spice"
+        digests = {file_sha256(deck), meta["deck_sha256"], key["deck_sha256"], result["deck_sha256"], reported["deck_sha256"]}
+        if len(digests) != 1 or {uid} != {result["id"], reported["id"]} or key["deck"] != deck.name:
+            raise ValueError("receipt or report is not of the staged deck")
+        if key["includes"] != meta["includes"] or any(file_sha256(deck.parent / name) != digest for name, digest in meta["includes"].items()):
+            raise ValueError("the simulated includes are not the netlists captured at `stage`")
+        if any(file_sha256(REPO / name) != digest for name, digest in meta["inputs"].items()):
+            raise ValueError("bench or netlist changed since `stage`")
+        if any(file_sha256(tree / name) != receipt["output_sha256"][name] for name in outputs_of(meta["experiment"])):
+            raise ValueError("an output does not match its recorded digest")
+        return (tree / batch.SCALARS).read_text(errors="replace")
+    except (KeyError, TypeError, AttributeError, OSError) as exc:
+        raise ValueError(f"no usable receipt: {type(exc).__name__}: {exc}") from exc
+
+
+def worker_pdk(report_: dict) -> dict | None:
+    """The PDK the fleet's workers reported: per shard when the decks were split
+    over several jobs. ``None`` unless every job reports the same stamp."""
+    remote = (report_.get("environment") or {}).get("remote") or {}
+    found = [((s.get("remote") or s).get("worker_environment") or {}).get("pdk") or {} for s in remote.get("shards") or [remote]]
+    return found[0] if found and len({p.get("stamp_sha256") for p in found}) == 1 and found[0].get("stamp_sha256") else None
+
+
 def load_units() -> dict[str, dict]:
-    status = {}
-    for group in GROUPS:
-        path = BUILD / f"report-{group}.json"
-        if path.exists():
-            status.update({u["id"]: u["status"] for u in json.loads(path.read_text()).get("units", [])})
+    launches = {group: current_launch(group) for group in GROUPS}
     units = {}
     for uid, meta in json.loads((BUILD / "units.json").read_text()).items():
-        where, local = unit_dir(meta["group"], uid)
-        stdout = where / "stdout.bin"
-        m = runner.parse_measurements(stdout.read_bytes().decode("utf-8", errors="replace")) if stdout.exists() else {}
-        res = {**meta, "status": "local" if local and stdout.exists() else status.get(uid, "missing"), "measurements": m}
+        report_, outdir = launches[meta["group"]]
+        fleet = next((u for u in report_.get("units") or [] if u.get("id") == uid), None)
+        local_dir = BUILD / f"local-{uid}"
+        local = next((u for u in read_json(local_dir / "report.json").get("units") or [] if u.get("id") == uid), None)
+        where, m, status, stamp = None, {}, "missing", None
+        for reported, tree, is_local in ((fleet, outdir / uid, False), (local, local_dir / uid, True)):
+            if reported is None:
+                continue
+            try:
+                m = runner.parse_measurements(verified_scalars(uid, meta, tree, reported))
+            except ValueError as exc:
+                status = f"{'local' if is_local else 'fleet'} rejected: {exc}"
+                continue
+            where, status = tree, "local" if is_local else "pass"
+            if not is_local:
+                stamp = (worker_pdk(report_) or {}).get("stamp_sha256")
+            break
+        res = {**{k: v for k, v in meta.items() if k not in ("inputs", "includes")}, "status": status, "pdk_stamp": stamp, "measurements": m}
         exp = meta["experiment"]
         if m and exp == "bias-gen-eq" and (where / "eq.txt").exists():
             res["equilibria_v"] = equilibria(where / "eq.txt")
@@ -243,6 +389,155 @@ def spread(units: list[dict], key: str, scale: float) -> str:
     return f"{lo[0]:.4g} ({lo[1]}) | {'n/a' if typ is None else f'{typ:.4g}'} | {hi[0]:.4g} ({hi[1]})"
 
 
+def output_ratio(port: str) -> int:
+    """The ``m`` of the netlist's cascode that feeds ``port``: its output in units."""
+    text = (REPO / "design/netlist/bias_gen.spice").read_text().replace("\n+", " ")
+    return int(re.search(rf"^XMPc\w* {port} \S+ \S+ \S+ .*?\bm=(\d+)", text, re.M)[1])
+
+
+def rref_ohm(m: dict, mode: str) -> float | None:
+    """The reference resistor the loop shows through one output of an op unit.
+
+    The live output is ``m`` unit copies of the master, the master carries
+    ``vfb / RREF`` with the 0 V probe open, so ``RREF = m vfb / I_out``.
+    """
+    ratio, i_name = {"100": (output_ratio("iref100"), "i100"), "10": (output_ratio("iref10"), "i10")}[mode]
+    i, v = m.get(f"{i_name}_m{mode}"), m.get(f"vfb_m{mode}")
+    return None if not i or v is None else ratio * v / i
+
+
+def sheet_resistance(section: str) -> float | None:
+    """``rsh_ppolyf_u`` of a resistor ``.lib`` section of the model library."""
+    try:
+        lib = pdk_mod.find_pdk(SIM).model_lib.read_text()
+    except (pdk_mod.PdkNotFound, pdk_mod.PdkConfigError, OSError):
+        return None
+    m = re.search(rf"^\.lib {section}\n(.*?)^\.endl {section}", lib, re.M | re.S)
+    rsh = re.search(r"^\.param rsh_ppolyf_u=(\d+)", m[1], re.M) if m else None
+    return float(rsh[1]) if rsh else None
+
+
+def library_matches(op: list[dict]) -> bool:
+    """Whether this host's library carries the stamp of every worker behind ``op``."""
+    stamps = {u.get("pdk_stamp") for u in op if u.get("status") != "local"}
+    if not stamps:
+        return True
+    try:
+        models = batch.request_models(pdk_mod.find_pdk(SIM))
+        return stamps == {models["pdk_expect"]["stamp_sha256"]}
+    except (pdk_mod.PdkNotFound, pdk_mod.PdkConfigError, batch.BatchError):
+        return False
+
+
+def attribution(have: list[dict]) -> str:
+    """The row 10 diagnosis, drawn only from an op bench that supports it.
+
+    Each mode needs every supply-temperature point of each corner, a closed loop,
+    a steady reference voltage, and a spread that the inferred ``RREF`` carries.
+    """
+    mos, res, both = ("tt", "fs", "sf"), ("res_ff", "tt", "res_ss"), ("ff", "tt", "ss")
+    corners = dict.fromkeys((*mos, *res, *both))
+    why = None
+    for mode, live in (("100", "i100"), ("10", "i10")):
+        keys = [f"{k}_m{mode}" for k in (live, "vfb", "vref")]
+        vals: dict[str, dict] = {c: {} for c in corners}
+        for u in have:
+            p, m = u["point"], u["measurements"]
+            if p["corner"] in vals and all(k in m for k in keys):
+                vals[p["corner"]][p["temp_c"], p["vdd"]] = (*(m[k] for k in keys), rref_ohm(m, mode))
+        every = [x for at in vals.values() for x in at.values()]
+        if any(len(at) < 9 for at in vals.values()):
+            why = "the tt, fs, sf, ff, ss, res_ff and res_ss corners are not all complete"
+        elif any(i <= 0 or vfb <= 0 for i, vfb, _, _ in every):
+            why = "an output current or vfb is not positive"
+        elif any(abs(vfb - vref) >= 1e-3 for _, vfb, vref, _ in every):
+            why = "the loop is not shown to close (|vfb - vref| under 1 mV) at every point"
+        else:
+            def ratio(names: tuple[str, ...], column: int) -> float:
+                xs = [x[column] for c in names for x in vals[c].values()]
+                return max(xs) / min(xs)
+
+            if ratio(tuple(corners), 1) > 1.05:
+                why = "the reference voltage moves by more than 5 %, so the spread is not the resistor's alone"
+            elif not (ratio(mos, 0) <= 1.15 < ratio(res, 0) and ratio(both, 0) > 1.15):
+                why = "the resistor alone does not exceed the 1.15x bound while the MOS families stay within it"
+            elif not (ratio(mos, 3) <= 1.15 < ratio(res, 3) and ratio(both, 3) > 1.15):
+                why = "the inferred RREF does not carry the spread"
+        if why:
+            return f"No attribution of the row 10 misses is drawn from this record: {why} (mode {mode})."
+    return ("Against row 10 of the TX line driver: a 64-code ladder graded around nominal (reaching 0.6 to 1.4 of nominal, "
+            "no step above 1.6 %) admits a unit-current spread of at most (63 + 0.6 S) / (1.4 S) with S >= 62.5 units at nominal, "
+            "that is 1.15x, whatever its offset, unit size or weighting; a reference spanning more than that cannot be trimmed "
+            "to row 10 at both ends. On this record, in both modes, the reference voltage holds, the resistor alone exceeds the "
+            "bound and the MOS families alone do not, so the real-bias row 10 misses at the driver's ff and ss points (records "
+            "20261228-050549-b92b164, 20261228-064555-67f11b7) are the reference resistor's, not a ladder sizing.")
+
+
+def resistor_lines(op: list[dict]) -> list[str]:
+    """Per corner: the output currents, the resistor behind them and the loop's error."""
+    have = [u for u in op if "i100_m100" in u["measurements"] and "vfb_m100" in u["measurements"]]
+    if not have:
+        return []
+    by_corner: dict[str, list[dict]] = {}
+    for u in have:
+        by_corner.setdefault(u["point"]["corner"], []).append(u)
+    rng = lambda xs: f"{min(xs):.3g} / {max(xs):.3g}" if xs else "n/a"  # noqa: E731
+    num = lambda x, scale=1.0: "n/a" if x is None else f"{x * scale:.4g}"  # noqa: E731
+    at_typ = lambda c: next((u for u in by_corner.get(c, []) if (u["point"]["temp_c"], u["point"]["vdd"]) == TYP[1:]), None)  # noqa: E731
+    L = ["", "## The reference resistor behind the output currents (issue #132)", "",
+         "The loop forces vfb to vref across RREF, so every output is `ratio x vref / RREF` as exactly as the loop closes. "
+         "`RREF` here is `ratio x vfb / I_out` per point, the live output's units over the master's current, with the units "
+         f"read from the netlist's cascodes (iref100 {output_ratio('iref100')}, iref10 {output_ratio('iref10')}). "
+         "`vfb - vref` is the loop's residual error and `gain` its DC loop gain, over the nine temperature-supply points.", "",
+         "| corner | iref100 at 27 C / 3.30 V, mA | iref10, mA | RREF from iref100, kohm min / max | RREF from iref10 | |vfb - vref| max, mV | gain min, dB |",
+         "|---|---|---|---|---|---|---|"]
+    for corner in [c.name for c in resolve_corners(["m81"])]:
+        us = by_corner.get(corner, [])
+        if not us:
+            L.append(f"| {corner} | not run | | | | | |")
+            continue
+        typ = (at_typ(corner) or {}).get("measurements", {})
+        r100 = [r / 1e3 for u in us if (r := rref_ohm(u["measurements"], "100")) is not None]
+        r10 = [r / 1e3 for u in us if (r := rref_ohm(u["measurements"], "10")) is not None]
+        err = [abs(u["measurements"][f"vfb_m{mode}"] - u["measurements"][f"vref_m{mode}"]) for u in us for mode in ("100", "10")
+               if f"vref_m{mode}" in u["measurements"] and f"vfb_m{mode}" in u["measurements"]]
+        gain = [u["measurements"][f"dcg_m{mode}"] for u in us for mode in ("100", "10") if f"dcg_m{mode}" in u["measurements"]]
+        L.append(f"| {corner} | {num(typ.get('i100_m100'), 1e3)} | {num(typ.get('i10_m10'), 1e3)} | "
+                 f"{rng(r100)} | {rng(r10)} | {num(max(err, default=None), 1e3)} | {num(min(gain, default=None))} |")
+    for key, scale, unit in (("i100_m100", 1e3, "mA"), ("i10_m10", 1e3, "mA"), ("irx_m100", 1e6, "uA")):
+        vals = [(u["measurements"][key] * scale, cid(u)) for u in have if key in u["measurements"]]
+        if vals:
+            lo, hi = min(vals), max(vals)
+            ratio = f"{hi[0] / lo[0]:.3g}x" if lo[0] > 0 else "no ratio (not positive)"
+            L.append(f"- `{key.split('_')[0]}` spans {lo[0]:.4g} {unit} ({lo[1]}) to {hi[0]:.4g} {unit} ({hi[1]}) over {len(vals)} points: {ratio}.")
+    matched = library_matches(have)
+    rsh = {s: sheet_resistance(s) if matched else None for s in ("res_ff", "res_typical", "res_ss")}
+    said = " / ".join("n/a" if rsh[s] is None else f"{rsh[s]:g}" for s in rsh)
+
+    def span(corners: list[str]) -> str:
+        vals = [u["measurements"]["i100_m100"] for u in have if u["point"]["corner"] in corners]
+        if not vals:
+            return "not run"
+        return f"{len(vals)} points, {max(vals) / min(vals):.3g}x" if min(vals) > 0 else f"{len(vals)} points, no ratio"
+
+    def at(corner: str, mode: str) -> str:
+        r = None if at_typ(corner) is None else rref_ohm(at_typ(corner)["measurements"], mode)
+        return "not run" if r is None else f"{r / 1e3:.3g}"
+
+    both = [(rref_ohm(u["measurements"], "100"), rref_ohm(u["measurements"], "10")) for u in have]
+    same = max((abs(a / b - 1) for a, b in both if a and b), default=None)
+    agree = "iref10 not compared" if same is None else f"from iref10 the same within {100 * same:.3g} %"
+    L += ["", "Corner sections (harness.corners): `ff` and `ss` carry the library's `res_ff` / `res_ss` resistor section "
+          f"(`rsh_ppolyf_u` {said} ohm/sq at ff / typical / ss, {pdk_mod.find_pdk(SIM).model_lib.name if all(rsh.values()) else 'not read' if matched else 'not read: no library here matches the worker stamp'}); "
+          "`res_ff` / `res_ss` carry it with the MOS families typical; `fs`, `sf` skew the MOS families only. iref100 spans: "
+          f"MOS alone (tt, fs, sf): {span(['tt', 'fs', 'sf'])}; resistor alone (res_ff, tt, res_ss): {span(['res_ff', 'tt', 'res_ss'])}; "
+          f"both (ff, tt, ss): {span(['ff', 'tt', 'ss'])}.",
+          f"RREF at 27 C / 3.30 V reads {at('ff', '100')} / {at('tt', '100')} / {at('ss', '100')} kohm at ff / tt / ss and "
+          f"{at('res_ff', '100')} / {at('res_ss', '100')} kohm at res_ff / res_ss ({agree}).",
+          "", attribution(have)]
+    return L
+
+
 def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: dict, git: dict, note: str | None) -> str:
     by = lambda exp: [u for u in units.values() if u["experiment"] == exp]  # noqa: E731
     op, st, dead, eq = (by(b) for b in BIAS_BENCHES)
@@ -281,7 +576,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
         total, over = [], []
         for u in op:
             m = u["measurements"]
-            if f"ibias_m{mode}" not in m:
+            if not {f"{k}_m{mode}" for k in ("ibias", "i100", "i10", "irx")} <= m.keys():
                 continue
             total.append(m[f"ibias_m{mode}"] * u["point"]["vdd"])
             over.append((m[f"ibias_m{mode}"] - m[f"i100_m{mode}"] - m[f"i10_m{mode}"] - m[f"irx_m{mode}"]) * u["point"]["vdd"])
@@ -293,6 +588,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     for mode in ("100", "10"):
         for label, key, scale in (("phase margin, deg", "pm", 1), ("unity-gain frequency, MHz", "fu", 1e-6), ("DC loop gain, dB", "dcg", 1)):
             L.append(f"| {label} | {mode} | {spread(op, f'{key}_m{mode}', scale)} |")
+    L += resistor_lines(op)
     L += ["", "## Start-up (10 us supply ramp, mode 100; switch to mode 10 at 400 us)", "",
           "Times are the last crossing of the +/-1 % band around the current at 399 us (499 us for mode 10), from the start of the ramp (from 400 us for the switch). Peaks are over the whole run.", "",
           "| quantity | min (corner) | tt / 27 C / 3.30 V | max (corner) |", "|---|---|---|---|"]
@@ -306,7 +602,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     reach = []
     for u in st:
         m, ref = u["measurements"], opm.get(cid(u), {})
-        if "f100" in m and "i100_m100" in ref:
+        if {"f100", "frx", "f10"} <= m.keys() and all(ref.get(k) for k in ("i100_m100", "irx_m100", "i10_m10")):
             reach.append(max(abs(m["f100"] / ref["i100_m100"] - 1), abs(m["frx"] / ref["irx_m100"] - 1), abs(m["f10"] / ref["i10_m10"] - 1)))
     unsettled = [cid(u) for u in st if u["measurements"] and not {"t100", "trx", "t10"} <= u["measurements"].keys()]
     L += ["", f"- Currents at the end of the ramp run against the DC operating point of the same corner: worst difference {100 * max(reach):.3g} % over {len(reach)} points." if reach else "- Final currents: not compared.",
@@ -316,12 +612,15 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     bad = [f"{c} ({n})" for n, c, _ in n_eq if n != 1]
     where = [v for n, _, vs in n_eq for v in vs]
     ran_dead = [u for u in dead if u["measurements"]]
-    recovered = [cid(u) for u in ran_dead if "f100" in u["measurements"] and "i100_m100" in opm.get(cid(u), {})
-                 and abs(u["measurements"]["f100"] / opm[cid(u)]["i100_m100"] - 1) < 0.01]
+    graded = [u for u in ran_dead if "f100" in u["measurements"] and opm.get(cid(u), {}).get("i100_m100")]
+    recovered = [cid(u) for u in graded if abs(u["measurements"]["f100"] / opm[cid(u)]["i100_m100"] - 1) < 0.01]
+    failed = sorted(cid(u) for u in graded if cid(u) not in recovered)
     L += [f"- Forced-vfb sweep, 0 to 2 V: {len(n_eq)} points run; points with other than one equilibrium: {', '.join(bad) or 'none'}"
           + (f"; the equilibrium lies at {min(where):.4f} to {max(where):.4f} V (the sweep step is 5 mV)." if where else "."),
-          f"- Released with the supply up from pbias = vcas = bandgap fb = VDD and vfb = vref = 0: {len(recovered)} of {len(ran_dead)} points run reach the operating-point current within 1 % by 399 us."
-          + ("" if len(recovered) == len(ran_dead) else f" Not: {', '.join(sorted(cid(u) for u in ran_dead if cid(u) not in recovered))}."),
+          f"- Released with the supply up from pbias = vcas = bandgap fb = VDD and vfb = vref = 0: {len(recovered)} of {len(graded)} graded points reach the operating-point current within 1 % by 399 us."
+          + (f" Not: {', '.join(failed)}." if failed else "")
+          + (f" Ungraded (no settled current or no operating-point reference): {len(ran_dead) - len(graded)} of {len(ran_dead)} points run."
+             if len(graded) < len(ran_dead) else ""),
           "", "## TX peak with the code calibrated at 27 C / 3.30 V per process corner (spec section 6.3)", "",
           f"Derived from 64-code trim sweeps, with real and ideal bias, simulated at {covered[TRIM_BENCHES['real']]} and {covered[TRIM_BENCHES['ideal']]} of {n_points} points (no point is interpolated): the code each corner's 27 C / 3.30 V sweep selects (closest to 1.00 / 2.50 V inside the guard-banded window) is held and the two polarities are read at it. The sweep drives 100 ns halves, not traffic. Windows: 0.95-1.05 V (100), 2.2-2.8 V (10). The bias generator and bandgap are untrimmed (bandgap trim code 32). In the real-bias sweep the mode-10 phase starts 2 us later than in the issue #48 bench: the generator takes about 0.5 us to settle after the mode switch, and that bench reads the first 10BASE-TX code 100 ns after it.", "",
           "| corner | mode | code real | code ideal | real: inside / run | ideal: inside / run |", "|---|---|---|---|---|---|"]
@@ -409,12 +708,13 @@ def collect(note: str | None) -> int:
     md.write_text(record_text(record_id, units, cal, codes, git, note))
     jobs = {}
     for group in GROUPS:
-        path = BUILD / f"report-{group}.json"
-        if path.exists():
-            rep = json.loads(path.read_text())
-            jobs[group] = {"status": rep.get("status"), "shards": [
+        rep = current_launch(group)[0]
+        if rep:
+            remote = rep.get("environment", {}).get("remote", {})
+            jobs[group] = {"status": rep.get("status"), "request_sha256": read_json(BUILD / f"launch-{group}.json")["request_sha256"],
+                           "worker_pdk": worker_pdk(rep), "shards": [
                 {"job_id": s.get("job_id"), "state": s.get("state")}
-                for s in rep.get("environment", {}).get("remote", {}).get("shards", [])]}
+                for s in remote.get("shards", [])]}
     slim = {uid: {k: v for k, v in u.items() if k != "trim"} for uid, u in units.items()}
     for u in slim.values():
         if u["experiment"] in TRIM_BENCHES.values():
@@ -431,6 +731,7 @@ def main() -> int:
     ap.add_argument("command", choices=["stage", "submit", "collect", "codes", "local"])
     ap.add_argument("arg", nargs="?", help="group for `submit`, unit id for `local`")
     ap.add_argument("--codes", type=Path)
+    ap.add_argument("--only", help="submit: launch only these experiments of the group (comma-separated)")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--note")
     args = ap.parse_args()
@@ -439,7 +740,10 @@ def main() -> int:
         stage(json.loads(args.codes.read_text()) if args.codes else None)
         return 0
     if args.command == "submit":
-        return submit(args.arg, args.resume)
+        only = None if args.only is None else tuple(x.strip() for x in args.only.split(","))
+        if only is not None and args.arg not in GROUPS:
+            raise SystemExit("--only names experiments of one group; give the group as the argument")
+        return submit(args.arg, args.resume, only)
     if args.command == "local":
         return run_local(args.arg)
     if args.command == "codes":

@@ -163,21 +163,11 @@ def faulted_fragment(bench: str, fault: str, text: str) -> str:
     return out
 
 
-#: The scalar measurements, written by the deck itself so that the execution
-#: receipt hashes them: the receipt carries no digest of stdout.
-SCALARS = "scalars.txt"
+SCALARS, with_scalars = batch.SCALARS, batch.with_scalars
 
 
 def outputs_of(bench: str) -> list[str]:
     return [SCALARS] if is_trim(bench) else [SCALARS, "mdi.txt"]
-
-
-def with_scalars(deck: str, measure) -> str:
-    """``deck`` with every measurement also appended to :data:`SCALARS`."""
-    head, end, tail = deck.rpartition("\n.endc")
-    if not end:
-        raise SystemExit("composed deck has no .endc")
-    return head + "".join(f"\n  print m_{name} >> {SCALARS}" for name in measure) + end + tail
 
 
 def sha256_file(path: Path) -> str:

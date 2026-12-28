@@ -47,6 +47,7 @@ def _campaign(campaign_name: str, monkeypatch, tmp_path, variant: str | None = N
     for rel in (config["model_lib"], config["design_include"]):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text("* synthetic model library\n")
+    (root / "SOURCES").write_text("open_pdks synthetic\n")
     monkeypatch.setenv(f"{config['name'].upper()}_PDK_PATH", str(root))
     spec = importlib.util.spec_from_file_location(f"{campaign_name}_campaign", SIM_DIR / campaign_name / "campaign.py")
     module = importlib.util.module_from_spec(spec)
