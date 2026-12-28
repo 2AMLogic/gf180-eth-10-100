@@ -182,7 +182,9 @@ def stage() -> Path:
                        "dt_ns": float(tran[1].rstrip("n")), "fragment_sha256": digests[bench], **extra}
         decks.append({"id": unit, "deck": f"stage/{unit}.spice", "outputs": ["mdi.txt"], "timeout_s": UNIT_TIMEOUT_S})
     request = {"backend": "batch", "models": {"pdk": PDK_REL}, "decks": decks,
-               "options": {"timeout_s": UNIT_TIMEOUT_S, "threads_per_worker": 1, "max_workers": POOL},
+               # No ``options.threads_per_worker``: the fleet runner image (klt 0.10.0) predates it and
+               # refuses the submit; the decks pin ngspice to one thread through ``ngspice_init`` instead.
+               "options": {"timeout_s": UNIT_TIMEOUT_S, "max_workers": POOL, "ngspice_init": ["set num_threads=1"]},
                "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
     path = BUILD / "tx-edge-10baset.request.json"
     path.write_text(json.dumps(request, indent=1) + "\n")
