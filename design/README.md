@@ -16,7 +16,9 @@ Schematics (xschem), generated (`gen_tx_line_driver.py`,
 - `txdrv_bit.sch` -- one trim bit: `cnt` unit `nfet_06v0` sinks whose gates
   take the polarity's reference when the bit is high.  A poly resistor `Rb`
   in the control path slows the static trim edge so it does not couple
-  onto the small bank gate (issue #144).
+  onto the small bank gate (issue #144). It is the 6.0 V-area
+  `ppolyf_u_1k_6p0`, because the coupled edge takes its terminal to 4.5 V
+  over a VSS substrate.
 - `txdrv_pre.sch` -- the sink-gate pre-driver: a current-starved inverter
   ramps the polarity's gate node, and a diode clamp of reference units stops
   the ramp exactly at the reference VGS.  The sink current per unit is the

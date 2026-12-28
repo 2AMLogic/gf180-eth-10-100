@@ -34,6 +34,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -84,6 +85,10 @@ TRIM = json.loads(TRIM_RECORD.read_text())
 CODES = {corner: pair["10"] for corner, pair in TRIM["codes"]["ideal"].items()}
 TRIM_RECORD_NAME = str(TRIM_RECORD.relative_to(REPO))
 DUT = REPO / "design" / "netlist" / "tx_line_driver.spice"
+#: DUT edits since the trim record that cannot move a simulated result, as
+#: (current, at the trim record): the PDK's 3.3 V- and 6.0 V-area 1 kohm poly
+#: resistor subcircuits differ in name only (the layout marker is Dualgate).
+SAME_MODEL_RENAMES = ((b" ppolyf_u_1k_6p0 ", b" ppolyf_u_1k "),)
 CONTROL_POINT = ("tt", 27.0, 3.3)
 #: The control: the pseudorandom frame with every rising MDI edge delayed.
 CONTROL_BENCH, CONTROL_FAULT, RISE_DELAY_NS = "prbs", "rise6", 6.0
@@ -136,12 +141,21 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def trim_applies() -> bool:
+    """Whether the trim record's codes were taken on this DUT, or on one that
+    differs from it only by ``SAME_MODEL_RENAMES``."""
+    data = DUT.read_bytes()
+    for current, at_trim in SAME_MODEL_RENAMES:
+        data = data.replace(current, at_trim)
+    return hashlib.sha256(data).hexdigest() == TRIM["dut_sha256"]
+
+
 def stage() -> Path:
     """Compose every deck into STAGE and write the request and the unit index."""
     pdk = pdk_mod.find_pdk(SIM)
     if pdk.variant != PDK_REL:
         raise SystemExit(f"the PDK found is {pdk.variant}, not {PDK_REL} as the request names")
-    if sha256_file(DUT) != TRIM["dut_sha256"]:
+    if not trim_applies():
         raise SystemExit(f"{TRIM_RECORD_NAME} was taken on another DUT: its trim codes do not apply")
     if STAGE.exists():
         shutil.rmtree(STAGE)
@@ -233,9 +247,20 @@ def schedule_of(bench: str) -> list[tuple[float, str]]:
     return [(when * NS, kind) for when, kind in st.edges(steps)]
 
 
-def grade(bench: str, mdi: Path, limits: tw.LimitsTiming, digest: str) -> dict:
-    """One unit's row 15 verdict from its MDI trace."""
+def stop_time(deck: str) -> float:
+    """The end, in seconds, of the one transient a deck asks for."""
+    stops = re.findall(r"(?m)^\s*tran\s+\S+\s+([0-9.]+)n(?:\s|$)", deck)
+    if len(stops) != 1:
+        raise ValueError("the deck does not request exactly one transient stop time in ns")
+    return float(stops[0]) * NS
+
+
+def grade(bench: str, mdi: Path, limits: tw.LimitsTiming, digest: str, stop_s: float) -> dict:
+    """One unit's row 15 verdict from its MDI trace, which must reach ``stop_s``."""
     t, v = tw.load_wrdata(mdi, 1, expected_sha256=digest)
+    # A simulator that stops early can still exit 0 with a well-formed trace.
+    if t[-1] < stop_s - 1e-12:
+        raise ValueError(f"MDI waveform stopped at {t[-1] / NS:.3f} ns, before the requested {stop_s / NS:.3f} ns")
     if bench == "link":
         # A trace that only goes up rests at its bottom level: the idle is
         # named as the middle of +/- the pulse peak.
@@ -279,7 +304,7 @@ def verified_receipt(unit: str, meta: dict, tree: Path, reported: dict | None) -
         includes = {name: sha256_file(STAGE / name) for name in names if not name.startswith("$PDK_ROOT/")}
     if includes != key["includes"] or any(sha256_file(STAGE / name) != value for name, value in includes.items()):
         raise ValueError("unit receipt does not match the staged includes")
-    if includes.get(DUT.name) != TRIM["dut_sha256"] or sha256_file(DUT) != TRIM["dut_sha256"]:
+    if includes.get(DUT.name) != sha256_file(DUT) or not trim_applies():
         raise ValueError("simulated DUT differs from the trim record or current netlist")
     fragment = SIM / meta["experiment"] / "testbench" / f"{meta['experiment'].replace('-', '_')}.spice"
     nominal = meta["fragment_sha256"]
@@ -296,7 +321,8 @@ def verified_result(unit: str, meta: dict, tree: Path, reported: dict | None, li
     waveform_digest = outputs["mdi.txt"]
     if "mdi.txt" not in key["outputs"] or not isinstance(waveform_digest, str):
         raise ValueError("missing waveform in execution receipt")
-    row15 = grade(meta["bench"], tree / "mdi.txt", limits, waveform_digest)
+    deck = (STAGE / f"{unit}.spice").read_text()  # the receipt's verified deck
+    row15 = grade(meta["bench"], tree / "mdi.txt", limits, waveform_digest, stop_time(deck))
     verified = {"row15": row15, "deck_sha256": key["deck_sha256"], "includes": key["includes"], "mdi_sha256": waveform_digest}
     # Older workers do not hash stdout. The waveform can still be graded from
     # a legacy deck's receipt, but only a hashed stream can supply scalars.

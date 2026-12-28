@@ -551,7 +551,18 @@ def test_the_plan_covers_five_points_five_benches_the_control_and_the_half_step(
     assert points == {("tt", 27.0, 3.3), ("ff", -40.0, 3.63), ("ss", 125.0, 2.97), ("fs", 27.0, 3.3), ("sf", 27.0, 3.3)}
     assert campaign.CODES == {"tt": 30, "ff": 29, "fs": 30, "sf": 30, "ss": 31}
     # The codes are those of a trim record taken on the DUT the screen drives.
-    assert campaign.TRIM["dut_sha256"] == campaign.sha256_file(campaign.DUT)
+    assert campaign.trim_applies()
+
+
+def test_trim_codes_carry_over_only_the_6v_resistor_rename(monkeypatch, tmp_path):
+    campaign = _campaign(monkeypatch, tmp_path)
+    netlist = campaign.DUT.read_text()
+    # Rb's terminals go above the rail: it must stay the 6.0 V-area resistor.
+    assert [line.split()[4] for line in netlist.splitlines() if line.startswith("XRb ")] == ["ppolyf_u_1k_6p0"]
+    changed = tmp_path / campaign.DUT.name
+    changed.write_text(netlist.replace("r_length=4u", "r_length=5u"))
+    monkeypatch.setattr(campaign, "DUT", changed)
+    assert not campaign.trim_applies()
 
 
 def test_stage_refuses_a_fragment_that_is_not_the_encoders_output(monkeypatch, tmp_path):
@@ -575,7 +586,7 @@ def link_campaign(monkeypatch, tmp_path):
     return c, unit
 
 
-def completed_link(c, unit, source):
+def completed_link(c, unit, source, *, keep_s=None):
     """Write the klt report and receipt for the files currently staged."""
     req = json.loads(c.stage().read_text())["decks"][0]
     deck = c.BUILD / req["deck"]
@@ -584,7 +595,8 @@ def completed_link(c, unit, source):
     tree = (c.OUT if source == "fleet" else c.BUILD / f"local-{unit}") / unit
     tree.mkdir(parents=True, exist_ok=True)
     times, values = pulses(2)
-    (tree / "mdi.txt").write_text("".join(f"{t} {v}\n" for t, v in zip(times, values, strict=True)))
+    (tree / "mdi.txt").write_text("".join(f"{t} {v}\n" for t, v in zip(times, values, strict=True)
+                                          if keep_s is None or t <= keep_s))
     (tree / c.batch.SCALARS).write_text("m_mdi_dis_pos = 0.001\n")
     result = {"id": unit, "status": "pass", "exit_code": 0, "timed_out": False, "deck_sha256": c.sha256_file(deck)}
     receipt = {"key": {"deck": deck.name, "deck_sha256": result["deck_sha256"], "includes": includes, "outputs": req["outputs"]},
@@ -603,7 +615,7 @@ def test_row15_cannot_relabel_a_retained_trace_after_restaging(link_campaign, mo
     limits = tw.LimitsTiming.load()
     good = c.load_units(limits)[unit]
     assert good["row15"]["passed"] and good["params"]["code10"] == 40
-    assert good["includes"][c.DUT.name] == c.TRIM["dut_sha256"]
+    assert good["includes"][c.DUT.name] == c.sha256_file(c.DUT)
     assert good["measurements"] == {"mdi_dis_pos": 0.001}
 
     monkeypatch.setitem(c.CODES, "fs", 30)
@@ -627,6 +639,19 @@ def test_a_retained_fleet_trace_cannot_hide_a_current_local_debug_run(link_campa
     res = c.load_units(tw.LimitsTiming.load())[unit]
     assert res["status"] == "local (pass)" and res["params"]["code10"] == 30
     assert res["row15"]["passed"] and (c.REPO / res["where"]).resolve() == local
+
+
+@pytest.mark.parametrize("source", ["local", "fleet"])
+def test_row15_leaves_a_successful_but_short_transient_ungraded(link_campaign, source):
+    c, unit = link_campaign
+    # Report, receipt and digests all say success; the trace holds one of the
+    # two scheduled pulses.
+    completed_link(c, unit, source, keep_s=1_000 * NS)
+    res = c.load_units(tw.LimitsTiming.load())[unit]
+    assert res["status"] == "ungraded" and "stopped at" in res["ungraded"] and "3390" in res["ungraded"]
+    assert "row15" not in res
+    c.collect()
+    assert json.loads(next(c.RECORDS.glob("*.json")).read_text())["status"] == "incomplete"
 
 
 @pytest.mark.parametrize("change", ["waveform", "dut", "report", "receipt"])

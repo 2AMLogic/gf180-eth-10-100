@@ -35,8 +35,8 @@ C {devices/lab_pin.sym} 260 100 0 0 {name=p2 sig_type=std_logic lab=vss}
 N 260 40 290 40 {
 lab=vss}
 C {devices/lab_pin.sym} 290 40 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/ppolyf_u_1k.sym} 240 110 0 0 {name=Rb
-model=ppolyf_u_1k
+C {symbols/ppolyf_u_1k_6p0.sym} 240 110 0 0 {name=Rb
+model=ppolyf_u_1k_6p0
 spiceprefix=X
 W=2u
 L=4u

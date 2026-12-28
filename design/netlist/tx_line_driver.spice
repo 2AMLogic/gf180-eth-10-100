@@ -115,7 +115,7 @@ XCslewn vgn vss cap_mim_2f0_m3m4_noshield c_width=90u c_length=90u m=1
 *.ipin vss
 XMbank d g vss vss nfet_06v0 L=l W=w nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=cnt
-XRb bi b vss ppolyf_u_1k r_width=2u r_length=4u m=1
+XRb bi b vss ppolyf_u_1k_6p0 r_width=2u r_length=4u m=1
 XMpass g bi vb vss nfet_06v0 L=0.7u W=pw nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=pm
 XMpassp g bn vb avdd pfet_06v0 L=0.55u W=pw nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'

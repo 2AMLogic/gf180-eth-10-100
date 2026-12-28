@@ -88,8 +88,8 @@ BYP_W, BYP_L = "112u", "112u"
 
 
 def res(name: str, x: int, y: int, nets: dict[str, str]) -> list[str]:
-    """One ppolyf_u_1k resistor: P at (x, y-30), M at (x, y+30), B at (x-20, y)."""
-    out = [f"C {{symbols/ppolyf_u_1k.sym}} {x} {y} 0 0 {{name={name}\nmodel=ppolyf_u_1k\nspiceprefix=X\nW={RB_W}\nL={RB_L}\nm=1\n}}"]
+    """One ppolyf_u_1k_6p0 resistor: P at (x, y-30), M at (x, y+30), B at (x-20, y)."""
+    out = [f"C {{symbols/ppolyf_u_1k_6p0.sym}} {x} {y} 0 0 {{name={name}\nmodel=ppolyf_u_1k_6p0\nspiceprefix=X\nW={RB_W}\nL={RB_L}\nm=1\n}}"]
     for pin, (px, py) in (("P", (x, y - 30)), ("M", (x, y + 30)), ("B", (x - 20, y))):
         dx, dy = {"P": (0, -30), "M": (0, 30), "B": (-30, 0)}[pin]
         lx, ly = px + dx, py + dy
@@ -209,6 +209,8 @@ MODE_M100, MODE_M10 = 16, 40
 #: capacitance the instantaneous control edge of the trim sweep no longer
 #: couples onto the small bank gate (the 4x selectors alone took it to
 #: -0.31 V, past the -0.3 V junction screen; with Rb: -0.13 V).
+#: It is the 6.0 V-area device: its terminals see the coupled edge above the
+#: rail (4.5 V to its VSS substrate), outside the 3.3 V-area ppolyf_u_1k.
 RB_W, RB_L = "2u", "4u"
 
 
