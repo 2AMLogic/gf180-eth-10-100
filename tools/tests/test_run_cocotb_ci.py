@@ -4,7 +4,48 @@ from pathlib import Path
 
 import pytest
 
-from tools.run_cocotb_ci import BROKEN_REQUEST, SKIP_EXIT, TOP_MISMATCH, TOP_QUIET_TESTS, TOP_REQUEST, TOP_TESTCASE, summarize
+from tools.run_cocotb_ci import (
+    BROKEN_REQUEST, PLANTED_FAULTS, REGRESSIONS, SKIP_EXIT, TOP_MISMATCH, TOP_QUIET_TESTS, TOP_REQUEST,
+    TOP_TESTCASE, planted_fault_verdict, summarize,
+)
+
+
+@pytest.mark.parametrize("report, expected_status", [
+    ('<testcase name="a"/><testcase name="b"/>', 0),
+    ('<testcase name="a"><skipped type="pytest.skip" message="cocotb is missing"/></testcase>', 1),
+    ('<testcase name="a"><failure type="AssertionError" message="x"/></testcase>', 1),
+    ('<testcase name="a"><error message="test initialization failed"/></testcase>', 1),
+    ('', 1),
+    (None, 1),
+])
+def test_planted_faults_pass_only_when_every_test_ran(tmp_path, capsys, report, expected_status):
+    """A skip counts as a failure, as it does for a request; no report or no
+    test is a failure too."""
+    path = tmp_path / "results.xml"
+    if report is not None:
+        path.write_text(f"<testsuites><testsuite>{report}</testsuite></testsuites>")
+    assert planted_fault_verdict(path) == expected_status
+    out = capsys.readouterr().out
+    assert ("planted faults: OK (2 passed)" if expected_status == 0 else "planted faults: FAIL") in out
+
+
+def test_planted_faults_name_the_tests_that_did_not_pass(tmp_path, capsys):
+    path = tmp_path / "results.xml"
+    path.write_text(
+        '<testsuites><testsuite>'
+        '<testcase name="test_a"><skipped type="pytest.skip" message="iverilog is not on PATH"/></testcase>'
+        '<testcase name="test_b"><failure type="AssertionError" message="x"/></testcase>'
+        '<testcase name="test_c"/></testsuite></testsuites>'
+    )
+    assert planted_fault_verdict(path) == 1
+    out = capsys.readouterr().out
+    assert "planted faults: test_a: FAIL" in out and "planted faults: test_b: FAIL" in out
+    assert "planted faults: FAIL (2 of 3 skipped, failed or errored)" in out
+
+
+def test_the_planted_fault_run_selects_the_simulator_regressions_without_klt():
+    assert REGRESSIONS.name == "test_run_cocotb.py" and REGRESSIONS.is_file()
+    assert PLANTED_FAULTS[:2] == ("-m", "simulator") and "not passes_through_klt" in PLANTED_FAULTS
 
 
 @pytest.mark.parametrize(

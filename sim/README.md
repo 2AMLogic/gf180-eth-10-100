@@ -50,7 +50,13 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   10, with the 0.4 provisioning guard band) -- and is the one grader both TX
   campaigns import, `tx-line-driver/campaign.py` and `bias-gen/campaign.py`,
   so a unit on the real bias generator and its ideal-bias twin are graded
-  alike.
+  alike. For row 15 (issue #133) `tx_waveform.py` also finds every edge of a
+  two-level stream that rests at idle (`stream_edges`: the enter and leave
+  edges of a burst and the transitions inside it), fits the data crossings'
+  50 % times to the half-bit grid (`fit_grid`, `centre_grid`) and grades the
+  frames and the link pulses against `limits/tx_10baset_timing.json`
+  (`measure_frame_timing`, `measure_pulse_timing`, `grade_10baset_timing`);
+  `tx-edge-10baset/campaign.py` is its campaign.
 - `tx-line-driver/` — the TX line driver benches (issue #48):
   `gen_benches.py` authors the three experiment directories
   `tx-driver-mlt3/` (100BASE-TX MLT-3 traffic: rows 9, 11, 12 and the row 26
@@ -66,6 +72,30 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   14: half-bit and link-pulse sampling) and `limits/tx_trim.json` (row 10:
   monotonicity, range, step) hold those thresholds. Every record says that
   the reference currents are ideal and the evidence is schematic.
+- `tx-edge-10baset/` — the row 15 edge and jitter bench (issue #133): the
+  pattern is the 10BASE-T encoder's own output. `stimulus.py` runs
+  `rtl/eth_10baset.v` (and, for a fast link pulse, `rtl/eth_autoneg.v`) in
+  Icarus through `encoder_tb.v` and reads the two-level symbol back;
+  `gen_benches.py` writes it as the PWL of the driver's `pon` / `non` in the
+  five experiment directories `tx-edge-{zero,one,alt,prbs}/` (a frame of
+  each of the four 1024-bit payloads behind the encoder's preamble, SFD and
+  start-of-idle) and `tx-edge-link/` (one fast and one normal link pulse,
+  captured apart from the data), each including
+  `design/netlist/tx_line_driver.spice` into the section 4.2 load with
+  ideal reference currents. `campaign.py` (`stage`, `submit`, `collect`,
+  `local`) runs them at five M45 points on the batch fleet with a control
+  (every rising MDI edge delayed 6 ns in the stimulus) and a halved time
+  step, and writes the record under `records/`. The grader is
+  `measure/tx_waveform.py`'s (`stream_edges`, `fit_grid`,
+  `measure_frame_timing`, `measure_pulse_timing`, `grade_10baset_timing`)
+  with `limits/tx_10baset_timing.json` (rise/fall 25 ns, jitter 5 ns
+  peak-to-peak): the jitter is the spread of the data crossings' 50 %
+  points about a least-squares line through them against the half-bit grid,
+  which removes the frequency offset; the edges to and from idle are graded
+  for their times and tabulated apart. `tests/test_tx_edge_10baset.py`
+  holds the committed fragments to the golden model
+  (`verification/eth_10baset_model.py`) and to a fresh run of the RTL, a
+  polarity or order change failing, and the grader to synthetic frames.
 - `rx-squelch/` — the 10BASE-T receive comparator with squelch (issue #66):
   `stimuli.py` defines the direct-pin cases, `gen_benches.py` authors
   `rx-squelch-tran/` and `rx-squelch-mc/`, `campaign.py` stages them over

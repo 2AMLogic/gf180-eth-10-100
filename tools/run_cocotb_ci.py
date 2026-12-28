@@ -18,8 +18,17 @@ swapped) and expects the two benches that compare 100 Mb/s RMII receive
 data to refuse the swapped di-bit -- the RMII loopback comparison
 (``request-rmii.json``) and the integrated top's 100 Mb/s link
 (``request-top.json``, issue #51) -- and the other requests to pass. Exit
-``0`` when they do, ``1`` otherwise. Standard library only; the interpreter
-running this script needs ``cocotb`` and the simulator on PATH.
+``0`` when they do, ``1`` otherwise.
+
+``--planted-faults`` then runs the planted-fault regressions of
+``verification/tests/test_run_cocotb.py`` (marker ``simulator``): each
+plants one fault in the RTL or the test-only top and requires its bench to
+fail on exactly the tests that look at that behaviour, with the clean tree
+passing the same scratch path. The exit is ``1`` when any of them is
+skipped -- a missing prerequisite skips them, as it skips a request. The
+``klt`` pass-through tests are left out, as they need ``klt``. Standard
+library only; the interpreter running this script needs ``cocotb``,
+``pytest`` and the simulator on PATH for this option.
 """
 
 from __future__ import annotations
@@ -153,6 +162,11 @@ def detected_top_swap(results: Path) -> bool:
 #: check that its own bench refused the fault. Only those present in the
 #: run are expected.
 EXPECTED_FAILURES = {BROKEN_REQUEST: detected_swap, TOP_REQUEST: detected_top_swap}
+#: The planted-fault regressions (``-m simulator``) and the report they
+#: write; the ``klt`` pass-through tests of the same module are deselected.
+REGRESSIONS = ROOT / "verification" / "tests" / "test_run_cocotb.py"
+PLANTED_FAULTS = ("-m", "simulator", "-k", "not passes_through_klt")
+PLANTED_FAULTS_DIR = BUILD_ROOT / "planted-faults"
 
 
 def summarize(verdicts: dict[str, int], expecting_failure, build_root: Path = BUILD_ROOT) -> int:
@@ -183,12 +197,53 @@ def summarize(verdicts: dict[str, int], expecting_failure, build_root: Path = BU
     return 1 if bad else 0
 
 
+def planted_fault_verdict(report: Path) -> int:
+    """Print the verdict of the planted-fault regressions from their junit
+    ``report``: ``0`` when at least one test ran and none was skipped,
+    failed or errored; ``1`` otherwise, naming each."""
+    try:
+        root = ET.parse(report).getroot()
+    except (OSError, ET.ParseError):
+        print("planted faults: FAIL (no report: pytest did not run)")
+        return 1
+    cases = root.findall(".//testcase")
+    bad = {case.get("name") for case in cases
+           if any(case.find(tag) is not None for tag in ("skipped", "failure", "error"))}
+    for name in sorted(bad):
+        print(f"planted faults: {name}: FAIL (skipped, failed or errored)")
+    if not cases:
+        print("planted faults: FAIL (no test ran)")
+        return 1
+    print(f"planted faults: OK ({len(cases)} passed)" if not bad
+          else f"planted faults: FAIL ({len(bad)} of {len(cases)} skipped, failed or errored)")
+    return 1 if bad else 0
+
+
+def planted_faults(work: Path = PLANTED_FAULTS_DIR) -> int:
+    """Run the planted-fault regressions under ``work``; their verdict."""
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *PLANTED_FAULTS,
+         f"--junitxml={work / 'results.xml'}", str(REGRESSIONS)],
+        cwd=ROOT, capture_output=True, text=True, errors="replace", check=False,
+    )
+    output = (proc.stdout + proc.stderr).rstrip()
+    if output:
+        print(output)
+    return planted_fault_verdict(work / "results.xml")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--request", action="append", type=Path, default=[],
                         help="a request to run instead of every committed one (repeatable)")
     parser.add_argument("--negative-control", action="store_true",
                         help="run over a broken copy of the tree and expect the RMII request to fail")
+    parser.add_argument("--planted-faults", action="store_true",
+                        help="also run the planted-fault regressions of verification/tests/test_run_cocotb.py "
+                             "(a skip is a failure)")
     args = parser.parse_args(argv)
 
     requests = args.request or committed_requests()
@@ -213,7 +268,10 @@ def main(argv: list[str] | None = None) -> int:
     else:
         verdicts = {request.name: run_request(request, BUILD_ROOT) for request in requests}
         expecting = None
-    return summarize(verdicts, expecting, BUILD_ROOT)
+    code = summarize(verdicts, expecting, BUILD_ROOT)
+    if args.planted_faults:
+        code = planted_faults() or code
+    return code
 
 
 if __name__ == "__main__":
