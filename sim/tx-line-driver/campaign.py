@@ -58,7 +58,6 @@ import math
 import os
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -87,7 +86,6 @@ TRAFFIC = ("mlt3", "10baset")
 BIASES = ("ideal", "real")
 BUILD = HERE / "_build"
 RECORDS = HERE / "records"
-CAPACITY_WAIT_S = 600
 #: Per-unit wall-clock budget by bench (s).  A real-bias deck carries the bandgap
 #: and the generator: the trim sweep took 87 s at tt against 23 s ideal.
 TIMEOUTS = {"trim": 150, "mlt3": 150, "10baset": 60, "trim_real": 300, "mlt3_real": 300, "10baset_real": 150}
@@ -294,11 +292,8 @@ def stage(codes: dict | None, benches: list[str] | None = None) -> Path:
 
 
 def submit(phase: str, resume: bool = False) -> int:
-    cmd = ["klt", "sim", str(BUILD / f"{phase}.request.json"), "--backend", "batch", "--wait-for-capacity", str(CAPACITY_WAIT_S),
-           "--max-units-per-job", str(DECKS_PER_JOB), "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS),
-           "--format", "json", "-o", str(BUILD / f"fleet-{phase}"), "--report-out", str(BUILD / f"fleet-report-{phase}.json"),
-           *(["--resume"] if resume else [])]
-    identity = batch.request_identity(BUILD / f"{phase}.request.json")
+    request_path = BUILD / f"{phase}.request.json"
+    identity = batch.request_identity(request_path)
     launch_path = BUILD / f"launch-{phase}.json"
     if resume and read_json(launch_path).get("request_sha256") != identity:
         raise SystemExit("Refusing resume: staged inputs no longer match the previous launch")
@@ -306,23 +301,22 @@ def submit(phase: str, resume: bool = False) -> int:
     old_report_sha = sha256_file(report_path) if report_path.is_file() else None
     launch = {"request_sha256": identity}
     launch_path.write_text(json.dumps(launch) + "\n")
-    transcript = BUILD / f"transcript-{phase}.log"
-    with open(transcript, "a+") as fh:
-        offset = fh.tell()
-        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
-        fh.seek(offset)
-        errors = re.findall(r'"message": ("[^"\n]*")', fh.read())
-    launch["exit_code"] = done.returncode
+    code, said = batch.run_fleet(
+        request_path, REPO, outdir=BUILD / f"fleet-{phase}", report_path=report_path,
+        transcript=BUILD / f"transcript-{phase}.log", stdout_path=BUILD / f"stdout-{phase}.json",
+        job_flags=("--max-units-per-job", str(DECKS_PER_JOB), "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS),
+                   *(["--resume"] if resume else [])),
+        label=phase, append=True)
+    errors = re.findall(r'"message": ("[^"\n]*")', said)
+    launch["exit_code"] = code
     if report_path.is_file():
         digest = sha256_file(report_path)
-        if digest != old_report_sha or done.returncode == 0 or resume:
+        if digest != old_report_sha or code == 0 or resume:
             launch["report_sha256"] = digest
-    if done.returncode and errors:
+    if code and errors:
         launch["error"] = json.loads(errors[-1])
     launch_path.write_text(json.dumps(launch) + "\n")
-    (BUILD / f"stdout-{phase}.json").write_text(done.stdout)
-    print(f"klt sim {phase} exit {done.returncode}; transcript {transcript}")
-    return done.returncode
+    return code
 
 
 def phase_of(uid: str) -> str:

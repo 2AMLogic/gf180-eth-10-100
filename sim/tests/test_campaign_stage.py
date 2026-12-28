@@ -15,6 +15,12 @@ unit's group up in ``units.json`` through ``harness.batch.run_grouped_local``
 (issue #117), tx-line-driver the phase in ``units-<phase>.json`` (issue #132)
 -- and ``harness.batch.run_local`` (issue #81) cuts that request to the one
 deck and runs it.
+
+``submit`` of the two TX campaigns (``sim/tx-line-driver`` and
+``sim/tx-edge-10baset``) goes through one executor, ``harness.batch.run_fleet``
+(issue #140): the command and the capture of both streams are compared here
+campaign by campaign, with ``klt sim`` stubbed. The line driver's ``submit``
+is per phase and resumable, and keeps a launch record around that executor.
 """
 
 from __future__ import annotations
@@ -200,6 +206,90 @@ def test_local_refuses_a_unit_that_was_not_staged(campaign_name, own, monkeypatc
     with pytest.raises(SystemExit) as refused:
         module.run_local("zzz")
     assert str(refused.value) == "no unit 'zzz'"
+
+
+#: The TX campaigns' ``submit``: the job flags each adds to the shared command,
+#: and where its run goes under the build tree (units, report, transcript,
+#: stdout).  The line driver submits one phase at a time (issue #132).
+TX_SUBMITS = (
+    ("tx-line-driver", ["--max-units-per-job", "91", "--max-concurrent-jobs", "2"],
+     ("fleet-trim", "fleet-report-trim.json", "transcript-trim.log", "stdout-trim.json"), "klt sim trim"),
+    ("tx-edge-10baset", ["--max-units-per-job", "16", "--max-concurrent-jobs", "2"],
+     ("fleet", "fleet-report.json", "fleet-transcript.log", "fleet-stdout.json"), "klt sim"))
+#: (klt exit, klt stdout, klt stderr): a run that returned, and a launch the
+#: fleet refused before writing a report.
+OUTCOMES = ((0, '{"units": []}', "klt: launched\n"), (4, "", '{"message": "batch_no_capacity: full"}\n'))
+
+
+def _klt_stub(module, monkeypatch, code, stdout, stderr, report=None):
+    """Stub ``klt sim`` for the campaign's ``submit``; returns what it was given."""
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(command=command, **kwargs)
+        kwargs["stderr"].write(stderr)
+        if report is not None:
+            Path(command[command.index("--report-out") + 1]).write_text(report)
+        return SimpleNamespace(returncode=code, stdout=stdout)
+
+    monkeypatch.setattr(module.batch.subprocess, "run", fake_run)
+    return seen
+
+
+@pytest.mark.parametrize("campaign_name, job_flags, paths, label", TX_SUBMITS)
+@pytest.mark.parametrize("code, stdout, stderr", OUTCOMES)
+def test_submit_runs_the_staged_request_on_the_fleet_and_keeps_klts_streams(
+        campaign_name, job_flags, paths, label, code, stdout, stderr, monkeypatch, tmp_path, capsys):
+    """Both TX campaigns share ``harness.batch.run_fleet``: the same command
+    prefix, output flags and capture, run from the repo. A nonzero exit that
+    left no report comes back as the code with the transcript of why."""
+    module = _campaign(campaign_name, monkeypatch, tmp_path)
+    module.BUILD.mkdir(parents=True)
+    outdir, report, transcript, stdout_name = (module.BUILD / name for name in paths)
+    request = module.BUILD / "trim.request.json"
+    request.write_text('{"decks": []}')
+    seen = _klt_stub(module, monkeypatch, code, stdout, stderr)
+    assert module.submit("trim" if campaign_name == "tx-line-driver" else request) == code
+    assert seen["command"] == [
+        "klt", "sim", str(request), "--backend", "batch", "--wait-for-capacity", "600",
+        *job_flags, "--format", "json", "-o", str(outdir), "--report-out", str(report)]
+    assert seen["cwd"] == module.REPO and seen["check"] is False
+    assert not report.exists()
+    assert transcript.read_text() == stderr
+    assert stdout_name.read_text() == stdout
+    assert capsys.readouterr().out == f"{label} exit {code}; transcript {transcript}\n"
+
+
+def test_tx_line_driver_submit_keeps_its_launch_record_and_resume_guard(monkeypatch, tmp_path):
+    """The transcript is appended across launches and only this launch's error
+    is recorded; a report is bound to the launch that wrote it; ``--resume`` is
+    passed through, and refused once the staged request has changed."""
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    module.BUILD.mkdir(parents=True)
+    request = module.BUILD / "trim.request.json"
+    request.write_text('{"decks": []}')
+    identity = module.batch.request_identity(request)
+    launch = module.BUILD / "launch-trim.json"
+
+    _klt_stub(module, monkeypatch, 4, "", '{"message": "full"}\n')
+    assert module.submit("trim") == 4
+    assert json.loads(launch.read_text()) == {"request_sha256": identity, "exit_code": 4, "error": "full"}
+
+    _klt_stub(module, monkeypatch, 3, "", "klt: died\n")
+    assert module.submit("trim") == 3
+    assert json.loads(launch.read_text()) == {"request_sha256": identity, "exit_code": 3}
+    assert (module.BUILD / "transcript-trim.log").read_text() == '{"message": "full"}\nklt: died\n'
+
+    seen = _klt_stub(module, monkeypatch, 0, "", "", report='{"units": []}')
+    assert module.submit("trim", resume=True) == 0
+    assert "--resume" in seen["command"]
+    assert json.loads(launch.read_text())["report_sha256"] == module.sha256_file(module.BUILD / "fleet-report-trim.json")
+
+    request.write_text('{"decks": [], "changed": true}')
+    seen = _klt_stub(module, monkeypatch, 0, "", "")
+    with pytest.raises(SystemExit, match="Refusing resume"):
+        module.submit("trim", resume=True)
+    assert not seen
 
 
 def test_rx_local_refuses_a_replay_unit_before_line_waveforms_exist(monkeypatch, tmp_path):

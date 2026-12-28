@@ -119,6 +119,28 @@ def test_klt_is_shown_the_harness_pdk_install_as_pdk_root(tmp_path, monkeypatch)
     assert seen["env"] is None
 
 
+def test_submit_refuses_a_run_without_a_report_and_returns_one_with_klts_exit_code(tmp_path, monkeypatch):
+    """The harness's ``submit`` keeps its own contract beside the campaigns'
+    :func:`run_fleet`: a run that left no report is refused whatever ``klt``
+    exited with, and a report comes back as a dictionary with the exit code."""
+    request, report_path = tmp_path / "request.json", tmp_path / "report.json"
+    outcome = {}
+
+    def fake_run(command, **kwargs):
+        if outcome["report"] is not None:
+            report_path.write_text(outcome["report"])
+        return SimpleNamespace(returncode=outcome["code"], stderr="klt: refused\n", stdout="")
+
+    monkeypatch.setattr(batch.subprocess, "run", fake_run)
+    for code in (0, 7):
+        outcome.update(code=code, report=None)
+        with pytest.raises(batch.BatchError) as refused:
+            batch.submit(request, tmp_path / "out", 600)
+        assert str(refused.value) == f"klt sim exited {code} without a report:\nklt: refused\n\n"
+    outcome.update(code=7, report='{"units": [], "status": "error"}')
+    assert batch.submit(request, tmp_path / "out", 600) == {"units": [], "status": "error", "_klt_exit": 7}
+
+
 def _staged_request(tmp_path):
     """A two-unit deck-list request, as a campaign's ``stage`` writes it."""
     request = {"backend": "batch", "models": {"pdk": "gf180mcuD"},
@@ -269,6 +291,61 @@ def test_run_grouped_local_leaves_an_unstaged_groups_request_to_run_local(tmp_pa
         batch.run_grouped_local(build, "r0")
     assert str(refused.value) == "no unit 'r0': replay.request.json has not been staged"
     assert not list(build.glob("local-*"))
+
+
+def _run_fleet(path, build, **kwargs):
+    return batch.run_fleet(path, Path("/repo"), outdir=build / "out", report_path=build / "report.json",
+                           transcript=build / "transcript.log", stdout_path=build / "stdout.json", **kwargs)
+
+
+def test_run_fleet_submits_with_the_campaigns_job_flags_and_keeps_klts_streams(tmp_path, monkeypatch, capsys):
+    """``run_fleet`` owns the command prefix, the output flags and the capture;
+    the campaign adds its job flags and names the paths, and gets back ``klt``'s
+    exit code and what it said on stderr."""
+    build = tmp_path / "build"
+    build.mkdir()
+    path, _ = _staged_request(build)
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(command=command, **kwargs)
+        kwargs["stderr"].write("klt: launched\n")
+        return SimpleNamespace(returncode=0, stdout='{"units": []}')
+
+    monkeypatch.setattr(batch.subprocess, "run", fake_run)
+    assert _run_fleet(path, build, job_flags=("--max-units-per-job", "16", "--resume")) == (0, "klt: launched\n")
+    assert seen["command"] == [
+        "klt", "sim", str(path), "--backend", "batch", "--wait-for-capacity", "600",
+        "--max-units-per-job", "16", "--resume",
+        "--format", "json", "-o", str(build / "out"), "--report-out", str(build / "report.json")]
+    assert seen["cwd"] == Path("/repo") and seen["check"] is False and seen["text"] is True
+    assert (build / "transcript.log").read_text() == "klt: launched\n"
+    assert (build / "stdout.json").read_text() == '{"units": []}'
+    assert capsys.readouterr().out == f"klt sim exit 0; transcript {build / 'transcript.log'}\n"
+    seen.clear()
+    _run_fleet(path, build, label="trim")
+    assert seen["command"][6:10] == ["600", "--format", "json", "-o"]
+    assert capsys.readouterr().out == f"klt sim trim exit 0; transcript {build / 'transcript.log'}\n"
+
+
+@pytest.mark.parametrize("append, kept", ((False, ""), (True, "stale\n")))
+def test_run_fleet_returns_only_this_runs_stderr_with_a_nonzero_exit(append, kept, tmp_path, monkeypatch):
+    """A launch the fleet refused writes no report: the code comes back with
+    why, nothing is raised, and the previous transcript is replaced or extended."""
+    build = tmp_path / "build"
+    build.mkdir()
+    path, _ = _staged_request(build)
+    (build / "transcript.log").write_text("stale\n")
+
+    def fake_run(command, **kwargs):
+        kwargs["stderr"].write("batch_no_capacity: full\n")
+        return SimpleNamespace(returncode=4, stdout="")
+
+    monkeypatch.setattr(batch.subprocess, "run", fake_run)
+    assert _run_fleet(path, build, append=append) == (4, "batch_no_capacity: full\n")
+    assert not (build / "report.json").exists()
+    assert (build / "transcript.log").read_text() == kept + "batch_no_capacity: full\n"
+    assert (build / "stdout.json").read_text() == ""
 
 
 def test_fleet_summary_keeps_the_portable_part_of_a_report():
