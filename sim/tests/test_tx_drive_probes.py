@@ -95,3 +95,27 @@ def test_code_zero_has_no_bank_lag_even_when_the_probe_copies_the_mode_gate(dire
     times = {f"drv_{direction}_p_{node}_{level}": value for level in ("lo", "hi")
              for node, value in (("gp", 1e-9), ("g100", 2e-9), ("gb", 2e-9))}
     assert campaign.gate_path_cells(times, direction, 0) == ["1.00 / 1.00", "1.00 / 1.00", "n/a"]
+
+
+@pytest.mark.parametrize("experiment,bench", [("tx-driver-trim", "trim"), ("bias-tx-trim", "trim_real")])
+def test_a_bank_only_vgd_excursion_fails_row_26(experiment, bench, tmp_path):
+    manifest = json.loads((SIM / experiment / "testbench" / "tb.json").read_text())
+    values = {name: 0.0 for name in manifest["measure"]}
+    for name, bounds in manifest["checks"].items():
+        values[name] = bounds.get("min", bounds.get("max"))
+    values["transient_end"] = 1.0
+    inputs = {"measure": manifest["measure"], "checks": manifest["checks"], "stop_s": 33e-6}
+
+    def grade(measurements):
+        (tmp_path / campaign.SCALARS).write_text("".join(f"m_{k} = {v:.15g}\n" for k, v in measurements.items()))
+        return campaign.grade_candidate({"bench": bench}, inputs, tmp_path)
+
+    assert grade(values)["row26"] == {"passed": True, "failures": {}}
+    # Only the per-code minimum over fixed and bank sinks passes the ceiling.
+    graded = grade({**values, "vgd10_10n_c62": -6.003435})
+    assert not graded["row26"]["passed"]
+    assert list(graded["row26"]["failures"]) == ["vgd10_10n_c62"]
+    assert list(graded["check_failures"]) == ["vgd10_10n_c62"]
+    res = {**graded, "graded": True, "bench": bench, "point": {"corner": "ff", "temp_c": 125.0, "vdd": 3.63}}
+    report = campaign.row26_lines({"unit": res})
+    assert any(line.startswith("| unit | FAIL | vgd10_10n_c62 |") for line in report)

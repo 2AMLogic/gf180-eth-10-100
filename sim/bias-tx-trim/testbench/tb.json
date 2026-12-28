@@ -2759,6 +2759,2054 @@
     "ready10_max_error": "abs(ready10_max-ready10_late)/abs(ready10_late)"
   },
   "checks": {
+    "vgd100_100p_c0": {
+      "min": -6.0,
+      "description": "output 100p, code 0 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c0": {
+      "min": -6.0,
+      "description": "output 100n, code 0 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c0": {
+      "min": -6.0,
+      "description": "output 10p, code 0 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c0": {
+      "min": -6.0,
+      "description": "output 10n, code 0 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c1": {
+      "min": -6.0,
+      "description": "output 100p, code 1 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c1": {
+      "min": -6.0,
+      "description": "output 100n, code 1 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c1": {
+      "min": -6.0,
+      "description": "output 10p, code 1 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c1": {
+      "min": -6.0,
+      "description": "output 10n, code 1 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c2": {
+      "min": -6.0,
+      "description": "output 100p, code 2 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c2": {
+      "min": -6.0,
+      "description": "output 100n, code 2 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c2": {
+      "min": -6.0,
+      "description": "output 10p, code 2 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c2": {
+      "min": -6.0,
+      "description": "output 10n, code 2 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c3": {
+      "min": -6.0,
+      "description": "output 100p, code 3 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c3": {
+      "min": -6.0,
+      "description": "output 100n, code 3 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c3": {
+      "min": -6.0,
+      "description": "output 10p, code 3 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c3": {
+      "min": -6.0,
+      "description": "output 10n, code 3 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c4": {
+      "min": -6.0,
+      "description": "output 100p, code 4 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c4": {
+      "min": -6.0,
+      "description": "output 100n, code 4 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c4": {
+      "min": -6.0,
+      "description": "output 10p, code 4 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c4": {
+      "min": -6.0,
+      "description": "output 10n, code 4 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c5": {
+      "min": -6.0,
+      "description": "output 100p, code 5 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c5": {
+      "min": -6.0,
+      "description": "output 100n, code 5 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c5": {
+      "min": -6.0,
+      "description": "output 10p, code 5 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c5": {
+      "min": -6.0,
+      "description": "output 10n, code 5 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c6": {
+      "min": -6.0,
+      "description": "output 100p, code 6 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c6": {
+      "min": -6.0,
+      "description": "output 100n, code 6 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c6": {
+      "min": -6.0,
+      "description": "output 10p, code 6 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c6": {
+      "min": -6.0,
+      "description": "output 10n, code 6 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c7": {
+      "min": -6.0,
+      "description": "output 100p, code 7 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c7": {
+      "min": -6.0,
+      "description": "output 100n, code 7 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c7": {
+      "min": -6.0,
+      "description": "output 10p, code 7 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c7": {
+      "min": -6.0,
+      "description": "output 10n, code 7 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c8": {
+      "min": -6.0,
+      "description": "output 100p, code 8 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c8": {
+      "min": -6.0,
+      "description": "output 100n, code 8 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c8": {
+      "min": -6.0,
+      "description": "output 10p, code 8 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c8": {
+      "min": -6.0,
+      "description": "output 10n, code 8 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c9": {
+      "min": -6.0,
+      "description": "output 100p, code 9 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c9": {
+      "min": -6.0,
+      "description": "output 100n, code 9 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c9": {
+      "min": -6.0,
+      "description": "output 10p, code 9 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c9": {
+      "min": -6.0,
+      "description": "output 10n, code 9 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c10": {
+      "min": -6.0,
+      "description": "output 100p, code 10 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c10": {
+      "min": -6.0,
+      "description": "output 100n, code 10 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c10": {
+      "min": -6.0,
+      "description": "output 10p, code 10 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c10": {
+      "min": -6.0,
+      "description": "output 10n, code 10 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c11": {
+      "min": -6.0,
+      "description": "output 100p, code 11 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c11": {
+      "min": -6.0,
+      "description": "output 100n, code 11 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c11": {
+      "min": -6.0,
+      "description": "output 10p, code 11 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c11": {
+      "min": -6.0,
+      "description": "output 10n, code 11 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c12": {
+      "min": -6.0,
+      "description": "output 100p, code 12 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c12": {
+      "min": -6.0,
+      "description": "output 100n, code 12 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c12": {
+      "min": -6.0,
+      "description": "output 10p, code 12 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c12": {
+      "min": -6.0,
+      "description": "output 10n, code 12 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c13": {
+      "min": -6.0,
+      "description": "output 100p, code 13 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c13": {
+      "min": -6.0,
+      "description": "output 100n, code 13 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c13": {
+      "min": -6.0,
+      "description": "output 10p, code 13 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c13": {
+      "min": -6.0,
+      "description": "output 10n, code 13 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c14": {
+      "min": -6.0,
+      "description": "output 100p, code 14 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c14": {
+      "min": -6.0,
+      "description": "output 100n, code 14 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c14": {
+      "min": -6.0,
+      "description": "output 10p, code 14 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c14": {
+      "min": -6.0,
+      "description": "output 10n, code 14 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c15": {
+      "min": -6.0,
+      "description": "output 100p, code 15 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c15": {
+      "min": -6.0,
+      "description": "output 100n, code 15 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c15": {
+      "min": -6.0,
+      "description": "output 10p, code 15 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c15": {
+      "min": -6.0,
+      "description": "output 10n, code 15 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c16": {
+      "min": -6.0,
+      "description": "output 100p, code 16 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c16": {
+      "min": -6.0,
+      "description": "output 100n, code 16 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c16": {
+      "min": -6.0,
+      "description": "output 10p, code 16 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c16": {
+      "min": -6.0,
+      "description": "output 10n, code 16 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c17": {
+      "min": -6.0,
+      "description": "output 100p, code 17 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c17": {
+      "min": -6.0,
+      "description": "output 100n, code 17 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c17": {
+      "min": -6.0,
+      "description": "output 10p, code 17 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c17": {
+      "min": -6.0,
+      "description": "output 10n, code 17 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c18": {
+      "min": -6.0,
+      "description": "output 100p, code 18 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c18": {
+      "min": -6.0,
+      "description": "output 100n, code 18 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c18": {
+      "min": -6.0,
+      "description": "output 10p, code 18 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c18": {
+      "min": -6.0,
+      "description": "output 10n, code 18 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c19": {
+      "min": -6.0,
+      "description": "output 100p, code 19 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c19": {
+      "min": -6.0,
+      "description": "output 100n, code 19 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c19": {
+      "min": -6.0,
+      "description": "output 10p, code 19 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c19": {
+      "min": -6.0,
+      "description": "output 10n, code 19 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c20": {
+      "min": -6.0,
+      "description": "output 100p, code 20 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c20": {
+      "min": -6.0,
+      "description": "output 100n, code 20 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c20": {
+      "min": -6.0,
+      "description": "output 10p, code 20 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c20": {
+      "min": -6.0,
+      "description": "output 10n, code 20 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c21": {
+      "min": -6.0,
+      "description": "output 100p, code 21 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c21": {
+      "min": -6.0,
+      "description": "output 100n, code 21 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c21": {
+      "min": -6.0,
+      "description": "output 10p, code 21 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c21": {
+      "min": -6.0,
+      "description": "output 10n, code 21 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c22": {
+      "min": -6.0,
+      "description": "output 100p, code 22 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c22": {
+      "min": -6.0,
+      "description": "output 100n, code 22 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c22": {
+      "min": -6.0,
+      "description": "output 10p, code 22 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c22": {
+      "min": -6.0,
+      "description": "output 10n, code 22 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c23": {
+      "min": -6.0,
+      "description": "output 100p, code 23 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c23": {
+      "min": -6.0,
+      "description": "output 100n, code 23 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c23": {
+      "min": -6.0,
+      "description": "output 10p, code 23 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c23": {
+      "min": -6.0,
+      "description": "output 10n, code 23 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c24": {
+      "min": -6.0,
+      "description": "output 100p, code 24 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c24": {
+      "min": -6.0,
+      "description": "output 100n, code 24 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c24": {
+      "min": -6.0,
+      "description": "output 10p, code 24 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c24": {
+      "min": -6.0,
+      "description": "output 10n, code 24 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c25": {
+      "min": -6.0,
+      "description": "output 100p, code 25 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c25": {
+      "min": -6.0,
+      "description": "output 100n, code 25 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c25": {
+      "min": -6.0,
+      "description": "output 10p, code 25 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c25": {
+      "min": -6.0,
+      "description": "output 10n, code 25 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c26": {
+      "min": -6.0,
+      "description": "output 100p, code 26 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c26": {
+      "min": -6.0,
+      "description": "output 100n, code 26 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c26": {
+      "min": -6.0,
+      "description": "output 10p, code 26 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c26": {
+      "min": -6.0,
+      "description": "output 10n, code 26 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c27": {
+      "min": -6.0,
+      "description": "output 100p, code 27 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c27": {
+      "min": -6.0,
+      "description": "output 100n, code 27 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c27": {
+      "min": -6.0,
+      "description": "output 10p, code 27 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c27": {
+      "min": -6.0,
+      "description": "output 10n, code 27 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c28": {
+      "min": -6.0,
+      "description": "output 100p, code 28 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c28": {
+      "min": -6.0,
+      "description": "output 100n, code 28 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c28": {
+      "min": -6.0,
+      "description": "output 10p, code 28 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c28": {
+      "min": -6.0,
+      "description": "output 10n, code 28 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c29": {
+      "min": -6.0,
+      "description": "output 100p, code 29 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c29": {
+      "min": -6.0,
+      "description": "output 100n, code 29 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c29": {
+      "min": -6.0,
+      "description": "output 10p, code 29 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c29": {
+      "min": -6.0,
+      "description": "output 10n, code 29 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c30": {
+      "min": -6.0,
+      "description": "output 100p, code 30 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c30": {
+      "min": -6.0,
+      "description": "output 100n, code 30 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c30": {
+      "min": -6.0,
+      "description": "output 10p, code 30 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c30": {
+      "min": -6.0,
+      "description": "output 10n, code 30 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c31": {
+      "min": -6.0,
+      "description": "output 100p, code 31 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c31": {
+      "min": -6.0,
+      "description": "output 100n, code 31 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c31": {
+      "min": -6.0,
+      "description": "output 10p, code 31 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c31": {
+      "min": -6.0,
+      "description": "output 10n, code 31 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c32": {
+      "min": -6.0,
+      "description": "output 100p, code 32 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c32": {
+      "min": -6.0,
+      "description": "output 100n, code 32 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c32": {
+      "min": -6.0,
+      "description": "output 10p, code 32 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c32": {
+      "min": -6.0,
+      "description": "output 10n, code 32 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c33": {
+      "min": -6.0,
+      "description": "output 100p, code 33 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c33": {
+      "min": -6.0,
+      "description": "output 100n, code 33 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c33": {
+      "min": -6.0,
+      "description": "output 10p, code 33 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c33": {
+      "min": -6.0,
+      "description": "output 10n, code 33 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c34": {
+      "min": -6.0,
+      "description": "output 100p, code 34 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c34": {
+      "min": -6.0,
+      "description": "output 100n, code 34 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c34": {
+      "min": -6.0,
+      "description": "output 10p, code 34 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c34": {
+      "min": -6.0,
+      "description": "output 10n, code 34 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c35": {
+      "min": -6.0,
+      "description": "output 100p, code 35 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c35": {
+      "min": -6.0,
+      "description": "output 100n, code 35 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c35": {
+      "min": -6.0,
+      "description": "output 10p, code 35 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c35": {
+      "min": -6.0,
+      "description": "output 10n, code 35 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c36": {
+      "min": -6.0,
+      "description": "output 100p, code 36 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c36": {
+      "min": -6.0,
+      "description": "output 100n, code 36 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c36": {
+      "min": -6.0,
+      "description": "output 10p, code 36 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c36": {
+      "min": -6.0,
+      "description": "output 10n, code 36 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c37": {
+      "min": -6.0,
+      "description": "output 100p, code 37 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c37": {
+      "min": -6.0,
+      "description": "output 100n, code 37 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c37": {
+      "min": -6.0,
+      "description": "output 10p, code 37 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c37": {
+      "min": -6.0,
+      "description": "output 10n, code 37 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c38": {
+      "min": -6.0,
+      "description": "output 100p, code 38 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c38": {
+      "min": -6.0,
+      "description": "output 100n, code 38 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c38": {
+      "min": -6.0,
+      "description": "output 10p, code 38 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c38": {
+      "min": -6.0,
+      "description": "output 10n, code 38 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c39": {
+      "min": -6.0,
+      "description": "output 100p, code 39 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c39": {
+      "min": -6.0,
+      "description": "output 100n, code 39 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c39": {
+      "min": -6.0,
+      "description": "output 10p, code 39 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c39": {
+      "min": -6.0,
+      "description": "output 10n, code 39 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c40": {
+      "min": -6.0,
+      "description": "output 100p, code 40 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c40": {
+      "min": -6.0,
+      "description": "output 100n, code 40 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c40": {
+      "min": -6.0,
+      "description": "output 10p, code 40 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c40": {
+      "min": -6.0,
+      "description": "output 10n, code 40 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c41": {
+      "min": -6.0,
+      "description": "output 100p, code 41 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c41": {
+      "min": -6.0,
+      "description": "output 100n, code 41 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c41": {
+      "min": -6.0,
+      "description": "output 10p, code 41 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c41": {
+      "min": -6.0,
+      "description": "output 10n, code 41 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c42": {
+      "min": -6.0,
+      "description": "output 100p, code 42 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c42": {
+      "min": -6.0,
+      "description": "output 100n, code 42 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c42": {
+      "min": -6.0,
+      "description": "output 10p, code 42 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c42": {
+      "min": -6.0,
+      "description": "output 10n, code 42 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c43": {
+      "min": -6.0,
+      "description": "output 100p, code 43 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c43": {
+      "min": -6.0,
+      "description": "output 100n, code 43 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c43": {
+      "min": -6.0,
+      "description": "output 10p, code 43 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c43": {
+      "min": -6.0,
+      "description": "output 10n, code 43 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c44": {
+      "min": -6.0,
+      "description": "output 100p, code 44 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c44": {
+      "min": -6.0,
+      "description": "output 100n, code 44 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c44": {
+      "min": -6.0,
+      "description": "output 10p, code 44 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c44": {
+      "min": -6.0,
+      "description": "output 10n, code 44 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c45": {
+      "min": -6.0,
+      "description": "output 100p, code 45 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c45": {
+      "min": -6.0,
+      "description": "output 100n, code 45 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c45": {
+      "min": -6.0,
+      "description": "output 10p, code 45 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c45": {
+      "min": -6.0,
+      "description": "output 10n, code 45 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c46": {
+      "min": -6.0,
+      "description": "output 100p, code 46 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c46": {
+      "min": -6.0,
+      "description": "output 100n, code 46 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c46": {
+      "min": -6.0,
+      "description": "output 10p, code 46 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c46": {
+      "min": -6.0,
+      "description": "output 10n, code 46 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c47": {
+      "min": -6.0,
+      "description": "output 100p, code 47 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c47": {
+      "min": -6.0,
+      "description": "output 100n, code 47 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c47": {
+      "min": -6.0,
+      "description": "output 10p, code 47 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c47": {
+      "min": -6.0,
+      "description": "output 10n, code 47 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c48": {
+      "min": -6.0,
+      "description": "output 100p, code 48 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c48": {
+      "min": -6.0,
+      "description": "output 100n, code 48 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c48": {
+      "min": -6.0,
+      "description": "output 10p, code 48 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c48": {
+      "min": -6.0,
+      "description": "output 10n, code 48 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c49": {
+      "min": -6.0,
+      "description": "output 100p, code 49 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c49": {
+      "min": -6.0,
+      "description": "output 100n, code 49 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c49": {
+      "min": -6.0,
+      "description": "output 10p, code 49 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c49": {
+      "min": -6.0,
+      "description": "output 10n, code 49 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c50": {
+      "min": -6.0,
+      "description": "output 100p, code 50 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c50": {
+      "min": -6.0,
+      "description": "output 100n, code 50 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c50": {
+      "min": -6.0,
+      "description": "output 10p, code 50 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c50": {
+      "min": -6.0,
+      "description": "output 10n, code 50 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c51": {
+      "min": -6.0,
+      "description": "output 100p, code 51 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c51": {
+      "min": -6.0,
+      "description": "output 100n, code 51 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c51": {
+      "min": -6.0,
+      "description": "output 10p, code 51 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c51": {
+      "min": -6.0,
+      "description": "output 10n, code 51 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c52": {
+      "min": -6.0,
+      "description": "output 100p, code 52 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c52": {
+      "min": -6.0,
+      "description": "output 100n, code 52 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c52": {
+      "min": -6.0,
+      "description": "output 10p, code 52 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c52": {
+      "min": -6.0,
+      "description": "output 10n, code 52 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c53": {
+      "min": -6.0,
+      "description": "output 100p, code 53 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c53": {
+      "min": -6.0,
+      "description": "output 100n, code 53 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c53": {
+      "min": -6.0,
+      "description": "output 10p, code 53 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c53": {
+      "min": -6.0,
+      "description": "output 10n, code 53 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c54": {
+      "min": -6.0,
+      "description": "output 100p, code 54 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c54": {
+      "min": -6.0,
+      "description": "output 100n, code 54 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c54": {
+      "min": -6.0,
+      "description": "output 10p, code 54 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c54": {
+      "min": -6.0,
+      "description": "output 10n, code 54 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c55": {
+      "min": -6.0,
+      "description": "output 100p, code 55 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c55": {
+      "min": -6.0,
+      "description": "output 100n, code 55 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c55": {
+      "min": -6.0,
+      "description": "output 10p, code 55 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c55": {
+      "min": -6.0,
+      "description": "output 10n, code 55 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c56": {
+      "min": -6.0,
+      "description": "output 100p, code 56 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c56": {
+      "min": -6.0,
+      "description": "output 100n, code 56 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c56": {
+      "min": -6.0,
+      "description": "output 10p, code 56 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c56": {
+      "min": -6.0,
+      "description": "output 10n, code 56 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c57": {
+      "min": -6.0,
+      "description": "output 100p, code 57 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c57": {
+      "min": -6.0,
+      "description": "output 100n, code 57 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c57": {
+      "min": -6.0,
+      "description": "output 10p, code 57 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c57": {
+      "min": -6.0,
+      "description": "output 10n, code 57 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c58": {
+      "min": -6.0,
+      "description": "output 100p, code 58 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c58": {
+      "min": -6.0,
+      "description": "output 100n, code 58 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c58": {
+      "min": -6.0,
+      "description": "output 10p, code 58 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c58": {
+      "min": -6.0,
+      "description": "output 10n, code 58 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c59": {
+      "min": -6.0,
+      "description": "output 100p, code 59 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c59": {
+      "min": -6.0,
+      "description": "output 100n, code 59 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c59": {
+      "min": -6.0,
+      "description": "output 10p, code 59 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c59": {
+      "min": -6.0,
+      "description": "output 10n, code 59 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c60": {
+      "min": -6.0,
+      "description": "output 100p, code 60 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c60": {
+      "min": -6.0,
+      "description": "output 100n, code 60 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c60": {
+      "min": -6.0,
+      "description": "output 10p, code 60 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c60": {
+      "min": -6.0,
+      "description": "output 10n, code 60 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c61": {
+      "min": -6.0,
+      "description": "output 100p, code 61 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c61": {
+      "min": -6.0,
+      "description": "output 100n, code 61 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c61": {
+      "min": -6.0,
+      "description": "output 10p, code 61 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c61": {
+      "min": -6.0,
+      "description": "output 10n, code 61 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c62": {
+      "min": -6.0,
+      "description": "output 100p, code 62 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c62": {
+      "min": -6.0,
+      "description": "output 100n, code 62 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c62": {
+      "min": -6.0,
+      "description": "output 10p, code 62 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c62": {
+      "min": -6.0,
+      "description": "output 10n, code 62 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100p_c63": {
+      "min": -6.0,
+      "description": "output 100p, code 63 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_100n_c63": {
+      "min": -6.0,
+      "description": "output 100n, code 63 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10p_c63": {
+      "min": -6.0,
+      "description": "output 10p, code 63 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd100_10n_c63": {
+      "min": -6.0,
+      "description": "output 10n, code 63 of the 100 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c0": {
+      "min": -6.0,
+      "description": "output 100p, code 0 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c0": {
+      "min": -6.0,
+      "description": "output 100n, code 0 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c0": {
+      "min": -6.0,
+      "description": "output 10p, code 0 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c0": {
+      "min": -6.0,
+      "description": "output 10n, code 0 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c1": {
+      "min": -6.0,
+      "description": "output 100p, code 1 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c1": {
+      "min": -6.0,
+      "description": "output 100n, code 1 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c1": {
+      "min": -6.0,
+      "description": "output 10p, code 1 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c1": {
+      "min": -6.0,
+      "description": "output 10n, code 1 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c2": {
+      "min": -6.0,
+      "description": "output 100p, code 2 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c2": {
+      "min": -6.0,
+      "description": "output 100n, code 2 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c2": {
+      "min": -6.0,
+      "description": "output 10p, code 2 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c2": {
+      "min": -6.0,
+      "description": "output 10n, code 2 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c3": {
+      "min": -6.0,
+      "description": "output 100p, code 3 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c3": {
+      "min": -6.0,
+      "description": "output 100n, code 3 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c3": {
+      "min": -6.0,
+      "description": "output 10p, code 3 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c3": {
+      "min": -6.0,
+      "description": "output 10n, code 3 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c4": {
+      "min": -6.0,
+      "description": "output 100p, code 4 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c4": {
+      "min": -6.0,
+      "description": "output 100n, code 4 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c4": {
+      "min": -6.0,
+      "description": "output 10p, code 4 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c4": {
+      "min": -6.0,
+      "description": "output 10n, code 4 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c5": {
+      "min": -6.0,
+      "description": "output 100p, code 5 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c5": {
+      "min": -6.0,
+      "description": "output 100n, code 5 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c5": {
+      "min": -6.0,
+      "description": "output 10p, code 5 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c5": {
+      "min": -6.0,
+      "description": "output 10n, code 5 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c6": {
+      "min": -6.0,
+      "description": "output 100p, code 6 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c6": {
+      "min": -6.0,
+      "description": "output 100n, code 6 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c6": {
+      "min": -6.0,
+      "description": "output 10p, code 6 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c6": {
+      "min": -6.0,
+      "description": "output 10n, code 6 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c7": {
+      "min": -6.0,
+      "description": "output 100p, code 7 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c7": {
+      "min": -6.0,
+      "description": "output 100n, code 7 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c7": {
+      "min": -6.0,
+      "description": "output 10p, code 7 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c7": {
+      "min": -6.0,
+      "description": "output 10n, code 7 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c8": {
+      "min": -6.0,
+      "description": "output 100p, code 8 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c8": {
+      "min": -6.0,
+      "description": "output 100n, code 8 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c8": {
+      "min": -6.0,
+      "description": "output 10p, code 8 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c8": {
+      "min": -6.0,
+      "description": "output 10n, code 8 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c9": {
+      "min": -6.0,
+      "description": "output 100p, code 9 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c9": {
+      "min": -6.0,
+      "description": "output 100n, code 9 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c9": {
+      "min": -6.0,
+      "description": "output 10p, code 9 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c9": {
+      "min": -6.0,
+      "description": "output 10n, code 9 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c10": {
+      "min": -6.0,
+      "description": "output 100p, code 10 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c10": {
+      "min": -6.0,
+      "description": "output 100n, code 10 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c10": {
+      "min": -6.0,
+      "description": "output 10p, code 10 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c10": {
+      "min": -6.0,
+      "description": "output 10n, code 10 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c11": {
+      "min": -6.0,
+      "description": "output 100p, code 11 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c11": {
+      "min": -6.0,
+      "description": "output 100n, code 11 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c11": {
+      "min": -6.0,
+      "description": "output 10p, code 11 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c11": {
+      "min": -6.0,
+      "description": "output 10n, code 11 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c12": {
+      "min": -6.0,
+      "description": "output 100p, code 12 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c12": {
+      "min": -6.0,
+      "description": "output 100n, code 12 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c12": {
+      "min": -6.0,
+      "description": "output 10p, code 12 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c12": {
+      "min": -6.0,
+      "description": "output 10n, code 12 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c13": {
+      "min": -6.0,
+      "description": "output 100p, code 13 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c13": {
+      "min": -6.0,
+      "description": "output 100n, code 13 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c13": {
+      "min": -6.0,
+      "description": "output 10p, code 13 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c13": {
+      "min": -6.0,
+      "description": "output 10n, code 13 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c14": {
+      "min": -6.0,
+      "description": "output 100p, code 14 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c14": {
+      "min": -6.0,
+      "description": "output 100n, code 14 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c14": {
+      "min": -6.0,
+      "description": "output 10p, code 14 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c14": {
+      "min": -6.0,
+      "description": "output 10n, code 14 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c15": {
+      "min": -6.0,
+      "description": "output 100p, code 15 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c15": {
+      "min": -6.0,
+      "description": "output 100n, code 15 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c15": {
+      "min": -6.0,
+      "description": "output 10p, code 15 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c15": {
+      "min": -6.0,
+      "description": "output 10n, code 15 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c16": {
+      "min": -6.0,
+      "description": "output 100p, code 16 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c16": {
+      "min": -6.0,
+      "description": "output 100n, code 16 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c16": {
+      "min": -6.0,
+      "description": "output 10p, code 16 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c16": {
+      "min": -6.0,
+      "description": "output 10n, code 16 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c17": {
+      "min": -6.0,
+      "description": "output 100p, code 17 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c17": {
+      "min": -6.0,
+      "description": "output 100n, code 17 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c17": {
+      "min": -6.0,
+      "description": "output 10p, code 17 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c17": {
+      "min": -6.0,
+      "description": "output 10n, code 17 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c18": {
+      "min": -6.0,
+      "description": "output 100p, code 18 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c18": {
+      "min": -6.0,
+      "description": "output 100n, code 18 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c18": {
+      "min": -6.0,
+      "description": "output 10p, code 18 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c18": {
+      "min": -6.0,
+      "description": "output 10n, code 18 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c19": {
+      "min": -6.0,
+      "description": "output 100p, code 19 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c19": {
+      "min": -6.0,
+      "description": "output 100n, code 19 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c19": {
+      "min": -6.0,
+      "description": "output 10p, code 19 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c19": {
+      "min": -6.0,
+      "description": "output 10n, code 19 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c20": {
+      "min": -6.0,
+      "description": "output 100p, code 20 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c20": {
+      "min": -6.0,
+      "description": "output 100n, code 20 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c20": {
+      "min": -6.0,
+      "description": "output 10p, code 20 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c20": {
+      "min": -6.0,
+      "description": "output 10n, code 20 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c21": {
+      "min": -6.0,
+      "description": "output 100p, code 21 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c21": {
+      "min": -6.0,
+      "description": "output 100n, code 21 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c21": {
+      "min": -6.0,
+      "description": "output 10p, code 21 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c21": {
+      "min": -6.0,
+      "description": "output 10n, code 21 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c22": {
+      "min": -6.0,
+      "description": "output 100p, code 22 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c22": {
+      "min": -6.0,
+      "description": "output 100n, code 22 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c22": {
+      "min": -6.0,
+      "description": "output 10p, code 22 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c22": {
+      "min": -6.0,
+      "description": "output 10n, code 22 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c23": {
+      "min": -6.0,
+      "description": "output 100p, code 23 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c23": {
+      "min": -6.0,
+      "description": "output 100n, code 23 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c23": {
+      "min": -6.0,
+      "description": "output 10p, code 23 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c23": {
+      "min": -6.0,
+      "description": "output 10n, code 23 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c24": {
+      "min": -6.0,
+      "description": "output 100p, code 24 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c24": {
+      "min": -6.0,
+      "description": "output 100n, code 24 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c24": {
+      "min": -6.0,
+      "description": "output 10p, code 24 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c24": {
+      "min": -6.0,
+      "description": "output 10n, code 24 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c25": {
+      "min": -6.0,
+      "description": "output 100p, code 25 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c25": {
+      "min": -6.0,
+      "description": "output 100n, code 25 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c25": {
+      "min": -6.0,
+      "description": "output 10p, code 25 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c25": {
+      "min": -6.0,
+      "description": "output 10n, code 25 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c26": {
+      "min": -6.0,
+      "description": "output 100p, code 26 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c26": {
+      "min": -6.0,
+      "description": "output 100n, code 26 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c26": {
+      "min": -6.0,
+      "description": "output 10p, code 26 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c26": {
+      "min": -6.0,
+      "description": "output 10n, code 26 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c27": {
+      "min": -6.0,
+      "description": "output 100p, code 27 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c27": {
+      "min": -6.0,
+      "description": "output 100n, code 27 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c27": {
+      "min": -6.0,
+      "description": "output 10p, code 27 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c27": {
+      "min": -6.0,
+      "description": "output 10n, code 27 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c28": {
+      "min": -6.0,
+      "description": "output 100p, code 28 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c28": {
+      "min": -6.0,
+      "description": "output 100n, code 28 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c28": {
+      "min": -6.0,
+      "description": "output 10p, code 28 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c28": {
+      "min": -6.0,
+      "description": "output 10n, code 28 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c29": {
+      "min": -6.0,
+      "description": "output 100p, code 29 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c29": {
+      "min": -6.0,
+      "description": "output 100n, code 29 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c29": {
+      "min": -6.0,
+      "description": "output 10p, code 29 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c29": {
+      "min": -6.0,
+      "description": "output 10n, code 29 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c30": {
+      "min": -6.0,
+      "description": "output 100p, code 30 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c30": {
+      "min": -6.0,
+      "description": "output 100n, code 30 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c30": {
+      "min": -6.0,
+      "description": "output 10p, code 30 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c30": {
+      "min": -6.0,
+      "description": "output 10n, code 30 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c31": {
+      "min": -6.0,
+      "description": "output 100p, code 31 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c31": {
+      "min": -6.0,
+      "description": "output 100n, code 31 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c31": {
+      "min": -6.0,
+      "description": "output 10p, code 31 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c31": {
+      "min": -6.0,
+      "description": "output 10n, code 31 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c32": {
+      "min": -6.0,
+      "description": "output 100p, code 32 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c32": {
+      "min": -6.0,
+      "description": "output 100n, code 32 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c32": {
+      "min": -6.0,
+      "description": "output 10p, code 32 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c32": {
+      "min": -6.0,
+      "description": "output 10n, code 32 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c33": {
+      "min": -6.0,
+      "description": "output 100p, code 33 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c33": {
+      "min": -6.0,
+      "description": "output 100n, code 33 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c33": {
+      "min": -6.0,
+      "description": "output 10p, code 33 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c33": {
+      "min": -6.0,
+      "description": "output 10n, code 33 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c34": {
+      "min": -6.0,
+      "description": "output 100p, code 34 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c34": {
+      "min": -6.0,
+      "description": "output 100n, code 34 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c34": {
+      "min": -6.0,
+      "description": "output 10p, code 34 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c34": {
+      "min": -6.0,
+      "description": "output 10n, code 34 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c35": {
+      "min": -6.0,
+      "description": "output 100p, code 35 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c35": {
+      "min": -6.0,
+      "description": "output 100n, code 35 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c35": {
+      "min": -6.0,
+      "description": "output 10p, code 35 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c35": {
+      "min": -6.0,
+      "description": "output 10n, code 35 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c36": {
+      "min": -6.0,
+      "description": "output 100p, code 36 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c36": {
+      "min": -6.0,
+      "description": "output 100n, code 36 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c36": {
+      "min": -6.0,
+      "description": "output 10p, code 36 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c36": {
+      "min": -6.0,
+      "description": "output 10n, code 36 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c37": {
+      "min": -6.0,
+      "description": "output 100p, code 37 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c37": {
+      "min": -6.0,
+      "description": "output 100n, code 37 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c37": {
+      "min": -6.0,
+      "description": "output 10p, code 37 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c37": {
+      "min": -6.0,
+      "description": "output 10n, code 37 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c38": {
+      "min": -6.0,
+      "description": "output 100p, code 38 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c38": {
+      "min": -6.0,
+      "description": "output 100n, code 38 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c38": {
+      "min": -6.0,
+      "description": "output 10p, code 38 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c38": {
+      "min": -6.0,
+      "description": "output 10n, code 38 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c39": {
+      "min": -6.0,
+      "description": "output 100p, code 39 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c39": {
+      "min": -6.0,
+      "description": "output 100n, code 39 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c39": {
+      "min": -6.0,
+      "description": "output 10p, code 39 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c39": {
+      "min": -6.0,
+      "description": "output 10n, code 39 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c40": {
+      "min": -6.0,
+      "description": "output 100p, code 40 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c40": {
+      "min": -6.0,
+      "description": "output 100n, code 40 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c40": {
+      "min": -6.0,
+      "description": "output 10p, code 40 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c40": {
+      "min": -6.0,
+      "description": "output 10n, code 40 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c41": {
+      "min": -6.0,
+      "description": "output 100p, code 41 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c41": {
+      "min": -6.0,
+      "description": "output 100n, code 41 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c41": {
+      "min": -6.0,
+      "description": "output 10p, code 41 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c41": {
+      "min": -6.0,
+      "description": "output 10n, code 41 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c42": {
+      "min": -6.0,
+      "description": "output 100p, code 42 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c42": {
+      "min": -6.0,
+      "description": "output 100n, code 42 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c42": {
+      "min": -6.0,
+      "description": "output 10p, code 42 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c42": {
+      "min": -6.0,
+      "description": "output 10n, code 42 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c43": {
+      "min": -6.0,
+      "description": "output 100p, code 43 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c43": {
+      "min": -6.0,
+      "description": "output 100n, code 43 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c43": {
+      "min": -6.0,
+      "description": "output 10p, code 43 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c43": {
+      "min": -6.0,
+      "description": "output 10n, code 43 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c44": {
+      "min": -6.0,
+      "description": "output 100p, code 44 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c44": {
+      "min": -6.0,
+      "description": "output 100n, code 44 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c44": {
+      "min": -6.0,
+      "description": "output 10p, code 44 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c44": {
+      "min": -6.0,
+      "description": "output 10n, code 44 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c45": {
+      "min": -6.0,
+      "description": "output 100p, code 45 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c45": {
+      "min": -6.0,
+      "description": "output 100n, code 45 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c45": {
+      "min": -6.0,
+      "description": "output 10p, code 45 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c45": {
+      "min": -6.0,
+      "description": "output 10n, code 45 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c46": {
+      "min": -6.0,
+      "description": "output 100p, code 46 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c46": {
+      "min": -6.0,
+      "description": "output 100n, code 46 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c46": {
+      "min": -6.0,
+      "description": "output 10p, code 46 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c46": {
+      "min": -6.0,
+      "description": "output 10n, code 46 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c47": {
+      "min": -6.0,
+      "description": "output 100p, code 47 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c47": {
+      "min": -6.0,
+      "description": "output 100n, code 47 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c47": {
+      "min": -6.0,
+      "description": "output 10p, code 47 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c47": {
+      "min": -6.0,
+      "description": "output 10n, code 47 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c48": {
+      "min": -6.0,
+      "description": "output 100p, code 48 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c48": {
+      "min": -6.0,
+      "description": "output 100n, code 48 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c48": {
+      "min": -6.0,
+      "description": "output 10p, code 48 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c48": {
+      "min": -6.0,
+      "description": "output 10n, code 48 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c49": {
+      "min": -6.0,
+      "description": "output 100p, code 49 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c49": {
+      "min": -6.0,
+      "description": "output 100n, code 49 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c49": {
+      "min": -6.0,
+      "description": "output 10p, code 49 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c49": {
+      "min": -6.0,
+      "description": "output 10n, code 49 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c50": {
+      "min": -6.0,
+      "description": "output 100p, code 50 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c50": {
+      "min": -6.0,
+      "description": "output 100n, code 50 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c50": {
+      "min": -6.0,
+      "description": "output 10p, code 50 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c50": {
+      "min": -6.0,
+      "description": "output 10n, code 50 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c51": {
+      "min": -6.0,
+      "description": "output 100p, code 51 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c51": {
+      "min": -6.0,
+      "description": "output 100n, code 51 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c51": {
+      "min": -6.0,
+      "description": "output 10p, code 51 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c51": {
+      "min": -6.0,
+      "description": "output 10n, code 51 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c52": {
+      "min": -6.0,
+      "description": "output 100p, code 52 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c52": {
+      "min": -6.0,
+      "description": "output 100n, code 52 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c52": {
+      "min": -6.0,
+      "description": "output 10p, code 52 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c52": {
+      "min": -6.0,
+      "description": "output 10n, code 52 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c53": {
+      "min": -6.0,
+      "description": "output 100p, code 53 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c53": {
+      "min": -6.0,
+      "description": "output 100n, code 53 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c53": {
+      "min": -6.0,
+      "description": "output 10p, code 53 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c53": {
+      "min": -6.0,
+      "description": "output 10n, code 53 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c54": {
+      "min": -6.0,
+      "description": "output 100p, code 54 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c54": {
+      "min": -6.0,
+      "description": "output 100n, code 54 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c54": {
+      "min": -6.0,
+      "description": "output 10p, code 54 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c54": {
+      "min": -6.0,
+      "description": "output 10n, code 54 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c55": {
+      "min": -6.0,
+      "description": "output 100p, code 55 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c55": {
+      "min": -6.0,
+      "description": "output 100n, code 55 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c55": {
+      "min": -6.0,
+      "description": "output 10p, code 55 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c55": {
+      "min": -6.0,
+      "description": "output 10n, code 55 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c56": {
+      "min": -6.0,
+      "description": "output 100p, code 56 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c56": {
+      "min": -6.0,
+      "description": "output 100n, code 56 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c56": {
+      "min": -6.0,
+      "description": "output 10p, code 56 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c56": {
+      "min": -6.0,
+      "description": "output 10n, code 56 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c57": {
+      "min": -6.0,
+      "description": "output 100p, code 57 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c57": {
+      "min": -6.0,
+      "description": "output 100n, code 57 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c57": {
+      "min": -6.0,
+      "description": "output 10p, code 57 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c57": {
+      "min": -6.0,
+      "description": "output 10n, code 57 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c58": {
+      "min": -6.0,
+      "description": "output 100p, code 58 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c58": {
+      "min": -6.0,
+      "description": "output 100n, code 58 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c58": {
+      "min": -6.0,
+      "description": "output 10p, code 58 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c58": {
+      "min": -6.0,
+      "description": "output 10n, code 58 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c59": {
+      "min": -6.0,
+      "description": "output 100p, code 59 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c59": {
+      "min": -6.0,
+      "description": "output 100n, code 59 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c59": {
+      "min": -6.0,
+      "description": "output 10p, code 59 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c59": {
+      "min": -6.0,
+      "description": "output 10n, code 59 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c60": {
+      "min": -6.0,
+      "description": "output 100p, code 60 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c60": {
+      "min": -6.0,
+      "description": "output 100n, code 60 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c60": {
+      "min": -6.0,
+      "description": "output 10p, code 60 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c60": {
+      "min": -6.0,
+      "description": "output 10n, code 60 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c61": {
+      "min": -6.0,
+      "description": "output 100p, code 61 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c61": {
+      "min": -6.0,
+      "description": "output 100n, code 61 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c61": {
+      "min": -6.0,
+      "description": "output 10p, code 61 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c61": {
+      "min": -6.0,
+      "description": "output 10n, code 61 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c62": {
+      "min": -6.0,
+      "description": "output 100p, code 62 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c62": {
+      "min": -6.0,
+      "description": "output 100n, code 62 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c62": {
+      "min": -6.0,
+      "description": "output 10p, code 62 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c62": {
+      "min": -6.0,
+      "description": "output 10n, code 62 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100p_c63": {
+      "min": -6.0,
+      "description": "output 100p, code 63 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_100n_c63": {
+      "min": -6.0,
+      "description": "output 100n, code 63 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10p_c63": {
+      "min": -6.0,
+      "description": "output 10p, code 63 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
+    "vgd10_10n_c63": {
+      "min": -6.0,
+      "description": "output 10n, code 63 of the 10 sweep: lowest VGD of its fixed and trim-bank sinks"
+    },
     "c100_63_pos": {
       "min": 0.1,
       "description": "the top code of each mode drives the load: the sweep reached its last code"

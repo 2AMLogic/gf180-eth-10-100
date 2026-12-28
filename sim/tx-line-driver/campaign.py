@@ -379,7 +379,10 @@ def check_failures(checks: dict, measurements: dict) -> dict:
 
 
 def is_terminal(name: str) -> bool:
-    return re.fullmatch(r"(?:.+_v(?:gs|gd|gb|ds|db|sb)|v(?:gs|gd|gb|ds|db|sb)(?:100|10)[pn])_(?:min|max)", name) is not None
+    # The second form is the trim sweep's per-code minimum over one output's
+    # fixed and bank sinks: vgd<sweep>_<output>_c<code>.
+    return re.fullmatch(r"(?:.+_v(?:gs|gd|gb|ds|db|sb)|v(?:gs|gd|gb|ds|db|sb)(?:100|10)[pn])_(?:min|max)"
+                        r"|vgd(?:100|10)_(?:100|10)[pn]_c\d+", name) is not None
 
 
 def matching_result(uid: str, meta: dict, tree: Path, phase: str, reported: dict) -> dict:
@@ -1052,7 +1055,8 @@ def row26_lines(units: dict[str, dict]) -> list[str]:
                 values = [" / ".join(fmt(m[n]) for n in fields[k]) for k in terminal_kinds]
                 margin = m[f"vds{mode}{pol}_min"] - (m[f"vgs{mode}{pol}_max"] - NFET06_VTH0)
                 compliance.append((res["point"]["vdd"], margin, uid, f"{mode} {pol}"))
-                lines.append(f"| {uid} | {mode} {pol} sink | " + " | ".join(values) + f" | {fmt(margin)} V | " + ("FAIL" if set(names) & failures.keys() else "within limits") + " |")
+                lines.append(f"| {uid} | {mode} {pol} sink | " + " | ".join(values) + f" | {fmt(margin)} V | " + ("FAIL" if set(names) & failures.keys()
+                             or any(re.fullmatch(rf"vgd(?:100|10)_{mode}{pol}_c\d+", n) for n in failures) else "within limits") + " |")
         for name, value in m.items():
             if is_terminal(name) and re.search(r"_v(?:gs|gd|gb|ds|db|sb)_(max|min)$", name):
                 if name not in ext or (name.endswith("_max") and value > ext[name][0]) or (name.endswith("_min") and value < ext[name][0]):

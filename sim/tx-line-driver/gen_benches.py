@@ -177,19 +177,21 @@ def sink_vgd_sources() -> list[str]:
     return out
 
 
-def code_terminals(phase: str, t0: float, analyses: list[str], measure: dict) -> None:
+def code_terminals(phase: str, t0: float, analyses: list[str], measure: dict, checks: dict) -> None:
     """Per code of the ``phase`` sweep, over the code's whole slot: every
     output's signed VGD minimum over its fixed and
     trim-bank sinks, and the pin's peak (the floating end, which a
     parked sink's gate at vss sees as -VGD) and valley (the driven end).  The
     parked mode's sinks are included: their gates sit at vss while the other
-    mode drives the shared pins."""
+    mode drives the shared pins.  Each minimum is checked against the
+    6 V gate ceiling, so a bank sink alone can fail row 26."""
     for c in range(64):
         lo, hi = t0 + c * PER, t0 + (c + 1) * PER
         for tag, _, _ in SINKS:
             name = f"vgd{phase}_{tag}_c{c}"
             analyses.append(f"meas tran {name} MIN v(vgd{tag}) FROM={lo:g}n TO={hi:g}n")
             measure[name] = name
+            checks[name] = {"min": -6.0, "description": f"output {tag}, code {c} of the {phase} sweep: lowest VGD of its fixed and trim-bank sinks"}
         for key, fn in (("vpk", "MAX"), ("vly", "MIN")):
             name = f"{key}{phase}_c{c}"
             analyses.append(f"meas tran {name} {fn} v(txp) FROM={lo:g}n TO={hi:g}n")
@@ -574,15 +576,15 @@ def main(real_bias: bool = False) -> None:
         *sink_vgd_sources(),
     ]
     lines += bit_sources("100", "v(code)") + bit_sources("10", "v(code10)")
-    measure, analyses = {}, [f"tran 1n {T_END:g}n 0 1n", "let mdi = v(mdi_p) - v(mdi_m)"]
+    measure, checks, analyses = {}, {}, [f"tran 1n {T_END:g}n 0 1n", "let mdi = v(mdi_p) - v(mdi_m)"]
     for mode, t0 in (("100", T0_100), ("10", T0_10)):
         for c in range(64):
             for pol, off in (("neg", 50), ("pos", 150)):
                 name = f"c{mode}_{c}_{pol}"
                 analyses.append(f"meas tran {name} FIND v(mdi) AT={t0 + c * PER + off:g}n")
                 measure[name] = name
-        code_terminals(mode, t0, analyses, measure)
-    checks = {f"c{m}_63_pos": {"min": 0.1, "description": "the top code of each mode drives the load: the sweep reached its last code"} for m in ("100", "10")}
+        code_terminals(mode, t0, analyses, measure, checks)
+    checks.update({f"c{m}_63_pos": {"min": 0.1, "description": "the top code of each mode drives the load: the sweep reached its last code"} for m in ("100", "10")})
     # The sinks' signed terminals over the whole sweep: its top codes take the pins further than traffic does.
     for mode in ("100", "10"):
         for pol in ("p", "n"):
