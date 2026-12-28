@@ -179,7 +179,8 @@ def test_the_dividers_detector_and_bias_entry_behave(tmp_path):
         "vrst rst 0 PWL(0 3.3 2n 3.3 2.5n 0)", "xd clk rst o5 vdd 0 pll_div5",
         "xd2 clk rst o2 vdd 0 pll_div2",
         "vfb fb 0 pulse(0 3.3 7n 0.2n 0.2n 19n 40n)", "vref ref 0 pulse(0 3.3 27n 0.2n 0.2n 19n 40n)",
-        "vrstn rst_n 0 3.3", "xp ref fb rst_n up dn vdd 0 pll_pfd",
+        # reset first: with RST_N high at t = 0 the detector's latches start metastable
+        "vrstn rst_n 0 PWL(0 0 2n 0 2.5n 3.3)", "xp ref fb rst_n up dn vdd 0 pll_pfd",
         "i1 0 iref 50u", "mbn iref iref 0 0 nfet_03v3 w=20u l=1u", "xb iref pb vdd 0 pll_bias",
         "vp pp 0 sin(2.5 0.2 125meg)", "vm pm 0 sin(2.5 -0.2 125meg)",
         "xph pp pm iref ph vdd 0 pll_phbuf",
