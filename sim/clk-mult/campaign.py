@@ -334,16 +334,22 @@ def local(uid: str) -> int:
 DIAGNOSTIC_RE = re.compile(
     r"^\s*(?:(?:Error|ERROR|Fatal|fatal error|doAnalyses:)|.*: no such command available"
     r"|.*simulation\(s\) aborted|.*Simulation interrupted due to error).*$", re.MULTILINE)
-#: What ngspice prints when the discriminator never falls, so there is no last wide pulse.
-NO_WIDE_PULSE_END_RE = re.compile(
-    r'Error: (?:measure\s+t_wide_last\s+when\(WHEN\) : out of interval|RHS "t_wide_last-[^"]*" invalid)')
+# Older submitted decks used meas WHEN and then tried to export the missing
+# vector. Accept only that diagnostic chain on a measured unlock.
+NO_WIDE_PULSE_END_RE = re.compile(r"Error: measure\s+t_wide_last\s+when\(WHEN\) : out of interval")
+ABSENT_TIMESTAMP_RHS = {
+    'Error: RHS "t_wide_last" invalid',
+    'Error: RHS "t_wide_last-5e-08" invalid',
+    'Error: RHS "t_wide_last_rel" invalid',
+}
 
 
-def diagnostics(streams: list[str], unlocked: bool) -> list[str]:
-    """Simulator error lines in the captured streams. On an unlocked unit the
-    two that only say ``t_wide_last`` is absent are expected."""
+def diagnostics(streams: list[str], missing_pulse_end: bool) -> list[str]:
+    """Simulator errors, accounting for the optional timestamp in older decks."""
     found = [match.group().strip() for text in streams for match in DIAGNOSTIC_RE.finditer(text)]
-    return [line for line in found if not (unlocked and NO_WIDE_PULSE_END_RE.fullmatch(line))]
+    if missing_pulse_end and any(NO_WIDE_PULSE_END_RE.fullmatch(line) for line in found):
+        return [line for line in found if not NO_WIDE_PULSE_END_RE.fullmatch(line) and line not in ABSENT_TIMESTAMP_RHS]
+    return found
 
 
 def unit_results(group: str) -> dict[str, dict]:
@@ -405,7 +411,7 @@ def unit_results(group: str) -> dict[str, dict]:
         if verdict == "ok" and missing:
             verdict, message = "failed", "measurements missing: " + ", ".join(missing)
         if verdict in ("ok", "failed"):
-            errors = diagnostics(captured, unlocked)
+            errors = diagnostics(captured, unlocked and "t_wide_last" not in measurements)
             if errors or len(captured) != 2:
                 reason = ("simulator diagnostic: " + "; ".join(errors[:5]) if errors
                           else "a captured stream is missing, so errors cannot be ruled out")
@@ -432,7 +438,7 @@ def _point_result(meta, verdict, measurements, message):
 
 
 #: The measurements whose failure shows a loop that rings or does not lock.
-LOCK_CRITERIA = {"locked", "f_err_ppm", "dt0_maxabs", "slips0", "slips1"}
+LOCK_CRITERIA = {"locked", "f_err_ppm", "dt0_maxabs", "slips0", "slips1", "pulse_ok_post"}
 
 
 def campaign_passes(group: str, results: dict) -> bool:
@@ -511,7 +517,7 @@ def unit_verdict(unit, negative=False, free=False):
     if negative:
         evidence = [f for f in failures if f["measurement"] in LOCK_CRITERIA]
         if evidence:
-            return "does not lock: " + "; ".join(report.describe_failure(f) for f in evidence)
+            return "failed lock check: " + "; ".join(report.describe_failure(f) for f in evidence)
         return "lock criteria passed (negative control failed)"
     if failures:
         return "; ".join(report.describe_failure(f) for f in failures)
@@ -556,7 +562,8 @@ def lock_record(results: dict, identifier: str | None = None) -> str:
             window = m.get("settle_window", m.get("t_settle"))
             settle = (f"did not settle within {window * 1e6:g} µs" if window and window > 0
                       else "did not settle within the observation window")
-        cols = [uid, _f(unit["options"].get("vc_start")), reading(m, "t_wide_last_rel", 1e6),
+        pulse_end = "n/a" if m.get("t_wide_last") == -1 else reading(m, "t_wide_last_rel", 1e6)
+        cols = [uid, _f(unit["options"].get("vc_start")), pulse_end,
                 f"{reading(m, 'dt0_mean', 1e9)} / {reading(m, 'dt0_maxabs', 1e9)}",
                 reading(m, "vctl_avg"), reading(m, "vctl_pp", 1e3), reading(m, "f_err_ppm"),
                 reading(m, "e_pos", 1e9), settle, reading(m, "kvco", 1e-6),

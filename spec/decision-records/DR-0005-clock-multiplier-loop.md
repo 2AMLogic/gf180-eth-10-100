@@ -105,13 +105,19 @@ returns a valid measurement that fails a lock criterion.
 
 A pump pulse is the phase error plus the detector's reset delay (0.27 ns
 measured on the cells). The bench discriminates on pulse width: a pulse still
-high 3.5 ns after it began is a wide pulse. The loop is locked when no wide
-pulse is present anywhere in the scoring window (one that stays asserted counts
-too), the mean clock period over 256 cycles is within 500 ppm of 8 ns, every
-comparison phase error over 64 cycles is within 2 ns (a quarter of the 125 MHz
-unit interval) and no cycle slips inside the window. Phase error pairs the
-reference and feedback edges counted from the start of the window, so a slip
-during startup is not read as static error. All 50 % crossings use half of the
+high 3.5 ns after it began is a wide pulse. The lock bench scores the final 64
+comparison slots before the reference step. The discriminator must stay low
+throughout this interval. Each 40 ns slot must contain one REF-DIV and one
+feedback rising edge, and their absolute separation must be within 2 ns (a
+quarter of the 125 MHz unit interval). A slot with a missing or extra edge
+fails the slip check. Every 256-period CLK0 mean bounded by crossings in this
+interval must be within 500 ppm of 8 ns. The bench reports the mean with the
+largest absolute error and preserves the sign of the error. If the interval
+contains only 1 to 255 complete periods, it reports their mean and fails the
+lock check.
+The post-step wide-pulse and slip checks score the step response separately.
+The last-wide-pulse timestamp is −1 in the raw measurements if the
+discriminator never falls after reset. All 50 % crossings use half of the
 point's supply. The acquisition bench releases both filter nodes at 50 ns.
 It exercises near-lock starts at TT, the gain extremes, ss / −40 °C / 2.97 V
 and the four passive corners at TT. A separate slow-cold unit starts at

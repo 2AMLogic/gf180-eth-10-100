@@ -69,7 +69,7 @@ N_PRE = 64             # comparison cycles read before the step
 N_POST = 128           # comparison cycles read after the step
 T_RIPPLE0, T_RIPPLE1 = T_STEP - 5e-6, T_STEP - 1e-6
 T_HOLD = T_STEP + 12e-6  # the loop is held off from here (RST_N low)
-T_QUAL0, T_QUAL1 = T_STEP - 2e-6, T_HOLD - 0.1e-6  # no wide pulse allowed in here
+N_LOCK_PER = 256       # CLK0 periods per pre-step frequency estimate
 T_K0, T_K1 = T_HOLD + 0.5e-6, T_HOLD + 2e-6
 T_INJ0, T_INJ1, I_INJ = T_HOLD + 2e-6, T_HOLD + 4e-6, 1e-6
 T_K2, T_K3 = T_HOLD + 4.5e-6, T_HOLD + 6e-6
@@ -263,11 +263,78 @@ def half_supply() -> list[str]:
     return ["let vh = vecmax(v(avdd))/2"]
 
 
-def locked_lines(t0: float, t1: float) -> list[str]:
-    """``locked`` is 1 only if the discriminator stays low over [t0, t1]; a
-    wide pulse that stays asserted has no falling edge and still fails it."""
-    return [f"meas tran g_win MAX v(g) FROM={_e(t0)} TO={_e(t1)}",
-            "let locked = (g_win < 0.5 ? 1 : 0)"]
+def sample_intervals() -> list[str]:
+    """Time endpoints for interpolating crossings between adjacent samples."""
+    return ["let ns = length(time)-1", "let ta = time[0,ns-1]", "let tb = time[1,ns]"]
+
+
+def crossing_times(signal: str, level: str, *, rising: bool) -> list[str]:
+    """Mark bracketing sample intervals and interpolate crossing times within them."""
+    before, after = ("<", ">=") if rising else (">=", "<")
+    return [
+        f"let va = v({signal})[0,ns-1]", f"let vb = v({signal})[1,ns]",
+        f"let crossing = (va {before} {level}) & (vb {after} {level})",
+        f"let cross_t = ta + ({level}-va)*(tb-ta)/((vb-va)*crossing+(1-crossing))",
+    ]
+
+
+def last_wide_pulse_lines() -> list[str]:
+    """Last falling discriminator crossing near/after reset release, or -1 if absent."""
+    return [
+        *crossing_times("g", "0.5", rising=False),
+        f"let take = crossing & (cross_t >= {_e(T_RST - 5e-9)})",
+        "let t_wide_last = vecmax(take*cross_t - (1-take))",
+    ]
+
+
+def pre_step_lock_lines() -> list[str]:
+    """Score L4 in the last N_PRE complete comparison slots before the step.
+
+    The step falls halfway between nominal rising divider edges. Count and
+    pair only crossings in these slots, including the CLK0 endpoints of each
+    frequency estimate. A missing final edge cannot be borrowed from the step
+    response. The period error retains the sign of the worst 256-period mean.
+    """
+    start = T_STEP - N_PRE * T_CMP
+    window = f"(cross_t >= {_e(start)}) & (cross_t < {_e(T_STEP)})"
+    lines = [f"meas tran g_pre MAX v(g) FROM={_e(start)} TO={_e(T_STEP)}"]
+    for sig in ("refd", "fb"):
+        edges = f"{sig}_pre"
+        lines += rising_crossings(f"xdut.{sig}", edges, window)
+        lines.append(f"let {sig}_slot = floor(({edges}-{_e(start)})/{_e(T_CMP)})")
+    # Score each slot independently: a missed/extra edge cannot shift the
+    # pairing in later slots. The empty-crossing placeholder (-1 s) is outside
+    # every slot. Only uniquely paired comparisons contribute a phase error.
+    lines += [
+        "let k = 0", "let pairs = 0", "let slips0 = 0", "let dt_sum = 0", "let dt0_maxabs = 0",
+        f"while k < {N_PRE}",
+        "  let ref_here = (refd_slot = k)", "  let fb_here = (fb_slot = k)",
+        "  let nr = floor(mean(ref_here)*length(ref_here)+0.5)",
+        "  let nf = floor(mean(fb_here)*length(fb_here)+0.5)",
+        "  let slips0 = slips0 + abs(nr-1) + abs(nf-1)",
+        "  if (nr = 1) & (nf = 1)",
+        "    let dt = vecmax(fb_pre*fb_here) - vecmax(refd_pre*ref_here)",
+        "    let pairs = pairs+1", "    let dt_sum = dt_sum+dt",
+        "    let dt0_maxabs = max(dt0_maxabs,abs(dt))",
+        "  end", "  let k = k+1", "end",
+        "if pairs > 0", "  let dt0_mean = dt_sum/pairs", "end",
+    ]
+    lines += rising_crossings("clk0", "clk_pre", window)
+    lines += [
+        "let locked = 0",
+        "if n_clk_pre > 1",
+        # A slow clock can supply fewer than 256 periods. Report its observable
+        # period, but require a full estimate to declare lock.
+        f"  let span = min(n_clk_pre-1,{N_LOCK_PER})",
+        "  let periods = (clk_pre[span,n_clk_pre-1] - clk_pre[0,n_clk_pre-1-span])/span",
+        "  let fastest = vecmin(periods)", "  let slowest = vecmax(periods)",
+        f"  let t_mean = (abs(fastest-{_e(T_CLK)}) > abs(slowest-{_e(T_CLK)}) ? fastest : slowest)",
+        f"  let f_err_ppm = (1-t_mean/{_e(T_CLK)})*1e6",
+        f"  let locked = (g_pre < 0.5) & (span = {N_LOCK_PER}) & (abs(f_err_ppm) <= {PERIOD_TOL_PPM})"
+        f" & (dt0_maxabs <= {_e(PHASE_TOL)}) & (slips0 = 0)",
+        "end",
+    ]
+    return lines
 
 
 def phase_errors(tag: str, t0: float, n: int) -> tuple[list[str], list[str]]:
@@ -346,26 +413,14 @@ def lock_manifest(r_zero: bool = False) -> dict:
         analyses.append(f"let {name} = {expr}")
         measure[name] = name
 
-    analyses += half_supply()
-    # ---- lock ----------------------------------------------------------
-    # t_wide_last is the end of the last wide pump pulse: a diagnostic, not the
-    # acquisition time (pulses narrow before the phase error meets L4, which
-    # is not measured cycle by cycle over the whole run), so nothing grades
-    # it. It is absent when the discriminator never falls; `locked` (g low
-    # throughout the qualifying window) is what is always defined.
-    analyses.append(f"meas tran t_wide_last WHEN v(g)=0.5 FALL=last TD={_e(T_RST - 5e-9)}")
+    analyses += half_supply() + sample_intervals() + last_wide_pulse_lines()
     measure["t_wide_last"] = "t_wide_last"
-    m("t_wide_last_rel", f"t_wide_last-{_e(T_RST)}")
-    analyses += locked_lines(T_QUAL0, T_QUAL1)
-    measure["locked"] = "locked"
-    # ---- comparison phase error before the step ------------------------
-    k0 = cmp_index_at(T_STEP - (N_PRE + 3) * T_CMP)
-    pre, lines = phase_errors("0", cmp_edge(k0) - T_CMP / 2, N_PRE)
-    analyses += lines
-    measure["slips0"] = "slips0"
-    m("dt0_mean", f"({scalars_sum(pre, 'ps', analyses)})/{N_PRE}")
-    m("dt0_maxabs", f"abs({scalars_max([f'abs({p})' for p in pre], 'pm', analyses)})")
+    m("t_wide_last_rel", f"(t_wide_last < 0 ? -1 : t_wide_last-{_e(T_RST)})")
+    analyses += pre_step_lock_lines()
+    measure.update({name: name for name in ("locked", "slips0", "dt0_mean", "dt0_maxabs", "t_mean", "f_err_ppm")})
     # ---- step response ------------------------------------------------
+    analyses.append(f"meas tran g_post MAX v(g) FROM={_e(T_STEP)} TO={_e(T_HOLD - 0.1e-6)}")
+    m("pulse_ok_post", "(g_post < 0.5)")
     k1 = cmp_index_at(T_STEP) + 1  # the first REF-DIV edge whose REF edge is stepped
     post, lines = phase_errors("1", cmp_edge(k1) - T_CMP / 2, N_POST)
     analyses += lines
@@ -383,8 +438,6 @@ def lock_manifest(r_zero: bool = False) -> dict:
         f"meas tran vin_op AVG v(ph0) FROM={_e(T_RIPPLE0)} TO={_e(T_RIPPLE1)}",
         f"meas tran per TRIG v(clk0) VAL=$&vh RISE=1 TD={_e(T_RIPPLE0)} "
         f"TARG v(clk0) VAL=$&vh RISE=2 TD={_e(T_RIPPLE0)}",
-        f"meas tran plock TRIG v(clk0) VAL=$&vh RISE=1 TD={_e(T_RIPPLE0)} "
-        f"TARG v(clk0) VAL=$&vh RISE=257 TD={_e(T_RIPPLE0)}",
         f"meas tran t_ur WHEN v(xdut.up)=$&vh RISE=last TD={_e(T_RIPPLE0)}",
         f"meas tran t_uf WHEN v(xdut.up)=$&vh FALL=last TD={_e(T_RIPPLE0)}",
         f"meas tran t_dr WHEN v(xdut.dn)=$&vh RISE=last TD={_e(T_RIPPLE0)}",
@@ -395,8 +448,6 @@ def lock_manifest(r_zero: bool = False) -> dict:
     ]
     analyses += spacing_lines(T_RIPPLE0)
     measure["perr"] = "perr"
-    m("t_mean", "plock/256")
-    m("f_err_ppm", f"(8e-9-t_mean)/8e-9*1e6")
     m("w_up", "t_uf-t_ur")
     m("w_dn", "t_df-t_dr")
     # ---- gain at the locked point ---------------------------------------
@@ -449,13 +500,13 @@ def lock_manifest(r_zero: bool = False) -> dict:
     m("i_dd", "-i_dd_a")
 
     checks["locked"] = {"min": 1, "description": (
-        "no pump pulse of lock_tol or longer from 2 us before the reference step to the "
-        "hold-off")}
+        "L4 in the final 64 comparison cycles before the reference step requires pump pulses under "
+        "3.5 ns, mean period within 500 ppm, comparison phase within 2 ns and no slip")}
+    checks["pulse_ok_post"] = {"min": 1, "description": "no wide pump pulse after the step until hold-off"}
     for name in ("slips0", "slips1"):
         checks[name] = {"max": 0.5, "description": "no cycle slip inside the phase-error window"}
     checks["f_err_ppm"] = {"min": -PERIOD_TOL_PPM, "max": PERIOD_TOL_PPM, "description": (
-        "mean CLK0 period over 256 cycles in lock within 500 ppm of 8 ns (frequency "
-        "criterion; the reference itself is exact in this bench)")}
+        "every 256-period CLK0 mean in the pre-step phase window within 500 ppm of 8 ns")}
     checks["dt0_maxabs"] = {"max": PHASE_TOL, "description": (
         "every comparison phase error over the 64 cycles before the step within "
         "+/- 2 ns (a quarter of the 125 MHz unit interval)")}
@@ -491,7 +542,7 @@ def lock_manifest(r_zero: bool = False) -> dict:
             "Loop": "design/clock_multiplier/pll.spice: PFD, 3.125 uA charge pump, 25 kohm + 68 pF + 6.8 pF filter, /2 and /5",
             "Reference": f"ideal 50 MHz CMOS clock, 0.5 ns edges, 50 % duty; {STEP * 1e9:g} ns phase step at {T_STEP * 1e6:g} us",
             "Bias": "ideal 50 uA into IREF; every other current is mirrored on chip",
-            "Lock criterion": "L4 in the windows before the reference step; acquisition time is not measured",
+            "Lock criterion": "L4 in the final 64 comparison cycles before the reference step; acquisition time is not measured",
             "Per-point table columns": "t_wide_last_rel,dt0_mean,dt0_maxabs,vctl_avg,vctl_pp,t_mean,f_err_ppm,"
                                        "e_pos,t_settle,kvco,r_lf,c1,c2,i_up,i_dn,s_in_10m",
         }},
@@ -526,10 +577,8 @@ def rising_crossings(signal: str, name: str, window: str, limit: int | None = No
     """
     count = f"n_{name}"
     lines = [
-        f"let va = v({signal})[0,ns-1]", f"let vb = v({signal})[1,ns]",
-        "let rise = (va < vh) & (vb >= vh)",
-        "let cross_t = ta + (vh-va)*(tb-ta)/((vb-va)*rise+(1-rise))",
-        f"let take = rise & ({window})",
+        *crossing_times(signal, "vh", rising=True),
+        f"let take = crossing & ({window})",
         f"let {count} = floor(mean(take)*ns+0.5)",
     ]
     if limit is not None:
@@ -580,7 +629,7 @@ def jitter_lock_lines(n: int) -> list[str]:
 
 def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool = False) -> dict:
     n = JIT_N
-    analyses = [tran_line(tmax, free=free), *half_supply()]
+    analyses = [tran_line(tmax, free=free), *half_supply(), *sample_intervals()]
     measure: dict[str, str] = {}
     checks: dict[str, dict] = {}
 
@@ -590,11 +639,9 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
 
     # Leave jitter absent if the oscillator did not supply a complete window.
     if not free:
-        analyses += [f"meas tran t_wide_last WHEN v(g)=0.5 FALL=last TD={_e(T_RST - 5e-9)}", "let locked = 0"]
+        analyses += [*last_wide_pulse_lines(), "let locked = 0"]
         measure["t_wide_last"] = "t_wide_last"
     analyses += [
-        "let ns = length(time)-1", "let ta = time[0,ns-1]",
-        "let tb = time[1,ns]",
         *rising_crossings("clk0", "tj", f"cross_t >= {_e(JIT_T_W0)}", limit=n),
         f"if n_tj = {n}", "let start_t = tj[0]", f"let end_t = tj[{n - 1}]",
     ]
