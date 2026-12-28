@@ -321,7 +321,7 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   and ss / −40 °C / 2.97 V, each with an R = 0 twin, plus the four passive
   corners at tt. `clk-mult-jitter/` starts from the lock point with one
   `trnoise` current source per phase node (the delay cell's output-referred
-  thermal noise) and scores 2047 periods of CLK0 against the 8 ns grid: row
+  thermal noise) and scores 2047 periods of CLK0 against the fitted grid: row
   13's definition on the multiplier's clock, with a noise-off floor, a halved
   timestep and a free-running oscillator as controls. Both are schematic
   evidence and score no row.

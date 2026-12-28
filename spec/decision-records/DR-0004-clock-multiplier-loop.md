@@ -24,11 +24,11 @@ closes is what decides whether that allocation holds.
 
 | # | Decision | Rows |
 |---|---|---|
-| L1 | Phase-frequency detector from two resettable flip-flops and a reset NAND; a 0.5 µA charge pump mirrored from the 50 µA unit; a passive 25 kΩ / 68 pF / 6.8 pF filter | 13 |
+| L1 | Phase-frequency detector from two resettable flip-flops and a reset NAND; a 3.125 µA charge pump mirrored from the 50 µA unit; a passive filter at the control node, 6.8 pF in parallel with 25 kΩ in series with 68 pF | 13 |
 | L2 | Reference ÷2 and feedback ÷5 as transmission-gate flip-flops in 3.3 V CMOS; eight differential-to-CMOS phase buffers | 13, 20 |
-| L3 | Loop crossover 359 kHz and damping 1.0 at the nominal oscillator gain; 205 kHz / 0.71 at the slow extreme and 583 kHz / 1.33 at the fast one, inside DR-0002 M6 | 13 |
-| L4 | "Locked" means every pump pulse under 3.5 ns, held to the end of the run, with the mean clock period within 500 ppm of 8 ns and every comparison phase error within 2 ns | — |
-| L5 | The multiplier's part of row 13 is measured by injecting the delay cell's output-referred thermal noise on the eight phase nodes and scoring 2047 periods of the 125 MHz clock against the fitted 8 ns grid | 13 |
+| L3 | Loop crossover 358 kHz and damping 0.99 at the nominal oscillator gain; 204 kHz / 0.71 at the slow extreme and 581 kHz / 1.33 at the fast one, inside DR-0002 M6 (linear model) | 13 |
+| L4 | "Locked" means every pump pulse under 3.5 ns throughout the scoring window with no cycle slip inside it, with the mean clock period within 500 ppm of 8 ns and every comparison phase error within 2 ns | — |
+| L5 | The multiplier's part of row 13 is measured by injecting the delay cell's output-referred thermal noise on the eight phase nodes and scoring 2047 periods of the 125 MHz clock against the fitted timing grid, frequency offset reported separately | 13 |
 
 ### L1 — Detector, pump and filter
 
@@ -37,33 +37,36 @@ master-slave flip-flops set by the divided reference and the divided
 oscillator, cleared when both outputs are high or while `RST_N` is low. The
 pump has a mirror device at the supply side of each switch so it stays in
 saturation over the whole control range (which confirms DR-0002 M4's
-assumption about the top of the range). At 0.5 µA it is a 1:100 copy of the
+assumption about the top of the range). At 3.125 µA it is a 1:16 copy of the
 bias generator's 50 µA unit, the bias entry being one NMOS diode on `IREF`.
 
-The filter was sized from the oscillator record's gain. With N = 5 and a
-0.5 µA pump, the second-order model gives
-`ω_n = sqrt(2π I_cp K_vco / (N (C1 + C2)))` and `ζ = ω_n R C1 / 2`; a natural
-frequency of 185 kHz at the nominal gain (162 MHz/V) and ζ = 1 ask for
-R = 2ζ / (ω_n C1) = 25 kΩ with C1 = 68 pF, and C2 = C1/10 keeps the pole a
-decade above the crossover. That places the crossover at 359 kHz at the
-nominal gain and, since the gain varies 3.5× over the record, at 205 kHz (ζ
-0.71) at the slow extreme (ss, 125 °C, 3.63 V) and 583 kHz (ζ 1.33) at the fast
-one (ff, −40 °C, 3.63 V): inside the 200 kHz to 1 MHz of DR-0002 M6, which was
-an assumption and is now a computed value at both extremes. The 68 pF is
-about 0.019 mm² of MIM (`cap_mim_2f0_m3m4_noshield`), 16 % of DR-0001 D11's
-0.12 mm²; the resistor is 8.3 squares of `ppolyf_u_3k`.
+The pump drives the control node itself. That node carries C2 to ground and,
+in parallel, the series branch of R and C1, so that
+`Z = (R + 1/sC1) || 1/sC2`; a test checks the drawn filter's AC response at
+the control node against the modelled one. A tri-state detector turns the pump
+on for 1/2π of a comparison cycle per radian of phase error, so its average
+gain is `I_cp / 2π` A/rad against the oscillator's `2π K_vco` rad/s/V, and
+with N = 5 the second-order model gives
+`ω_n = sqrt(I_cp K_vco / (N (C1 + C2)))` (K_vco in Hz/V) and
+`ζ = ω_n R C1 / 2`. A natural frequency of 185 kHz at the nominal gain
+(162 MHz/V) and ζ = 1 ask for R = 2ζ / (ω_n C1) = 25 kΩ with C1 = 68 pF, and
+C2 = C1/10 keeps the pole a decade above the zero. That places the crossover at
+358 kHz at the nominal gain and, since the gain varies 3.5× over the record, at
+204 kHz (ζ 0.71) at the slow extreme (ss, 125 °C, 3.63 V) and 581 kHz (ζ 1.33)
+at the fast one (ff, −40 °C, 3.63 V): inside the 200 kHz to 1 MHz of DR-0002
+M6 in the linear model, with little margin at the slow end; no closed-loop run
+of this sizing has confirmed it yet. The capacitor plates as drawn are about
+0.0374 mm² of MIM before spacing (`cap_mim_2f0_m3m4_noshield`), 31 % of
+DR-0001 D11's 0.12 mm²; the resistor is 8.3 squares of `ppolyf_u_3k`.
 
 The filter brings the first resistor and MIM capacitor into the block, so the
 loop corners include `res_ff`, `res_ss`, `mimcap_ff` and `mimcap_ss` (spec
 §2.1); the bench measures R, C1 and C2 on copies inside every deck.
 
-The pump current is small against the capacitor, and that is the loop's one
-real weakness: the acquisition is slew-limited. From the control range's
-floor (0.9 V, the oscillator at 3 to 50 MHz) the detector holds `UP` high
-about 95 % of the time and the filter moves at about 5 mV/µs (measured at tt
-over the first 7 µs of that start), so the 0.6 V to the lock point takes
-about 120 µs, and a cold start from 0 V about twice that. Nothing in the spec
-bounds the multiplier's lock time; a fast-lock path would be new design work.
+The acquisition is slew-limited while the detector slips cycles. The lock time
+of this sizing has not been measured (the first fleet run used a 0.5 µA pump
+with the filter miswired, and its figures do not carry over). Nothing in the
+spec bounds the multiplier's lock time.
 
 ### L2 — Dividers and buffers
 
@@ -85,28 +88,32 @@ Stated above and recorded per point from the as-measured pump current,
 oscillator gain and filter values (`f_c`, `ζ` columns of the lock record),
 with the loop's own response to a 1.5 ns reference step (overshoot and 5 %
 settling) as the cross-check. The R = 0 control (the filter resistor shorted)
-removes the zero: a double integrator with no damping, crossover 186 kHz and
-ζ = 0; the lock record shows what it does.
+removes the zero: a double integrator with no damping, crossover 185 kHz and
+ζ = 0; no lock record shows yet what it does. The control counts only if it
+returns a valid measurement that fails a lock criterion.
 
 ### L4 — The lock criterion
 
 A pump pulse is the phase error plus the detector's reset delay (0.27 ns
 measured on the cells). The bench discriminates on pulse width: a pulse still
-high 3.5 ns after it began is a wide pulse, and the loop is locked from the
-last time one ended, provided the mean clock period over 256 cycles is within
-500 ppm of 8 ns and every comparison phase error over 64 cycles is within
-2 ns (a quarter of the 125 MHz unit interval), held to the end of the run.
-The loop is started with both filter nodes clamped just under the lock point
-and released at 50 ns, so it acquires from a frequency offset of a few per
-cent with the detector slipping cycles; the corner set is tt, both gain
-extremes and ss / −40 °C / 2.97 V (the point whose oscillator starts at
-3 MHz), each with an R = 0 twin, plus the four passive corners at tt.
+high 3.5 ns after it began is a wide pulse. The loop is locked when no wide
+pulse is present anywhere in the scoring window (one that stays asserted counts
+too), the mean clock period over 256 cycles is within 500 ppm of 8 ns, every
+comparison phase error over 64 cycles is within 2 ns (a quarter of the 125 MHz
+unit interval) and no cycle slips inside the window. Phase error pairs the
+reference and feedback edges counted from the start of the window, so a slip
+during startup is not read as static error. All 50 % crossings use half of the
+point's supply. The loop is started with both filter nodes clamped just under
+the lock point and released at 50 ns; the corner set is tt, both gain extremes
+and ss / −40 °C / 2.97 V (the point whose oscillator starts at 3 MHz), each
+with an R = 0 twin, plus the four passive corners at tt.
 
 ### L5 — The jitter method
 
 Row 13 is defined at the MDI on the transmit waveform; applied to the 125 MHz
 clock it is the peak-to-peak residual of the 50 % crossings against the fitted
-8 ns grid over 2047 periods. The jitter bench injects noise where the
+timing grid (phase and period both fitted) over 2047 periods; the offset of the
+fitted period from 8 ns is reported separately. The jitter bench injects noise where the
 oscillator's own noise is: one `trnoise` current source per phase node, each
 carrying the delay cell's output-referred noise current at its locked
 operating point, from a `.noise` run with a 1 A AC probe across the cell's
@@ -125,6 +132,11 @@ sources at tt shows what the loop suppresses.
 
 ## Evidence
 
+The fleet records dated 2026-12-28 at `41588ec` describe the netlist and benches
+before review corrections (filter wiring, pump current, several measurements;
+see `sim/clk-mult-lock/records/20261228-042000-5e8ded8.md`). No closed-loop
+result exists yet for the design as described here.
+
 - `design/clock_multiplier/pll.spice` — the hand-netlisted loop blocks:
   logic cells, `pll_pfd`, `pll_cp`, `pll_bias`, `pll_lf`, `pll_div2`,
   `pll_div5`, `pll_phbuf` and the top `clock_multiplier` (ports `ref iref
@@ -136,16 +148,16 @@ sources at tt shows what the loop suppresses.
   the step response, the gain at lock, the filter as modelled and the noise
   density, at the eight points and the R = 0 twins.
 - `sim/clk-mult-jitter/records/` — the jitter over 2047 periods at the four
-  MOS points, three realizations each, with the floor and timestep controls
+  MOS points, one realization each, with the floor and timestep controls
   and the free-running context.
 
 ## Consequences
 
 - Row 13 is not claimed. The jitter figure is the multiplier's part on the
   schematic netlist with thermal noise only.
-- The acquisition is slow (about 120 µs from the floor); the multiplier
-  should be held in reset until the reference is stable, and a fast-lock path
-  is a follow-up if the system needs a shorter lock time.
+- The multiplier should be held in reset until the reference is stable; its
+  lock time is to be measured, and a fast-lock path is a follow-up if the system
+  needs a shorter one.
 - The phase buffers load the ring by about a quarter of its frequency; the
   gain and control voltage at lock are those of the buffered ring and the
   DR-0002 M4 numbers describe the bare one.

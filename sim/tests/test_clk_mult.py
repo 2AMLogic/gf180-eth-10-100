@@ -91,7 +91,7 @@ def test_every_subcircuit_port_is_connected_and_transmission_gates_are_wired():
 def test_the_lock_bench_states_its_criterion_and_the_jitter_bench_its_limit():
     lock = testbench.load(SIM_DIR / "clk-mult-lock")
     jitter = testbench.load(SIM_DIR / "clk-mult-jitter")
-    assert {k for k, v in lock.checks.items() if v} == {"t_lock", "f_err_ppm", "dt0_maxabs", "perr"}
+    assert {k for k, v in lock.checks.items() if v} == {"locked", "slips0", "slips1", "t_lock", "f_err_ppm", "dt0_maxabs", "perr"}
     assert lock.checks["t_lock"]["max"] == gen_tb.T_STEP - 2e-6
     assert lock.checks["dt0_maxabs"]["max"] == 2e-9
     assert jitter.checks["jit8_pp"]["max"] == 0.30e-9 and jitter.checks["locked"]["min"] == 1
@@ -105,8 +105,8 @@ def test_the_lock_bench_states_its_criterion_and_the_jitter_bench_its_limit():
 
 def test_the_r_zero_control_shorts_the_filter_resistor_and_nothing_else():
     design = campaign.rzero_design().decode()
-    assert design.count("VR out in 0") == 1 and "XR out in vss" not in design
-    assert design.replace("VR out in 0", "XR out in vss ppolyf_u_3k r_width=2u r_length=16.1u m=1") == PLL.read_text()
+    assert design.count("VR vctl vz 0") == 1 and "XR vctl vz vss" not in design
+    assert design.replace("VR vctl vz 0", "XR vctl vz vss ppolyf_u_3k r_width=2u r_length=16.1u m=1") == PLL.read_text()
 
 
 def test_the_noise_amplitude_is_the_density_over_twice_the_sample_interval():
@@ -190,3 +190,122 @@ def test_the_dividers_detector_and_bias_entry_behave(tmp_path):
     assert at(w["time"], w["dn"], 20e-9) > 2.5
     # bias entry: IREF one diode drop up, the PMOS mirror node a diode drop below the rail
     assert 0.7 < w["iref"][-1] < 1.0 and 2.0 < w["pb"][-1] < 2.6
+
+
+def test_the_detector_gain_includes_one_over_two_pi():
+    bounds = loopmath.bounds(0.5e-6, 25e3, loopmath.C1, loopmath.C2)
+    assert [round(bounds[k][0] / 1e3, 1) for k in ("low", "nominal", "high")] == [57.7, 86.2, 129.1]
+
+
+def test_the_filter_seen_at_the_vco_control_pin_is_the_modelled_one(tmp_path):
+    require_tools()
+    kit = pdk.find_pdk(SIM_DIR)
+    point = corners.PvtPoint(corners.CORNERS["tt"], 27.0, 3.3)
+    deck = tmp_path / "lf.spice"
+    deck.write_text("\n".join([
+        "* filter impedance", f'.include "{kit.design_include}"',
+        *[f'.lib "{kit.model_lib}" {s}' for s in point.corner.sections], f'.include "{PLL}"',
+        ".temp 27", "I1 0 vctl dc 0 ac 1", "Rdc vctl 0 1g", "Xlf vctl vz 0 pll_lf",
+        ".control", "ac lin 1 359k 359k", "let re = real(v(vctl))", "let im = imag(v(vctl))",
+        "print re im", ".endc", ".end"]) + "\n")
+    got = printed(subprocess_run(runner.NGSPICE, "-b", str(deck), cwd=tmp_path))
+    want = loopmath.impedance(2 * campaign.math.pi * 359e3, 25e3, loopmath.C1, loopmath.C2)
+    assert abs(complex(got["re"], got["im"]) - want) < 0.05 * abs(want), (got, want)
+
+
+def test_the_reference_has_fifty_percent_duty_on_every_cycle():
+    body = gen_tb.ref_clock(200e-9, step_at=100e-9, step=1.5e-9)[4:-1].split()
+    points = [(float(a), b) for a, b in zip(body[::2], body[1::2])]
+    assert all(b[0] > a[0] for a, b in zip(points, points[1:]))
+    for (t0, v0), (t1, v1) in zip(points, points[1:]):
+        if v0 != v1:  # every transition is one edge time long
+            assert t1 - t0 == pytest.approx(gen_tb.T_EDGE)
+    mids = [(a[0] + b[0]) / 2 for a, b in zip(points, points[1:]) if a[1] != b[1]]
+    high = [f - r for r, f in zip(mids[::2], mids[1::2])]
+    assert all(h == pytest.approx(10e-9, abs=1.6e-9) for h in high)
+    assert sum(abs(h - 10e-9) < 1e-12 for h in high) >= len(high) - 1  # but the stepped cycle
+
+
+def printed(output: str) -> dict:
+    """``name = value`` lines of ngspice's ``print``."""
+    return {n: float(v) for n, v in re.findall(r"^(\w+) = ([-+0-9.eE]+)\s*$", output, re.M)}
+
+
+def measure(tmp_path: Path, sources: list[str], analyses: list[str], names: list[str]) -> dict:
+    """Run the generator's own measurement lines on ideal sources."""
+    if shutil.which(runner.NGSPICE) is None:
+        pytest.skip(f"{runner.NGSPICE} is not on PATH")
+    deck = tmp_path / "m.spice"
+    deck.write_text("\n".join(["* measurement probe", *sources, ".control", "set numdgt=12",
+                               *analyses, f"print {' '.join(names)}", ".endc", ".end"]) + "\n")
+    return printed(subprocess_run(runner.NGSPICE, "-b", str(deck), cwd=tmp_path))
+
+
+def test_an_edge_missed_before_the_window_is_not_phase_error(tmp_path):
+    # FB skips its second edge (a startup slip) and is aligned with REF after it
+    fb = "Vfb xdut.fb 0 PWL(0 0 19.9n 0 20.1n 3.3 39.9n 3.3 40.1n 0 99.9n 0 " + " ".join(
+        f"{t - 0.1}n 0 {t + 0.1}n 3.3 {t + 19.9}n 3.3 {t + 20.1}n 0" for t in range(100, 700, 40)) + ")"
+    names, lines = gen_tb.phase_errors("0", 160e-9, 8)
+    got = measure(tmp_path, ["Vref xdut.refd 0 pulse(0 3.3 19.9n 0.2n 0.2n 19.8n 40n)", fb],
+                  ["tran 100p 700n", "let vh = 1.65", *lines], [*names, "slips0"])
+    assert got["slips0"] == pytest.approx(0, abs=0.01)
+    assert max(abs(got[n]) for n in names) < 0.1e-9
+
+
+@pytest.mark.parametrize("t0", [100e-9, 101.3e-9, 104.7e-9, 107.9e-9])
+def test_the_spacing_of_ideal_phases_is_zero_for_any_window_alignment(tmp_path, t0):
+    sources = [f"V{k} clk{k} 0 pulse(0 3.3 {k + 1}n 0.1n 0.1n 3.9n 8n)" for k in range(8)]
+    got = measure(tmp_path, sources,
+                  ["tran 20p 140n", "let vh = 1.65", "let per = 8e-9", *gen_tb.spacing_lines(t0)], ["perr"])
+    assert got["perr"] < 5e-12
+
+
+def test_a_frequency_offset_is_not_graded_as_jitter(tmp_path):
+    got = measure(tmp_path, ["V1 a 0 1", "R1 a 0 1k"],
+                  ["tran 1n 2n", "let tj = 10e-6 + vector(2048)*8.0004e-9", *gen_tb.fitted_grid_lines(2048),
+                   "let pp = vecmax(r)-vecmin(r)", "let off = (per-8e-9)*1e12"], ["pp", "off"])
+    assert got["pp"] < 1e-12 and got["off"] == pytest.approx(0.4, rel=1e-3)
+
+
+def test_a_settled_response_has_a_settling_count_and_a_stuck_pulse_is_not_locked(tmp_path):
+    lines = gen_tb.settle_lines(["d0", "d1", "d2", "d3"], "n_ok", "t_settle")
+    got = measure(tmp_path, ["Vg g 0 PWL(0 0 50n 0 51n 1)", "R1 g 0 1k"],
+                  ["tran 1n 200n", "let dt0_mean = 0", "let d0 = 1.5e-9", "let d1 = 0", "let d2 = 0",
+                   "let d3 = 0", *lines, *gen_tb.locked_lines(100e-9, 190e-9)], ["n_ok", "t_settle", "locked"])
+    assert got["n_ok"] == 3 and got["t_settle"] == pytest.approx(40e-9) and got["locked"] == 0
+
+
+def _unit(status="ok", *failed):
+    return {"status": status, "failures": [{"measurement": m} for m in failed]}
+
+
+def test_a_campaign_passes_only_on_evidence():
+    ok = {"expected": ["lock_a", "rzero_a"], "units": {"lock_a": _unit(), "rzero_a": _unit("ok", "locked")}}
+    assert campaign.campaign_passes("lock", ok)
+    for group in ("lock", "jitter"):
+        assert not campaign.campaign_passes(group, {"expected": [], "units": {}})
+        assert not campaign.campaign_passes(group, {"expected": ["a"], "units": {}})
+    for rzero in (_unit("failed"), _unit("ok", "perr"), _unit()):
+        assert not campaign.campaign_passes("lock", {**ok, "units": {"lock_a": _unit(), "rzero_a": rzero}})
+
+
+def test_the_staged_jitter_decks_carry_their_own_timestep_and_the_local_path_resolves(tmp_path, monkeypatch):
+    require_tools()
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign, "STAGE", tmp_path / "stage")
+    campaign.stage()
+    tag = "tt_27c_3.30v"
+    for uid, tmax in ((f"jit_{tag}_r1", gen_tb.JIT_TMAX), (f"fine_{tag}", gen_tb.JIT_TMAX / 2)):
+        assert gen_tb.tran_line(tmax) in (tmp_path / "stage" / "jitter" / f"{uid}.deck.spice").read_text()
+    for group in ("lock", "jitter"):
+        request = json.loads((tmp_path / "stage" / f"{group}.request.json").read_text())
+        assert all((tmp_path / "stage" / d["deck"]).is_file() for d in request["decks"])
+
+
+def test_collection_refuses_a_report_from_another_job(tmp_path, monkeypatch):
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "lock.submit.json").write_text(json.dumps({"job_id": "klt-sim-aaaa", "attempt": "a"}))
+    (tmp_path / "a" / "report.json").write_text(json.dumps({"environment": {"remote": {"job_id": "klt-sim-bbbb"}}}))
+    with pytest.raises(SystemExit, match="not the submitted"):
+        campaign.unit_results("lock")

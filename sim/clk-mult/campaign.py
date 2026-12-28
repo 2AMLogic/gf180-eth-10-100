@@ -111,10 +111,10 @@ GROUPS = {"lock": ("clk-mult-lock", lock_units, 3400), "jitter": ("clk-mult-jitt
 
 def rzero_design() -> bytes:
     text = (SIM.parent / "design" / "clock_multiplier" / "pll.spice").read_text()
-    old = "XR out in vss ppolyf_u_3k r_width=2u r_length=16.1u m=1"
+    old = "XR vctl vz vss ppolyf_u_3k r_width=2u r_length=16.1u m=1"
     if old not in text:
         raise SystemExit("pll.spice: the loop filter resistor line changed; update rzero_design()")
-    return text.replace(old, "VR out in 0").encode()
+    return text.replace(old, "VR vctl vz 0").encode()
 
 
 def compose(experiment: str, point: PvtPoint, options: dict, uid: str, staged_dir: Path) -> None:
@@ -131,6 +131,7 @@ def compose(experiment: str, point: PvtPoint, options: dict, uid: str, staged_di
     else:
         fragment = gen_tb.jitter_fragment(options["vc0"], options["na"], release=not options.get("free"),
                                           tmax=options["tmax"])
+        tb = replace(tb, analyses=(gen_tb.tran_line(options["tmax"]), *tb.analyses[1:]))
     unique = f"{uid}.spice"
     tb = replace(tb, netlist=SIM / experiment / "testbench" / unique, netlist_bytes=fragment.encode(),
                  subckts=tuple(subckts), subckt_bytes=tuple(subbytes), manifest_bytes=None)
@@ -162,8 +163,12 @@ def stage() -> None:
         request = {"backend": "batch", "models": {"pdk": PDK}, "decks": decks,
                    "options": {"max_workers": WORKERS, "require_pdk_match": True},
                    "batch": {"job_timeout_s": 3500}}
-        (BUILD / REQUEST.format(group=group)).write_text(json.dumps(request, indent=1) + "\n")
-    (BUILD / "units.json").write_text(json.dumps(index, indent=1, default=str) + "\n")
+        # beside the group's directory: deck paths resolve against the request
+        (STAGE / REQUEST.format(group=group)).write_text(json.dumps(request, indent=1) + "\n")
+    (STAGE / "units.json").write_text(json.dumps(index, indent=1, default=str) + "\n")
+    manifests = {experiment: json.loads((SIM / experiment / "testbench" / "tb.json").read_text())
+                 for experiment, _, _ in GROUPS.values()}
+    (STAGE / "frozen.json").write_text(json.dumps({"head": git_short(), "manifests": manifests}) + "\n")
 
 
 def klt(cmd: list[str], stem: Path) -> int:
@@ -188,11 +193,12 @@ def error_envelope(stdout: str, stderr: str) -> dict:
 
 def submit(group: str, wait_s: str = CAPACITY_WAIT_S) -> int:
     name = REQUEST.format(group=group)
-    if not (BUILD / name).is_file():
+    if not (STAGE / name).is_file():
         raise SystemExit("Run stage before submit.")
     attempt = Path(tempfile.mkdtemp(prefix=f"submit-{group}-", dir=BUILD))
     request = attempt / name
-    shutil.copyfile(BUILD / name, request)
+    for meta in (name, "units.json", "frozen.json"):
+        shutil.copyfile(STAGE / meta, attempt / meta)
     shutil.copytree(STAGE / group, attempt / group)
     cmd = ["klt", "sim", str(request), "--backend", "batch", "--submit-only",
            "--wait-for-capacity", wait_s, "--format", "json", "-o", str(attempt)]
@@ -246,8 +252,7 @@ def attach(group: str, partial: bool = False) -> int:
         print("no partial report yet")
         return code or 1
     if code in (0, 4) or partial and (dest / "report.json").is_file():
-        report = json.loads((dest / "report.json").read_text())
-        shutil.copyfile(dest / "report.json", BUILD / f"{group}.report.json")
+        shutil.copyfile(dest / "report.json", BUILD / receipt["attempt"] / "report.json")
         print(f"{group}: report written (klt exit {code})", flush=True)
     return code
 
@@ -261,32 +266,39 @@ def status(group: str) -> int:
 
 def local(uid: str) -> int:
     """One unit on this host (a debug probe, never a grid)."""
-    index = json.loads((BUILD / "units.json").read_text())
+    index = json.loads((STAGE / "units.json").read_text())
     if uid not in index:
         raise SystemExit(f"no unit {uid!r}")
     meta = index[uid]
-    return batch.run_local(BUILD / REQUEST.format(group=meta["group"]), uid, cwd=REPO,
+    return batch.run_local(STAGE / REQUEST.format(group=meta["group"]), uid, cwd=REPO,
                            pdk_root=pdk_mod.find_pdk(SIM).path.parent, drop_pdk_match=True, omp_threads=1)
 
 
 # ------------------------------------------------------------------ collection
 
 def unit_results(group: str) -> dict[str, dict]:
-    """Measurements and the fleet's verdict per unit of a group."""
-    report_path = BUILD / f"{group}.report.json"
+    """Measurements and the fleet's verdict per unit of a group, read with the
+    units, manifest and commit frozen beside the submitted decks."""
+    receipt = read_submit(group)
+    attempt = BUILD / receipt["attempt"]
+    report_path = attempt / "report.json"
     if not report_path.is_file():
         raise SystemExit(f"No report for {group}: run attach first.")
     fleet = json.loads(report_path.read_text())
     remote = (fleet.get("environment") or {}).get("remote") or {}
+    job = remote.get("job_id") or next((s.get("job_id") for s in remote.get("shards") or []), None)
+    if job != receipt["job_id"]:
+        raise SystemExit(f"{report_path} is for job {job!r}, not the submitted {receipt['job_id']}")
     outdir = fleet.get("outdir")
     if isinstance(outdir, dict):
         base = (REPO / outdir["path"]).resolve() if outdir.get("scope") == "repo" else None
     else:
         base = Path(outdir).resolve() if outdir else None
     if base is None:
-        bases = sorted(OUT.glob(f"{remote.get('job_id')}/attach-*"), key=lambda p: p.stat().st_mtime)
+        bases = sorted(OUT.glob(f"{job}/attach-*"), key=lambda p: p.stat().st_mtime)
         base = bases[-1] if bases else None
-    index = json.loads((BUILD / "units.json").read_text())
+    index = json.loads((attempt / "units.json").read_text())
+    frozen = json.loads((attempt / "frozen.json").read_text())
     results = {}
     for unit in fleet.get("units") or []:
         uid = unit["id"]
@@ -295,20 +307,26 @@ def unit_results(group: str) -> dict[str, dict]:
         text = stream.read_text(errors="replace") if stream and stream.is_file() else ""
         verdict, message = batch.unit_verdict(unit)
         measurements = runner.parse_measurements(text) if verdict == "ok" else {}
-        experiment = meta["experiment"]
-        tb = tb_mod.load(SIM / experiment / "testbench")
-        required = [n for n in tb.measure if not (meta["options"].get("free") and n in ("t_lock", "locked"))]
-        missing = [n for n in required if n not in measurements]
+        manifest = frozen["manifests"][meta["experiment"]]
+        free = bool(meta["options"].get("free"))
+        optional = set()
+        if free:
+            optional |= {"t_lock", "locked"}
+        if measurements.get("locked") == 0:
+            optional |= {"t_lock", "t_lock_rel"}  # a loop that never locks has no lock time
+        missing = [n for n in manifest["measure"] if n not in optional and n not in measurements]
         if verdict == "ok" and missing:
             verdict, message = "failed", "measurements missing: " + ", ".join(missing)
-        checks = {k: v for k, v in tb.checks.items() if not (meta["options"].get("free") and k == "locked")}
+        # the free-running oscillator is context: the closed loop's limits do not apply
+        checks = {} if free else manifest["checks"]
         failures = report.evaluate_checks(checks, [_point_result(meta, verdict, measurements, message)],
                                           {}, {}) if verdict == "ok" else []
         results[uid] = {"status": verdict, "message": message, "measurements": measurements,
                         "missing": missing, "failures": failures, "seconds": unit.get("duration_s"),
                         "options": meta["options"], "corner": meta["corner"], "temp_c": meta["temp_c"],
                         "vdd": meta["vdd"]}
-    return {"fleet": batch.fleet_summary(fleet), "environment": remote.get("worker_environment") or {},
+    return {"job_id": job, "head": frozen["head"], "expected": [u for u, m in index.items() if m["group"] == group],
+            "fleet": batch.fleet_summary(fleet), "environment": remote.get("worker_environment") or {},
             "engine": (fleet.get("environment") or {}).get("engine_version"), "units": results}
 
 
@@ -317,6 +335,28 @@ def _point_result(meta, verdict, measurements, message):
     point = PvtPoint(CORNERS[meta["corner"]], float(meta["temp_c"]), float(meta["vdd"]))
     return PointResult(point=point, status="ok" if verdict == "ok" else "error", measurements=measurements,
                        message=message, missing=[])
+
+
+#: The measurements whose failure shows a loop that rings or does not lock.
+LOCK_CRITERIA = {"locked", "t_lock", "f_err_ppm", "dt0_maxabs", "slips0", "slips1"}
+
+
+def campaign_passes(group: str, results: dict) -> bool:
+    """The one verdict behind the record's status and the CLI exit code. Every
+    expected unit must have returned a valid measurement. An R = 0 twin must
+    fail an electrical lock criterion; a simulator error or a spacing failure
+    shows neither ringing nor loss of lock."""
+    units, expected = results["units"], results.get("expected") or []
+    if not expected or any(units.get(u, {}).get("status") != "ok" for u in expected):
+        return False
+    for uid in expected:
+        failed = {f["measurement"] for f in units[uid]["failures"]}
+        if group == "lock" and uid.startswith("rzero_"):
+            if not failed & LOCK_CRITERIA:
+                return False
+        elif failed:
+            return False
+    return True
 
 
 def _f(x, sig=4):
@@ -330,10 +370,7 @@ def _f(x, sig=4):
 def lock_record(results: dict) -> str:
     rows = {uid: r for uid, r in results["units"].items()}
     lines = [f"# {RECORD_ID} -- lock of the 125 MHz clock multiplier (DR-0004)", "",
-             "**Status**: " + ("pass" if all(r["status"] == "ok" and not r["failures"] for u, r in rows.items()
-                                           if u.startswith("lock_")) and all(
-                 r["status"] != "ok" or r["failures"] for u, r in rows.items() if u.startswith("rzero_"))
-                          else "fail"),
+             "**Status**: " + ("pass" if campaign_passes("lock", results) else "fail"),
              "**Experiment**: clk-mult-lock",
              "**Claim**: None -- closed-loop schematic evidence for DR-0004. Interim per spec 2.3; it scores no row "
              "and does not claim row 13.", "",
@@ -342,7 +379,7 @@ def lock_record(results: dict) -> str:
              "## Locked loop (pump pulses under 3.5 ns held to the end of the run)", "",
              "| point | t_lock (us) | phase error mean / max (ns) | vctl (V) | ripple (mV) | f err (ppm) | "
              "step: overshoot (ns), settle 5 % (us) | K_vco (MHz/V) | R (kohm), C1, C2 (pF) | I_up, I_dn (nA) | "
-             "I_dd (uA) | spacing err (ps) | S_i 10 MHz (A^2/Hz) | f_c (kHz), zeta (model) |",
+             "I_dd (uA) | spacing err (ps) | S_i 10 MHz (A^2/Hz) | f_c (kHz), zeta (model, drawn I_cp) |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for corner, temp, vdd, ref, vc_target in gen_tb.LOCK_POINTS:
         uid = f"lock_tt_{temp:g}c_{vdd:.2f}v".replace("lock_tt", f"lock_{corner}") if corner != "tt" else f"lock_tt_{temp:g}c_{vdd:.2f}v"
@@ -354,9 +391,9 @@ def lock_record(results: dict) -> str:
             lines.append(f"| {corner}/{temp:g} C/{vdd:.2f} V | missing |"); continue
         m = r["measurements"]
         fc, zeta, wn = (float("nan"),) * 3
-        if m.get("kvco") and m.get("c1") and m.get("c2") and m.get("r_lf") and m.get("i_up"):
-            icp = 0.5 * (m["i_up"] + m["i_dn"])
-            fc, zeta, wn = loopmath.loop(icp, m["kvco"], m["r_lf"], m["c1"], m["c2"], 5)
+        if m.get("kvco") and m.get("c1") and m.get("c2") and m.get("r_lf"):
+            # the drawn pump current: i_up / i_dn are peaks that catch the switch-on spike
+            fc, zeta, wn = loopmath.loop(loopmath.ICP, m["kvco"], m["r_lf"], m["c1"], m["c2"], 5)
         lines.append(
             f"| {corner}/{temp:g} C/{vdd:.2f} V | {_f(m.get('t_lock_rel', float('nan')) * 1e6, 3)} | "
             f"{_f(m.get('dt0_mean', float('nan')) * 1e9, 3)} / {_f(m.get('dt0_maxabs', float('nan')) * 1e9, 3)} | "
@@ -382,14 +419,14 @@ def lock_record(results: dict) -> str:
                    else "rings or does not lock: " + "; ".join(report.describe_failure(f) for f in r["failures"] + [{"measurement": "", "kind": "", "note": r["message"]}] * (r["status"] != "ok")))
         fc, zeta = (float("nan"), float("nan"))
         if m.get("kvco") and m.get("c1") and m.get("c2"):
-            fc, zeta, _ = loopmath.loop(0.5e-6, m["kvco"], 0.0, m["c1"], m["c2"], 5)
+            fc, zeta, _ = loopmath.loop(loopmath.ICP, m["kvco"], 0.0, m["c1"], m["c2"], 5)
         lines.append(f"| {corner}/{temp:g} C/{vdd:.2f} V | {_f((m.get('t_lock_rel') or float('nan')) * 1e6, 3)} | "
                      f"{_f((m.get('dt0_maxabs') or float('nan')) * 1e9, 3)} | {_f(m.get('f_err_ppm'), 4)} | "
                      f"{_f(fc / 1e3 if fc == fc else float('nan'), 3)}, {_f(zeta, 3)} | {verdict} |")
     lines += ["", "## Environment", "",
               f"- ngspice-{results['engine']} on the batch fleet; PDK stamp "
               f"{(results['environment'].get('pdk') or {}).get('stamp_text', 'not reported')}",
-              f"- Design: design/clock_multiplier/vco.spice and pll.spice at `{git_short()}`; "
+              f"- Design: design/clock_multiplier/vco.spice and pll.spice at `{results['head']}`; "
               "schematic netlists, ideal 50 MHz reference and 50 uA bias input.",
               "- Per-unit raw streams and decks: `_build/` (git-ignored) and the fleet job.", ""]
     return "\n".join(lines) + "\n"
@@ -398,7 +435,7 @@ def lock_record(results: dict) -> str:
 def jitter_record(results: dict) -> str:
     rows = results["units"]
     lines = [f"# {RECORD_ID} -- jitter of the locked 125 MHz clock (DR-0004, the multiplier's part of row 13)", "",
-             "**Status**: " + ("pass" if all(r["status"] == "ok" and not r["failures"] for r in rows.values()) else "fail"),
+             "**Status**: " + ("pass" if campaign_passes("jitter", results) else "fail"),
              "**Experiment**: clk-mult-jitter",
              "**Claim**: None -- the clock multiplier's contribution to row 13's jitter on the schematic "
              "netlist with injected thermal noise. Interim per spec 2.3; it is not row 13 at the MDI and "
@@ -453,12 +490,15 @@ def collect(group: str) -> int:
     records = SIM / experiment / "records"
     records.mkdir(parents=True, exist_ok=True)
     text = (lock_record if group == "lock" else jitter_record)(results)
-    (records / f"{RECORD_ID}.md").write_text(text)
-    (records / f"{RECORD_ID}.json").write_text(json.dumps(results, indent=1, default=str) + "\n")
+    # exclusive creation: a record is append-only evidence, never overwritten
+    with (records / f"{RECORD_ID}.md").open("x") as out:
+        out.write(text)
+    with (records / f"{RECORD_ID}.json").open("x") as out:
+        out.write(json.dumps(results, indent=1, default=str) + "\n")
     print(f"wrote {records / (RECORD_ID + '.md')}")
     for uid, r in results["units"].items():
         print(f"{uid:28s} {r['status']:7s} " + ("; ".join(report.describe_failure(f) for f in r["failures"]) or r["message"]))
-    return 0 if all(r["status"] == "ok" for r in results["units"].values()) else 1
+    return 0 if campaign_passes(group, results) else 1
 
 
 def record_pending(group: str, job: str) -> int:
@@ -467,7 +507,12 @@ def record_pending(group: str, job: str) -> int:
     experiment = GROUPS[group][0]
     records = SIM / experiment / "records"
     records.mkdir(parents=True, exist_ok=True)
-    decks = json.loads((BUILD / REQUEST.format(group=group)).read_text())["decks"]
+    receipt = read_submit(group)
+    if receipt["job_id"] != job:
+        raise SystemExit(f"{job} is not the submitted job {receipt['job_id']}")
+    attempt = BUILD / receipt["attempt"]
+    decks = json.loads((attempt / REQUEST.format(group=group)).read_text())["decks"]
+    head = json.loads((attempt / "frozen.json").read_text())["head"]
     import hashlib
     lines = [f"# {RECORD_ID} -- {group} of the clock multiplier: launched, no units returned", "",
              "**Status**: error (pending on the batch fleet)", f"**Experiment**: {experiment}",
@@ -477,12 +522,14 @@ def record_pending(group: str, job: str) -> int:
              f"- Staged decks ({len(decks)}): " + ", ".join(d["id"] for d in decks) + ".",
              "- Deck digests (sha256 of `_build/stage/<group>/<uid>.deck.spice`):", ""]
     for d in decks:
-        path = STAGE / group / f"{d['id']}.deck.spice"
+        path = attempt / group / f"{d['id']}.deck.spice"
         digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16] if path.is_file() else "staged"
         lines.append(f"  - `{d['id']}`: {digest}")
-    lines += ["", f"- Design: design/clock_multiplier/vco.spice and pll.spice at `{git_short()}`.", ""]
-    (records / f"{RECORD_ID}.md").write_text("\n".join(lines) + "\n")
-    (records / f"{RECORD_ID}.json").write_text(json.dumps({"status": "pending", "job": job, "units": {}}, indent=1) + "\n")
+    lines += ["", f"- Design: design/clock_multiplier/vco.spice and pll.spice at `{head}`.", ""]
+    with (records / f"{RECORD_ID}.md").open("x") as out:
+        out.write("\n".join(lines) + "\n")
+    with (records / f"{RECORD_ID}.json").open("x") as out:
+        out.write(json.dumps({"status": "pending", "job": job, "units": {}}, indent=1) + "\n")
     print(f"wrote {records / (RECORD_ID + '.md')}")
     return 1
 

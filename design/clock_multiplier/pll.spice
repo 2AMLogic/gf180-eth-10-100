@@ -10,7 +10,8 @@
 * gates the oscillator's tails. The eight buffered CMOS phases CLK0..CLK7 are
 * the block's output; the raw differential phases PH0..PH7 are brought out
 * for the CDR and for the benches, and so are the two filter nodes, VCTL
-* (the oscillator's) and CPI (the pump's), for a test pad or a clamp. VSENSE is
+* (pump output and oscillator control) and VZ (between R and C1), for a test
+* pad or a clamp. VSENSE is
 * a 0 V source in series with the pump output so a bench can read the pump
 * current; it has no electrical effect.
 
@@ -86,13 +87,14 @@ XNB na rst_n clr vdd vss pll_nand2
 * Current mirrors keyed to the bias entry: NB is the NMOS mirror gate, PB the
 * PMOS one. The sink (DN high) and the source (UP high) each put a mirror
 * device at the supply side and a switch at the output, so the mirror stays
-* in saturation over the whole control range. 1:100 against the 50 uA
-* reference: 0.5 uA either way.
+* in saturation over the whole control range. 1:16 against the 50 uA
+* reference: 3.125 uA either way (about 2 pi x 0.5 uA; a tri-state detector's
+* average gain is Icp / 2 pi per radian).
 .subckt pll_cp up dn nb pb out vdd vss
 XIUP up upb vdd vss pll_inv
-MNL out nb ns vss nfet_03v3 w=2u l=10u
+MNL out nb ns vss nfet_03v3 w=12.5u l=10u
 MNS ns dn vss vss nfet_03v3 w=2u l=0.5u
-MPL ps pb vdd vdd pfet_03v3 w=4u l=10u
+MPL ps pb vdd vdd pfet_03v3 w=25u l=10u
 MPS out upb ps vdd pfet_03v3 w=4u l=0.5u
 .ends pll_cp
 
@@ -108,13 +110,15 @@ MBP pb pb vdd vdd pfet_03v3 w=40u l=1u
 
 * --------------------------------------------------------------- loop filter
 
-* Series R between the pump node and VCTL, C1 at the pump node, C2 at VCTL.
+* Type-II filter: the pump drives VCTL itself; VCTL carries C2 to ground and,
+* in parallel, the series branch R (VCTL to VZ) and C1 (VZ to ground):
+* Z = (R + 1/sC1) || 1/sC2 at the oscillator's control pin.
 * As drawn: R 25 kohm (ppolyf_u_3k, 8.33 squares), C1 68 pF and C2 6.8 pF
-* (cap_mim_2f0_m3m4_noshield, 2 fF/um2), about 0.019 mm2 of MIM.
-.subckt pll_lf in out vss
-XR out in vss ppolyf_u_3k r_width=2u r_length=16.1u m=1
-XC1 in vss cap_mim_2f0_m3m4_noshield c_width=184u c_length=184.9u m=1
-XC2 out vss cap_mim_2f0_m3m4_noshield c_width=60u c_length=56.7u m=1
+* (cap_mim_2f0_m3m4_noshield, 2 fF/um2), about 0.0374 mm2 of MIM plates.
+.subckt pll_lf vctl vz vss
+XR vctl vz vss ppolyf_u_3k r_width=2u r_length=16.1u m=1
+XC1 vz vss cap_mim_2f0_m3m4_noshield c_width=184u c_length=184.9u m=1
+XC2 vctl vss cap_mim_2f0_m3m4_noshield c_width=60u c_length=56.7u m=1
 .ends pll_lf
 
 * ------------------------------------------------------------------- dividers
@@ -158,7 +162,7 @@ XI2 a out vdd vss pll_inv p_wn=4u p_wp=10u
 
 * -------------------------------------------------------------------- top level
 
-.subckt clock_multiplier ref iref rst_n vdd vss vctl cpi ph0 ph1 ph2 ph3 ph4 ph5 ph6 ph7
+.subckt clock_multiplier ref iref rst_n vdd vss vctl vz ph0 ph1 ph2 ph3 ph4 ph5 ph6 ph7
 + clk0 clk1 clk2 clk3 clk4 clk5 clk6 clk7
 XIR rst_n rst vdd vss pll_inv
 MBN iref iref vss vss nfet_03v3 w=20u l=1u
@@ -176,6 +180,6 @@ XB7 ph7 ph3 iref clk7 vdd vss pll_phbuf
 XD5 clk0 rst fb vdd vss pll_div5
 XP refd fb rst_n up dn vdd vss pll_pfd
 XC up dn iref pb cpo vdd vss pll_cp
-VSENSE cpo cpi 0
-XLF cpi vctl vss pll_lf
+VSENSE cpo vctl 0
+XLF vctl vz vss pll_lf
 .ends clock_multiplier
