@@ -149,12 +149,12 @@ def cells_deck(tmp_path: Path, body: str) -> str:
     deck.write_text("\n".join(header + [body, ".control", "tran 50p 240n",
                                          "set numdgt=8", "set wr_singlescale",
                                          "wrdata out.txt " + " ".join(
-                                             f"v({n})" for n in ("clk", "o5", "o2", "up", "dn", "iref", "pb")),
+                                             f"v({n})" for n in ("clk", "o5", "o2", "up", "dn", "iref", "pb", "ph")),
                                          ".endc", ".end"]) + "\n")
     done = subprocess_run(runner.NGSPICE, "-b", str(deck), cwd=tmp_path)
     assert "Error" not in done, done
     rows = [[float(x) for x in line.split()] for line in (tmp_path / "out.txt").read_text().splitlines()[1:]]
-    names = ("time", "clk", "o5", "o2", "up", "dn", "iref", "pb")
+    names = ("time", "clk", "o5", "o2", "up", "dn", "iref", "pb", "ph")
     return {n: [r[i] for r in rows] for i, n in enumerate(names)}
 
 
@@ -181,6 +181,8 @@ def test_the_dividers_detector_and_bias_entry_behave(tmp_path):
         "vfb fb 0 pulse(0 3.3 7n 0.2n 0.2n 19n 40n)", "vref ref 0 pulse(0 3.3 27n 0.2n 0.2n 19n 40n)",
         "vrstn rst_n 0 3.3", "xp ref fb rst_n up dn vdd 0 pll_pfd",
         "i1 0 iref 50u", "mbn iref iref 0 0 nfet_03v3 w=20u l=1u", "xb iref pb vdd 0 pll_bias",
+        "vp pp 0 sin(2.5 0.2 125meg)", "vm pm 0 sin(2.5 -0.2 125meg)",
+        "xph pp pm iref ph vdd 0 pll_phbuf",
     ]))
     r5 = crossings(w["time"], w["o5"])
     r2 = crossings(w["time"], w["o2"])
@@ -193,6 +195,10 @@ def test_the_dividers_detector_and_bias_entry_behave(tmp_path):
     assert at(w["time"], w["dn"], 20e-9) > 2.5
     # bias entry: IREF one diode drop up, the PMOS mirror node a diode drop below the rail
     assert 0.7 < w["iref"][-1] < 1.0 and 2.0 < w["pb"][-1] < 2.6
+    # phase buffer: OUT follows INP (pp peaks at 2 ns + 8k ns, troughs at 6 ns + 8k ns)
+    for k in (2, 3, 4):
+        assert at(w["time"], w["ph"], (2 + 8 * k) * 1e-9) > 2.5
+        assert at(w["time"], w["ph"], (6 + 8 * k) * 1e-9) < 0.8
 
 
 def test_the_detector_gain_includes_one_over_two_pi():

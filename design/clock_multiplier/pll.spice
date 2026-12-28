@@ -112,7 +112,8 @@ MBP pb pb vdd vdd pfet_03v3 w=40u l=1u
 * Type-II filter: the pump drives VCTL itself; VCTL carries C2 to ground and,
 * in parallel, the series branch R (VCTL to VZ) and C1 (VZ to ground):
 * Z = (R + 1/sC1) || 1/sC2 at the oscillator's control pin.
-* As drawn: R 25 kohm (ppolyf_u_3k, 8.33 squares), C1 68 pF and C2 6.8 pF
+* As drawn: R 25 kohm (ppolyf_u_3k, drawn 2 x 16.1 um: 8.05 squares, the
+* rest of the value coming from the model's width and length corrections), C1 68 pF and C2 6.8 pF
 * (cap_mim_2f0_m3m4_noshield, 2 fF/um2), about 0.0374 mm2 of MIM plates.
 .subckt pll_lf vctl vz vss
 XR vctl vz vss ppolyf_u_3k r_width=2u r_length=16.1u m=1
@@ -150,8 +151,8 @@ XF2 d2 clk rst out vdd vss pll_dff
 * is a 1:2 copy of the 50 uA reference (25 uA). Eight identical buffers, one
 * per phase, keep the ring's loading symmetric.
 .subckt pll_phbuf inp inn nb out vdd vss
-MN1 op inn tail vss nfet_03v3 w=2u l=0.5u
-MN2 on inp tail vss nfet_03v3 w=2u l=0.5u
+MN1 op inp tail vss nfet_03v3 w=2u l=0.5u
+MN2 on inn tail vss nfet_03v3 w=2u l=0.5u
 MT tail nb vss vss nfet_03v3 w=10u l=1u
 MP1 op op vdd vdd pfet_03v3 w=3u l=1u
 MP2 on op vdd vdd pfet_03v3 w=3u l=1u

@@ -57,7 +57,6 @@ IREF = 50e-6           # the bias generator's unit current
 VC_LO = 0.9            # the control range's floor (DR-0002 M4): the unlocked start
 T_EDGE = 0.5e-9        # reference edge time
 T_RST = 50e-9          # RST_N release
-C_MIM = 1.99e-3 * 1e12 * 1e-12  # fF per um2 -> pF per um2 of the MIM model's plateau
 # lock deck. Every window is placed from the step time so a shorter debug run
 # keeps the same shape.
 PHASE_TOL = 2e-9
