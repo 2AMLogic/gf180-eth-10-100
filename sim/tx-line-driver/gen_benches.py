@@ -22,6 +22,10 @@ pre-driver's pull-up mirror and clamp at each polarity's hold (where the sink
 current per unit comes from), and the signed terminal voltages of every 3.3 V
 device of the pre-driver, the mode gates, the top-level mirror and one bit
 cell per mode (row 26; the earlier records tabulated the output sinks only).
+The trim sweep additionally takes, per code, every output sink's signed VGD
+and the pin's peak and valley over that code's slot (issue #142): the whole-
+trace extrema cannot say at which code an excursion happens, nor separate the
+reference current, the code and the load swing that add up to it.
 sim/bias-gen/gen_benches.py builds the real-bias twins from this module's
 main(), so they carry the same probes.  The MLT-3 bench also times the
 gate-drive path (issue #144, ``gate_drive``): the pre-driver output, the
@@ -148,6 +152,38 @@ def terminal(mode: str, pol: str) -> dict:
 
 def term_checks(mode: str, pol: str) -> dict:
     return sink_probes(mode, pol)[1]
+
+
+#: The four output sinks: (tag, gate node, drain pin).  Their signed VGD is
+#: brought out as a node so a `.meas ... FROM/TO` can take it per code.
+SINKS = (("100p", "vgp100", "txp"), ("100n", "vgn100", "txn"),
+         ("10p", "vgp10", "txp"), ("10n", "vgn10", "txn"))
+#: The trim sweep's slot: one code takes PER ns, a + and a - half of SLOT.
+SLOT = 100.0
+PER = 2 * SLOT
+
+
+def sink_vgd_sources() -> list[str]:
+    """B-sources holding each output sink's signed VGD (issue #142)."""
+    return [f"Bvgd{tag} vgd{tag} 0 V='v(xdut.{g})-v({d})'" for tag, g, d in SINKS]
+
+
+def code_terminals(phase: str, t0: float, analyses: list[str], measure: dict) -> None:
+    """Per code of the ``phase`` sweep, over the code's whole slot: every
+    sink's signed VGD minimum, and the pin's peak (the floating end, which a
+    parked sink's gate at vss sees as -VGD) and valley (the driven end).  The
+    parked mode's sinks are included: their gates sit at vss while the other
+    mode drives the shared pins."""
+    for c in range(64):
+        lo, hi = t0 + c * PER, t0 + (c + 1) * PER
+        for tag, _, _ in SINKS:
+            name = f"vgd{phase}_{tag}_c{c}"
+            analyses.append(f"meas tran {name} MIN v(vgd{tag}) FROM={lo:g}n TO={hi:g}n")
+            measure[name] = name
+        for key, fn in (("vpk", "MAX"), ("vly", "MIN")):
+            name = f"{key}{phase}_c{c}"
+            analyses.append(f"meas tran {name} {fn} v(txp) FROM={lo:g}n TO={hi:g}n")
+            measure[name] = name
 
 
 #: Probe the pre-driver of each driven side at its first qualifying hold.
@@ -515,8 +551,6 @@ def main(real_bias: bool = False) -> None:
           lines, analyses, measure, checks, {"code100": 0, "code10": 32})
 
     # ---- trim sweep ----------------------------------------------------------
-    SLOT = 100.0
-    PER = 2 * SLOT
     T0_100 = en
     T0_10 = 13_200.0 + startup + mode_wait
     T_END = T0_10 + 64 * PER + 100
@@ -540,6 +574,8 @@ def main(real_bias: bool = False) -> None:
         pwl("Vnon", "non", "0", segs_n),
         f"Bcode code 0 V='max(0,min(63,floor((time-{T0_100:g}n)/{PER:g}n)))'",
         f"Bcode10 code10 0 V='max(0,min(63,floor((time-{T0_10:g}n)/{PER:g}n)))'",
+        "* Each output sink's signed VGD as a node, taken per code below (issue #142).",
+        *sink_vgd_sources(),
     ]
     lines += bit_sources("100", "v(code)") + bit_sources("10", "v(code10)")
     measure, analyses = {}, [f"tran 1n {T_END:g}n 0 1n", "let mdi = v(mdi_p) - v(mdi_m)"]
@@ -549,6 +585,7 @@ def main(real_bias: bool = False) -> None:
                 name = f"c{mode}_{c}_{pol}"
                 analyses.append(f"meas tran {name} FIND v(mdi) AT={t0 + c * PER + off:g}n")
                 measure[name] = name
+        code_terminals(mode, t0, analyses, measure)
     checks = {f"c{m}_63_pos": {"min": 0.1, "description": "the top code of each mode drives the load: the sweep reached its last code"} for m in ("100", "10")}
     # The sinks' signed terminals over the whole sweep: its top codes take the pins further than traffic does.
     for mode in ("100", "10"):

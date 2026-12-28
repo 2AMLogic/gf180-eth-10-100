@@ -35,7 +35,6 @@ import importlib.util
 import json
 import os
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -66,7 +65,6 @@ BUILD = HERE / "_build"
 STAGE = BUILD / "stage"
 OUT = BUILD / "fleet"
 RECORDS = HERE / "records"
-CAPACITY_WAIT_S = 600
 #: (per-unit timeout s, decks per fleet job, decks run at once on a job's
 #: instance). A frame of 1024 bits takes about 80 s here; the timeout is
 #: 15x that. 16 decks in two waves of 8 x 1200 s fit the 3600 s whole-job bound.
@@ -193,15 +191,11 @@ def stage() -> Path:
 
 
 def submit(request_path: Path) -> int:
-    cmd = ["klt", "sim", str(request_path), "--backend", "batch", "--wait-for-capacity", str(CAPACITY_WAIT_S),
-           "--max-units-per-job", str(DECKS_PER_JOB), "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS),
-           "--format", "json", "-o", str(OUT), "--report-out", str(BUILD / "fleet-report.json")]
-    transcript = BUILD / "fleet-transcript.log"
-    with open(transcript, "w") as fh:
-        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
-    (BUILD / "fleet-stdout.json").write_text(done.stdout)
-    print(f"klt sim exit {done.returncode}; transcript {transcript}")
-    return done.returncode
+    code, _ = batch.run_fleet(
+        request_path, REPO, outdir=OUT, report_path=BUILD / "fleet-report.json",
+        transcript=BUILD / "fleet-transcript.log", stdout_path=BUILD / "fleet-stdout.json",
+        job_flags=("--max-units-per-job", str(DECKS_PER_JOB), "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS)))
+    return code
 
 
 def run_local(unit: str) -> int:
