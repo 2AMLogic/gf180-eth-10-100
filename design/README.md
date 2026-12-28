@@ -393,3 +393,17 @@ that uses it through the manifest's `subckts`:
   `vco` (four stages, eight phases, one control pin) and `vco_delay_cell`
   (NMOS pair, PMOS diode loads, cross-coupled PMOS latch). Sizing is the
   `.param` line in the cell. Simulated open-loop by `sim/vco-tuning/`.
+- [`clock_multiplier/pll.spice`](clock_multiplier/pll.spice) — the loop that
+  closes around it ([DR-0004](../spec/decision-records/DR-0004-clock-multiplier-loop.md)):
+  `pll_inv`/`pll_nand2`/`pll_nor2`/`pll_tg`/`pll_mux2`/`pll_dff` (3.3 V CMOS
+  logic, a transmission-gate master-slave flip-flop with an asynchronous
+  clear), `pll_pfd` (tri-state phase-frequency detector), `pll_cp` (0.5 µA
+  pump, a 1:100 copy of the 50 µA unit on `IREF`, the NMOS diode `MBN` at the
+  top level), `pll_lf` (25 kΩ `ppolyf_u_3k`, 68 pF and 6.8 pF MIM),
+  `pll_div2`, `pll_div5` (000, 001, 010, 011, 100), `pll_phbuf` (one
+  differential-to-CMOS phase buffer; eight keep the ring symmetric) and the
+  top `clock_multiplier` with ports `ref iref rst_n vdd vss vctl cpi ph0..7
+  clk0..7`. `VSENSE` is a 0 V source in series with the pump output so a bench
+  can read the pump current. The phase buffers load the ring by about a
+  quarter of its frequency (DR-0004 L2). Simulated closed-loop by
+  `sim/clk-mult/`. Sizing is each cell's device line.

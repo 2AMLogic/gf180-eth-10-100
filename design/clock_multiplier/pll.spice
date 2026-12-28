@@ -1,0 +1,181 @@
+* gf180-eth-10-100 -- clock multiplier, loop blocks (DR-0004)
+*
+* Hand-netlisted schematic netlist (no xschem capture yet): the phase-frequency
+* detector, the charge pump, the loop filter, the reference and feedback
+* dividers, the bias entry and the phase buffers that close the loop around
+* the oscillator of vco.spice (DR-0002). Every device is a 3.3 V one.
+*
+* Top: 50 MHz on REF is divided by 2 and compared with the 125 MHz clock
+* divided by 5; the pump charges a passive R-C1-C2 filter whose node VCTL
+* gates the oscillator's tails. The eight buffered CMOS phases CLK0..CLK7 are
+* the block's output; the raw differential phases PH0..PH7 are brought out
+* for the CDR and for the benches, and so are the two filter nodes, VCTL
+* (the oscillator's) and CPI (the pump's), for a test pad or a clamp. VSENSE is
+* a 0 V source in series with the pump output so a bench can read the pump
+* current; it has no electrical effect.
+
+* ---------------------------------------------------------------- logic cells
+
+.subckt pll_inv a y vdd vss
+.param p_wn=1u p_wp=2.5u p_l=0.3u
+MN y a vss vss nfet_03v3 w={p_wn} l={p_l}
+MP y a vdd vdd pfet_03v3 w={p_wp} l={p_l}
+.ends pll_inv
+
+.subckt pll_nand2 a b y vdd vss
+.param p_l=0.3u
+MN1 y a n1 vss nfet_03v3 w=2u l={p_l}
+MN2 n1 b vss vss nfet_03v3 w=2u l={p_l}
+MP1 y a vdd vdd pfet_03v3 w=2.5u l={p_l}
+MP2 y b vdd vdd pfet_03v3 w=2.5u l={p_l}
+.ends pll_nand2
+
+.subckt pll_nor2 a b y vdd vss
+.param p_l=0.3u
+MN1 y a vss vss nfet_03v3 w=1u l={p_l}
+MN2 y b vss vss nfet_03v3 w=1u l={p_l}
+MP1 y a n1 vdd pfet_03v3 w=5u l={p_l}
+MP2 n1 b vdd vdd pfet_03v3 w=5u l={p_l}
+.ends pll_nor2
+
+* Transmission gate, on while EN is high.
+.subckt pll_tg a b en enb vdd vss
+.param p_l=0.3u
+MN a en b vss nfet_03v3 w=1u l={p_l}
+MP a enb b vdd pfet_03v3 w=2.5u l={p_l}
+.ends pll_tg
+
+* 2:1 multiplexer: Y = SEL ? B : A.
+.subckt pll_mux2 a b sel y vdd vss
+XI sel selb vdd vss pll_inv
+XT0 a y selb sel vdd vss pll_tg
+XT1 b y sel selb vdd vss pll_tg
+.ends pll_mux2
+
+* Master-slave flip-flop: Q takes D at CLK's rising edge; CLR (active high)
+* clears Q asynchronously. Master open while CLK is low, slave while high.
+.subckt pll_dff d clk clr q vdd vss
+XICK clk clkb vdd vss pll_inv
+XTM d mi clkb clk vdd vss pll_tg
+XIM mi mb vdd vss pll_inv
+XIF mb mfb vdd vss pll_inv
+XTF mfb mi clk clkb vdd vss pll_tg
+XTS mb si clk clkb vdd vss pll_tg
+XIS si q vdd vss pll_inv p_wn=2u p_wp=5u
+XIF2 q sfb vdd vss pll_inv
+XTF2 sfb si clkb clk vdd vss pll_tg
+MCLR1 mi clr vss vss nfet_03v3 w=4u l=0.3u
+MCLR2 q clr vss vss nfet_03v3 w=4u l=0.3u
+.ends pll_dff
+
+* ------------------------------------------------------------- phase detector
+
+* Tri-state phase-frequency detector. UP is set by a REF rising edge and DN
+* by an FB rising edge; both are cleared when both are high, or while RST_N
+* is low. UP and DN are high-active pulses whose width is the phase error
+* plus the reset-path delay.
+.subckt pll_pfd ref fb rst_n up dn vdd vss
+XD1 vdd ref clr up vdd vss pll_dff
+XD2 vdd fb clr dn vdd vss pll_dff
+XNA up dn na vdd vss pll_nand2
+XNB na rst_n clr vdd vss pll_nand2
+.ends pll_pfd
+
+* --------------------------------------------------------------- charge pump
+
+* Current mirrors keyed to the bias entry: NB is the NMOS mirror gate, PB the
+* PMOS one. The sink (DN high) and the source (UP high) each put a mirror
+* device at the supply side and a switch at the output, so the mirror stays
+* in saturation over the whole control range. 1:100 against the 50 uA
+* reference: 0.5 uA either way.
+.subckt pll_cp up dn nb pb out vdd vss
+XIUP up upb vdd vss pll_inv
+MNL out nb ns vss nfet_03v3 w=2u l=10u
+MNS ns dn vss vss nfet_03v3 w=2u l=0.5u
+MPL ps pb vdd vdd pfet_03v3 w=4u l=10u
+MPS out upb ps vdd pfet_03v3 w=4u l=0.5u
+.ends pll_cp
+
+* ------------------------------------------------------------------ bias entry
+
+* The PMOS side of the bias: a 1:1 copy of the NMOS mirror node NB feeds a PMOS
+* diode for the pump's source mirror. The NMOS diode itself is the top level's
+* bias entry (MBN on IREF).
+.subckt pll_bias nb pb vdd vss
+MNB pb nb vss vss nfet_03v3 w=20u l=1u
+MBP pb pb vdd vdd pfet_03v3 w=40u l=1u
+.ends pll_bias
+
+* --------------------------------------------------------------- loop filter
+
+* Series R between the pump node and VCTL, C1 at the pump node, C2 at VCTL.
+* As drawn: R 25 kohm (ppolyf_u_3k, 8.33 squares), C1 68 pF and C2 6.8 pF
+* (cap_mim_2f0_m3m4_noshield, 2 fF/um2), about 0.019 mm2 of MIM.
+.subckt pll_lf in out vss
+XR out in vss ppolyf_u_3k r_width=2u r_length=16.1u m=1
+XC1 in vss cap_mim_2f0_m3m4_noshield c_width=184u c_length=184.9u m=1
+XC2 out vss cap_mim_2f0_m3m4_noshield c_width=60u c_length=56.7u m=1
+.ends pll_lf
+
+* ------------------------------------------------------------------- dividers
+
+* Divide by 2: REF_CLK at 50 MHz to the 25 MHz comparison clock.
+.subckt pll_div2 clk rst out vdd vss
+XFF qb clk rst out vdd vss pll_dff
+XIQ out qb vdd vss pll_inv
+.ends pll_div2
+
+* Divide by 5: the 125 MHz clock counts 000, 001, 010, 011, 100 and back;
+* OUT (Q2) rises once every five clock cycles.
+*   D0 = Q2 NOR Q0,  D1 = Q0 XOR Q1 (a multiplexer),  D2 = Q0 AND Q1.
+.subckt pll_div5 clk rst out vdd vss
+XN0 out q0 d0 vdd vss pll_nor2
+XIQ1 q1 q1b vdd vss pll_inv
+XM1 q1 q1b q0 d1 vdd vss pll_mux2
+XNA q0 q1 na vdd vss pll_nand2
+XIA na d2 vdd vss pll_inv
+XF0 d0 clk rst q0 vdd vss pll_dff
+XF1 d1 clk rst q1 vdd vss pll_dff
+XF2 d2 clk rst out vdd vss pll_dff
+.ends pll_div5
+
+* ------------------------------------------------------------ phase buffers
+
+* Differential-to-CMOS buffer for one oscillator phase (DR-0002 M3). The pair
+* takes the phase and its complement at the ring's common mode, a PMOS mirror
+* loads it and two inverters restore the rails; OUT rises with INP. The tail
+* is a 1:2 copy of the 50 uA reference (25 uA). Eight identical buffers, one
+* per phase, keep the ring's loading symmetric.
+.subckt pll_phbuf inp inn nb out vdd vss
+MN1 op inn tail vss nfet_03v3 w=2u l=0.5u
+MN2 on inp tail vss nfet_03v3 w=2u l=0.5u
+MT tail nb vss vss nfet_03v3 w=10u l=1u
+MP1 op op vdd vdd pfet_03v3 w=3u l=1u
+MP2 on op vdd vdd pfet_03v3 w=3u l=1u
+XI1 on a vdd vss pll_inv
+XI2 a out vdd vss pll_inv p_wn=4u p_wp=10u
+.ends pll_phbuf
+
+* -------------------------------------------------------------------- top level
+
+.subckt clock_multiplier ref iref rst_n vdd vss vctl cpi ph0 ph1 ph2 ph3 ph4 ph5 ph6 ph7
++ clk0 clk1 clk2 clk3 clk4 clk5 clk6 clk7
+XIR rst_n rst vdd vss pll_inv
+MBN iref iref vss vss nfet_03v3 w=20u l=1u
+XB iref pb vdd vss pll_bias
+XD2 ref rst refd vdd vss pll_div2
+XV vdd vss vctl ph0 ph1 ph2 ph3 ph4 ph5 ph6 ph7 vco
+XB0 ph0 ph4 iref clk0 vdd vss pll_phbuf
+XB1 ph1 ph5 iref clk1 vdd vss pll_phbuf
+XB2 ph2 ph6 iref clk2 vdd vss pll_phbuf
+XB3 ph3 ph7 iref clk3 vdd vss pll_phbuf
+XB4 ph4 ph0 iref clk4 vdd vss pll_phbuf
+XB5 ph5 ph1 iref clk5 vdd vss pll_phbuf
+XB6 ph6 ph2 iref clk6 vdd vss pll_phbuf
+XB7 ph7 ph3 iref clk7 vdd vss pll_phbuf
+XD5 clk0 rst fb vdd vss pll_div5
+XP refd fb rst_n up dn vdd vss pll_pfd
+XC up dn iref pb cpo vdd vss pll_cp
+VSENSE cpo cpi 0
+XLF cpi vctl vss pll_lf
+.ends clock_multiplier

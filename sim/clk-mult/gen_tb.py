@@ -1,0 +1,584 @@
+#!/usr/bin/env python3
+"""Generate the closed-loop benches of the 125 MHz clock multiplier (DR-0004, #131).
+
+Writes ``sim/clk-mult-lock/testbench/`` and ``sim/clk-mult-jitter/testbench/``
+(``tb.json`` and the netlist fragment each) from one stimulus definition, so
+the decks, their measurements and the negative-control variants cannot drift
+apart. Never edit the outputs by hand: re-run ``python3 sim/clk-mult/gen_tb.py``.
+
+Both decks close the loop of ``design/clock_multiplier`` (``vco.spice`` and
+``pll.spice``) around an ideal 50 MHz CMOS reference and an ideal 50 uA
+reference current, from a quiet start (every source at zero, the supply ramps
+in 20 ns, no ``.ic``, no ``uic``).
+
+``clk-mult-lock`` -- one long transient per point, starting unlocked with the
+loop filter at 0 V:
+
+* lock time from a pulse-width discriminator (``Bgl``): ``g`` is high while
+  ``RST_N`` is low or while an UP or DN pulse has lasted ``lock_tol`` (an
+  ideal delay line holds the pulse back by ``lock_tol``); ``t_lock`` is the
+  last falling edge of ``g``, after which every pump pulse is shorter than
+  ``lock_tol``;
+* the comparison phase error over 64 cycles before the step and 128 cycles
+  after it, the control-voltage ripple, the pump charge and current in the
+  last pulses, the mean clock period in lock and the eight-phase spacing;
+* a 1.5 ns step on the reference at ``t_step`` (the loop's own response);
+* the oscillator gain at the locked point: the loop is held off (``RST_N``
+  low, pump tri-stated) and a 1 uA current is stepped into the filter;
+* the filter's resistor and both capacitors measured on copies inside the
+  deck, and the delay cell's output-referred noise current at the locked
+  operating point from ``.noise`` with a 1 A AC probe (what sizes the
+  ``trnoise`` sources of the jitter deck).
+
+``clk-mult-jitter`` -- the same loop started from the locked control voltage
+(a clamp released at 50 ns), with one ``trnoise`` current source on every
+oscillator phase node, the 50 % crossings of CLK0 over 2047 periods and the
+residuals against the 8 ns timing grid (row 13's definition, applied to the
+multiplier's clock). ``na`` 0 is the noise-off numerical-floor control and a
+smaller ``tmax`` the timestep control.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+
+SIM = Path(__file__).resolve().parents[1]
+DESIGN = "../../../design/clock_multiplier/"
+VCO = DESIGN + "vco.spice"
+PLL = DESIGN + "pll.spice"
+PHASES = 8
+T_REF = 20e-9          # 50 MHz REF_CLK
+T_CMP = 40e-9          # 25 MHz comparison
+T_CLK = 8e-9           # 125 MHz
+IREF = 50e-6           # the bias generator's unit current
+VC_LO = 0.9            # the control range's floor (DR-0002 M4): the unlocked start
+T_EDGE = 0.5e-9        # reference edge time
+T_RST = 50e-9          # RST_N release
+C_MIM = 1.99e-3 * 1e12 * 1e-12  # fF per um2 -> pF per um2 of the MIM model's plateau
+# lock deck. Every window is placed from the step time so a shorter debug run
+# keeps the same shape.
+LOCK_TOL = 3.5e-9      # pump pulse width that still counts as unlocked
+T_STEP = 30e-6         # reference phase step
+STEP = 1.5e-9
+N_PRE = 64             # comparison cycles read before the step
+N_POST = 128           # comparison cycles read after the step
+T_RIPPLE0, T_RIPPLE1 = T_STEP - 5e-6, T_STEP - 1e-6
+T_HOLD = T_STEP + 12e-6  # the loop is held off from here (RST_N low)
+T_K0, T_K1 = T_HOLD + 0.5e-6, T_HOLD + 2e-6
+T_INJ0, T_INJ1, I_INJ = T_HOLD + 2e-6, T_HOLD + 4e-6, 1e-6
+T_K2, T_K3 = T_HOLD + 4.5e-6, T_HOLD + 6e-6
+N_KPER = 128           # clock periods per gain measurement
+T_C0, T_C1, I_CAL = T_HOLD + 5.1e-6, T_HOLD + 6.4e-6, 1e-6
+T_STOP = T_HOLD + 6.6e-6
+LOCK_TMAX = 100e-12
+R_WIDTH, R_LENGTH = 2e-6, 16.1e-6  # the filter resistor as drawn (25 kohm at 25 C)
+# jitter deck
+JIT_T_W0 = 14e-6       # the window starts at the first CLK0 edge after this
+JIT_N = 2048           # 2047 periods
+JIT_NT = 100e-12       # trnoise sample interval
+JIT_TMAX = 50e-12
+JIT_TSTOP = JIT_T_W0 + JIT_N * T_CLK + 0.3e-6
+#: Delay cell's output-referred noise current at 10 MHz at tt (standalone `.noise` probe).
+S_IN_TT = 3.8866e-24
+
+
+def _e(x: float) -> str:
+    """``x`` as an ngspice number (no exponent suffix ambiguity)."""
+    return repr(float(x))
+
+
+def ref_clock(t_stop: float, step_at: float | None = None, step: float = 0.0,
+              first: float = 20e-9) -> str:
+    """A PWL 50 MHz CMOS clock with 50 % duty and ``T_EDGE`` edges; every edge
+    at or after ``step_at`` is later by ``step`` (the phase step)."""
+    half = T_REF / 2
+    points = ["0 0", f"{_e(first - T_EDGE / 2)} 0"]
+    t_r = first
+    while t_r < t_stop + T_REF:
+        shift = step if step_at is not None and t_r >= step_at else 0.0
+        t_f = t_r + half
+        rise = t_r + shift
+        fall = t_f + (step if step_at is not None and t_f >= step_at else 0.0)
+        points += [f"{_e(rise + T_EDGE / 2)} {{vdd_val}}", f"{_e(fall - T_EDGE / 2)} {{vdd_val}}",
+                   f"{_e(fall + T_EDGE / 2)} 0"]
+        t_r += T_REF
+    points.append(f"{_e(t_stop + 2 * T_REF)} 0")
+    return "PWL(" + " ".join(points) + ")"
+
+
+def first_refd_rise() -> float:
+    """The first REF-DIV rising edge after ``T_RST``: the divide-by-2 is cleared
+    while RST_N is low, so it rises on the first REF edge after the release."""
+    edges_before = int((T_RST - 20e-9) / T_REF) + 1  # REF edges at 20 ns + j*20 ns
+    return 20e-9 + edges_before * T_REF
+
+
+def cmp_edge(k: int, step: bool = False) -> float:
+    """Nominal time of the k-th REF-DIV rising edge (k from 1), after ``T_RST``."""
+    t = first_refd_rise() + (k - 1) * T_CMP
+    return t + (STEP if step else 0.0)
+
+
+def cmp_index_at(t: float) -> int:
+    """Index of the first REF-DIV rising edge at or after ``t``."""
+    return int((t - first_refd_rise()) / T_CMP) + 1
+
+
+def pwl(points: list[tuple[float, float]]) -> str:
+    return "PWL(" + " ".join(f"{_e(t)} {v}" for t, v in points) + ")"
+
+
+def circuit(freeze_vctl: float | None = None, with_step: bool = True, t_stop: float = T_STOP,
+            na: float = 0.0, noise: bool = False, release: bool = True) -> list[str]:
+    """The shared circuit: supplies, reference, the multiplier and the
+    discriminator. ``freeze_vctl`` clamps both filter nodes to that voltage
+    for the first ``T_RST`` (the near-locked start). ``release`` false holds
+    RST_N low for the whole run: the detector stays cleared and the pump
+    tri-stated, so the oscillator runs free at the clamped voltage (the
+    jitter deck's free-running context)."""
+    lines = [
+        "Vavdd avdd 0 " + pwl([(0, 0), (20e-9, "{vdd_val}"), (t_stop + 1e-6, "{vdd_val}")]),
+        f"Iref 0 iref DC {_e(IREF)}",
+        "Vrst rst_n 0 " + pwl([(0, 0), (T_RST, 0), (T_RST + T_EDGE, "{vdd_val}" if release else 0)]
+                              + ([(T_HOLD, "{vdd_val}"), (T_HOLD + T_EDGE, 0)] if with_step and release else [])
+                              + [(t_stop + 1e-6, (0 if with_step else "{vdd_val}") if release else 0)]),
+        "Vref ref 0 " + ref_clock(t_stop, T_STEP if with_step else None, STEP if with_step else 0.0),
+        "Xdut ref iref rst_n avdd 0 vctl cpi ph0 ph1 ph2 ph3 ph4 ph5 ph6 ph7 "
+        "clk0 clk1 clk2 clk3 clk4 clk5 clk6 clk7 clock_multiplier",
+        "* DC path the design has no need for in the bench: the bleed a pad or a test",
+        "* buffer would give the node; at 1 Gohm it draws 2 pA at the lock point.",
+        "Rbleed vctl 0 1g",
+    ]
+    if noise:
+        lines.append("* output-referred noise current of every delay cell, one source per phase")
+        lines += [f"In{k} ph{k} 0 trnoise({_e(na)} {_e(JIT_NT)} 0 0)" for k in range(PHASES)]
+    if freeze_vctl is not None:
+        lines += [
+            "* near-locked start: the filter is clamped to the lock record's control voltage",
+            "* and released with the reset.",
+            f"Vclamp clamp 0 " + pwl([(0, 0), (20e-9, freeze_vctl), (t_stop + 1e-6, freeze_vctl)]),
+            "Vcl ctl 0 " + pwl([(0, 5), (T_RST, 5), (T_RST + T_EDGE, 0), (t_stop + 1e-6, 0)]),
+            "* both filter nodes, so the resistor carries no current at the release",
+            "Sclamp vctl clamp ctl 0 swclamp",
+            "Sclamp2 cpi clamp ctl 0 swclamp",
+            ".model swclamp sw vt=2.5 vh=0.1 ron=10 roff=1e12",
+        ]
+    if with_step:
+        lines += [
+            "* the gain measurement: a current step into the filter while the loop is held off",
+            "Iinj 0 vctl " + pwl([(0, 0), (T_INJ0, 0), (T_INJ0 + 1e-9, I_INJ), (T_INJ1, I_INJ),
+                                  (T_INJ1 + 1e-9, 0), (t_stop + 1e-6, 0)]),
+        ]
+    vmid = "(vdd_val/2)"
+    lines += [
+        "* pulse-width discriminator: g is high in reset and while UP or DN has lasted lock_tol",
+        "Eup upc 0 xdut.up 0 1",
+        "Edn dnc 0 xdut.dn 0 1",
+        f"Tup upc 0 dup 0 z0=1k td={_e(LOCK_TOL)}",
+        f"Tdn dnc 0 ddn 0 z0=1k td={_e(LOCK_TOL)}",
+        "Rdup dup 0 1k",
+        "Rddn ddn 0 1k",
+        "Bgl g 0 V = ((v(upc)>1.65) && (v(dup)>1.65)) || ((v(dnc)>1.65) && (v(ddn)>1.65)) "
+        "|| (v(rst_n)<0.8) ? 1 : 0",
+    ]
+    if with_step:
+        lines += [
+            "* copies of the filter's resistor and capacitors, measured in the same deck",
+            "Ircal 0 cr_a 10u",
+            "Vrcal cr_b 0 0",
+            f"XR cr_a cr_b 0 ppolyf_u_3k r_width={_e(R_WIDTH)} r_length={_e(R_LENGTH)} m=1",
+            "Iccal1 0 cc1 " + pwl([(0, 0), (T_C0 - 0.1e-6, 0), (T_C0 - 0.099e-6, I_CAL),
+                                   (T_C1 + 0.001e-6, I_CAL), (T_C1 + 0.002e-6, 0), (t_stop + 1e-6, 0)]),
+            "XC1 cc1 0 cap_mim_2f0_m3m4_noshield c_width=184u c_length=184.9u m=1",
+            "Iccal2 0 cc2 " + pwl([(0, 0), (T_C0 - 0.1e-6, 0), (T_C0 - 0.099e-6, I_CAL),
+                                   (T_C1 + 0.001e-6, I_CAL), (T_C1 + 0.002e-6, 0), (t_stop + 1e-6, 0)]),
+            "XC2 cc2 0 cap_mim_2f0_m3m4_noshield c_width=60u c_length=56.7u m=1",
+            "* one delay cell biased at the locked operating point for the .noise calibration",
+            "Vcal calp 0 1.5",
+            "Vcctl ctlc 0 1.5",
+            "Xcal calp calp oc_p oc_n avdd 0 ctlc vco_delay_cell",
+            "Ical oc_p oc_n dc 0 ac 1",
+        ]
+    return lines
+
+
+def scalars_max(names: list[str], prefix: str, analyses: list[str]) -> str:
+    """Balanced ``max(a,b)`` tree over scalars, appended to ``analyses``."""
+    level = list(names)
+    depth = 0
+    while len(level) > 1:
+        nxt = []
+        for j in range(0, len(level) - 1, 2):
+            name = f"{prefix}_{depth}_{j // 2}"
+            analyses.append(f"let {name} = max({level[j]},{level[j + 1]})")
+            nxt.append(name)
+        if len(level) % 2:
+            nxt.append(level[-1])
+        level, depth = nxt, depth + 1
+    return level[0]
+
+
+def scalars_sum(names: list[str], prefix: str, analyses: list[str]) -> str:
+    """Balanced ``a+b`` tree over scalars, appended to ``analyses``."""
+    level = list(names)
+    depth = 0
+    while len(level) > 1:
+        nxt = []
+        for j in range(0, len(level) - 1, 2):
+            name = f"{prefix}_{depth}_{j // 2}"
+            analyses.append(f"let {name} = {level[j]}+{level[j + 1]}")
+            nxt.append(name)
+        if len(level) % 2:
+            nxt.append(level[-1])
+        level, depth = nxt, depth + 1
+    return level[0]
+
+
+LOCK_PARAMS = {"iref": _e(IREF), "t_step": _e(T_STEP), "step": _e(STEP), "lock_tol": _e(LOCK_TOL)}
+JIT_PARAMS = {"iref": _e(IREF), "lock_tol": _e(LOCK_TOL)}
+
+
+def lock_manifest(r_zero: bool = False) -> dict:
+    analyses = [f"tran 200p {_e(T_STOP)} 0 {_e(LOCK_TMAX)}"]
+    measure: dict[str, str] = {}
+    checks: dict[str, dict] = {}
+
+    def m(name: str, expr: str) -> None:
+        analyses.append(f"let {name} = {expr}")
+        measure[name] = name
+
+    vmid = 1.65
+    # ---- lock ----------------------------------------------------------
+    analyses.append(f"meas tran t_lock WHEN v(g)=0.5 FALL=last TD={_e(T_RST - 5e-9)}")
+    measure["t_lock"] = "t_lock"
+    m("t_lock_rel", f"t_lock-{_e(T_RST)}")
+    # ---- comparison phase error before the step ------------------------
+    k0 = cmp_index_at(T_STEP - N_PRE * T_CMP - 1e-6)
+    pre = []
+    for j in range(N_PRE):
+        name = f"dt0_{j}"
+        analyses.append(f"meas tran {name} TRIG v(xdut.refd) VAL={vmid} RISE={k0 + j} "
+                        f"TARG v(xdut.fb) VAL={vmid} RISE={k0 + j}")
+        pre.append(name)
+    m("dt0_mean", f"({scalars_sum(pre, 'ps', analyses)})/{N_PRE}")
+    m("dt0_maxabs", f"abs({scalars_max([f'abs({p})' for p in pre], 'pm', analyses)})")
+    # ---- step response ------------------------------------------------
+    k1 = cmp_index_at(T_STEP) + 1  # the first REF-DIV edge whose REF edge is stepped
+    post = []
+    for j in range(N_POST):
+        name = f"dt1_{j}"
+        analyses.append(f"meas tran {name} TRIG v(xdut.refd) VAL={vmid} RISE={k1 + j} "
+                        f"TARG v(xdut.fb) VAL={vmid} RISE={k1 + j}")
+        post.append(name)
+    m("e_first", f"dt1_0-dt0_mean")
+    m("e_pos", scalars_max([f"({p}-dt0_mean)" for p in post], "ep", analyses))
+    m("e_neg", scalars_max([f"(dt0_mean-{p})" for p in post], "en", analyses))
+    # settle: the first cycle after which every residual is under 5 % of the step
+    tol = 0.05 * STEP
+    ok = [f"(abs({p}-dt0_mean) < {_e(tol)} ? 1 : 0)" for p in post]
+    suffix = [None] * N_POST
+    suffix[N_POST - 1] = f"ok_{N_POST - 1}"
+    analyses.append(f"let ok_{N_POST - 1} = {ok[-1]}")
+    for j in range(N_POST - 2, -1, -1):
+        analyses.append(f"let ok_{j} = {ok[j]}*ok_{j + 1}")
+    m("n_ok", scalars_sum(suffix, "ok", analyses))
+    m("t_settle", f"({N_POST}-n_ok)*{_e(T_CMP)}")
+    # ---- ripple, pump, period, spacing ---------------------------------
+    analyses += [
+        f"meas tran vctl_avg AVG v(vctl) FROM={_e(T_RIPPLE0)} TO={_e(T_RIPPLE1)}",
+        f"meas tran vctl_pp PP v(vctl) FROM={_e(T_RIPPLE0)} TO={_e(T_RIPPLE1)}",
+        f"meas tran vin_op AVG v(ph0) FROM={_e(T_RIPPLE0)} TO={_e(T_RIPPLE1)}",
+        f"meas tran per TRIG v(clk0) VAL=1.65 RISE=1 TD={_e(T_RIPPLE0)} "
+        f"TARG v(clk0) VAL=1.65 RISE=2 TD={_e(T_RIPPLE0)}",
+        f"meas tran plock TRIG v(clk0) VAL=1.65 RISE=1 TD={_e(T_RIPPLE0)} "
+        f"TARG v(clk0) VAL=1.65 RISE=257 TD={_e(T_RIPPLE0)}",
+        f"meas tran t_ur WHEN v(xdut.up)=1.65 RISE=last TD={_e(T_RIPPLE0)}",
+        f"meas tran t_uf WHEN v(xdut.up)=1.65 FALL=last TD={_e(T_RIPPLE0)}",
+        f"meas tran t_dr WHEN v(xdut.dn)=1.65 RISE=last TD={_e(T_RIPPLE0)}",
+        f"meas tran t_df WHEN v(xdut.dn)=1.65 FALL=last TD={_e(T_RIPPLE0)}",
+        "let isense = v.xdut.vsense#branch",
+        "let i_up = vecmax(isense)",
+        "let i_dn = -vecmin(isense)",
+        f"meas tran i_dd_a AVG i(Vavdd) FROM={_e(T_RIPPLE0)} TO={_e(T_RIPPLE1)}",
+    ]
+    for k in range(PHASES):
+        trig = f"v(clk{(k - 1) % PHASES}) VAL=1.65 RISE=1 TD={_e(T_RIPPLE0)}"
+        targ_rise = 2 if k == 0 else 1
+        analyses.append(f"meas tran s_{k} TRIG {trig} TARG v(clk{k}) VAL=1.65 RISE={targ_rise} TD={_e(T_RIPPLE0)}")
+        analyses.append(f"let a_{k} = (s_{k} > 0 ? s_{k} : s_{k} + per)")
+        analyses.append(f"let e_{k} = abs(a_{k}-per/8)")
+    m("perr", scalars_max([f"e_{k}" for k in range(PHASES)], "pm", analyses))
+    m("t_mean", "plock/256")
+    m("f_err_ppm", f"(8e-9-t_mean)/8e-9*1e6")
+    m("w_up", "t_uf-t_ur")
+    m("w_dn", "t_df-t_dr")
+    # ---- gain at the locked point ---------------------------------------
+    analyses += [
+        f"meas tran pk1 TRIG v(clk0) VAL=1.65 RISE=1 TD={_e(T_K0)} "
+        f"TARG v(clk0) VAL=1.65 RISE={N_KPER + 1} TD={_e(T_K0)}",
+        f"meas tran vctl1 AVG v(vctl) FROM={_e(T_K0)} TO={_e(T_K1)}",
+        f"meas tran pk2 TRIG v(clk0) VAL=1.65 RISE=1 TD={_e(T_K2)} "
+        f"TARG v(clk0) VAL=1.65 RISE={N_KPER + 1} TD={_e(T_K2)}",
+        f"meas tran vctl2 AVG v(vctl) FROM={_e(T_K2)} TO={_e(T_K3)}",
+        f"meas tran dvj AVG v(vctl) FROM={_e(T_INJ0)} TO={_e(T_INJ1)}",
+    ]
+    m("f_free1", f"{N_KPER}/pk1")
+    m("f_free2", f"{N_KPER}/pk2")
+    m("dv_free", "vctl2-vctl1")
+    m("kvco", f"({N_KPER}/pk2-{N_KPER}/pk1)/(vctl2-vctl1)")
+    m("dv_inj", f"dvj-vctl1")
+    # ---- filter as modelled at this corner -------------------------------
+    analyses += [
+        f"meas tran vr AVG v(cr_a) FROM={_e(T_RIPPLE0)} TO={_e(T_RIPPLE1)}",
+        f"meas tran vc1_0 FIND v(cc1) AT={_e(T_C0)}",
+        f"meas tran vc1_1 FIND v(cc1) AT={_e(T_C1)}",
+        f"meas tran vc2_0 FIND v(cc2) AT={_e(T_C0)}",
+        f"meas tran vc2_1 FIND v(cc2) AT={_e(T_C1)}",
+    ]
+    m("r_lf", "vr/10e-6")
+    m("c1", f"{_e(I_CAL)}*{_e(T_C1 - T_C0)}/(vc1_1-vc1_0)")
+    m("c2", f"{_e(I_CAL)}*{_e(T_C1 - T_C0)}/(vc2_1-vc2_0)")
+    # ---- noise calibration at the locked operating point -----------------
+    analyses += [
+        "alter vcctl dc = $&vctl_avg",
+        "alter vcal dc = $&vin_op",
+        "noise v(oc_p,oc_n) ical dec 10 1meg 1g",
+        "setplot noise1",
+        "let s_in_1m = inoise_spectrum[0]^2",
+        "let s_in_10m = inoise_spectrum[10]^2",
+        "let s_in_100m = inoise_spectrum[20]^2",
+        "setplot tran1",
+    ]
+    measure.update({"s_in_1m": "s_in_1m", "s_in_10m": "s_in_10m", "s_in_100m": "s_in_100m", "i_up": "i_up", "i_dn": "i_dn"})
+    # ---- supply current of the loop in lock ------------------------------
+    m("i_dd", "-i_dd_a")
+
+    checks["t_lock"] = {"max": T_STEP - 2e-6, "description": (
+        "the loop is locked (every pump pulse shorter than lock_tol = 3.5 ns, i.e. the "
+        "comparison phase error under about 3 ns, held to the end of the run) at least "
+        "2 us before the reference step at 30 us; the start is unlocked by a few per cent")}
+    checks["f_err_ppm"] = {"min": -500.0, "max": 500.0, "description": (
+        "mean CLK0 period over 256 cycles in lock within 500 ppm of 8 ns (frequency "
+        "criterion; the reference itself is exact in this bench)")}
+    checks["dt0_maxabs"] = {"max": 2e-9, "description": (
+        "every comparison phase error over the 64 cycles before the step within "
+        "+/- 2 ns (a quarter of the 125 MHz unit interval)")}
+    checks["perr"] = {"max": 100e-12, "description": (
+        "largest deviation of one adjacent buffered-phase interval from T/8 in lock "
+        "(DR-0002 M7 limit, 100 ps)")}
+    provenance = "schematic" if not r_zero else "schematic (negative control: loop-filter resistor 0 ohm)"
+    return {
+        "name": "clk-mult-lock",
+        "description": (
+            "Closed loop of the 125 MHz clock multiplier (DR-0004): lock from an unlocked "
+            "start a little under the lock point, comparison phase error, ripple, "
+            "pump currents, the response to a reference phase step, the oscillator gain at "
+            "the lock point, the filter as modelled and the delay cell's output-referred "
+            "noise there."),
+        "claim": (
+            "None -- closed-loop schematic evidence for DR-0004. Interim per spec 2.3; it "
+            "scores no row and does not claim row 13."),
+        "netlist": "clk_mult_lock.spice",
+        "subckts": [VCO, PLL],
+        "netlist_provenance": provenance,
+        "nominal_supply_v": 3.3,
+        "supply_tolerance": 0.1,
+        "temperatures_c": [-40, 27, 125],
+        "corners": ["mos"],
+        "params": LOCK_PARAMS,
+        "analyses": analyses,
+        "options": ["method=gear", "reltol=1e-4", "abstol=1e-11"],
+        "measure": measure,
+        "checks": checks,
+        "evidence": {"record_kind": "corner-matrix", "extra": {
+            "Oscillator": "design/clock_multiplier/vco.spice, 4-stage differential ring, 8 phases",
+            "Loop": "design/clock_multiplier/pll.spice: PFD, 0.5 uA charge pump, 25 kohm + 68 pF + 6.8 pF filter, /2 and /5",
+            "Reference": f"ideal 50 MHz CMOS clock, 0.5 ns edges, 50 % duty; {STEP * 1e9:g} ns phase step at {T_STEP * 1e6:g} us",
+            "Bias": "ideal 50 uA into IREF; every other current is mirrored on chip",
+            "Lock criterion": "every pump pulse under 3.5 ns from t_lock to the end of the run",
+            "Per-point table columns": "t_lock_rel,dt0_mean,dt0_maxabs,vctl_avg,vctl_pp,t_mean,f_err_ppm,"
+                                       "e_pos,t_settle,kvco,r_lf,c1,c2,i_up,i_dn,s_in_10m",
+        }},
+    }
+
+
+def lock_fragment(vc_start: float, r_zero: bool = False) -> str:
+    lines = [
+        "* clk-mult-lock -- closed-loop lock bench (DR-0004, issue #131)",
+        "*",
+        "* Netlist FRAGMENT. The harness supplies the models, corner sections, the design",
+        "* (design/clock_multiplier/vco.spice and pll.spice, named in tb.json's \"subckts\"),",
+        "* .temp, the .control block and .end. Parameters from the harness: vdd_val, vdd_nom,",
+        "* temp_c.",
+        "*",
+        "* Every source starts at zero and the supply ramps in 20 ns: the ring starts from its",
+        "* quiet state. Both filter nodes are clamped to a voltage just under the lock point",
+        "* until RST_N releases at 50 ns, so the loop acquires from a frequency offset of a",
+        "* few per cent with the detector slipping cycles. See gen_tb.py for the windows.",
+        "",
+    ] + circuit(freeze_vctl=vc_start)
+    if r_zero:
+        lines.append("* NEGATIVE CONTROL: the filter resistor is a short in the design variant")
+    return "\n".join(lines) + "\n"
+
+
+def jitter_manifest(tmax: float = JIT_TMAX) -> dict:
+    n = JIT_N
+    analyses = [f"tran 100p {_e(JIT_TSTOP)} 0 {_e(tmax)}"]
+    measure: dict[str, str] = {}
+    checks: dict[str, dict] = {}
+
+    def m(name: str, expr: str) -> None:
+        analyses.append(f"let {name} = {expr}")
+        measure[name] = name
+
+    analyses.append(f"meas tran t_lock WHEN v(g)=0.5 FALL=last TD={_e(T_RST - 5e-9)}")
+    measure["t_lock"] = "t_lock"
+    m("locked", f"(t_lock < {_e(JIT_T_W0)} ? 1 : 0)")
+    for k in range(1, n + 1):
+        analyses.append(f"meas tran t_{k} WHEN v(clk0)=1.65 RISE={k} TD={_e(JIT_T_W0)}")
+    analyses.append(f"let tj = vector({n})")
+    analyses += [f"let tj[{i}] = t_{i + 1}" for i in range(n)]
+    analyses += [
+        f"let idx = vector({n})",
+        "let r = tj - idx*8e-9",
+        "let r = r - mean(r)",
+    ]
+    m("jit8_pp", "vecmax(r)-vecmin(r)")
+    m("jit8_rms", "sqrt(mean(r*r))")
+    analyses += [
+        f"let per = (tj[{n - 1}]-tj[0])/{n - 1}",
+        "let rf = tj - tj[0] - idx*per",
+        "let rf = rf - mean(rf)",
+    ]
+    m("jitf_pp", "vecmax(rf)-vecmin(rf)")
+    m("per_fit_ps", "(per-8e-9)*1e12")
+    analyses += [
+        f"let dper = tj[1,{n - 1}] - tj[0,{n - 2}]",
+        "let dper0 = dper - mean(dper)",
+    ]
+    m("per_rms", "sqrt(mean(dper0*dper0))")
+    m("per_pp", "vecmax(dper)-vecmin(dper)")
+    analyses += [
+        f"meas tran vctl_avg AVG v(vctl) FROM={_e(JIT_T_W0)} TO={_e(JIT_TSTOP - 0.2e-6)}",
+        f"meas tran vctl_pp PP v(vctl) FROM={_e(JIT_T_W0)} TO={_e(JIT_TSTOP - 0.2e-6)}",
+    ]
+    checks["locked"] = {"min": 1, "description": (
+        "the loop is locked (pump pulses under lock_tol) before the 2047-period window "
+        "starts at 4 us, from the clamped near-locked start")}
+    checks["jit8_pp"] = {"max": 0.30e-9, "description": (
+        "peak-to-peak residual of the 125 MHz clock's 50 % crossings against the fitted "
+        "8 ns grid over 2047 periods (row 13's definition on CLK0), against the 0.30 ns "
+        "DR-0002 M7 allocation for the oscillator inside the loop bandwidth; this is "
+        "the multiplier's contribution only, not row 13 at the MDI")}
+    return {
+        "name": "clk-mult-jitter",
+        "description": (
+            "Jitter of the locked 125 MHz clock (DR-0004): output-referred thermal noise "
+            "of every delay cell injected as trnoise current on the eight phase nodes; "
+            "2047 periods of CLK0 scored against the 8 ns timing grid."),
+        "claim": (
+            "None -- closed-loop schematic evidence for DR-0004, the multiplier's "
+            "contribution to row 13's jitter only. Interim per spec 2.3; it scores no row "
+            "and does not claim row 13."),
+        "netlist": "clk_mult_jitter.spice",
+        "subckts": [VCO, PLL],
+        "netlist_provenance": "schematic",
+        "nominal_supply_v": 3.3,
+        "supply_tolerance": 0.1,
+        "temperatures_c": [-40, 27, 125],
+        "corners": ["mos"],
+        "params": JIT_PARAMS,
+        "analyses": analyses,
+        "options": ["method=gear", "reltol=1e-4", "abstol=1e-11"],
+        "measure": measure,
+        "checks": checks,
+        "evidence": {"record_kind": "corner-matrix", "extra": {
+            "Noise": f"trnoise(NA {JIT_NT * 1e12:g} ps 0 0) on PH0..PH7, NA = sqrt(S1/(2 NT)); "
+                     "S1 is the delay cell's output-referred noise current at the locked point",
+            "Window": "2047 periods of CLK0 from 4 us, residuals against the 8 ns grid",
+            "Per-point table columns": "jit8_pp,jit8_rms,jitf_pp,per_fit_ps,per_rms,per_pp,vctl_avg,vctl_pp",
+        }},
+    }
+
+
+def jitter_fragment(freeze_vctl: float, na: float, release: bool = True, tmax: float = JIT_TMAX) -> str:
+    lines = [
+        "* clk-mult-jitter -- locked-clock jitter bench (DR-0004, issue #131)",
+        "*",
+        "* Netlist FRAGMENT. The harness supplies the models, corner sections, the design",
+        "* (design/clock_multiplier/vco.spice and pll.spice, named in tb.json's \"subckts\"),",
+        "* .temp, the .control block and .end. Parameters from the harness: vdd_val, vdd_nom,",
+        "* temp_c; from tb.json: tmax.",
+        "*",
+        "* The loop starts from the lock record's control voltage (clamped until RST_N",
+        "* releases at 50 ns) and the window opens at 4 us. One trnoise current source per",
+        "* phase node carries the delay cell's output-referred noise; NA and the maximum",
+        "* timestep are this deck's instance parameters. A NA of 0 is the noise-off control.",
+        "",
+    ] + circuit(freeze_vctl=freeze_vctl, with_step=False, t_stop=JIT_TSTOP, na=na, noise=True, release=release)
+    if not release:
+        lines.append("* FREE-RUNNING CONTROL: RST_N stays low, the pump is tri-stated and the ring runs at the clamp")
+    return "\n".join(lines) + "\n"
+
+
+def write(directory: Path, manifest: dict, fragment: str) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "tb.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (directory / manifest["netlist"]).write_text(fragment)
+
+
+#: The lock bench's corner set: the nominal point, both gain extremes of the
+#: oscillator record (sim/vco-tuning/records/20261227-165121-de4e222.md) and the
+#: slow cold point whose oscillator starts at 3 MHz, then the four passive
+#: corners of spec 2.1 at the nominal point (the loop filter is the only
+#: resistor-capacitor network in the block). ``vc_target`` is that record's
+#: control voltage at 125 MHz without the phase buffers; the clamp sits a
+#: little below the buffered ring's lock point, which the run measures.
+LOCK_POINTS = [
+    ("tt", 27, 3.3, "tt_27c_3.30v", 1.51924),
+    ("ff", -40, 3.63, "ff_-40c_3.63v", 1.18118),
+    ("ss", 125, 3.63, "ss_125c_3.63v", 2.03702),
+    ("ss", -40, 2.97, "ss_-40c_2.97v", 1.64193),
+    ("res_ff", 27, 3.3, "tt_27c_3.30v", 1.51924),
+    ("res_ss", 27, 3.3, "tt_27c_3.30v", 1.51924),
+    ("mimcap_ff", 27, 3.3, "tt_27c_3.30v", 1.51924),
+    ("mimcap_ss", 27, 3.3, "tt_27c_3.30v", 1.51924),
+]
+JIT_POINTS = LOCK_POINTS[:4]
+#: Oscillator gain at 125 MHz from the same record, Hz/V, by point.
+KVCO = {"tt_27c_3.30v": 162.086e6, "ff_-40c_3.63v": 291.291e6,
+        "ss_125c_3.63v": 83.7052e6, "ss_-40c_2.97v": 168.059e6}
+BUFFER_SHIFT = 0.24  # the buffered ring runs 24 % slow at the record's voltage (tt, 1.52 V)
+
+
+def clamp_voltage(vc_target: float, kvco_hz: float) -> float:
+    """Start voltage of the unlocked clamp: the buffered ring's lock point as
+    first estimated from the record (``vc_target`` plus the 24 % shift divided
+    by the record's gain), a little under it."""
+    return vc_target + BUFFER_SHIFT * 125e6 / kvco_hz - 0.02
+
+
+def generate(sim: Path = SIM, vc0: float = None, na: float = None) -> None:
+    write(sim / "clk-mult-lock" / "testbench",
+          lock_manifest(), lock_fragment(clamp_voltage(1.51924, KVCO["tt_27c_3.30v"])))
+    vc0 = clamp_voltage(1.51924, KVCO["tt_27c_3.30v"]) if vc0 is None else vc0
+    na = math.sqrt(S_IN_TT / (2 * JIT_NT)) if na is None else na
+    write(sim / "clk-mult-jitter" / "testbench",
+          jitter_manifest(), jitter_fragment(vc0, na))
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--vc0", type=float, default=None, help="clamp voltage of the committed jitter deck")
+    parser.add_argument("--na", type=float, default=None, help="trnoise amplitude of the committed jitter deck")
+    args = parser.parse_args(argv)
+    generate(vc0=args.vc0, na=args.na)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

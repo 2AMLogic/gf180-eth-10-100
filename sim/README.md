@@ -305,6 +305,26 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   [20261227-165121-de4e222](vco-tuning/records/20261227-165121-de4e222.md)
   supersedes both with the lengthened lowest-step windows: all 45 points from
   one fleet job (klt-sim-26f083489ae8) pass every check.
+- `clk-mult/` — the closed loop of the clock multiplier
+  ([DR-0004](../spec/decision-records/DR-0004-clock-multiplier-loop.md),
+  issue #131): `gen_tb.py` writes two benches from one stimulus definition
+  (never edit them by hand) and `campaign.py` stages, submits, attaches and
+  records them on the batch fleet (`stage`, `submit <group>`, `status`,
+  `attach`, `local <unit>`, `collect`). `loopmath.py` is the linear loop
+  maths (crossover and damping from the pump current, the oscillator gain and
+  the filter). `clk-mult-lock/` is one transient per point from an unlocked
+  start: lock time from a pulse-width discriminator, comparison phase error,
+  ripple, pump currents, the response to a 1.5 ns reference step, the
+  oscillator gain at the lock point, the filter's R and C measured on copies
+  in the deck, and the delay cell's output-referred noise current there from
+  `.noise`. Its corner set is tt, both gain extremes of the oscillator record
+  and ss / −40 °C / 2.97 V, each with an R = 0 twin, plus the four passive
+  corners at tt. `clk-mult-jitter/` starts from the lock point with one
+  `trnoise` current source per phase node (the delay cell's output-referred
+  thermal noise) and scores 2047 periods of CLK0 against the 8 ns grid: row
+  13's definition on the multiplier's clock, with a noise-off floor, a halved
+  timestep and a free-running oscillator as controls. Both are schematic
+  evidence and score no row.
 
 ## Running it
 

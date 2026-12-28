@@ -13,6 +13,11 @@
   [`DR-0003-100basetx-cdr.md`](decision-records/DR-0003-100basetx-cdr.md)
   selects eight sampling phases for 100BASE-TX clock and data recovery
   and records the digital loop, phase wraps and timing reserve.
+  [`DR-0004-clock-multiplier-loop.md`](decision-records/DR-0004-clock-multiplier-loop.md)
+  closes the multiplier's loop (detector, pump, filter, dividers, phase
+  buffers), states its bandwidth and damping at both oscillator gain
+  extremes, its lock criterion and the method that measures the
+  multiplier's part of row 13's jitter.
 
 A decision record is required whenever a value or approach in the target
 table is set, changed or scoped. A ratified record is never rewritten or
