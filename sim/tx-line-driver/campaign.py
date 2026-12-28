@@ -698,9 +698,11 @@ def switch_times(startup: float) -> tuple[list[float], list[float]]:
     on, off, t, level = [], [], 240.0 + startup, 0
     for lvl, n in runs:
         if lvl != level:
-            (off if level else on).append(t)
-            if lvl == 0:
+            # A sink switches on when the level leaves 0 and off when it returns.
+            if level == 0:
                 on.append(t)
+            else:
+                off.append(t)
             level = lvl
         t += n * 8.0
     return on, off
