@@ -80,7 +80,6 @@ STEP_NS, STEP_STOP_NS = 25_000.0, 52_000.0
 #: 0.18 Vpp run holds one whole period of its stimulus.
 NEG_STOP_NS = 65_600.0
 NEG_HOLD_NS = 2_000_000.0
-LEVEL_PERIOD_NS = 8188 * pat.UI_NS
 MC_DRAWS = 200
 #: The analog run holds three pulses at the FLP clock-to-data spacing; the
 #: replay composes NLP trains (8 ms apart, the 16 - 8 ms minimum) and FLP

@@ -25,8 +25,6 @@ LOW_MV, HIGH_MV = 0.300, 0.585
 DRAWS = 200
 THRESHOLDS = ("tp", "tn", "td")
 RECORD_COMPANIONS = (".json", ".codes.json.gz")
-CASE_GROUPS = {"sub-threshold 300 mV": "sub", "valid Manchester": "data", "25 ns noise": "noise",
-               "link pulses": "nlp", "control (squelch disabled)": "control"}
 
 
 def snapshot_hash(path: Path) -> str | None:

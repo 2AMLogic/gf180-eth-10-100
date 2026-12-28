@@ -107,14 +107,11 @@ def test_10_mbps_error_extends_in_whole_nibbles_until_carrier_drops():
         assert observed[36:] == [(0, int(active == 37), 1), model.ERROR]
 
 
-def test_streams_and_idle():
-    stream = model.rx_stream_100([([0, 0], False), ([0, 0, 0], False)])
-    assert stream == model.rx_dibits_100([0, 0]) + model.rx_dibits_100([0, 0, 0])
-    assert model.rx_stream_10([([1, 0], False)]) == model.rx_dibits_10([1, 0])
-    log = model.idle(3) + model.rx_dibits_100([0]) + model.idle(2)
+def test_frame_start_is_the_first_cycle_that_is_not_idle():
+    log = [model.IDLE] * 3 + model.rx_dibits_100([0]) + [model.IDLE] * 2
     assert model.frame_start(log) == 3
     assert model.frame_start(log, 3 + len(model.rx_dibits_100([0]))) is None
-    assert model.frame_start(model.idle(2)) is None
+    assert model.frame_start([model.IDLE] * 2) is None
 
 
 def test_the_row_21_frame_is_1526_bytes_with_preamble_and_sfd():
