@@ -466,11 +466,19 @@ pytest verification/tests
 python3 tools/run_cocotb_ci.py            # every committed request; a skip (exit 77) is a failure
 python3 tools/run_cocotb_ci.py --negative-control --request verification/request-rmii.json
 python3 tools/run_cocotb_ci.py --planted-faults   # the requests, then the planted-fault regressions of tests/
+python3 tools/run_cocotb_ci.py --icarus-tests     # the requests, then the sim unit tests marked iverilog
 ```
 
-CI runs all committed requests, then repeats RMII with the receive bits
-swapped on a scratch copy. The negative control checks `results.xml` for
-the 100 Mb/s loopback's RXD mismatch on the first preamble di-bit.
+CI runs all committed requests and then the Icarus-gated unit tests of
+`sim/tests`, then repeats RMII with the receive bits swapped on a scratch
+copy. The negative control checks `results.xml` for the 100 Mb/s loopback's
+RXD mismatch on the first preamble di-bit.
+
+`--icarus-tests` (issue #160) runs `sim/tests` under `-m iverilog` after the
+requests -- the row 15 edge benches' committed-equals-generated guard and
+the encoder checks, which the unit-test job skips because it installs no
+Icarus -- and fails if any test there is skipped, failed or errored or none
+ran. The interpreter needs `pytest` importable and Icarus on PATH.
 
 `--planted-faults` is the one command behind the
 [records](records/20261228-011605-44597cc.md) of the digital rows (issue
