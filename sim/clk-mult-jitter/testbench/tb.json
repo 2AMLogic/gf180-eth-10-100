@@ -49,6 +49,16 @@
     "  let tj[k] = cross_t[order[k]]",
     "  let k = k+1",
     "end",
+    "let jit8_pp = -1e+30",
+    "let jit8_rms = -1e+30",
+    "let per_fit_ps = -1e+30",
+    "let per_rms = -1e+30",
+    "let per_pp = -1e+30",
+    "let vctl_avg = -1e+30",
+    "let vctl_pp = -1e+30",
+    "let f_err_ppm = -1e+30",
+    "let phase_max = -1e+30",
+    "let slips = -1e+30",
     "if n_tj = 2048",
     "let start_t = tj[0]",
     "let end_t = tj[2047]",
@@ -152,6 +162,7 @@
   "measure": {
     "t_wide_last": "t_wide_last",
     "locked": "locked",
+    "n_tj": "n_tj",
     "f_err_ppm": "f_err_ppm",
     "phase_max": "phase_max",
     "slips": "slips",
@@ -164,6 +175,10 @@
     "vctl_pp": "vctl_pp"
   },
   "checks": {
+    "n_tj": {
+      "min": 2048,
+      "description": "complete jitter capture of 2048 rising CLK0 crossings"
+    },
     "locked": {
       "min": 1,
       "description": "L4 over the scored CLK0 edges: pump pulses under 3.5 ns, mean period within 500 ppm, each comparison phase error within 2 ns and no slip"

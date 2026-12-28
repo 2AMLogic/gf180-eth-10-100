@@ -417,12 +417,20 @@ def unit_results(group: str) -> dict[str, dict]:
                           else "a captured stream is missing, so errors cannot be ruled out")
                 message = f"{reason} ({message})" if verdict == "failed" else reason
                 verdict, measurements = "failed", {}
+        # The scalar-export interface has no null value. Check the presence
+        # of every declared export and the simulator diagnostics above before
+        # decoding an explicitly unavailable conditional measurement.
+        unavailable = [name for name, value in measurements.items() if value == gen_tb.UNAVAILABLE]
+        for name in unavailable:
+            del measurements[name]
         failures = report.evaluate_checks(grading["checks"], [_point_result(meta, verdict, measurements, message)],
                                           {}, {}) if verdict == "ok" else []
         results[uid] = {"status": verdict, "message": message, "measurements": measurements,
                         "missing": missing, "failures": failures, "seconds": unit.get("duration_s"),
                         "options": meta["options"], "corner": meta["corner"], "temp_c": meta["temp_c"],
                         "vdd": meta["vdd"]}
+        if unavailable:
+            results[uid]["unavailable"] = unavailable
     return {"job_id": job, "head": frozen["head"], "models": models, "dut_sha256": dut_sha256,
             "request_sha256": frozen.get("request_sha256", {}).get(group), "toolchain_pins": pins,
             "pdk_revision": frozen.get("pdk_revision"), "expected": [u for u, m in index.items() if m["group"] == group],
@@ -437,24 +445,26 @@ def _point_result(meta, verdict, measurements, message):
                        message=message, missing=[])
 
 
-#: The measurements whose failure shows a loop that rings or does not lock.
-LOCK_CRITERIA = {"locked", "f_err_ppm", "dt0_maxabs", "slips0", "slips1", "pulse_ok_post"}
+def control_evidence(measurements: dict) -> list[str]:
+    """Measured outcomes that demonstrate the effect of shorting the resistor."""
+    outcomes = (("locked", 0, "failed pre-step L4"), ("post_lost", 1, "sustained loss before hold-off"),
+                ("ringing", 1, "ringing in the step response"))
+    return [reason for name, value, reason in outcomes if measurements.get(name) == value]
 
 
 def campaign_passes(group: str, results: dict) -> bool:
     """The one verdict behind the record's status and the CLI exit code. Every
     expected unit must have returned a valid measurement. An R = 0 twin must
-    fail an electrical lock criterion; a simulator error or a spacing failure
-    shows neither ringing nor loss of lock."""
+    show failure to acquire, sustained loss of tracking, or repeated ringing."""
     units, expected = results["units"], results.get("expected") or []
     if not expected or any(units.get(u, {}).get("status") != "ok" for u in expected):
         return False
     for uid in expected:
-        failed = {f["measurement"] for f in units[uid]["failures"]}
+        unit = units[uid]
         if group == "lock" and uid.startswith("rzero_"):
-            if not failed & LOCK_CRITERIA:
+            if not control_evidence(unit["measurements"]):
                 return False
-        elif failed:
+        elif unit["failures"]:
             return False
     return True
 
@@ -514,14 +524,21 @@ def unit_verdict(unit, negative=False, free=False):
     if unit["status"] != "ok":
         return f"simulation error: {unit['message']}"
     failures = unit["failures"]
+    m = unit["measurements"]
     if negative:
-        evidence = [f for f in failures if f["measurement"] in LOCK_CRITERIA]
-        if evidence:
-            return "failed lock check: " + "; ".join(report.describe_failure(f) for f in evidence)
-        return "lock criteria passed (negative control failed)"
-    if failures:
-        return "; ".join(report.describe_failure(f) for f in failures)
-    return "free-running" if free else "in lock"
+        verdict = ", ".join(control_evidence(m)) or "negative control failed (no measured loss of lock or ringing)"
+    elif failures:
+        verdict = "; ".join(report.describe_failure(f) for f in failures)
+    else:
+        verdict = "free-running" if free else "in lock"
+    if "pairs0" in m and m.get("slips0", 0) > 0:
+        verdict += f"; incomplete pre-step baseline ({m['pairs0']:g} paired slots)"
+    if "pairs1" in m and m.get("slips1", 0) > 0:
+        verdict += f"; incomplete step response ({m['pairs1']:g} paired slots)"
+    for failure in failures:
+        if failure["measurement"] == "n_tj":
+            verdict += f"; incomplete jitter window ({m['n_tj']:g}/{failure['limit']:g} crossings)"
+    return verdict
 
 
 def model_columns(m, r_zero):
@@ -541,8 +558,10 @@ def model_columns(m, r_zero):
 def lock_record(results: dict, identifier: str | None = None) -> str:
     lines = record_header("lock", "lock of the 125 MHz clock multiplier (DR-0005)", results,
                           identifier or record_id(results.get("head", "unknown")))
-    lines += ["R=0 units short the damping resistor. The model uses the measured UP and DN "
-              "current plateaus at the pre-step mean VCTL. A negative settling-time sentinel "
+    lines += ["R=0 units short the damping resistor. VCTL, ripple, pump biases, supply current "
+              "and phase spacing refer to the pre-step L4 window. On an unlocked unit these "
+              "characterize the observed bias point. The model uses the measured UP and DN "
+              "current plateaus at that bias. A negative settling-time sentinel "
               "in the raw data means the observation window ended before settling.", "",
               "| unit | start (V) | last wide pulse after reset (µs) | phase mean / max (ns) | "
               "VCTL (V) | ripple (mV) | f err (ppm) | overshoot (ns) | 5% settling (µs) | "

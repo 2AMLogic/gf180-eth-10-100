@@ -96,7 +96,8 @@ def test_the_lock_bench_states_its_criterion_and_the_jitter_bench_its_limit():
     lock = testbench.load(SIM_DIR / "clk-mult-lock")
     jitter = testbench.load(SIM_DIR / "clk-mult-jitter")
     assert set(lock.checks) == {
-        "locked", "pulse_ok_post", "slips0", "slips1", "f_err_ppm", "dt0_maxabs", "perr"}
+        "locked", "pulse_ok_post", "slips0", "slips1", "f_err_ppm", "dt0_maxabs", "perr",
+        "post_lost", "ringing", "spacing_complete", "gain_complete"}
     assert lock.checks["dt0_maxabs"]["max"] == 2e-9
     assert jitter.checks["jit8_pp"]["max"] == 0.30e-9 and jitter.checks["locked"]["min"] == 1
     assert gen_tb.LOCK_TOL == 3.5e-9 and gen_tb.JIT_N == 2048 and "8e-9" in " ".join(jitter.analyses)
@@ -255,19 +256,33 @@ def test_an_edge_missed_before_the_window_is_not_phase_error(tmp_path):
     # FB skips its second edge (a startup slip) and is aligned with REF after it
     fb = "Vfb xdut.fb 0 PWL(0 0 19.9n 0 20.1n 3.3 39.9n 3.3 40.1n 0 99.9n 0 " + " ".join(
         f"{t - 0.1}n 0 {t + 0.1}n 3.3 {t + 19.9}n 3.3 {t + 20.1}n 0" for t in range(100, 700, 40)) + ")"
-    names, lines = gen_tb.phase_errors("0", 160e-9, 8)
+    lines = gen_tb.comparison_slots(160e-9, 8, "0")
     got = measure(tmp_path, ["Vref xdut.refd 0 pulse(0 3.3 19.9n 0.2n 0.2n 19.8n 40n)", fb],
-                  ["tran 100p 700n", "let vh = 1.65", *lines], [*names, "slips0"])
-    assert got["slips0"] == pytest.approx(0, abs=0.01)
-    assert max(abs(got[n]) for n in names) < 0.1e-9
+                  ["tran 100p 700n", "let vh = 1.65", *gen_tb.sample_intervals(), *lines,
+                   "let worst = vecmax(abs(dt0))"], ["slips0", "pairs0", "worst"])
+    assert got["slips0"] == 0 and got["pairs0"] == 8
+    assert got["worst"] < 0.1e-9
 
 
 @pytest.mark.parametrize("t0", [100e-9, 101.3e-9, 104.7e-9, 107.9e-9])
 def test_the_spacing_of_ideal_phases_is_zero_for_any_window_alignment(tmp_path, t0):
     sources = [f"V{k} clk{k} 0 pulse(0 3.3 {k + 1}n 0.1n 0.1n 3.9n 8n)" for k in range(8)]
     got = measure(tmp_path, sources,
-                  ["tran 20p 140n", "let vh = 1.65", "let per = 8e-9", *gen_tb.spacing_lines(t0)], ["perr"])
+                  ["tran 20p 140n", "let vh = 1.65", *gen_tb.sample_intervals(),
+                   *gen_tb.rising_crossings("clk0", "clk_pre", gen_tb.time_window(t0, 140e-9)),
+                   *gen_tb.spacing_lines()], ["perr", "spacing_complete"])
+    assert got["spacing_complete"] == 1
     assert got["perr"] < 5e-12
+
+
+def test_pulse_width_needs_both_edges_in_the_window(tmp_path, monkeypatch):
+    monkeypatch.setattr(gen_tb, "T_STEP", 160e-9)
+    # One pulse ends just inside the interval and the next ends just outside.
+    sources = ["Vup xdut.up 0 PWL(0 0 119n 0 119.1n 3.3 121n 3.3 121.1n 0"
+               " 159n 0 159.1n 3.3 161n 3.3 161.1n 0)"]
+    got = measure(tmp_path, sources, ["tran 50p 180n", "let vh = 1.65", *gen_tb.sample_intervals(),
+                                      *gen_tb.pulse_width_lines("up", 120e-9)], ["w_up"])
+    assert got["w_up"] == gen_tb.UNAVAILABLE
 
 
 def test_a_frequency_offset_is_not_graded_as_jitter(tmp_path):
@@ -275,14 +290,6 @@ def test_a_frequency_offset_is_not_graded_as_jitter(tmp_path):
                   ["tran 1n 2n", "let tj = 10e-6 + vector(2048)*8.0004e-9", *gen_tb.fitted_grid_lines(2048),
                    "let pp = vecmax(r)-vecmin(r)", "let off = (per-8e-9)*1e12"], ["pp", "off"])
     assert got["pp"] < 1e-12 and got["off"] == pytest.approx(0.4, rel=1e-3)
-
-
-def test_a_settled_response_has_a_settling_count(tmp_path):
-    lines = gen_tb.settle_lines(["d0", "d1", "d2", "d3"], "n_ok", "t_settle")
-    got = measure(tmp_path, ["V1 a 0 1", "R1 a 0 1k"],
-                  ["op", "let dt0_mean = 0", "let d0 = 1.5e-9", "let d1 = 0", "let d2 = 0",
-                   "let d3 = 0", *lines], ["n_ok", "t_settle"])
-    assert got["n_ok"] == 3 and got["t_settle"] == pytest.approx(40e-9)
 
 
 @pytest.mark.parametrize("fault", [None, "drift", "phase", "missing_fb", "misplaced_fb", "wide", "stuck", "post_wide"])
@@ -311,7 +318,7 @@ def test_lock_qualifies_one_pre_step_interval(tmp_path, fault):
                clock("clk", "clk0", map(clk_edge, nominal)), f"Vg g 0 {pulse}"]
     # Execute the committed lock analysis up to the separate step-response measurements.
     analyses = testbench.load(SIM_DIR / "clk-mult-lock").analyses
-    step_response = next(i for i, line in enumerate(analyses) if line.startswith("meas tran tr1_0 "))
+    step_response = analyses.index("let pulse_ok_post = (g_post < 0.5)") + 1
     got = measure(tmp_path, sources, ["tran 200p 42u 24u", *analyses[1:step_response]],
                   ["locked", "dt0_maxabs", "slips0", "f_err_ppm", "pulse_ok_post"])
     assert got["locked"] == int(fault in (None, "post_wide"))
@@ -322,16 +329,18 @@ def test_lock_qualifies_one_pre_step_interval(tmp_path, fault):
 
 
 def _unit(status="ok", *failed):
-    return {"status": status, "failures": [{"measurement": m} for m in failed]}
+    return {"status": status, "measurements": {}, "failures": [{"measurement": m} for m in failed]}
 
 
 def test_a_campaign_passes_only_on_evidence():
-    ok = {"expected": ["lock_a", "rzero_a"], "units": {"lock_a": _unit(), "rzero_a": _unit("ok", "locked")}}
+    measured_unlock = dict(_unit("ok", "locked"), measurements={"locked": 0})
+    ok = {"expected": ["lock_a", "rzero_a"], "units": {"lock_a": _unit(), "rzero_a": measured_unlock}}
     assert campaign.campaign_passes("lock", ok)
     for group in ("lock", "jitter"):
         assert not campaign.campaign_passes(group, {"expected": [], "units": {}})
         assert not campaign.campaign_passes(group, {"expected": ["a"], "units": {}})
-    for rzero in (_unit("failed"), _unit("ok", "perr"), _unit()):
+    for rzero in (_unit("failed"), _unit("ok", "perr"), _unit("ok", "slips1", "pulse_ok_post"),
+                  _unit("ok", "locked"), dict(_unit("ok", "ringing"), measurements={"ringing": float("inf")}), _unit()):
         assert not campaign.campaign_passes("lock", {**ok, "units": {"lock_a": _unit(), "rzero_a": rzero}})
 
 
@@ -483,14 +492,6 @@ def test_pump_plateaus_and_source_compliance_at_tt(tmp_path):
     assert 0 < got["vds"] < got["vdsat"]
 
 
-def test_unsettled_response_has_no_numeric_settling_time(tmp_path):
-    n = gen_tb.N_POST
-    got = measure(tmp_path, ["V1 a 0 1", "R1 a 0 1k"],
-                  ["op", "let dt0_mean = 0", "let err = 1.5e-9",
-                   *gen_tb.settle_lines(["err"] * n, "n_ok", "t_settle")], ["n_ok", "t_settle"])
-    assert got == {"n_ok": 0, "t_settle": -1}
-
-
 def test_report_separates_censored_missing_and_errored_measurements():
     legacy = json.loads((SIM_DIR / "clk-mult-lock/records/20261228-034021-41588ec.json").read_text())
     uid, control = "lock_tt_27c_3.30v", "rzero_tt_27c_3.30v"
@@ -589,7 +590,7 @@ def test_calibration_and_injection_have_the_same_differential_transimpedance(tmp
     assert got["s_injected"] == pytest.approx(got["s_device"], rel=1e-5, abs=0)
 
 
-def submit_jitter_to_test_worker(tmp_path, monkeypatch, kit):
+def submit_to_test_worker(tmp_path, monkeypatch, kit, group="jitter"):
     """Stage and freeze the request as usual, with a local receipt and report."""
     campaign.stage()
     job = "klt-sim-abcd"
@@ -599,8 +600,8 @@ def submit_jitter_to_test_worker(tmp_path, monkeypatch, kit):
         return 0
 
     monkeypatch.setattr(campaign, "klt", admit)
-    assert campaign.submit("jitter") == 0
-    attempt = tmp_path / campaign.read_submit("jitter")["attempt"]
+    assert campaign.submit(group) == 0
+    attempt = tmp_path / campaign.read_submit(group)["attempt"]
     frozen = json.loads((attempt / "frozen.json").read_text())
     stamp = frozen["models"]["pdk_expect"]["stamp_sha256"]
     pdk_stamp = {"stamp_sha256": stamp, "stamp_text": f"open_pdks {kit.version}"}
@@ -610,7 +611,7 @@ def submit_jitter_to_test_worker(tmp_path, monkeypatch, kit):
 
 def test_collection_uses_submitted_inputs_and_checks_the_worker_toolchain(tmp_path, monkeypatch):
     kit = campaign_stage_paths(tmp_path, monkeypatch)
-    attempt, fleet = submit_jitter_to_test_worker(tmp_path, monkeypatch, kit)
+    attempt, fleet = submit_to_test_worker(tmp_path, monkeypatch, kit)
     frozen = json.loads((attempt / "frozen.json").read_text())
     index = json.loads((attempt / "units.json").read_text())
     head, models = frozen["head"], frozen["models"]
@@ -626,7 +627,8 @@ def test_collection_uses_submitted_inputs_and_checks_the_worker_toolchain(tmp_pa
             continue
         stream = worker_dir / uid / "stdout.bin"
         stream.parent.mkdir(parents=True)
-        stream.write_text("".join(f"m_{name} = {int(name == 'locked')}\n" for name in meta["grading"]["measure"]))
+        values = {"locked": 1, "n_tj": gen_tb.JIT_N}
+        stream.write_text("".join(f"m_{name} = {values.get(name, 0)}\n" for name in meta["grading"]["measure"]))
         stream.with_name("stderr.bin").write_text("")
         fleet["units"].append({"id": uid, "status": "pass", "exit_code": 0})
     report_path = attempt / "report.json"
@@ -696,18 +698,146 @@ def test_collection_uses_submitted_inputs_and_checks_the_worker_toolchain(tmp_pa
     assert_unverified("submitted DUT and request inputs")
 
 
-@pytest.mark.parametrize("failed_alter", [False, True])
-def test_composed_jitter_deck_retains_a_measured_unlock(tmp_path, monkeypatch, failed_alter):
+def run_staged_unit(tmp_path, kit, attempt, fleet, group, uid):
+    staged = attempt / group / f"{uid}.deck.spice"
+    deck = tmp_path / "worker.spice"
+    deck.write_text(staged.read_text().replace("$PDK_ROOT", str(kit.path.parent)))
+    done = subprocess.run([runner.NGSPICE, "-b", str(deck)], cwd=staged.parent, capture_output=True)
+    assert done.returncode == 0, done.stderr
+    streams = Path(fleet["outdir"]) / uid
+    streams.mkdir(parents=True)
+    (streams / "stdout.bin").write_bytes(done.stdout)
+    (streams / "stderr.bin").write_bytes(done.stderr)
+    fleet["units"].append({"id": uid, "status": "pass", "exit_code": done.returncode})
+    (attempt / "report.json").write_text(json.dumps(fleet))
+    return campaign.unit_results(group), runner.parse_measurements(done.stdout.decode())
+
+
+def ideal_kit(tmp_path, monkeypatch):
     if shutil.which(runner.NGSPICE) is None:
         pytest.skip(f"{runner.NGSPICE} is not on PATH")
     kit = campaign_stage_paths(tmp_path, monkeypatch)
-    # Ideal sources need no device models. Use the production transient,
-    # all 2,047 periods, harness exports and frozen fleet grading metadata.
     kit.model_lib.write_text("".join(f".lib {s}\n.endl {s}\n" for s in corners.CORNERS["tt"].sections))
+    return kit
+
+
+def lock_probe(response):
+    """Known pre-step biases, eight buffered phases and a programmable step response.
+    Keep the production qualification, replica alters, noise analysis and exports."""
+    slow = response in ("slow", "stopped")
+    clk_period = 25 if slow else 8
+    sources = [
+        "Vavdd avdd 0 3.3", "Vctl vctl 0 PWL(0 1.2 26u 1.2 27u 1.7 44u 1.7 46u 1.72)",
+        "Bload avdd 0 I=1m*v(vctl)", "Bnb iref 0 V=v(vctl)/2", "Bpb xdut.pb 0 V=v(vctl)+0.4",
+        "Bph ph0 0 V=v(vctl)+0.55", "Vnbcal nbcal 0 0", "Vpbcal pbcal 0 0",
+        "Vcctl ctlc 0 1", "Vcal calp 0 1", "Vcup cup ctlc 0", "Vcdn cdn ctlc 0",
+        "Bup 0 cup I=1u*(v(ctlc)+v(nbcal))", "Bdn cdn 0 I=1u*(v(calp)+v(pbcal))",
+        "Ical 0 oc_p dc 0 ac 1", "Rn oc_p 0 1k", "Vn oc_n 0 0",
+        "Vrc cr_a 0 0.25", "Vcc1 cc1 0 PWL(0 0 50u 1)", "Vcc2 cc2 0 PWL(0 0 50u 2)",
+        # The last UP pulse straddles the step. The long DN pulse is entirely
+        # post-step. Neither is the last *complete* pulse in the L4 interval.
+        "Vup xdut.up 0 PWL(0 0 28u 0 28.0001u 3.3 28.0021u 3.3 28.0022u 0"
+        " 29.999u 0 29.9991u 3.3 30.010u 3.3 30.0101u 0)",
+        "Vdn xdut.dn 0 PWL(0 0 28u 0 28.0001u 3.3 28.0011u 3.3 28.0012u 0"
+        " 31u 0 31.0001u 3.3 31.020u 3.3 31.0201u 0)",
+        "Vg g 0 " + ("pulse(0 1 30.02u .1n .1n 4n 60u)" if response == "monotonic" else "0"),
+    ]
+    for k in range(8):
+        node = "nominal2" if response == "spacing" and k == 2 else f"clk{k}"
+        delay = 24_004 + clk_period*k/8
+        drive = "0" if response == "stopped" else f"pulse(0 3.3 {delay}n .1n .1n 3n {clk_period}n)"
+        sources.append(f"Vc{k} {node} 0 {drive}")
+    if response == "spacing":
+        # Change partway through qualification, after its first complete cycle.
+        sources += ["Vlate2 late2 0 pulse(0 3.3 24006.4n .1n .1n 3n 8n)",
+                    "Bc2 clk2 0 V=(time < 28.5u ? v(nominal2) : v(late2))"]
+
+    def clock(name, node, edges):
+        return f"V{name} {node} 0 PWL(0 0 " + " ".join(
+            f"{t-.05:.6f}n 0 {t+.05:.6f}n 3.3 {t+9.95:.6f}n 3.3 {t+10.05:.6f}n 0"
+            for t in edges) + ")"
+
+    ref = [t + (1.5 if t >= 30_000 else 0) for t in range(24_020, 48_610, 40)]
+    sources.append(clock("ref", "xdut.refd", ref))
+    if slow:
+        sources.append("Vfb xdut.fb 0 " + ("0" if response == "stopped" else
+                                           "pulse(0 3.3 24004n .1n .1n 10n 125n)"))
+    else:
+        fb = []
+        for t in ref:
+            offset = -1.9
+            if t >= 30_000:
+                k = round((t - 30_021.5)/40)
+                if response == "monotonic":
+                    offset -= 1.4 * max(0, 1 - k/18)
+                elif response == "lost" or (response == "recovers_late" and k < gen_tb.N_POST):
+                    offset -= 1.4
+                elif response == "ringing":
+                    offset -= 1.4 * math.cos(2*math.pi*k/48)
+            fb.append(t + offset)
+        sources.append(clock("fb", "xdut.fb", fb))
+    return "\n".join(sources) + "\n"
+
+
+@pytest.mark.parametrize("response", ["spacing", "monotonic", "ringing", "lost", "recovers_late", "slow", "stopped"])
+def test_composed_lock_measurements_and_control_verdict(tmp_path, monkeypatch, response):
+    kit = ideal_kit(tmp_path, monkeypatch)
+    monkeypatch.setattr(campaign.gen_tb, "lock_fragment", lambda _vc, r_zero: lock_probe(response if r_zero else "aligned"))
+    attempt, fleet = submit_to_test_worker(tmp_path, monkeypatch, kit, group="lock")
+    positive, control = "lock_tt_27c_3.30v", "rzero_tt_27c_3.30v"
+    if response == "monotonic":
+        results, _ = run_staged_unit(tmp_path, kit, attempt, fleet, "lock", positive)
+        unit = results["units"][positive]
+        assert unit["status"] == "ok", unit["message"]
+        assert not unit["failures"]
+    results, exported = run_staged_unit(tmp_path, kit, attempt, fleet, "lock", control)
+    unit = results["units"][control]
+    assert unit["status"] == "ok", unit["message"]
+    assert exported.keys() == gen_tb.lock_manifest()["measure"].keys()
+    results["expected"] = list(results["units"])  # just the TT probes run here
+    passed = campaign.campaign_passes("lock", results)
+    m = unit["measurements"]
+    assert m["vctl_avg"] == pytest.approx(1.7) and abs(m["vctl_pp"]) < 1e-10
+    assert m["i_dd"] == pytest.approx(1.7e-3)
+    assert (m["i_up"], m["i_dn"]) == pytest.approx((2.55e-6, 4.35e-6))
+    assert (m["w_up"], m["w_dn"]) == pytest.approx((2.1e-9, 1.1e-9), abs=1e-12)
+    if response == "spacing":
+        assert m["locked"] == 1 and m["perr"] == pytest.approx(400e-12, abs=1e-12)
+        assert [f["measurement"] for f in unit["failures"]] == ["perr"]
+        assert not passed
+    elif response == "monotonic":
+        assert m["locked"] == 1 and m["pairs1"] == 128
+        assert m["e_first"] == pytest.approx(-1.4e-9, abs=1e-12)
+        assert m["n_ok"] == 110 and m["t_settle"] == pytest.approx(0.72e-6)
+        assert [f["measurement"] for f in unit["failures"]] == ["pulse_ok_post"]
+        assert not passed and "negative control failed" in campaign.lock_record(results)
+    elif response == "recovers_late":
+        assert m["locked"] == 1 and m["n_ok"] == 0 and m["t_settle"] == -1
+        assert m["post_lost"] == 0 and m["ringing"] == 0 and not passed
+    elif response in ("lost", "ringing"):
+        reason = "post_lost" if response == "lost" else "ringing"
+        assert m["locked"] == 1 and m["n_ok"] == 0 and m["t_settle"] == -1
+        assert [f["measurement"] for f in unit["failures"]] == [reason]
+        assert passed
+    else:
+        assert passed and m["locked"] == 0 and m["post_lost"] == 1
+        assert m["pairs1"] < 128 and m["slips1"] > 0
+        assert m["gain_complete"] == 0 and "kvco" in unit["unavailable"] and "kvco" not in m
+        assert {"e_first", "e_pos", "e_neg", "n_ok", "t_settle", "ringing"}.isdisjoint(m)
+        assert "incomplete step response" in campaign.lock_record(results)
+        if response == "slow":
+            assert m["slips0"] == 44 and m["t_mean"] == pytest.approx(25e-9)
+        else:
+            assert m["pairs1"] == 0 and {"t_mean", "dt0_mean", "perr"}.isdisjoint(m)
+
+
+@pytest.mark.parametrize(("period_ns", "failed_alter"), [(8, False), (8, True), (1000/120, False), (1000/120, True)])
+def test_composed_jitter_deck_retains_a_measured_unlock(tmp_path, monkeypatch, period_ns, failed_alter):
+    kit = ideal_kit(tmp_path, monkeypatch)
     sources = ["Vrail avdd 0 3.3", "Vctl vctl 0 1.7", "Vg g 0 1",
                "Vref xdut.refd 0 pulse(0 3.3 20n .1n .1n 19n 40n)",
                "Vfb xdut.fb 0 pulse(0 3.3 20n .1n .1n 19n 40n)",
-               "Vclk clk0 0 pulse(0 3.3 4n .1n .1n 3.9n 8n)"]
+               f"Vclk clk0 0 pulse(0 3.3 4n .1n .1n 3.9n {period_ns}n)"]
     monkeypatch.setattr(campaign.gen_tb, "jitter_fragment", lambda *a, **kw: "\n".join(sources) + "\n")
     if failed_alter:
         def manifest_with_error(*args, **kwargs):
@@ -716,42 +846,40 @@ def test_composed_jitter_deck_retains_a_measured_unlock(tmp_path, monkeypatch, f
             return manifest
         monkeypatch.setattr(campaign.gen_tb, "jitter_manifest", manifest_with_error)
 
-    attempt, fleet = submit_jitter_to_test_worker(tmp_path, monkeypatch, kit)
+    attempt, fleet = submit_to_test_worker(tmp_path, monkeypatch, kit)
     uid = "jit_tt_27c_3.30v_r1"
-    staged = attempt / "jitter" / f"{uid}.deck.spice"
-    deck = tmp_path / "worker.spice"
-    deck.write_text(staged.read_text().replace("$PDK_ROOT", str(kit.path.parent)))
-    done = subprocess.run([runner.NGSPICE, "-b", str(deck)], cwd=staged.parent, capture_output=True)
-    assert done.returncode == 0, done.stderr
-    exported = runner.parse_measurements(done.stdout.decode())
+    results, exported = run_staged_unit(tmp_path, kit, attempt, fleet, "jitter", uid)
     assert exported.keys() == gen_tb.jitter_manifest()["measure"].keys()
     assert exported["locked"] == 0 and exported["t_wide_last"] == -1
-    streams = Path(fleet["outdir"]) / uid
-    streams.mkdir(parents=True)
-    (streams / "stdout.bin").write_bytes(done.stdout)
-    (streams / "stderr.bin").write_bytes(done.stderr)
-    fleet["units"].append({"id": uid, "status": "pass", "exit_code": done.returncode})
-    (attempt / "report.json").write_text(json.dumps(fleet))
-
-    unit = campaign.unit_results("jitter")["units"][uid]
+    unit = results["units"][uid]
     if failed_alter:
         assert unit["status"] == "failed" and "vmissing" in unit["message"]
         assert not unit["measurements"] and not unit["failures"]
     else:
         assert unit["status"] == "ok", unit["message"]
-        assert unit["measurements"] == exported
-        assert [f["measurement"] for f in unit["failures"]] == ["locked"]
+        m = unit["measurements"]
+        failed = {f["measurement"] for f in unit["failures"]}
+        if period_ns == 8:
+            assert m == exported and m["n_tj"] == 2048 and failed == {"locked"}
+        else:
+            assert m == {"locked": 0, "n_tj": 2002, "t_wide_last": -1}
+            assert failed == {"locked", "n_tj"}
+            assert "incomplete jitter window (2002/2048 crossings)" in campaign.jitter_record(results)
 
 
-def test_incomplete_clock_window_has_no_jitter_result(tmp_path, monkeypatch):
+@pytest.mark.parametrize("free", [False, True])
+def test_incomplete_clock_window_has_no_jitter_result(tmp_path, monkeypatch, free):
     monkeypatch.setattr(gen_tb, "JIT_N", 16)
     monkeypatch.setattr(gen_tb, "JIT_T_W0", 100e-9)
-    monkeypatch.setattr(gen_tb, "JIT_TSTOP", 180e-9)
-    tb = gen_tb.jitter_manifest()
+    monkeypatch.setattr(gen_tb, "jitter_stop", lambda _: 180e-9)
+    tb = gen_tb.jitter_manifest(free=free)
     sources = ["Vrail avdd 0 3.3", "Vg g 0 PWL(0 1 50n 1 50.2n 0)",
                "Vc clk0 0 pulse(0 3.3 5n .1n .1n 3.9n 8n)"]
-    got = measure(tmp_path, sources, tb["analyses"] + ["print locked"], ["jit8_pp"])
-    assert got["locked"] == 0 and "jit8_pp" not in got
+    got = measure(tmp_path, sources, tb["analyses"], list(tb["measure"]))
+    assert got.keys() == tb["measure"].keys()
+    assert got["jit8_pp"] == gen_tb.UNAVAILABLE and got["n_tj"] < tb["checks"]["n_tj"]["min"]
+    if not free:
+        assert got["locked"] == 0
 
 
 @simulator
@@ -761,8 +889,8 @@ def test_free_running_capture_contains_a_full_fitted_grid(tmp_path, frequency):
     period = 1 / frequency
     sources = ["Vrail avdd 0 3.3", "Vctl vctl 0 1.7",
                f"Vc clk0 0 pulse(0 3.3 5n .1n .1n 3.9n {period})"]
-    got = measure(tmp_path, sources, tb["analyses"], [*tb["measure"], "n_tj"])
-    assert not tb["checks"] and got.keys() == {*tb["measure"], "n_tj"}
+    got = measure(tmp_path, sources, tb["analyses"], list(tb["measure"]))
+    assert set(tb["checks"]) == {"n_tj"} and got.keys() == tb["measure"].keys()
     assert got["n_tj"] == 2048
     assert got["per_fit_ps"] == pytest.approx((period - gen_tb.T_CLK) * 1e12)
     assert got["jit8_pp"] < 1e-12
@@ -800,7 +928,8 @@ def test_early_pulse_narrowing_is_not_reported_as_acquisition(tmp_path):
         "Vdn xdut.dn 0 0", ".param vdd_val=3.3", *discriminator],
         ["tran 100p 2u 0 100p", *analyses], ["t_wide_last_rel"])
     assert 0 < got["t_wide_last_rel"] < 1e-9
-    assert not {"t_wide_last", "t_wide_last_rel"} & (set(lock.checks) | campaign.LOCK_CRITERIA)
+    assert not {"t_wide_last", "t_wide_last_rel"} & set(lock.checks)
+    assert not campaign.control_evidence(got)
     assert not any(name.startswith("t_lock") for name in [*lock.measure, *lock.checks])
 
 

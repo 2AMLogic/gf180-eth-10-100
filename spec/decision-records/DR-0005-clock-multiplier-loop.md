@@ -95,11 +95,22 @@ them in a DC operating-point analysis to two isolated copies of the pump.
 One sources continuously and the other sinks continuously. The report
 evaluates crossover and ζ for each measured current with the point's measured
 oscillator gain, R, C1 and C2. The 1.5 ns reference step checks the predicted
-response. If no trailing post-step sample lies within 5% of the step, the
-settling time is censored at the observation window (128 comparisons, 5.12 µs). The R = 0 control (the filter resistor shorted)
-removes the zero: a double integrator with no damping, crossover 185 kHz and
-ζ = 0; no lock record shows yet what it does. The control counts only if it
-returns a valid measurement that fails a lock criterion.
+response. The bench pairs the divider edges in each of the first 128
+comparison slots after the step (5.12 µs). It measures settling and overshoot
+only with a fully paired response and pre-step baseline. Settling begins with
+the first trailing sample in the 5% band (±75 ps about the pre-step phase
+mean). If the final sample lies outside the band, the settling time is
+censored at the end of the window.
+
+Shorting the filter resistor removes the zero. The linear model predicts a
+double integrator with ζ = 0 and a crossover of 185 kHz. The R = 0 twin
+counts as evidence when it fails pre-step L4, shows sustained loss of lock, or
+rings. The retention check uses the final 64 slots before hold-off. It detects
+loss when no slot contains a uniquely paired comparison within 2 ns, when CLK0
+supplies fewer than two edges, or when every observed CLK0 period lies on the
+same side outside the 500 ppm band. Ringing requires at least two reversals
+between opposite sides of the 5% band on the fully paired response. A monotonic return can produce a wide pulse immediately after the
+commanded step. That pulse alone earns no control credit.
 
 ### L4 — The lock criterion
 
@@ -115,6 +126,14 @@ interval must be within 500 ppm of 8 ns. The bench reports the mean with the
 largest absolute error and preserves the sign of the error. If the interval
 contains only 1 to 255 complete periods, it reports their mean and fails the
 lock check.
+
+The same 64 slots bound the VCTL ripple and mean, the cell and pump bias
+averages, and the average supply current. Each reported UP or DN width uses
+the last pulse with both edges inside that interval. In every complete CLK0
+cycle there, the spacing check compares all eight adjacent buffered-phase
+intervals with one eighth of that cycle's period and reports the worst error.
+The pre-step L4 flag identifies which of these readings characterize lock.
+
 The post-step wide-pulse and slip checks score the step response separately.
 The last-wide-pulse timestamp is −1 in the raw measurements if the
 discriminator never falls after reset. All 50 % crossings use half of the
@@ -128,7 +147,12 @@ For jitter, the first and last of the 2048 measured CLK0 edges bound all
 four L4 checks. The mean period uses their actual elapsed time. Each rising
 edge of either divider in this interval needs exactly one partner within
 half a comparison period, with absolute time difference at most 2 ns.
-The pairing includes potential partners just outside the endpoints.
+The pairing includes potential partners just outside the endpoints. The bench
+exports the number of captured CLK0 crossings. An incomplete capture fails the
+window check, including for the free-running control, and yields no jitter fit.
+The lock and jitter decks use `-1e30` for an unavailable conditional scalar in
+ngspice's numeric export. The campaign omits those values from measurements
+and reports incomplete windows alongside the electrical checks.
 
 ### L5 — The jitter method
 

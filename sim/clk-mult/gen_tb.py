@@ -67,7 +67,6 @@ T_STEP = 30e-6         # reference phase step
 STEP = 1.5e-9
 N_PRE = 64             # comparison cycles read before the step
 N_POST = 128           # comparison cycles read after the step
-T_RIPPLE0, T_RIPPLE1 = T_STEP - 5e-6, T_STEP - 1e-6
 T_HOLD = T_STEP + 12e-6  # the loop is held off from here (RST_N low)
 N_LOCK_PER = 256       # CLK0 periods per pre-step frequency estimate
 T_K0, T_K1 = T_HOLD + 0.5e-6, T_HOLD + 2e-6
@@ -86,6 +85,9 @@ JIT_SEED = 131001      # first realization, also used for the TT timestep contro
 JIT_TMAX = 50e-12
 JIT_CAPTURE_MARGIN = 0.3e-6
 JIT_TSTOP = JIT_T_W0 + JIT_N * T_CLK + JIT_CAPTURE_MARGIN
+# The harness exports scalar numbers. This out-of-domain wire value denotes a
+# conditional quantity with no sample. The campaign omits it from measurements.
+UNAVAILABLE = -1e30
 FREE_MIN_HZ = 100e6    # the TT control runs at about 115 MHz at the start bias
 #: Delay cell's output-referred noise current at 10 MHz at tt (standalone `.noise` probe).
 S_IN_TT = 3.8866e-24
@@ -114,24 +116,6 @@ def ref_clock(t_stop: float, step_at: float | None = None, step: float = 0.0,
         t_r += T_REF
     points.append(f"{_e(t_stop + 2 * T_REF)} 0")
     return "PWL(" + " ".join(points) + ")"
-
-
-def first_refd_rise() -> float:
-    """The first REF-DIV rising edge after ``T_RST``: the divide-by-2 is cleared
-    while RST_N is low, so it rises on the first REF edge after the release."""
-    edges_before = int((T_RST - 20e-9) / T_REF) + 1  # REF edges at 20 ns + j*20 ns
-    return 20e-9 + edges_before * T_REF
-
-
-def cmp_edge(k: int, step: bool = False) -> float:
-    """Nominal time of the k-th REF-DIV rising edge (k from 1), after ``T_RST``."""
-    t = first_refd_rise() + (k - 1) * T_CMP
-    return t + (STEP if step else 0.0)
-
-
-def cmp_index_at(t: float) -> int:
-    """Index of the first REF-DIV rising edge at or after ``t``."""
-    return int((t - first_refd_rise()) / T_CMP) + 1
 
 
 def pwl(points: list[tuple[float, float]]) -> str:
@@ -226,38 +210,6 @@ def circuit(freeze_vctl: float | None = None, with_step: bool = True, t_stop: fl
     return lines
 
 
-def scalars_max(names: list[str], prefix: str, analyses: list[str]) -> str:
-    """Balanced ``max(a,b)`` tree over scalars, appended to ``analyses``."""
-    level = list(names)
-    depth = 0
-    while len(level) > 1:
-        nxt = []
-        for j in range(0, len(level) - 1, 2):
-            name = f"{prefix}_{depth}_{j // 2}"
-            analyses.append(f"let {name} = max({level[j]},{level[j + 1]})")
-            nxt.append(name)
-        if len(level) % 2:
-            nxt.append(level[-1])
-        level, depth = nxt, depth + 1
-    return level[0]
-
-
-def scalars_sum(names: list[str], prefix: str, analyses: list[str]) -> str:
-    """Balanced ``a+b`` tree over scalars, appended to ``analyses``."""
-    level = list(names)
-    depth = 0
-    while len(level) > 1:
-        nxt = []
-        for j in range(0, len(level) - 1, 2):
-            name = f"{prefix}_{depth}_{j // 2}"
-            analyses.append(f"let {name} = {level[j]}+{level[j + 1]}")
-            nxt.append(name)
-        if len(level) % 2:
-            nxt.append(level[-1])
-        level, depth = nxt, depth + 1
-    return level[0]
-
-
 def half_supply() -> list[str]:
     """``$&vh``: half of this point's actual supply, for every 50 % crossing."""
     return ["let vh = vecmax(v(avdd))/2"]
@@ -287,44 +239,46 @@ def last_wide_pulse_lines() -> list[str]:
     ]
 
 
-def pre_step_lock_lines() -> list[str]:
-    """Score L4 in the last N_PRE complete comparison slots before the step.
+def time_window(start: float, stop: float) -> str:
+    return f"(cross_t >= {_e(start)}) & (cross_t < {_e(stop)})"
 
-    The step falls halfway between nominal rising divider edges. Count and
-    pair only crossings in these slots, including the CLK0 endpoints of each
-    frequency estimate. A missing final edge cannot be borrowed from the step
-    response. The period error retains the sign of the worst 256-period mean.
-    """
-    start = T_STEP - N_PRE * T_CMP
-    window = f"(cross_t >= {_e(start)}) & (cross_t < {_e(T_STEP)})"
-    lines = [f"meas tran g_pre MAX v(g) FROM={_e(start)} TO={_e(T_STEP)}"]
+
+def comparison_slots(start: float, count: int, tag: str) -> list[str]:
+    """Pair divider crossings in fixed comparison slots. Missing or extra edges
+    invalidate their own slot without shifting the subsequent pairs."""
+    window = time_window(start, start + count * T_CMP)
+    lines = []
     for sig in ("refd", "fb"):
-        edges = f"{sig}_pre"
+        edges = f"{sig}_edges"
         lines += rising_crossings(f"xdut.{sig}", edges, window)
         lines.append(f"let {sig}_slot = floor(({edges}-{_e(start)})/{_e(T_CMP)})")
-    # Score each slot independently: a missed/extra edge cannot shift the
-    # pairing in later slots. The empty-crossing placeholder (-1 s) is outside
-    # every slot. Only uniquely paired comparisons contribute a phase error.
-    lines += [
-        "let k = 0", "let pairs = 0", "let slips0 = 0", "let dt_sum = 0", "let dt0_maxabs = 0",
-        f"while k < {N_PRE}",
+    return lines + [
+        f"let dt{tag} = 0*vector({count})", f"let paired{tag} = 0*vector({count})",
+        f"let slips{tag} = 0", "let k = 0", f"while k < {count}",
         "  let ref_here = (refd_slot = k)", "  let fb_here = (fb_slot = k)",
         "  let nr = floor(mean(ref_here)*length(ref_here)+0.5)",
         "  let nf = floor(mean(fb_here)*length(fb_here)+0.5)",
-        "  let slips0 = slips0 + abs(nr-1) + abs(nf-1)",
+        f"  let slips{tag} = slips{tag} + abs(nr-1) + abs(nf-1)",
         "  if (nr = 1) & (nf = 1)",
-        "    let dt = vecmax(fb_pre*fb_here) - vecmax(refd_pre*ref_here)",
-        "    let pairs = pairs+1", "    let dt_sum = dt_sum+dt",
-        "    let dt0_maxabs = max(dt0_maxabs,abs(dt))",
-        "  end", "  let k = k+1", "end",
-        "if pairs > 0", "  let dt0_mean = dt_sum/pairs", "end",
+        f"    let dt{tag}[k] = vecmax(fb_edges*fb_here) - vecmax(refd_edges*ref_here)",
+        f"    let paired{tag}[k] = 1", "  end", "  let k = k+1", "end",
+        f"let pairs{tag} = floor(mean(paired{tag})*{count}+0.5)",
     ]
-    lines += rising_crossings("clk0", "clk_pre", window)
-    lines += [
-        "let locked = 0",
+
+
+def pre_step_lock_lines(start: float) -> list[str]:
+    """Score L4 in the final N_PRE slots with every complete 256-period mean."""
+    return [
+        f"meas tran g_pre MAX v(g) FROM={_e(start)} TO={_e(T_STEP)}",
+        *comparison_slots(start, N_PRE, "0"),
+        f"let dt0_mean = {UNAVAILABLE}", f"let dt0_maxabs = {UNAVAILABLE}",
+        "if pairs0 > 0", f"  let dt0_mean = mean(dt0)*{N_PRE}/pairs0",
+        "  let dt0_maxabs = vecmax(abs(dt0))", "end",
+        *rising_crossings("clk0", "clk_pre", time_window(start, T_STEP)),
+        "let locked = 0", f"let t_mean = {UNAVAILABLE}", f"let f_err_ppm = {UNAVAILABLE}",
         "if n_clk_pre > 1",
-        # A slow clock can supply fewer than 256 periods. Report its observable
-        # period, but require a full estimate to declare lock.
+        # Report the observable period even if a slow clock supplies too few
+        # crossings for a full frequency estimate.
         f"  let span = min(n_clk_pre-1,{N_LOCK_PER})",
         "  let periods = (clk_pre[span,n_clk_pre-1] - clk_pre[0,n_clk_pre-1-span])/span",
         "  let fastest = vecmin(periods)", "  let slowest = vecmax(periods)",
@@ -334,48 +288,81 @@ def pre_step_lock_lines() -> list[str]:
         f" & (dt0_maxabs <= {_e(PHASE_TOL)}) & (slips0 = 0)",
         "end",
     ]
-    return lines
 
 
-def phase_errors(tag: str, t0: float, n: int) -> tuple[list[str], list[str]]:
-    """FB minus REF-DIV time of the n edges of each counted from ``t0`` (half a
-    comparison period before a nominal edge), so edges missed before the window
-    do not shift the pairing. ``slips<tag>`` is the difference of the two edge
-    spans in comparison periods."""
-    lines, names = [], []
-    for j in range(n):
-        for sig, pre in (("refd", "tr"), ("fb", "tf")):
-            lines.append(f"meas tran {pre}{tag}_{j} WHEN v(xdut.{sig})=$&vh RISE={j + 1} TD={_e(t0)}")
-        lines.append(f"let dt{tag}_{j} = tf{tag}_{j}-tr{tag}_{j}")
-        names.append(f"dt{tag}_{j}")
-    lines.append(f"let slips{tag} = abs((tf{tag}_{n - 1}-tf{tag}_0)-(tr{tag}_{n - 1}-tr{tag}_0))/{_e(T_CMP)}")
-    return names, lines
+def step_response_lines() -> list[str]:
+    """Measure retention per slot and ringing about the pre-step phase baseline."""
+    tol = _e(0.05 * STEP)
+    return [
+        *comparison_slots(T_STEP, N_POST, "1"),
+        *[f"let {name} = {UNAVAILABLE}" for name in ("e_first", "e_pos", "e_neg", "n_ok", "t_settle", "ringing")],
+        f"if (pairs0 = {N_PRE}) & (pairs1 = {N_POST})",
+        "  let residual = dt1-dt0_mean",
+        "  let e_first = residual[0]", "  let e_pos = vecmax(residual)", "  let e_neg = -vecmin(residual)",
+        "  let n_ok = 0", "  let side = 0", "  let reversals = 0", "  let k = 0",
+        f"  while k < {N_POST}",
+        f"    if abs(residual[k]) < {tol}",
+        "      let n_ok = n_ok+1",
+        "    else",
+        "      let n_ok = 0",
+        "      let new_side = (residual[k] > 0 ? 1 : -1)",
+        "      if side*new_side < 0", "        let reversals = reversals+1", "      end",
+        "      let side = new_side", "    end",
+        "    let k = k+1", "  end",
+        "  let ringing = (reversals >= 2)",
+        f"  let t_settle = (n_ok > 0 ? ({N_POST}-n_ok)*{_e(T_CMP)} : -1)", "end",
+    ]
 
 
-def settle_lines(post: list[str], n_name: str, t_name: str) -> list[str]:
-    """The number of trailing cycles with every residual under 5 % of the step,
-    and the time of the first of them after the step."""
-    n = len(post)
-    tol = 0.05 * STEP
-    ok = [f"(abs({p}-dt0_mean) < {_e(tol)} ? 1 : 0)" for p in post]
-    lines = [f"let ok_{n - 1} = {ok[-1]}"]
-    lines += [f"let ok_{j} = {ok[j]}*ok_{j + 1}" for j in range(n - 2, -1, -1)]
-    total = scalars_sum([f"ok_{j}" for j in range(n)], "ok", lines)
-    lines += [f"let {n_name} = {total}", f"let {t_name} = ({n_name} > 0 ? ({n}-{n_name})*{_e(T_CMP)} : -1)"]
-    return lines
+def retention_lines() -> list[str]:
+    """Look for persistent tracking loss at the end of the closed-loop run."""
+    start = T_HOLD - N_PRE * T_CMP
+    return [
+        *comparison_slots(start, N_PRE, "late"),
+        f"let tracking = pairedlate & (abs(dtlate) <= {_e(PHASE_TOL)})",
+        *rising_crossings("clk0", "clk_late", time_window(start, T_HOLD)),
+        "let rate_lost = 1", "if n_clk_late > 1",
+        "  let last = n_clk_late-1", "  let periods = clk_late[1,last]-clk_late[0,last-1]",
+        f"  let ppm = (1-periods/{_e(T_CLK)})*1e6",
+        f"  let rate_lost = (vecmin(ppm) > {PERIOD_TOL_PPM}) | (vecmax(ppm) < -{PERIOD_TOL_PPM})",
+        "end", "let post_lost = (vecmax(tracking) = 0) | rate_lost",
+    ]
 
 
-def spacing_lines(t0: float) -> list[str]:
-    """``perr``: largest deviation from per/8 of the intervals between adjacent
-    buffered phases, taken modulo the period ``per`` so that where the window
-    opens does not matter."""
-    lines = [f"meas tran p_{k} WHEN v(clk{k})=$&vh RISE=1 TD={_e(t0)}" for k in range(PHASES)]
-    for k in range(PHASES):
-        lines.append(f"let s_{k} = p_{k}-p_{(k - 1) % PHASES}")
-        lines.append(f"let a_{k} = (s_{k} > 0 ? s_{k} : s_{k} + per)")
-        lines.append(f"let e_{k} = abs(a_{k}-per/8)")
-    worst = scalars_max([f"e_{k}" for k in range(PHASES)], "pm", lines)
-    return lines + [f"let perr = {worst}"]
+def spacing_lines() -> list[str]:
+    """Worst adjacent spacing in *every complete CLK0 cycle* of the L4 window.
+    Anchor the phase sequence on CLK0. Both wraparound neighbors then belong to
+    the same measured period, independent of where the observation starts."""
+    phases = " ".join(f"clk{k}" for k in range(1, PHASES))
+    crossings = rising_crossings("$ph", "phase_t", "(cross_t >= clk_pre[0]) & (cross_t < clk_pre[cycles])")
+    return [
+        "let spacing_complete = 0", f"let perr = {UNAVAILABLE}", "if n_clk_pre > 1",
+        "  let cycles = n_clk_pre-1", "  let begin = clk_pre[0,cycles-1]", "  let finish = clk_pre[1,cycles]",
+        "  let ideal = (finish-begin)/8", "  let prev = begin", "  let worst = 0", "  let spacing_complete = 1",
+        f"  foreach ph {phases}",
+        *[f"    {line}" for line in crossings],
+        "    if n_phase_t = cycles",
+        "      if (vecmin(phase_t-begin) < 0) | (vecmin(finish-phase_t) <= 0)",
+        "        let spacing_complete = 0", "      end",
+        "      let worst = max(worst,vecmax(abs(phase_t-prev-ideal)))",
+        "      let prev = phase_t", "    else", "      let spacing_complete = 0", "    end",
+        "  end",
+        "  if spacing_complete", "    let perr = max(worst,vecmax(abs(finish-prev-ideal)))",
+        "  end", "end",
+    ]
+
+
+def pulse_width_lines(signal: str, start: float) -> list[str]:
+    """Last pulse with both half-supply crossings in the qualification window."""
+    window = time_window(start, T_STEP)
+    return [
+        *crossing_times(f"xdut.{signal}", "vh", rising=False),
+        f"let take = crossing & ({window})", "let fall = vecmax(take*cross_t - (1-take))",
+        *crossing_times(f"xdut.{signal}", "vh", rising=True),
+        f"let take = crossing & (cross_t >= {_e(start)}) & (cross_t < fall)",
+        "let rise = vecmax(take*cross_t - (1-take))",
+        f"let w_{signal} = (rise >= 0 ? fall-rise : {UNAVAILABLE})",
+    ]
 
 
 def fitted_grid_lines(n: int) -> list[str]:
@@ -416,58 +403,47 @@ def lock_manifest(r_zero: bool = False) -> dict:
     analyses += half_supply() + sample_intervals() + last_wide_pulse_lines()
     measure["t_wide_last"] = "t_wide_last"
     m("t_wide_last_rel", f"(t_wide_last < 0 ? -1 : t_wide_last-{_e(T_RST)})")
-    analyses += pre_step_lock_lines()
-    measure.update({name: name for name in ("locked", "slips0", "dt0_mean", "dt0_maxabs", "t_mean", "f_err_ppm")})
+    start = T_STEP - N_PRE * T_CMP
+    interval = f"FROM={_e(start)} TO={_e(T_STEP)}"
+    analyses += pre_step_lock_lines(start)
+    measure.update({name: name for name in ("locked", "pairs0", "slips0", "dt0_mean", "dt0_maxabs", "t_mean", "f_err_ppm")})
     # ---- step response ------------------------------------------------
     analyses.append(f"meas tran g_post MAX v(g) FROM={_e(T_STEP)} TO={_e(T_HOLD - 0.1e-6)}")
     m("pulse_ok_post", "(g_post < 0.5)")
-    k1 = cmp_index_at(T_STEP) + 1  # the first REF-DIV edge whose REF edge is stepped
-    post, lines = phase_errors("1", cmp_edge(k1) - T_CMP / 2, N_POST)
-    analyses += lines
-    measure["slips1"] = "slips1"
-    m("e_first", f"dt1_0-dt0_mean")
-    m("e_pos", scalars_max([f"({p}-dt0_mean)" for p in post], "ep", analyses))
-    m("e_neg", scalars_max([f"(dt0_mean-{p})" for p in post], "en", analyses))
-    analyses += settle_lines(post, "n_ok", "t_settle")
+    analyses += step_response_lines() + retention_lines()
+    measure.update({name: name for name in ("pairs1", "slips1", "post_lost", "ringing", "e_first", "e_pos",
+                                             "e_neg", "n_ok", "t_settle")})
     m("settle_window", _e(N_POST * T_CMP))
-    measure.update({"n_ok": "n_ok", "t_settle": "t_settle", "vctl_avg": "vctl_avg", "vctl_pp": "vctl_pp"})
     # ---- ripple, pump, period, spacing ---------------------------------
     analyses += [
-        f"meas tran vctl_avg AVG v(vctl) FROM={_e(T_RIPPLE0)} TO={_e(T_RIPPLE1)}",
-        f"meas tran vctl_pp PP v(vctl) FROM={_e(T_RIPPLE0)} TO={_e(T_RIPPLE1)}",
-        f"meas tran vin_op AVG v(ph0) FROM={_e(T_RIPPLE0)} TO={_e(T_RIPPLE1)}",
-        f"meas tran per TRIG v(clk0) VAL=$&vh RISE=1 TD={_e(T_RIPPLE0)} "
-        f"TARG v(clk0) VAL=$&vh RISE=2 TD={_e(T_RIPPLE0)}",
-        f"meas tran t_ur WHEN v(xdut.up)=$&vh RISE=last TD={_e(T_RIPPLE0)}",
-        f"meas tran t_uf WHEN v(xdut.up)=$&vh FALL=last TD={_e(T_RIPPLE0)}",
-        f"meas tran t_dr WHEN v(xdut.dn)=$&vh RISE=last TD={_e(T_RIPPLE0)}",
-        f"meas tran t_df WHEN v(xdut.dn)=$&vh FALL=last TD={_e(T_RIPPLE0)}",
-        f"meas tran nb_avg AVG v(iref) FROM={_e(T_RIPPLE0)} TO={_e(T_RIPPLE1)}",
-        f"meas tran pb_avg AVG v(xdut.pb) FROM={_e(T_RIPPLE0)} TO={_e(T_RIPPLE1)}",
-        f"meas tran i_dd_a AVG i(Vavdd) FROM={_e(T_RIPPLE0)} TO={_e(T_RIPPLE1)}",
+        f"meas tran vctl_avg AVG v(vctl) {interval}",
+        f"meas tran vctl_pp PP v(vctl) {interval}",
+        f"meas tran vin_op AVG v(ph0) {interval}",
+        f"meas tran nb_avg AVG v(iref) {interval}",
+        f"meas tran pb_avg AVG v(xdut.pb) {interval}",
+        f"meas tran i_dd_a AVG i(Vavdd) {interval}",
+        *spacing_lines(), *pulse_width_lines("up", start), *pulse_width_lines("dn", start),
     ]
-    analyses += spacing_lines(T_RIPPLE0)
-    measure["perr"] = "perr"
-    m("w_up", "t_uf-t_ur")
-    m("w_dn", "t_df-t_dr")
+    measure.update({name: name for name in ("vctl_avg", "vctl_pp", "spacing_complete", "perr", "w_up", "w_dn")})
     # ---- gain at the locked point ---------------------------------------
-    analyses += [
-        f"meas tran pk1 TRIG v(clk0) VAL=$&vh RISE=1 TD={_e(T_K0)} "
-        f"TARG v(clk0) VAL=$&vh RISE={N_KPER + 1} TD={_e(T_K0)}",
-        f"meas tran vctl1 AVG v(vctl) FROM={_e(T_K0)} TO={_e(T_K1)}",
-        f"meas tran pk2 TRIG v(clk0) VAL=$&vh RISE=1 TD={_e(T_K2)} "
-        f"TARG v(clk0) VAL=$&vh RISE={N_KPER + 1} TD={_e(T_K2)}",
-        f"meas tran vctl2 AVG v(vctl) FROM={_e(T_K2)} TO={_e(T_K3)}",
-        f"meas tran dvj AVG v(vctl) FROM={_e(T_INJ0)} TO={_e(T_INJ1)}",
-    ]
-    m("f_free1", f"{N_KPER}/pk1")
-    m("f_free2", f"{N_KPER}/pk2")
+    for k, lo, hi in ((1, T_K0, T_K1), (2, T_K2, T_K3)):
+        analyses += [
+            f"meas tran vctl{k} AVG v(vctl) FROM={_e(lo)} TO={_e(hi)}",
+            *rising_crossings("clk0", "gain_edges", time_window(lo, hi), limit=N_KPER + 1),
+            f"let f_free{k} = {UNAVAILABLE}", f"if n_gain_edges > {N_KPER}",
+            f"  let f_free{k} = {N_KPER}/(gain_edges[{N_KPER}]-gain_edges[0])", "end",
+        ]
+        measure[f"f_free{k}"] = f"f_free{k}"
+    analyses.append(f"meas tran dvj AVG v(vctl) FROM={_e(T_INJ0)} TO={_e(T_INJ1)}")
     m("dv_free", "vctl2-vctl1")
-    m("kvco", f"({N_KPER}/pk2-{N_KPER}/pk1)/(vctl2-vctl1)")
+    m("gain_complete", "(f_free1 > 0) & (f_free2 > 0) & (abs(dv_free) > 0)")
+    analyses += [f"let kvco = {UNAVAILABLE}", "if gain_complete",
+                 "  let kvco = (f_free2-f_free1)/dv_free", "end"]
+    measure["kvco"] = "kvco"
     m("dv_inj", f"dvj-vctl1")
     # ---- filter as modelled at this corner -------------------------------
     analyses += [
-        f"meas tran vr AVG v(cr_a) FROM={_e(T_RIPPLE0)} TO={_e(T_RIPPLE1)}",
+        f"meas tran vr AVG v(cr_a) {interval}",
         f"meas tran vc1_0 FIND v(cc1) AT={_e(T_C0)}",
         f"meas tran vc1_1 FIND v(cc1) AT={_e(T_C1)}",
         f"meas tran vc2_0 FIND v(cc2) AT={_e(T_C0)}",
@@ -503,6 +479,10 @@ def lock_manifest(r_zero: bool = False) -> dict:
         "L4 in the final 64 comparison cycles before the reference step requires pump pulses under "
         "3.5 ns, mean period within 500 ppm, comparison phase within 2 ns and no slip")}
     checks["pulse_ok_post"] = {"min": 1, "description": "no wide pump pulse after the step until hold-off"}
+    checks["post_lost"] = {"max": 0, "description": "phase and clock rate show no sustained loss over the final 64 slots before hold-off"}
+    checks["ringing"] = {"max": 0, "description": "fewer than two step-response reversals across the 5% settling band"}
+    checks["gain_complete"] = {"min": 1, "description": "128 periods in both gain windows and a nonzero control-voltage change"}
+    checks["spacing_complete"] = {"min": 1, "description": "all eight phases captured over complete pre-step CLK0 cycles"}
     for name in ("slips0", "slips1"):
         checks[name] = {"max": 0.5, "description": "no cycle slip inside the phase-error window"}
     checks["f_err_ppm"] = {"min": -PERIOD_TOL_PPM, "max": PERIOD_TOL_PPM, "description": (
@@ -633,37 +613,29 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
     measure: dict[str, str] = {}
     checks: dict[str, dict] = {}
 
-    def m(name: str, expr: str) -> None:
-        analyses.append(f"let {name} = {expr}")
-        measure[name] = name
-
-    # Leave jitter absent if the oscillator did not supply a complete window.
+    fit = ("jit8_pp", "jit8_rms", "per_fit_ps", "per_rms", "per_pp", "vctl_avg", "vctl_pp")
+    qualification = () if free else ("f_err_ppm", "phase_max", "slips")
     if not free:
         analyses += [*last_wide_pulse_lines(), "let locked = 0"]
-        measure["t_wide_last"] = "t_wide_last"
+        measure.update({"t_wide_last": "t_wide_last", "locked": "locked"})
     analyses += [
         *rising_crossings("clk0", "tj", f"cross_t >= {_e(JIT_T_W0)}", limit=n),
+        *[f"let {name} = {UNAVAILABLE}" for name in (*fit, *qualification)],
         f"if n_tj = {n}", "let start_t = tj[0]", f"let end_t = tj[{n - 1}]",
     ]
     if not free:
         analyses += jitter_lock_lines(n)
-        measure.update({name: name for name in ("locked", "f_err_ppm", "phase_max", "slips")})
     analyses += fitted_grid_lines(n)
-    m("jit8_pp", "vecmax(r)-vecmin(r)")
-    m("jit8_rms", "sqrt(mean(r*r))")
-    m("per_fit_ps", "(per-8e-9)*1e12")
     analyses += [
-        f"let dper = tj[1,{n - 1}] - tj[0,{n - 2}]",
-        "let dper0 = dper - mean(dper)",
-    ]
-    m("per_rms", "sqrt(mean(dper0*dper0))")
-    m("per_pp", "vecmax(dper)-vecmin(dper)")
-    analyses += [
+        "let jit8_pp = vecmax(r)-vecmin(r)", "let jit8_rms = sqrt(mean(r*r))",
+        "let per_fit_ps = (per-8e-9)*1e12",
+        f"let dper = tj[1,{n - 1}] - tj[0,{n - 2}]", "let dper0 = dper - mean(dper)",
+        "let per_rms = sqrt(mean(dper0*dper0))", "let per_pp = vecmax(dper)-vecmin(dper)",
         "meas tran vctl_avg AVG v(vctl) FROM=$&start_t TO=$&end_t",
-        "meas tran vctl_pp PP v(vctl) FROM=$&start_t TO=$&end_t",
-        "end",
+        "meas tran vctl_pp PP v(vctl) FROM=$&start_t TO=$&end_t", "end",
     ]
-    measure.update({"vctl_avg": "vctl_avg", "vctl_pp": "vctl_pp"})
+    measure.update({name: name for name in ("n_tj", *qualification, *fit)})
+    checks["n_tj"] = {"min": n, "description": f"complete jitter capture of {n} rising CLK0 crossings"}
     checks["locked"] = {"min": 1, "description": (
         "L4 over the scored CLK0 edges: pump pulses under 3.5 ns, mean period within 500 ppm, "
         "each comparison phase error within 2 ns and no slip")}
@@ -693,7 +665,7 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
         "analyses": analyses,
         "options": [f"seed={seed}", "method=gear", "reltol=1e-4", "abstol=1e-11"],
         "measure": measure,
-        "checks": {} if free else checks,
+        "checks": {"n_tj": checks["n_tj"]} if free else checks,
         "evidence": {"record_kind": "corner-matrix", "extra": {
             "Noise": f"Seed {seed}, independent Gaussian samples every {JIT_NT * 1e12:g} ps across each phase pair, NA = sqrt(S1/(2 NT)); "
                      "S1 is the estimated differential current density at the lock point",
