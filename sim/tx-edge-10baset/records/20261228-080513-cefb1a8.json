@@ -1,0 +1,3476 @@
+{
+ "record_id": "20261228-080513-cefb1a8",
+ "status": "pass",
+ "remote": {
+  "provider": "aws-batch-fleet",
+  "split": true,
+  "shard_count": 2,
+  "shard_map": "sim/tx-edge-10baset/_build/fleet/batch-shards.json",
+  "shards": [
+   {
+    "index": 0,
+    "job_id": "klt-sim-aaf6e7909d74",
+    "state": "collected",
+    "unit_ids": [
+     "edge_zero_tt_27c_3.30v",
+     "edge_zero_ff_-40c_3.63v",
+     "edge_zero_ss_125c_2.97v",
+     "edge_zero_fs_27c_3.30v",
+     "edge_zero_sf_27c_3.30v",
+     "edge_one_tt_27c_3.30v",
+     "edge_one_ff_-40c_3.63v",
+     "edge_one_ss_125c_2.97v",
+     "edge_one_fs_27c_3.30v",
+     "edge_one_sf_27c_3.30v",
+     "edge_alt_tt_27c_3.30v",
+     "edge_alt_ff_-40c_3.63v",
+     "edge_alt_ss_125c_2.97v",
+     "edge_alt_fs_27c_3.30v"
+    ],
+    "worker_pdk": {
+     "variant": "gf180mcuD",
+     "root": "/opt/pdk",
+     "stamp_scheme": "sources-sha256",
+     "stamp_sha256": "4ca10280ae9f293aa1ff69f0060a52e0026929111bda881503717469b429ce67",
+     "stamp_text": "open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+     "models_staged": false,
+     "stamp_scope": "executed",
+     "install": null,
+     "store_layout": "flat"
+    },
+    "pdk_stamp_comparison": {
+     "status": "match"
+    },
+    "threads_per_worker": null,
+    "ngspice_init": null,
+    "max_workers": 8,
+    "capacity": "spot",
+    "capacity_wait": {
+     "requested_s": 600.0,
+     "source": "flag",
+     "waited_s": 0.0,
+     "attempts": 0
+    },
+    "remote": {
+     "provider": "aws-batch-fleet",
+     "job_id": "klt-sim-aaf6e7909d74",
+     "capacity": "spot",
+     "image_profile": "sim",
+     "region": "us-east-1",
+     "instance_type": "m6i.4xlarge",
+     "lifecycle": "spot",
+     "spot": true,
+     "state": "done",
+     "exit_code": "0",
+     "concurrency": "1",
+     "physical_cores": "8",
+     "elapsed_seconds": 551,
+     "runner_klt_version": "0.10.0",
+     "client_klt_version": "0.10.15.dev183+ge5995b9c21b3",
+     "runner_compatibility": "match",
+     "runner_request_features": {
+      "required": [
+       "options.ngspice_init",
+       "decks[] options.ngspice_init",
+       "decks"
+      ],
+      "missing": [],
+      "status": "supported"
+     },
+     "worker_environment": {
+      "capture": "ok",
+      "simulator": {
+       "requested_binary": "ngspice",
+       "binary_source": "PATH",
+       "selected_path": "/usr/local/bin/ngspice",
+       "version_banner": "******\n** ngspice-47 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2026, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at http://ngspice.sourceforge.net/bugrep.html\n** Creation Date: Mon Dec  7 11:16:27 UTC 2026\n******\n",
+       "version_probe": "ok"
+      },
+      "pdk": {
+       "variant": "gf180mcuD",
+       "root": "/opt/pdk",
+       "stamp_scheme": "sources-sha256",
+       "stamp_sha256": "4ca10280ae9f293aa1ff69f0060a52e0026929111bda881503717469b429ce67",
+       "stamp_text": "open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+       "models_staged": false,
+       "stamp_scope": "executed",
+       "install": null,
+       "store_layout": "flat"
+      },
+      "cpu_model": "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
+      "omp_num_threads": null,
+      "image_manifest": null,
+      "model_inputs": null,
+      "model_inputs_closure": null,
+      "diagnostics": [],
+      "pdk_stamp_comparison": {
+       "status": "match"
+      },
+      "ngspice_init": null,
+      "threads_per_worker": null
+     },
+     "runner_model_inputs": null,
+     "capacity_wait": {
+      "requested_s": 600.0,
+      "source": "flag",
+      "waited_s": 0.0,
+      "attempts": 0
+     },
+     "client_submitted_at": "2026-12-28T07:46:44.292965Z",
+     "client_launched_at": "2026-12-28T07:47:36.227451Z",
+     "client_status_terminal_at": "2026-12-28T07:57:22.217751Z",
+     "client_collected_at": "2026-12-28T07:57:23.909650Z",
+     "job_ceiling": {
+      "basis": "caller_job_timeout",
+      "unit_count": 14,
+      "per_unit_timeout_s": 1200.0,
+      "overhead_s": 0.0,
+      "job_bound_s": 3600.0,
+      "max_job_seconds": 3600.0,
+      "max_job_seconds_source": "fleet_config",
+      "exceeds_ceiling": false,
+      "check": "warn",
+      "max_units_per_job": 14,
+      "recommended_hosts": 1,
+      "image_profile": "sim",
+      "split": false,
+      "effective_hosts": 1
+     }
+    }
+   },
+   {
+    "index": 1,
+    "job_id": "klt-sim-4d77368f8738",
+    "state": "collected",
+    "unit_ids": [
+     "edge_alt_sf_27c_3.30v",
+     "edge_prbs_tt_27c_3.30v",
+     "edge_prbs_ff_-40c_3.63v",
+     "edge_prbs_ss_125c_2.97v",
+     "edge_prbs_fs_27c_3.30v",
+     "edge_prbs_sf_27c_3.30v",
+     "edge_link_tt_27c_3.30v",
+     "edge_link_ff_-40c_3.63v",
+     "edge_link_ss_125c_2.97v",
+     "edge_link_fs_27c_3.30v",
+     "edge_link_sf_27c_3.30v",
+     "edge_prbs_tt_27c_3.30v_dt",
+     "edge_link_tt_27c_3.30v_dt",
+     "edge_prbs_tt_27c_3.30v_rise6"
+    ],
+    "worker_pdk": {
+     "variant": "gf180mcuD",
+     "root": "/opt/pdk",
+     "stamp_scheme": "sources-sha256",
+     "stamp_sha256": "4ca10280ae9f293aa1ff69f0060a52e0026929111bda881503717469b429ce67",
+     "stamp_text": "open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+     "models_staged": false,
+     "stamp_scope": "executed",
+     "install": null,
+     "store_layout": "flat"
+    },
+    "pdk_stamp_comparison": {
+     "status": "match"
+    },
+    "threads_per_worker": null,
+    "ngspice_init": null,
+    "max_workers": 8,
+    "capacity": "spot",
+    "capacity_wait": {
+     "requested_s": 600.0,
+     "source": "flag",
+     "waited_s": 0.0,
+     "attempts": 0
+    },
+    "remote": {
+     "provider": "aws-batch-fleet",
+     "job_id": "klt-sim-4d77368f8738",
+     "capacity": "spot",
+     "image_profile": "sim",
+     "region": "us-east-1",
+     "instance_type": "m6i.4xlarge",
+     "lifecycle": "spot",
+     "spot": true,
+     "state": "done",
+     "exit_code": "0",
+     "concurrency": "1",
+     "physical_cores": "8",
+     "elapsed_seconds": 414,
+     "runner_klt_version": "0.10.0",
+     "client_klt_version": "0.10.15.dev183+ge5995b9c21b3",
+     "runner_compatibility": "match",
+     "runner_request_features": {
+      "required": [
+       "options.ngspice_init",
+       "decks[] options.ngspice_init",
+       "decks"
+      ],
+      "missing": [],
+      "status": "supported"
+     },
+     "worker_environment": {
+      "capture": "ok",
+      "simulator": {
+       "requested_binary": "ngspice",
+       "binary_source": "PATH",
+       "selected_path": "/usr/local/bin/ngspice",
+       "version_banner": "******\n** ngspice-47 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2026, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at http://ngspice.sourceforge.net/bugrep.html\n** Creation Date: Mon Dec  7 11:16:27 UTC 2026\n******\n",
+       "version_probe": "ok"
+      },
+      "pdk": {
+       "variant": "gf180mcuD",
+       "root": "/opt/pdk",
+       "stamp_scheme": "sources-sha256",
+       "stamp_sha256": "4ca10280ae9f293aa1ff69f0060a52e0026929111bda881503717469b429ce67",
+       "stamp_text": "open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+       "models_staged": false,
+       "stamp_scope": "executed",
+       "install": null,
+       "store_layout": "flat"
+      },
+      "cpu_model": "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
+      "omp_num_threads": null,
+      "image_manifest": null,
+      "model_inputs": null,
+      "model_inputs_closure": null,
+      "diagnostics": [],
+      "pdk_stamp_comparison": {
+       "status": "match"
+      },
+      "ngspice_init": null,
+      "threads_per_worker": null
+     },
+     "runner_model_inputs": null,
+     "capacity_wait": {
+      "requested_s": 600.0,
+      "source": "flag",
+      "waited_s": 0.0,
+      "attempts": 0
+     },
+     "client_submitted_at": "2026-12-28T07:46:44.293299Z",
+     "client_launched_at": "2026-12-28T07:47:36.182119Z",
+     "client_status_terminal_at": "2026-12-28T07:54:48.345614Z",
+     "client_collected_at": "2026-12-28T07:54:49.975829Z",
+     "job_ceiling": {
+      "basis": "caller_job_timeout",
+      "unit_count": 14,
+      "per_unit_timeout_s": 1200.0,
+      "overhead_s": 0.0,
+      "job_bound_s": 3600.0,
+      "max_job_seconds": 3600.0,
+      "max_job_seconds_source": "fleet_config",
+      "exceeds_ceiling": false,
+      "check": "warn",
+      "max_units_per_job": 14,
+      "recommended_hosts": 1,
+      "image_profile": "sim",
+      "split": false,
+      "effective_hosts": 1
+     }
+    }
+   }
+  ],
+  "capacity": "spot",
+  "image_profile": "sim",
+  "capacity_retry_passes": {
+   "0": 0,
+   "1": 0
+  },
+  "models_lib_comparison": {
+   "status": "not_comparable",
+   "reason": "runner_hash_unavailable"
+  }
+ },
+ "git": {
+  "commit": "cefb1a81cead7b830904ee6462a2dfed34169032",
+  "short": "cefb1a8",
+  "branch": "feature/issue-144",
+  "dirty": false
+ },
+ "note": "Supersedes 20261228-020548-be23feb: re-run on the DUT with the widened gate-drive path of issue #144 (mode gates 8x, selectors 4x with Rb, slew MIM on the pre-driver outputs), which changed this bench's driver; same codes.",
+ "points": [
+  [
+   "tt",
+   27.0,
+   3.3
+  ],
+  [
+   "ff",
+   -40.0,
+   3.63
+  ],
+  [
+   "ss",
+   125.0,
+   2.97
+  ],
+  [
+   "fs",
+   27.0,
+   3.3
+  ],
+  [
+   "sf",
+   27.0,
+   3.3
+  ]
+ ],
+ "codes": {
+  "tt": 37,
+  "ff": 32,
+  "fs": 40,
+  "sf": 35,
+  "ss": 44
+ },
+ "rise_delay_ns": 6.0,
+ "dt_tolerance_s": 5e-10,
+ "peak_tolerance_v": 0.01,
+ "units": {
+  "edge_zero_tt_27c_3.30v": {
+   "bench": "zero",
+   "experiment": "tx-edge-zero",
+   "point": {
+    "corner": "tt",
+    "corner_sections": [
+     "typical",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "tt_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 37
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_zero_tt_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 3.838574e-11,
+    "mdi_dis_neg": -3.360423e-12,
+    "vpin_p_max": 4.7218395542,
+    "vpin_p_min": 0.98570010488,
+    "vpin_n_max": 4.7220466256,
+    "vpin_n_min": 1.437591035,
+    "vclamp_max": 1.4596128992,
+    "vgs10p_max": 1.4598362336,
+    "vgd10p_max": 0.40415276156,
+    "vgd10p_min": -4.650488084,
+    "vds10p_max": 4.7218395542,
+    "vds10p_min": 0.98570010488,
+    "vgs10n_max": 1.4581695748,
+    "vgd10n_max": -0.0209974457,
+    "vgd10n_min": -4.673421077,
+    "vds10n_max": 4.7220466256,
+    "vds10n_min": 1.437591035
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 289942,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.769309093,
+      2.7681054797999995
+     ],
+     "bursts": 1,
+     "n_scheduled": 2113,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 2113,
+       "n_rise": 1057,
+       "n_fall": 1056,
+       "rise_min_s": 5.687602976282899e-09,
+       "rise_max_s": 6.133038505204144e-09,
+       "fall_min_s": 5.689423424361036e-09,
+       "fall_max_s": 6.053385994653454e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.121130816529337e-09,
+       "fall_max_s": 5.121130816529337e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.683751821934687e-09,
+       "fall_max_s": 4.683751821934687e-09
+      }
+     },
+     "skew_min_s": 4.190725218291424e-09,
+     "skew_max_s": 4.561376149016704e-09,
+     "enter_skew_s": 5.545014913811872e-09,
+     "leave_skew_s": 3.178622895425617e-09,
+     "fit": {
+      "t0_s": 5.042384979476398e-07,
+      "period_s": 4.9999974133261744e-08,
+      "period_err_ppm": -0.5173347650266891,
+      "n": 2113,
+      "jitter_pp_s": 3.6739172170458403e-10,
+      "residual_min_s": -4.448765358937924e-11,
+      "residual_max_s": 3.229040681152048e-10,
+      "rise_mean_s": 1.2320273062640155e-13,
+      "fall_mean_s": -1.2331939856221768e-13
+     },
+     "centred": {
+      "t0_s": 5.042095519045706e-07,
+      "jitter_pp_s": 3.7065093072443275e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_zero_ff_-40c_3.63v": {
+   "bench": "zero",
+   "experiment": "tx-edge-zero",
+   "point": {
+    "corner": "ff",
+    "corner_sections": [
+     "ff",
+     "res_ff",
+     "bjt_ff",
+     "diode_ff",
+     "moscap_ff",
+     "mimcap_ff"
+    ],
+    "temp_c": -40.0,
+    "vdd": 3.63,
+    "corner_id": "ff_-40c_3.63v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 32
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_zero_ff_-40c_3.63v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 9.516388e-12,
+    "mdi_dis_neg": -6.436318e-11,
+    "vpin_p_max": 4.9890368566,
+    "vpin_p_min": 1.1044523346,
+    "vpin_n_max": 4.989162804,
+    "vpin_n_min": 1.6556988171,
+    "vclamp_max": 1.2659452305,
+    "vgs10p_max": 1.2661740813,
+    "vgd10p_max": 0.12201254066,
+    "vgd10p_min": -4.948959784,
+    "vds10p_max": 4.9890368566,
+    "vds10p_min": 1.1044523346,
+    "vgs10n_max": 1.2631807547,
+    "vgd10n_max": -0.4185361732,
+    "vgd10n_min": -4.950683667,
+    "vds10n_max": 4.989162804,
+    "vds10n_min": 1.6556988171
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 291244,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.6707125684,
+      2.6598004400000006
+     ],
+     "bursts": 1,
+     "n_scheduled": 2113,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 2113,
+       "n_rise": 1057,
+       "n_fall": 1056,
+       "rise_min_s": 4.587287068907052e-09,
+       "rise_max_s": 4.725246586328518e-09,
+       "fall_min_s": 4.589588065389095e-09,
+       "fall_max_s": 4.736441867949243e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.09892220656804e-09,
+       "fall_max_s": 4.09892220656804e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 3.746558600102698e-09,
+       "fall_max_s": 3.746558600102698e-09
+      }
+     },
+     "skew_min_s": 3.541418415830655e-09,
+     "skew_max_s": 3.65690660141353e-09,
+     "enter_skew_s": 4.395121390768482e-09,
+     "leave_skew_s": 2.595951346652482e-09,
+     "fit": {
+      "t0_s": 5.03568180343218e-07,
+      "period_s": 4.9999991949281515e-08,
+      "period_err_ppm": -0.16101436961513116,
+      "n": 2113,
+      "jitter_pp_s": 1.1540099322931838e-10,
+      "residual_min_s": -2.5739486138766767e-11,
+      "residual_max_s": 8.966150709055162e-11,
+      "rise_mean_s": -4.05089468330147e-12,
+      "fall_mean_s": 4.054730763272567e-12
+     },
+     "centred": {
+      "t0_s": 5.035591712272818e-07,
+      "jitter_pp_s": 1.1548818558202833e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_zero_ss_125c_2.97v": {
+   "bench": "zero",
+   "experiment": "tx-edge-zero",
+   "point": {
+    "corner": "ss",
+    "corner_sections": [
+     "ss",
+     "res_ss",
+     "bjt_ss",
+     "diode_ss",
+     "moscap_ss",
+     "mimcap_ss"
+    ],
+    "temp_c": 125.0,
+    "vdd": 2.97,
+    "corner_id": "ss_125c_2.97v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 44
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_zero_ss_125c_2.97v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 1.417608e-10,
+    "mdi_dis_neg": 9.40541e-11,
+    "vpin_p_max": 4.4924702392,
+    "vpin_p_min": 1.0253625216,
+    "vpin_n_max": 4.4929302485,
+    "vpin_n_min": 1.4540297412,
+    "vclamp_max": 1.6871887181,
+    "vgs10p_max": 1.6822976529,
+    "vgd10p_max": 0.51334040843,
+    "vgd10p_min": -4.376720766,
+    "vds10p_max": 4.4924702392,
+    "vds10p_min": 1.0253625216,
+    "vgs10n_max": 1.682312163,
+    "vgd10n_max": 0.2198226651,
+    "vgd10n_min": -4.413971313,
+    "vds10n_max": 4.4929302485,
+    "vds10n_min": 1.4540297412
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 281437,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.9346712388,
+      2.9342760111999997
+     ],
+     "bursts": 1,
+     "n_scheduled": 2113,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 2113,
+       "n_rise": 1057,
+       "n_fall": 1056,
+       "rise_min_s": 8.541396692893945e-09,
+       "rise_max_s": 9.114165451271283e-09,
+       "fall_min_s": 8.529906566638639e-09,
+       "fall_max_s": 8.811412262177156e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 8.405787707889704e-09,
+       "fall_max_s": 8.405787707889704e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 6.889662624738331e-09,
+       "fall_max_s": 6.889662624738331e-09
+      }
+     },
+     "skew_min_s": 5.38966448856328e-09,
+     "skew_max_s": 6.1907407567103454e-09,
+     "enter_skew_s": 7.326216427422922e-09,
+     "leave_skew_s": 4.708734163095195e-09,
+     "fit": {
+      "t0_s": 5.054603977760399e-07,
+      "period_s": 4.9999961623613894e-08,
+      "period_err_ppm": -0.767527722045358,
+      "n": 2113,
+      "jitter_pp_s": 7.957035740913342e-10,
+      "residual_min_s": -6.532221703482624e-11,
+      "residual_max_s": 7.30381357056508e-10,
+      "rise_mean_s": 2.5470909023647467e-14,
+      "fall_mean_s": -2.5495030262741753e-14
+     },
+     "centred": {
+      "t0_s": 5.054174528745947e-07,
+      "jitter_pp_s": 8.010762681462188e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_zero_fs_27c_3.30v": {
+   "bench": "zero",
+   "experiment": "tx-edge-zero",
+   "point": {
+    "corner": "fs",
+    "corner_sections": [
+     "fs",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "fs_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 40
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_zero_fs_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": -5.242029e-12,
+    "mdi_dis_neg": -5.174794e-11,
+    "vpin_p_max": 4.7798972173,
+    "vpin_p_min": 0.88175138018,
+    "vpin_n_max": 4.7800965503,
+    "vpin_n_min": 1.3967966097,
+    "vclamp_max": 1.335046427,
+    "vgs10p_max": 1.3352837177,
+    "vgd10p_max": 0.38649681515,
+    "vgd10p_min": -4.711271394,
+    "vds10p_max": 4.7798972173,
+    "vds10p_min": 0.88175138018,
+    "vgs10n_max": 1.3330102618,
+    "vgd10n_max": -0.1000876024,
+    "vgd10n_min": -4.731140924,
+    "vds10n_max": 4.7800965503,
+    "vds10n_min": 1.3967966097
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 288971,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.8862182203,
+      2.8803107692999994
+     ],
+     "bursts": 1,
+     "n_scheduled": 2113,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 2113,
+       "n_rise": 1057,
+       "n_fall": 1056,
+       "rise_min_s": 5.523886805343495e-09,
+       "rise_max_s": 5.846215557507607e-09,
+       "fall_min_s": 5.5380037161139375e-09,
+       "fall_max_s": 5.812976172788758e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.079248580249824e-09,
+       "fall_max_s": 5.079248580249824e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.643580076027173e-09,
+       "fall_max_s": 4.643580076027173e-09
+      }
+     },
+     "skew_min_s": 4.123609954379208e-09,
+     "skew_max_s": 4.399225862439902e-09,
+     "enter_skew_s": 5.2768479940197946e-09,
+     "leave_skew_s": 3.187032731309398e-09,
+     "fit": {
+      "t0_s": 5.041651747333231e-07,
+      "period_s": 4.999997993331075e-08,
+      "period_err_ppm": -0.4013337848718379,
+      "n": 2113,
+      "jitter_pp_s": 2.730875052154647e-10,
+      "residual_min_s": -3.9016309409352964e-11,
+      "residual_max_s": 2.3407119580611175e-10,
+      "rise_mean_s": -2.0464048178467794e-12,
+      "fall_mean_s": 2.0483426953531074e-12
+     },
+     "centred": {
+      "t0_s": 5.041427192058612e-07,
+      "jitter_pp_s": 2.756159080600581e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_zero_sf_27c_3.30v": {
+   "bench": "zero",
+   "experiment": "tx-edge-zero",
+   "point": {
+    "corner": "sf",
+    "corner_sections": [
+     "sf",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "sf_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 35
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_zero_sf_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 6.557466e-11,
+    "mdi_dis_neg": 1.721201e-11,
+    "vpin_p_max": 4.6843724697,
+    "vpin_p_min": 1.1162495995,
+    "vpin_n_max": 4.6846000788,
+    "vpin_n_min": 1.536069824,
+    "vclamp_max": 1.5833891917,
+    "vgs10p_max": 1.5822010796,
+    "vgd10p_max": 0.37873233858,
+    "vgd10p_min": -4.608855758,
+    "vds10p_max": 4.6843724697,
+    "vds10p_min": 1.1162495995,
+    "vgs10n_max": 1.5821433851,
+    "vgd10n_max": -0.01009594105,
+    "vgd10n_min": -4.633110255,
+    "vds10n_max": 4.6846000788,
+    "vds10n_min": 1.536069824
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 286186,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.6919098185,
+      2.6914595492
+     ],
+     "bursts": 1,
+     "n_scheduled": 2113,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 2113,
+       "n_rise": 1057,
+       "n_fall": 1056,
+       "rise_min_s": 5.985598049472742e-09,
+       "rise_max_s": 6.606976225913606e-09,
+       "fall_min_s": 5.985706481131711e-09,
+       "fall_max_s": 6.472168629997385e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.479067706608514e-09,
+       "fall_max_s": 5.479067706608514e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.895563589333175e-09,
+       "fall_max_s": 4.895563589333175e-09
+      }
+     },
+     "skew_min_s": 4.307172367920065e-09,
+     "skew_max_s": 4.813497665495027e-09,
+     "enter_skew_s": 5.884406519302975e-09,
+     "leave_skew_s": 3.2975560787144127e-09,
+     "fit": {
+      "t0_s": 5.043672962848874e-07,
+      "period_s": 4.999996674693573e-08,
+      "period_err_ppm": -0.665061285376467,
+      "n": 2113,
+      "jitter_pp_s": 5.019358930913854e-10,
+      "residual_min_s": -5.5701259419442e-11,
+      "residual_max_s": 4.462346336719434e-10,
+      "rise_mean_s": 4.970728930639711e-13,
+      "fall_mean_s": -4.975436175834426e-13
+     },
+     "centred": {
+      "t0_s": 5.043300846109163e-07,
+      "jitter_pp_s": 5.063252975747503e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_one_tt_27c_3.30v": {
+   "bench": "one",
+   "experiment": "tx-edge-one",
+   "point": {
+    "corner": "tt",
+    "corner_sections": [
+     "typical",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "tt_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 37
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_one_tt_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 3.838574e-11,
+    "mdi_dis_neg": -3.360423e-12,
+    "vpin_p_max": 4.7218395542,
+    "vpin_p_min": 0.98570010488,
+    "vpin_n_max": 4.7170160705,
+    "vpin_n_min": 1.437591035,
+    "vclamp_max": 1.4596128992,
+    "vgs10p_max": 1.4598362336,
+    "vgd10p_max": 0.40415276156,
+    "vgd10p_min": -4.650488219,
+    "vds10p_max": 4.7218395542,
+    "vds10p_min": 0.98570010488,
+    "vgs10n_max": 1.4581695748,
+    "vgd10n_max": -0.0209974457,
+    "vgd10n_min": -4.673421077,
+    "vds10n_max": 4.7170160705,
+    "vds10n_min": 1.437591035
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 289943,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.769309093,
+      2.7681054797999995
+     ],
+     "bursts": 1,
+     "n_scheduled": 2113,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 2113,
+       "n_rise": 1057,
+       "n_fall": 1056,
+       "rise_min_s": 5.687602976282899e-09,
+       "rise_max_s": 6.133038505204144e-09,
+       "fall_min_s": 5.710445483283425e-09,
+       "fall_max_s": 6.053385994653454e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.121130816529337e-09,
+       "fall_max_s": 5.121130816529337e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.613860082620241e-09,
+       "fall_max_s": 4.613860082620241e-09
+      }
+     },
+     "skew_min_s": 4.190725218291424e-09,
+     "skew_max_s": 4.561376149016704e-09,
+     "enter_skew_s": 5.545014913811872e-09,
+     "leave_skew_s": 3.147731733103257e-09,
+     "fit": {
+      "t0_s": 5.042378894501299e-07,
+      "period_s": 4.99999745281814e-08,
+      "period_err_ppm": -0.5094363719759798,
+      "n": 2113,
+      "jitter_pp_s": 3.67441481581301e-10,
+      "residual_min_s": -4.392931087591882e-11,
+      "residual_max_s": 3.235121707053822e-10,
+      "rise_mean_s": -1.0506769940993204e-12,
+      "fall_mean_s": 1.0516719433803904e-12
+     },
+     "centred": {
+      "t0_s": 5.042094100281622e-07,
+      "jitter_pp_s": 3.7065093072443275e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_one_ff_-40c_3.63v": {
+   "bench": "one",
+   "experiment": "tx-edge-one",
+   "point": {
+    "corner": "ff",
+    "corner_sections": [
+     "ff",
+     "res_ff",
+     "bjt_ff",
+     "diode_ff",
+     "moscap_ff",
+     "mimcap_ff"
+    ],
+    "temp_c": -40.0,
+    "vdd": 3.63,
+    "corner_id": "ff_-40c_3.63v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 32
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_one_ff_-40c_3.63v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 9.516388e-12,
+    "mdi_dis_neg": -6.436318e-11,
+    "vpin_p_max": 4.9890368566,
+    "vpin_p_min": 1.1044523346,
+    "vpin_n_max": 4.9843569004,
+    "vpin_n_min": 1.6556988171,
+    "vclamp_max": 1.2659452305,
+    "vgs10p_max": 1.2661740813,
+    "vgd10p_max": 0.12201254066,
+    "vgd10p_min": -4.948959784,
+    "vds10p_max": 4.9890368566,
+    "vds10p_min": 1.1044523346,
+    "vgs10n_max": 1.2631807547,
+    "vgd10n_max": -0.4185361732,
+    "vgd10n_min": -4.950683667,
+    "vds10n_max": 4.9843569004,
+    "vds10n_min": 1.6556988171
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 291252,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.6707125684,
+      2.6598004400000006
+     ],
+     "bursts": 1,
+     "n_scheduled": 2113,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 2113,
+       "n_rise": 1057,
+       "n_fall": 1056,
+       "rise_min_s": 4.57545892329857e-09,
+       "rise_max_s": 4.725246586328518e-09,
+       "fall_min_s": 4.599515683362428e-09,
+       "fall_max_s": 4.736441867949243e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.09892220656804e-09,
+       "fall_max_s": 4.09892220656804e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 3.7175670276543005e-09,
+       "fall_max_s": 3.7175670276543005e-09
+      }
+     },
+     "skew_min_s": 3.540045022915148e-09,
+     "skew_max_s": 3.65690660141353e-09,
+     "enter_skew_s": 4.395121390768482e-09,
+     "leave_skew_s": 2.5705918827611434e-09,
+     "fit": {
+      "t0_s": 5.03567957666021e-07,
+      "period_s": 4.999999209439461e-08,
+      "period_err_ppm": -0.15811210773986062,
+      "n": 2113,
+      "jitter_pp_s": 1.1667775659655627e-10,
+      "residual_min_s": -2.686119758814608e-11,
+      "residual_max_s": 8.98165590084102e-11,
+      "rise_mean_s": -5.041905641118454e-12,
+      "fall_mean_s": 5.04668016992423e-12
+     },
+     "centred": {
+      "t0_s": 5.035591186005729e-07,
+      "jitter_pp_s": 1.1686157849838218e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_one_ss_125c_2.97v": {
+   "bench": "one",
+   "experiment": "tx-edge-one",
+   "point": {
+    "corner": "ss",
+    "corner_sections": [
+     "ss",
+     "res_ss",
+     "bjt_ss",
+     "diode_ss",
+     "moscap_ss",
+     "mimcap_ss"
+    ],
+    "temp_c": 125.0,
+    "vdd": 2.97,
+    "corner_id": "ss_125c_2.97v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 44
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_one_ss_125c_2.97v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 1.417608e-10,
+    "mdi_dis_neg": 9.40541e-11,
+    "vpin_p_max": 4.4927509064,
+    "vpin_p_min": 1.0253625216,
+    "vpin_n_max": 4.487493869,
+    "vpin_n_min": 1.4540297412,
+    "vclamp_max": 1.6871887181,
+    "vgs10p_max": 1.6822986754,
+    "vgd10p_max": 0.51334040843,
+    "vgd10p_min": -4.375181585,
+    "vds10p_max": 4.4927509064,
+    "vds10p_min": 1.0253625216,
+    "vgs10n_max": 1.682312163,
+    "vgd10n_max": 0.2198226651,
+    "vgd10n_min": -4.413971313,
+    "vds10n_max": 4.487493869,
+    "vds10n_min": 1.4540297412
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 281442,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.9246253482,
+      2.9342760112000006
+     ],
+     "bursts": 1,
+     "n_scheduled": 2113,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 2113,
+       "n_rise": 1057,
+       "n_fall": 1056,
+       "rise_min_s": 8.527837020955674e-09,
+       "rise_max_s": 9.10587979991842e-09,
+       "fall_min_s": 8.539950754955675e-09,
+       "fall_max_s": 8.748360967322322e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 8.307542619340886e-09,
+       "fall_max_s": 8.307542619340886e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 6.730776079690677e-09,
+       "fall_max_s": 6.730776079690677e-09
+      }
+     },
+     "skew_min_s": 5.394606513295299e-09,
+     "skew_max_s": 6.1973774555484574e-09,
+     "enter_skew_s": 7.306134175042782e-09,
+     "leave_skew_s": 4.657079348432914e-09,
+     "fit": {
+      "t0_s": 5.054595939350319e-07,
+      "period_s": 4.999996222204514e-08,
+      "period_err_ppm": -0.7555590971763948,
+      "n": 2113,
+      "jitter_pp_s": 7.971042490225353e-10,
+      "residual_min_s": -5.928295055107179e-11,
+      "residual_max_s": 7.378212984714635e-10,
+      "rise_mean_s": 6.051428292313268e-12,
+      "fall_mean_s": -6.0571588216494526e-12
+     },
+     "centred": {
+      "t0_s": 5.054173553208844e-07,
+      "jitter_pp_s": 8.027709422523116e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_one_fs_27c_3.30v": {
+   "bench": "one",
+   "experiment": "tx-edge-one",
+   "point": {
+    "corner": "fs",
+    "corner_sections": [
+     "fs",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "fs_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 40
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_one_fs_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": -5.242029e-12,
+    "mdi_dis_neg": -5.174794e-11,
+    "vpin_p_max": 4.7798972173,
+    "vpin_p_min": 0.88175138018,
+    "vpin_n_max": 4.774877171,
+    "vpin_n_min": 1.3967966097,
+    "vclamp_max": 1.335046427,
+    "vgs10p_max": 1.3352837177,
+    "vgd10p_max": 0.38649681515,
+    "vgd10p_min": -4.71126827,
+    "vds10p_max": 4.7798972173,
+    "vds10p_min": 0.88175138018,
+    "vgs10n_max": 1.3330102618,
+    "vgd10n_max": -0.1000876024,
+    "vgd10n_min": -4.731140924,
+    "vds10n_max": 4.774877171,
+    "vds10n_min": 1.3967966097
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 288965,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.8862182203,
+      2.8803107692999994
+     ],
+     "bursts": 1,
+     "n_scheduled": 2113,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 2113,
+       "n_rise": 1057,
+       "n_fall": 1056,
+       "rise_min_s": 5.523886805343495e-09,
+       "rise_max_s": 5.846215557507607e-09,
+       "fall_min_s": 5.561237858200539e-09,
+       "fall_max_s": 5.812976172788758e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.079248580249824e-09,
+       "fall_max_s": 5.079248580249824e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.5869334129589046e-09,
+       "fall_max_s": 4.5869334129589046e-09
+      }
+     },
+     "skew_min_s": 4.123609954379208e-09,
+     "skew_max_s": 4.399225862439902e-09,
+     "enter_skew_s": 5.2768479940197946e-09,
+     "leave_skew_s": 3.1567641677477786e-09,
+     "fit": {
+      "t0_s": 5.041647018835309e-07,
+      "period_s": 4.999998023843566e-08,
+      "period_err_ppm": -0.39523128669838314,
+      "n": 2113,
+      "jitter_pp_s": 2.731259509538797e-10,
+      "residual_min_s": -3.858221048047138e-11,
+      "residual_max_s": 2.345437404734083e-10,
+      "rise_mean_s": -3.295967933983394e-12,
+      "fall_mean_s": 3.299089124125769e-12
+     },
+     "centred": {
+      "t0_s": 5.041426069582286e-07,
+      "jitter_pp_s": 2.7561590805963457e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_one_sf_27c_3.30v": {
+   "bench": "one",
+   "experiment": "tx-edge-one",
+   "point": {
+    "corner": "sf",
+    "corner_sections": [
+     "sf",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "sf_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 35
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_one_sf_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 6.557466e-11,
+    "mdi_dis_neg": 1.721201e-11,
+    "vpin_p_max": 4.6843724697,
+    "vpin_p_min": 1.1162495995,
+    "vpin_n_max": 4.6796147308,
+    "vpin_n_min": 1.536069824,
+    "vclamp_max": 1.5833891917,
+    "vgs10p_max": 1.5822010796,
+    "vgd10p_max": 0.37873233858,
+    "vgd10p_min": -4.608860144,
+    "vds10p_max": 4.6843724697,
+    "vds10p_min": 1.1162495995,
+    "vgs10n_max": 1.5821427499,
+    "vgd10n_max": -0.01009594105,
+    "vgd10n_min": -4.633110255,
+    "vds10n_max": 4.6796147308,
+    "vds10n_min": 1.536069824
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 286186,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.6918566518,
+      2.6914595492
+     ],
+     "bursts": 1,
+     "n_scheduled": 2113,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 2113,
+       "n_rise": 1057,
+       "n_fall": 1056,
+       "rise_min_s": 5.985563697859289e-09,
+       "rise_max_s": 6.606922027931212e-09,
+       "fall_min_s": 6.008428520359551e-09,
+       "fall_max_s": 6.471530774309791e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.478833277194254e-09,
+       "fall_max_s": 5.478833277194254e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.819273266410784e-09,
+       "fall_max_s": 4.819273266410784e-09
+      }
+     },
+     "skew_min_s": 4.3071994302500355e-09,
+     "skew_max_s": 4.813527848223013e-09,
+     "enter_skew_s": 5.884330178971743e-09,
+     "leave_skew_s": 3.26681317750193e-09,
+     "fit": {
+      "t0_s": 5.043665157455258e-07,
+      "period_s": 4.99999672527864e-08,
+      "period_err_ppm": -0.6549442719272491,
+      "n": 2113,
+      "jitter_pp_s": 5.021367746320158e-10,
+      "residual_min_s": -5.509192472116347e-11,
+      "residual_max_s": 4.470448499108523e-10,
+      "rise_mean_s": -6.099034086862371e-13,
+      "fall_mean_s": 6.104809697965469e-13
+     },
+     "centred": {
+      "t0_s": 5.043299018810459e-07,
+      "jitter_pp_s": 5.063284179727654e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_alt_tt_27c_3.30v": {
+   "bench": "alt",
+   "experiment": "tx-edge-alt",
+   "point": {
+    "corner": "tt",
+    "corner_sections": [
+     "typical",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "tt_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 37
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_alt_tt_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 3.838574e-11,
+    "mdi_dis_neg": -3.360423e-12,
+    "vpin_p_max": 4.7218395542,
+    "vpin_p_min": 0.98570010488,
+    "vpin_n_max": 4.7122393103,
+    "vpin_n_min": 1.437591035,
+    "vclamp_max": 1.4596128992,
+    "vgs10p_max": 1.4598362336,
+    "vgd10p_max": 0.40415276156,
+    "vgd10p_min": -4.655284875,
+    "vds10p_max": 4.7218395542,
+    "vds10p_min": 0.98570010488,
+    "vgs10n_max": 1.4581695908,
+    "vgd10n_max": -0.0209974457,
+    "vgd10n_min": -4.673421077,
+    "vds10n_max": 4.7122393103,
+    "vds10n_min": 1.437591035
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 257124,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.769309093,
+      2.7681638584
+     ],
+     "bursts": 1,
+     "n_scheduled": 1089,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 1089,
+       "n_rise": 545,
+       "n_fall": 544,
+       "rise_min_s": 5.687775462743438e-09,
+       "rise_max_s": 6.133206635540042e-09,
+       "fall_min_s": 5.730112678174145e-09,
+       "fall_max_s": 6.053728167883308e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.121175064252223e-09,
+       "fall_max_s": 5.121175064252223e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.6589606969847956e-09,
+       "fall_max_s": 4.6589606969847956e-09
+      }
+     },
+     "skew_min_s": 4.190753119228905e-09,
+     "skew_max_s": 4.561407056844809e-09,
+     "enter_skew_s": 5.5449880411513195e-09,
+     "leave_skew_s": 3.157191201319043e-09,
+     "fit": {
+      "t0_s": 5.044999898005762e-07,
+      "period_s": 5.0000001197753025e-08,
+      "period_err_ppm": 0.023955060601821287,
+      "n": 1089,
+      "jitter_pp_s": 3.7080485449657893e-10,
+      "residual_min_s": -3.0938879598098535e-10,
+      "residual_max_s": 6.141605851559358e-11,
+      "rise_mean_s": -5.214696646089475e-13,
+      "fall_mean_s": 5.224282537759107e-13
+     },
+     "centred": {
+      "t0_s": 5.045012918978e-07,
+      "jitter_pp_s": 3.706539376144214e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_alt_ff_-40c_3.63v": {
+   "bench": "alt",
+   "experiment": "tx-edge-alt",
+   "point": {
+    "corner": "ff",
+    "corner_sections": [
+     "ff",
+     "res_ff",
+     "bjt_ff",
+     "diode_ff",
+     "moscap_ff",
+     "mimcap_ff"
+    ],
+    "temp_c": -40.0,
+    "vdd": 3.63,
+    "corner_id": "ff_-40c_3.63v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 32
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_alt_ff_-40c_3.63v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 9.516388e-12,
+    "mdi_dis_neg": -6.436318e-11,
+    "vpin_p_max": 4.9890368566,
+    "vpin_p_min": 1.1044523346,
+    "vpin_n_max": 4.9797891627,
+    "vpin_n_min": 1.6556988171,
+    "vclamp_max": 1.2659452305,
+    "vgs10p_max": 1.2661740813,
+    "vgd10p_max": 0.12201254066,
+    "vgd10p_min": -4.949064338,
+    "vds10p_max": 4.9890368566,
+    "vds10p_min": 1.1044523346,
+    "vgs10n_max": 1.263181503,
+    "vgd10n_max": -0.4185361732,
+    "vgd10n_min": -4.950683667,
+    "vds10n_max": 4.9797891627,
+    "vds10n_min": 1.6556988171
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 262673,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.6707125684,
+      2.6599665439000004
+     ],
+     "bursts": 1,
+     "n_scheduled": 1089,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 1089,
+       "n_rise": 545,
+       "n_fall": 544,
+       "rise_min_s": 4.58767428646728e-09,
+       "rise_max_s": 4.7260861310208626e-09,
+       "fall_min_s": 4.62334393710855e-09,
+       "fall_max_s": 4.739302748816708e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.09902376501744e-09,
+       "fall_max_s": 4.09902376501744e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 3.7307443264111275e-09,
+       "fall_max_s": 3.7307443264111275e-09
+      }
+     },
+     "skew_min_s": 3.5414864106449423e-09,
+     "skew_max_s": 3.6569737013315796e-09,
+     "enter_skew_s": 4.39505791481737e-09,
+     "leave_skew_s": 2.5847954483986923e-09,
+     "fit": {
+      "t0_s": 5.03650029428621e-07,
+      "period_s": 5.000000046053755e-08,
+      "period_err_ppm": 0.009210751050758859,
+      "n": 1089,
+      "jitter_pp_s": 1.1536449459910295e-10,
+      "residual_min_s": -1.0860150624488428e-10,
+      "residual_max_s": 6.762988354218672e-12,
+      "rise_mean_s": -4.613679901257374e-12,
+      "fall_mean_s": 4.6221609460746284e-12
+     },
+     "centred": {
+      "t0_s": 5.036505300866526e-07,
+      "jitter_pp_s": 1.1548729067816703e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_alt_ss_125c_2.97v": {
+   "bench": "alt",
+   "experiment": "tx-edge-alt",
+   "point": {
+    "corner": "ss",
+    "corner_sections": [
+     "ss",
+     "res_ss",
+     "bjt_ss",
+     "diode_ss",
+     "moscap_ss",
+     "mimcap_ss"
+    ],
+    "temp_c": 125.0,
+    "vdd": 2.97,
+    "corner_id": "ss_125c_2.97v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 44
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_alt_ss_125c_2.97v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 1.417608e-10,
+    "mdi_dis_neg": 9.40541e-11,
+    "vpin_p_max": 4.4924702392,
+    "vpin_p_min": 1.0253625216,
+    "vpin_n_max": 4.4822015437,
+    "vpin_n_min": 1.4540297412,
+    "vclamp_max": 1.6872118406,
+    "vgs10p_max": 1.6823168264,
+    "vgd10p_max": 0.51334040843,
+    "vgd10p_min": -4.380177124,
+    "vds10p_max": 4.4924702392,
+    "vds10p_min": 1.0253625216,
+    "vgs10n_max": 1.6823161305,
+    "vgd10n_max": 0.2198226651,
+    "vgd10n_min": -4.413971313,
+    "vds10n_max": 4.4822015437,
+    "vds10n_min": 1.4540297412
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 252253,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.9246253482,
+      2.9342760112000006
+     ],
+     "bursts": 1,
+     "n_scheduled": 1089,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 1089,
+       "n_rise": 545,
+       "n_fall": 544,
+       "rise_min_s": 8.536831015227417e-09,
+       "rise_max_s": 9.10587979991842e-09,
+       "fall_min_s": 8.597353133557023e-09,
+       "fall_max_s": 8.748807507764206e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 8.307542619340886e-09,
+       "fall_max_s": 8.307542619340886e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 6.7922382028013815e-09,
+       "fall_max_s": 6.7922382028013815e-09
+      }
+     },
+     "skew_min_s": 5.398532894071391e-09,
+     "skew_max_s": 6.1973774555484574e-09,
+     "enter_skew_s": 7.306134175042782e-09,
+     "leave_skew_s": 4.6818764154205744e-09,
+     "fit": {
+      "t0_s": 5.05845241154963e-07,
+      "period_s": 5.0000000992945845e-08,
+      "period_err_ppm": 0.01985891695532871,
+      "n": 1089,
+      "jitter_pp_s": 7.989696726535592e-10,
+      "residual_min_s": -4.4683436501390377e-10,
+      "residual_max_s": 3.521353076396554e-10,
+      "rise_mean_s": 5.021602598371431e-12,
+      "fall_mean_s": -5.030833482454625e-12
+     },
+     "centred": {
+      "t0_s": 5.058463206028988e-07,
+      "jitter_pp_s": 7.988445614755845e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_alt_fs_27c_3.30v": {
+   "bench": "alt",
+   "experiment": "tx-edge-alt",
+   "point": {
+    "corner": "fs",
+    "corner_sections": [
+     "fs",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "fs_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 40
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_alt_fs_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": -5.242029e-12,
+    "mdi_dis_neg": -5.174794e-11,
+    "vpin_p_max": 4.7798972173,
+    "vpin_p_min": 0.88175138018,
+    "vpin_n_max": 4.7699117254,
+    "vpin_n_min": 1.3967966097,
+    "vclamp_max": 1.335046427,
+    "vgs10p_max": 1.3352837177,
+    "vgd10p_max": 0.38649681515,
+    "vgd10p_min": -4.713619355,
+    "vds10p_max": 4.7798972173,
+    "vds10p_min": 0.88175138018,
+    "vgs10n_max": 1.3330102618,
+    "vgd10n_max": -0.1000876024,
+    "vgd10n_min": -4.731140924,
+    "vds10n_max": 4.7699117254,
+    "vds10n_min": 1.3967966097
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 258757,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.8862182203,
+      2.8804219951
+     ],
+     "bursts": 1,
+     "n_scheduled": 1089,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 1089,
+       "n_rise": 545,
+       "n_fall": 544,
+       "rise_min_s": 5.5242456654129425e-09,
+       "rise_max_s": 5.846558289615412e-09,
+       "fall_min_s": 5.587292099324416e-09,
+       "fall_max_s": 5.813082593968547e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.079330347494891e-09,
+       "fall_max_s": 5.079330347494891e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.625383067646794e-09,
+       "fall_max_s": 4.625383067646794e-09
+      }
+     },
+     "skew_min_s": 4.123662324833915e-09,
+     "skew_max_s": 4.399281206117473e-09,
+     "enter_skew_s": 5.276799256673099e-09,
+     "leave_skew_s": 3.1710572493179713e-09,
+     "fit": {
+      "t0_s": 5.043681659331552e-07,
+      "period_s": 5.000000092934973e-08,
+      "period_err_ppm": 0.018586994610103602,
+      "n": 1089,
+      "jitter_pp_s": 2.757359793493273e-10,
+      "residual_min_s": -2.4462163573675516e-10,
+      "residual_max_s": 3.111434361257216e-11,
+      "rise_mean_s": -1.5652508506560012e-12,
+      "fall_mean_s": 1.5681281494910467e-12
+     },
+     "centred": {
+      "t0_s": 5.04369176244697e-07,
+      "jitter_pp_s": 2.756188812829223e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_alt_sf_27c_3.30v": {
+   "bench": "alt",
+   "experiment": "tx-edge-alt",
+   "point": {
+    "corner": "sf",
+    "corner_sections": [
+     "sf",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "sf_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 35
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_alt_sf_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 6.557466e-11,
+    "mdi_dis_neg": 1.721201e-11,
+    "vpin_p_max": 4.6843724697,
+    "vpin_p_min": 1.1162495995,
+    "vpin_n_max": 4.6749470906,
+    "vpin_n_min": 1.536069824,
+    "vclamp_max": 1.5833891917,
+    "vgs10p_max": 1.5822010796,
+    "vgd10p_max": 0.37873233858,
+    "vgd10p_min": -4.613526582,
+    "vds10p_max": 4.6843724697,
+    "vds10p_min": 1.1162495995,
+    "vgs10n_max": 1.5821433851,
+    "vgd10n_max": -0.01009594105,
+    "vgd10n_min": -4.633110255,
+    "vds10n_max": 4.6749470906,
+    "vds10n_min": 1.536069824
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 254954,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.6918566518,
+      2.6914662055999994
+     ],
+     "bursts": 1,
+     "n_scheduled": 1089,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 1089,
+       "n_rise": 545,
+       "n_fall": 544,
+       "rise_min_s": 5.98559019400618e-09,
+       "rise_max_s": 6.606945376157339e-09,
+       "fall_min_s": 6.060354083832336e-09,
+       "fall_max_s": 6.4719894115214215e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.478838833488666e-09,
+       "fall_max_s": 5.478838833488666e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.860387908226134e-09,
+       "fall_max_s": 4.860387908226134e-09
+      }
+     },
+     "skew_min_s": 4.31036814086796e-09,
+     "skew_max_s": 4.8135316270602895e-09,
+     "enter_skew_s": 5.884326993069176e-09,
+     "leave_skew_s": 3.2814545834281353e-09,
+     "fit": {
+      "t0_s": 5.047034978726872e-07,
+      "period_s": 5.0000001455034075e-08,
+      "period_err_ppm": 0.029100681642191262,
+      "n": 1089,
+      "jitter_pp_s": 5.033468204846044e-10,
+      "residual_min_s": -3.9331452114561995e-10,
+      "residual_max_s": 1.1003229933898445e-10,
+      "rise_mean_s": -9.025078362571329e-14,
+      "fall_mean_s": 9.041668987102982e-14
+     },
+     "centred": {
+      "t0_s": 5.047050796644192e-07,
+      "jitter_pp_s": 5.031634861912706e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_prbs_tt_27c_3.30v": {
+   "bench": "prbs",
+   "experiment": "tx-edge-prbs",
+   "point": {
+    "corner": "tt",
+    "corner_sections": [
+     "typical",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "tt_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 37
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_prbs_tt_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 3.838574e-11,
+    "mdi_dis_neg": -3.360423e-12,
+    "vpin_p_max": 4.7231118912,
+    "vpin_p_min": 0.98570010488,
+    "vpin_n_max": 4.7226642981,
+    "vpin_n_min": 1.437591035,
+    "vclamp_max": 1.4596128992,
+    "vgs10p_max": 1.4598362336,
+    "vgd10p_max": 0.40415276156,
+    "vgd10p_min": -4.646232878,
+    "vds10p_max": 4.7231118912,
+    "vds10p_min": 0.98570010488,
+    "vgs10n_max": 1.4581696304,
+    "vgd10n_max": -0.0209974457,
+    "vgd10n_min": -4.673421077,
+    "vds10n_max": 4.7226642981,
+    "vds10n_min": 1.437591035
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 273790,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.7697532542,
+      2.7706343429000007
+     ],
+     "bursts": 1,
+     "n_scheduled": 1607,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 1607,
+       "n_rise": 804,
+       "n_fall": 803,
+       "rise_min_s": 5.690059715909119e-09,
+       "rise_max_s": 6.14076053701802e-09,
+       "fall_min_s": 5.690013611648302e-09,
+       "fall_max_s": 6.061598023292204e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.124640266952577e-09,
+       "fall_max_s": 5.124640266952577e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.649740238915319e-09,
+       "fall_max_s": 4.649740238915319e-09
+      }
+     },
+     "skew_min_s": 4.189301046939964e-09,
+     "skew_max_s": 4.562479868669638e-09,
+     "enter_skew_s": 5.544464200019765e-09,
+     "leave_skew_s": 3.161956931948726e-09,
+     "fit": {
+      "t0_s": 5.043286849594621e-07,
+      "period_s": 4.999998053375686e-08,
+      "period_err_ppm": -0.3893248627928614,
+      "n": 1607,
+      "jitter_pp_s": 3.695663921562004e-10,
+      "residual_min_s": -1.3575201670549717e-10,
+      "residual_max_s": 2.338143754507032e-10,
+      "rise_mean_s": 6.164209217137069e-13,
+      "fall_mean_s": -6.171885675375308e-13
+     },
+     "centred": {
+      "t0_s": 5.043071474450644e-07,
+      "jitter_pp_s": 3.7317882172501554e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_prbs_ff_-40c_3.63v": {
+   "bench": "prbs",
+   "experiment": "tx-edge-prbs",
+   "point": {
+    "corner": "ff",
+    "corner_sections": [
+     "ff",
+     "res_ff",
+     "bjt_ff",
+     "diode_ff",
+     "moscap_ff",
+     "mimcap_ff"
+    ],
+    "temp_c": -40.0,
+    "vdd": 3.63,
+    "corner_id": "ff_-40c_3.63v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 32
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_prbs_ff_-40c_3.63v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 9.516388e-12,
+    "mdi_dis_neg": -6.436318e-11,
+    "vpin_p_max": 4.9901987554,
+    "vpin_p_min": 1.1044523346,
+    "vpin_n_max": 4.9897261741,
+    "vpin_n_min": 1.6550361601,
+    "vclamp_max": 1.2659452305,
+    "vgs10p_max": 1.2661740813,
+    "vgd10p_max": 0.12201254066,
+    "vgd10p_min": -4.95010596,
+    "vds10p_max": 4.9901987554,
+    "vds10p_min": 1.1044523346,
+    "vgs10n_max": 1.2631811207,
+    "vgd10n_max": -0.4184959343,
+    "vgd10n_min": -4.950683667,
+    "vds10n_max": 4.9897261741,
+    "vds10n_min": 1.6550361601
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 277820,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.6707125684,
+      2.6622431649000005
+     ],
+     "bursts": 1,
+     "n_scheduled": 1607,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 1607,
+       "n_rise": 804,
+       "n_fall": 803,
+       "rise_min_s": 4.579742874456826e-09,
+       "rise_max_s": 4.7306028143942035e-09,
+       "fall_min_s": 4.590252211496217e-09,
+       "fall_max_s": 4.7392061944468485e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.100415725704914e-09,
+       "fall_max_s": 4.100415725704914e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 3.731983375191697e-09,
+       "fall_max_s": 3.731983375191697e-09
+      }
+     },
+     "skew_min_s": 3.5392913389143592e-09,
+     "skew_max_s": 3.657954600029892e-09,
+     "enter_skew_s": 4.394187913068585e-09,
+     "leave_skew_s": 2.5848856456033237e-09,
+     "fit": {
+      "t0_s": 5.035960670391986e-07,
+      "period_s": 4.999999385126143e-08,
+      "period_err_ppm": -0.12297477136602453,
+      "n": 1607,
+      "jitter_pp_s": 1.2688534032620952e-10,
+      "residual_min_s": -5.2867801442697045e-11,
+      "residual_max_s": 7.401753888351247e-11,
+      "rise_mean_s": -3.458298852322952e-12,
+      "fall_mean_s": 3.4626055860061823e-12
+     },
+     "centred": {
+      "t0_s": 5.035892640549518e-07,
+      "jitter_pp_s": 1.1866326110198007e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_prbs_ss_125c_2.97v": {
+   "bench": "prbs",
+   "experiment": "tx-edge-prbs",
+   "point": {
+    "corner": "ss",
+    "corner_sections": [
+     "ss",
+     "res_ss",
+     "bjt_ss",
+     "diode_ss",
+     "moscap_ss",
+     "mimcap_ss"
+    ],
+    "temp_c": 125.0,
+    "vdd": 2.97,
+    "corner_id": "ss_125c_2.97v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 44
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_prbs_ss_125c_2.97v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 1.417608e-10,
+    "mdi_dis_neg": 9.40541e-11,
+    "vpin_p_max": 4.4940165275,
+    "vpin_p_min": 1.0253625216,
+    "vpin_n_max": 4.4936852839,
+    "vpin_n_min": 1.4540297412,
+    "vclamp_max": 1.687212025,
+    "vgs10p_max": 1.6823298343,
+    "vgd10p_max": 0.51334040843,
+    "vgd10p_min": -4.372277783,
+    "vds10p_max": 4.4940165275,
+    "vds10p_min": 1.0253625216,
+    "vgs10n_max": 1.6823287571,
+    "vgd10n_max": 0.22121652868,
+    "vgd10n_min": -4.413971313,
+    "vds10n_max": 4.4936852839,
+    "vds10n_min": 1.4540297412
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 267236,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.9359763647,
+      2.9369167387
+     ],
+     "bursts": 1,
+     "n_scheduled": 1607,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 1607,
+       "n_rise": 804,
+       "n_fall": 803,
+       "rise_min_s": 8.536711820749385e-09,
+       "rise_max_s": 9.131252402031078e-09,
+       "fall_min_s": 8.53190348286829e-09,
+       "fall_max_s": 8.833042024803696e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 8.42038197023709e-09,
+       "fall_max_s": 8.42038197023709e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 6.828257776125271e-09,
+       "fall_max_s": 6.828257776125271e-09
+      }
+     },
+     "skew_min_s": 5.385259292489772e-09,
+     "skew_max_s": 6.191623106114636e-09,
+     "enter_skew_s": 7.327065791208653e-09,
+     "leave_skew_s": 4.6854546134340695e-09,
+     "fit": {
+      "t0_s": 5.055935142899011e-07,
+      "period_s": 4.9999970986417686e-08,
+      "period_err_ppm": -0.580271646177799,
+      "n": 1607,
+      "jitter_pp_s": 8.020170087432511e-10,
+      "residual_min_s": -2.0387917894736096e-10,
+      "residual_max_s": 5.981378297958901e-10,
+      "rise_mean_s": 9.758877105488268e-13,
+      "fall_mean_s": -9.77103008685216e-13
+     },
+     "centred": {
+      "t0_s": 5.055614135685511e-07,
+      "jitter_pp_s": 8.063638136185106e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_prbs_fs_27c_3.30v": {
+   "bench": "prbs",
+   "experiment": "tx-edge-prbs",
+   "point": {
+    "corner": "fs",
+    "corner_sections": [
+     "fs",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "fs_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 40
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_prbs_fs_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": -5.242029e-12,
+    "mdi_dis_neg": -5.174794e-11,
+    "vpin_p_max": 4.7812306705,
+    "vpin_p_min": 0.88175138018,
+    "vpin_n_max": 4.7807098823,
+    "vpin_n_min": 1.3967966097,
+    "vclamp_max": 1.335046427,
+    "vgs10p_max": 1.3352837177,
+    "vgd10p_max": 0.38649681515,
+    "vgd10p_min": -4.712660594,
+    "vds10p_max": 4.7812306705,
+    "vds10p_min": 0.88175138018,
+    "vgs10n_max": 1.3330162451,
+    "vgd10n_max": -0.1000876024,
+    "vgd10n_min": -4.731140924,
+    "vds10n_max": 4.7807098823,
+    "vds10n_min": 1.3967966097
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 274505,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.8862182203,
+      2.8829612944999994
+     ],
+     "bursts": 1,
+     "n_scheduled": 1607,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 1607,
+       "n_rise": 804,
+       "n_fall": 803,
+       "rise_min_s": 5.526923883931111e-09,
+       "rise_max_s": 5.854382907967998e-09,
+       "fall_min_s": 5.535528662387718e-09,
+       "fall_max_s": 5.819901295020828e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.081197104273929e-09,
+       "fall_max_s": 5.081197104273929e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.626119911541613e-09,
+       "fall_max_s": 4.626119911541613e-09
+      }
+     },
+     "skew_min_s": 4.12226799667326e-09,
+     "skew_max_s": 4.400544709433055e-09,
+     "enter_skew_s": 5.275686576744283e-09,
+     "leave_skew_s": 3.1698366397941427e-09,
+     "fit": {
+      "t0_s": 5.042353808473246e-07,
+      "period_s": 4.999998498970501e-08,
+      "period_err_ppm": -0.3002058996948165,
+      "n": 1607,
+      "jitter_pp_s": 2.7898201350002395e-10,
+      "residual_min_s": -1.0861659076241557e-10,
+      "residual_max_s": 1.7036542273760839e-10,
+      "rise_mean_s": -1.2964801841394546e-12,
+      "fall_mean_s": 1.298094734087619e-12
+     },
+     "centred": {
+      "t0_s": 5.042187734083833e-07,
+      "jitter_pp_s": 2.7827671275746574e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_prbs_sf_27c_3.30v": {
+   "bench": "prbs",
+   "experiment": "tx-edge-prbs",
+   "point": {
+    "corner": "sf",
+    "corner_sections": [
+     "sf",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "sf_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 35
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_prbs_sf_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 6.557466e-11,
+    "mdi_dis_neg": 1.721201e-11,
+    "vpin_p_max": 4.685623377,
+    "vpin_p_min": 1.1162495995,
+    "vpin_n_max": 4.685185282,
+    "vpin_n_min": 1.536069824,
+    "vclamp_max": 1.5833891917,
+    "vgs10p_max": 1.5822010796,
+    "vgd10p_max": 0.37873233858,
+    "vgd10p_min": -4.604714078,
+    "vds10p_max": 4.685623377,
+    "vds10p_min": 1.1162495995,
+    "vgs10n_max": 1.5821434252,
+    "vgd10n_max": -0.01009594105,
+    "vgd10n_min": -4.633110255,
+    "vds10n_max": 4.685185282,
+    "vds10n_min": 1.536069824
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 270643,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.6930687997,
+      2.6939362469
+     ],
+     "bursts": 1,
+     "n_scheduled": 1607,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 1607,
+       "n_rise": 804,
+       "n_fall": 803,
+       "rise_min_s": 5.9842177461863185e-09,
+       "rise_max_s": 6.616845041251966e-09,
+       "fall_min_s": 5.983396371859258e-09,
+       "fall_max_s": 6.484619539525328e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.486245407777188e-09,
+       "fall_max_s": 5.486245407777188e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.855609042839497e-09,
+       "fall_max_s": 4.855609042839497e-09
+      }
+     },
+     "skew_min_s": 4.305510803255725e-09,
+     "skew_max_s": 4.814245732962221e-09,
+     "enter_skew_s": 5.8848852594626386e-09,
+     "leave_skew_s": 3.279480499744072e-09,
+     "fit": {
+      "t0_s": 5.044832472070132e-07,
+      "period_s": 4.999997495998465e-08,
+      "period_err_ppm": -0.5008003070017253,
+      "n": 1607,
+      "jitter_pp_s": 5.047861044359147e-10,
+      "residual_min_s": -1.7376253847146636e-10,
+      "residual_max_s": 3.3102356596444836e-10,
+      "rise_mean_s": 6.560043050399397e-13,
+      "fall_mean_s": -6.568212536200783e-13
+     },
+     "centred": {
+      "t0_s": 5.044555428530025e-07,
+      "jitter_pp_s": 5.08734929691249e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_link_tt_27c_3.30v": {
+   "bench": "link",
+   "experiment": "tx-edge-link",
+   "point": {
+    "corner": "tt",
+    "corner_sections": [
+     "typical",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "tt_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 37
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_link_tt_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 3.838574e-11,
+    "mdi_dis_neg": -3.360423e-12,
+    "vpin_p_max": 4.6807104653,
+    "vpin_p_min": 3.2661570609,
+    "vpin_n_max": 4.358151145,
+    "vpin_n_min": 0.98597484096,
+    "vclamp_max": 0.027597079124,
+    "vgs10p_max": 0.027647476536,
+    "vgd10p_max": -3.266635238,
+    "vgd10p_min": -4.664706009,
+    "vds10p_max": 4.6807104653,
+    "vds10p_min": 3.2661570609,
+    "vgs10n_max": 1.4598353202,
+    "vgd10n_max": 0.40450485584,
+    "vgd10n_min": -3.332886005,
+    "vds10n_max": 4.358151145,
+    "vds10n_min": 0.98597484096
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 6921,
+     "t_start": 0.0,
+     "t_end": 3.39e-06,
+     "levels": [
+      -2.7693065623,
+      2.7693065623
+     ],
+     "bursts": 2,
+     "n_scheduled": 0,
+     "frame_bounded": false,
+     "edges": {
+      "data": {
+       "n": 0,
+       "n_rise": 0,
+       "n_fall": 0,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": null,
+       "fall_max_s": null
+      },
+      "enter": {
+       "n": 2,
+       "n_rise": 2,
+       "n_fall": 0,
+       "rise_min_s": 5.122559505367227e-09,
+       "rise_max_s": 5.206999127692385e-09,
+       "fall_min_s": null,
+       "fall_max_s": null
+      },
+      "leave": {
+       "n": 2,
+       "n_rise": 0,
+       "n_fall": 2,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.7646119159619425e-09,
+       "fall_max_s": 4.896809925028922e-09
+      }
+     },
+     "skew_min_s": null,
+     "skew_max_s": null,
+     "enter_skew_s": null,
+     "leave_skew_s": null,
+     "fit": null,
+     "centred": null,
+     "pulses": [
+      {
+       "level": 2.7693065623,
+       "t_enter": 5.055446052045973e-07,
+       "t_leave": 6.032399787156894e-07,
+       "width": 9.769537351109214e-08,
+       "enter_s": 5.122559505367227e-09,
+       "leave_s": 4.896809925028922e-09,
+       "peak_v": 2.7693065623
+      },
+      {
+       "level": 2.7693065623,
+       "t_enter": 2.295598418157211e-06,
+       "t_leave": 2.393202527684756e-06,
+       "width": 9.760410952754493e-08,
+       "enter_s": 5.206999127692385e-09,
+       "leave_s": 4.7646119159619425e-09,
+       "peak_v": 2.739363362
+      }
+     ]
+    }
+   }
+  },
+  "edge_link_ff_-40c_3.63v": {
+   "bench": "link",
+   "experiment": "tx-edge-link",
+   "point": {
+    "corner": "ff",
+    "corner_sections": [
+     "ff",
+     "res_ff",
+     "bjt_ff",
+     "diode_ff",
+     "moscap_ff",
+     "mimcap_ff"
+    ],
+    "temp_c": -40.0,
+    "vdd": 3.63,
+    "corner_id": "ff_-40c_3.63v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 32
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_link_ff_-40c_3.63v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 9.516388e-12,
+    "mdi_dis_neg": -6.436318e-11,
+    "vpin_p_max": 4.9552523526,
+    "vpin_p_min": 3.5973266111,
+    "vpin_n_max": 4.9417543072,
+    "vpin_n_min": 1.1044469843,
+    "vclamp_max": 0.023564972364,
+    "vgs10p_max": 0.02360647937,
+    "vgd10p_max": -3.597584589,
+    "vgd10p_min": -4.942426543,
+    "vds10p_max": 4.9552523526,
+    "vds10p_min": 3.5973266111,
+    "vgs10n_max": 1.2661741026,
+    "vgd10n_max": 0.1220174796,
+    "vgd10n_min": -4.060261546,
+    "vds10n_max": 4.9417543072,
+    "vds10n_min": 1.1044469843
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 6930,
+     "t_start": 0.0,
+     "t_end": 3.39e-06,
+     "levels": [
+      -2.6707127082,
+      2.6707127082
+     ],
+     "bursts": 2,
+     "n_scheduled": 0,
+     "frame_bounded": false,
+     "edges": {
+      "data": {
+       "n": 0,
+       "n_rise": 0,
+       "n_fall": 0,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": null,
+       "fall_max_s": null
+      },
+      "enter": {
+       "n": 2,
+       "n_rise": 2,
+       "n_fall": 0,
+       "rise_min_s": 4.105576388121714e-09,
+       "rise_max_s": 4.166053562449669e-09,
+       "fall_min_s": null,
+       "fall_max_s": null
+      },
+      "leave": {
+       "n": 2,
+       "n_rise": 0,
+       "n_fall": 2,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 3.77886290679795e-09,
+       "fall_max_s": 3.861456619692081e-09
+      }
+     },
+     "skew_min_s": null,
+     "skew_max_s": null,
+     "enter_skew_s": null,
+     "leave_skew_s": null,
+     "fit": null,
+     "centred": null,
+     "pulses": [
+      {
+       "level": 2.6707127082,
+       "t_enter": 5.043909383000953e-07,
+       "t_leave": 6.026526620906456e-07,
+       "width": 9.826172379055029e-08,
+       "enter_s": 4.105576388121714e-09,
+       "leave_s": 3.861456619692081e-09,
+       "peak_v": 2.6707127082
+      },
+      {
+       "level": 2.6707127082,
+       "t_enter": 2.29443707707373e-06,
+       "t_leave": 2.392608160643281e-06,
+       "width": 9.817108356955088e-08,
+       "enter_s": 4.166053562449669e-09,
+       "leave_s": 3.77886290679795e-09,
+       "peak_v": 2.6420826534
+      }
+     ]
+    }
+   }
+  },
+  "edge_link_ss_125c_2.97v": {
+   "bench": "link",
+   "experiment": "tx-edge-link",
+   "point": {
+    "corner": "ss",
+    "corner_sections": [
+     "ss",
+     "res_ss",
+     "bjt_ss",
+     "diode_ss",
+     "moscap_ss",
+     "mimcap_ss"
+    ],
+    "temp_c": 125.0,
+    "vdd": 2.97,
+    "corner_id": "ss_125c_2.97v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 44
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_link_ss_125c_2.97v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 1.417608e-10,
+    "mdi_dis_neg": 9.40541e-11,
+    "vpin_p_max": 4.4243730544,
+    "vpin_p_min": 2.9343747743,
+    "vpin_n_max": 3.6338495641,
+    "vpin_n_min": 1.0253657794,
+    "vclamp_max": 0.031621198758,
+    "vgs10p_max": 0.031694385758,
+    "vgd10p_max": -2.935393135,
+    "vgd10p_min": -4.407451263,
+    "vds10p_max": 4.4243730544,
+    "vds10p_min": 2.9343747743,
+    "vgs10n_max": 1.6804591351,
+    "vgd10n_max": 0.51334330097,
+    "vgd10n_min": -3.003653105,
+    "vds10n_max": 3.6338495641,
+    "vds10n_min": 1.0253657794
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 6914,
+     "t_start": 0.0,
+     "t_end": 3.39e-06,
+     "levels": [
+      -2.9088570971,
+      2.9088570971
+     ],
+     "bursts": 2,
+     "n_scheduled": 0,
+     "frame_bounded": false,
+     "edges": {
+      "data": {
+       "n": 0,
+       "n_rise": 0,
+       "n_fall": 0,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": null,
+       "fall_max_s": null
+      },
+      "enter": {
+       "n": 2,
+       "n_rise": 2,
+       "n_fall": 0,
+       "rise_min_s": 8.1448193951445e-09,
+       "rise_max_s": 8.408571458830189e-09,
+       "fall_min_s": null,
+       "fall_max_s": null
+      },
+      "leave": {
+       "n": 2,
+       "n_rise": 0,
+       "n_fall": 2,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 6.9919052572280906e-09,
+       "fall_max_s": 7.247365886973925e-09
+      }
+     },
+     "skew_min_s": null,
+     "skew_max_s": null,
+     "enter_skew_s": null,
+     "leave_skew_s": null,
+     "fit": null,
+     "centred": null,
+     "pulses": [
+      {
+       "level": 2.9088570971,
+       "t_enter": 5.072915544338351e-07,
+       "t_leave": 6.048435753400955e-07,
+       "width": 9.75520209062604e-08,
+       "enter_s": 8.1448193951445e-09,
+       "leave_s": 7.247365886973925e-09,
+       "peak_v": 2.9088570971
+      },
+      {
+       "level": 2.9088570971,
+       "t_enter": 2.2973712737777373e-06,
+       "t_leave": 2.394782345351785e-06,
+       "width": 9.741107157404751e-08,
+       "enter_s": 8.408571458830189e-09,
+       "leave_s": 6.9919052572280906e-09,
+       "peak_v": 2.8778755974
+      }
+     ]
+    }
+   }
+  },
+  "edge_link_fs_27c_3.30v": {
+   "bench": "link",
+   "experiment": "tx-edge-link",
+   "point": {
+    "corner": "fs",
+    "corner_sections": [
+     "fs",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "fs_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 40
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_link_fs_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": -5.242029e-12,
+    "mdi_dis_neg": -5.174794e-11,
+    "vpin_p_max": 4.7381512072,
+    "vpin_p_min": 3.2646426956,
+    "vpin_n_max": 4.4023935,
+    "vpin_n_min": 0.88176857391,
+    "vclamp_max": 0.028197041025,
+    "vgs10p_max": 0.028248695687,
+    "vgd10p_max": -3.265119789,
+    "vgd10p_min": -4.72081295,
+    "vds10p_max": 4.7381512072,
+    "vds10p_min": 3.2646426956,
+    "vgs10n_max": 1.3352838884,
+    "vgd10n_max": 0.3865250716,
+    "vgd10n_min": -3.501999087,
+    "vds10n_max": 4.4023935,
+    "vds10n_min": 0.88176857391
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 6931,
+     "t_start": 0.0,
+     "t_end": 3.39e-06,
+     "levels": [
+      -2.8862163251,
+      2.8862163251
+     ],
+     "bursts": 2,
+     "n_scheduled": 0,
+     "frame_bounded": false,
+     "edges": {
+      "data": {
+       "n": 0,
+       "n_rise": 0,
+       "n_fall": 0,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": null,
+       "fall_max_s": null
+      },
+      "enter": {
+       "n": 2,
+       "n_rise": 2,
+       "n_fall": 0,
+       "rise_min_s": 5.083632052893061e-09,
+       "rise_max_s": 5.16553214467437e-09,
+       "fall_min_s": null,
+       "fall_max_s": null
+      },
+      "leave": {
+       "n": 2,
+       "n_rise": 0,
+       "n_fall": 2,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.703853531878705e-09,
+       "fall_max_s": 4.8469855948981475e-09
+      }
+     },
+     "skew_min_s": null,
+     "skew_max_s": null,
+     "enter_skew_s": null,
+     "leave_skew_s": null,
+     "fit": null,
+     "centred": null,
+     "pulses": [
+      {
+       "level": 2.8862163251,
+       "t_enter": 5.05274270436821e-07,
+       "t_leave": 6.0325903899806e-07,
+       "width": 9.798476856123891e-08,
+       "enter_s": 5.083632052893061e-09,
+       "leave_s": 4.8469855948981475e-09,
+       "peak_v": 2.8862163251
+      },
+      {
+       "level": 2.8862163251,
+       "t_enter": 2.295331443382947e-06,
+       "t_leave": 2.393208892259456e-06,
+       "width": 9.787744887650872e-08,
+       "enter_s": 5.16553214467437e-09,
+       "leave_s": 4.703853531878705e-09,
+       "peak_v": 2.8552556494
+      }
+     ]
+    }
+   }
+  },
+  "edge_link_sf_27c_3.30v": {
+   "bench": "link",
+   "experiment": "tx-edge-link",
+   "point": {
+    "corner": "sf",
+    "corner_sections": [
+     "sf",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "sf_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 35
+   },
+   "dt_ns": 0.5,
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_link_sf_27c_3.30v",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 6.557466e-11,
+    "mdi_dis_neg": 1.721201e-11,
+    "vpin_p_max": 4.6381380143,
+    "vpin_p_min": 3.2672208128,
+    "vpin_n_max": 4.2779207312,
+    "vpin_n_min": 1.1162750645,
+    "vclamp_max": 0.027159248045,
+    "vgs10p_max": 0.027215657065,
+    "vgd10p_max": -3.267728374,
+    "vgd10p_min": -4.625961073,
+    "vds10p_max": 4.6381380143,
+    "vds10p_min": 3.2672208128,
+    "vgs10n_max": 1.5817712654,
+    "vgd10n_max": 0.3788253836,
+    "vgd10n_min": -3.331724347,
+    "vds10n_max": 4.2779207312,
+    "vds10n_min": 1.1162750645
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 6929,
+     "t_start": 0.0,
+     "t_end": 3.39e-06,
+     "levels": [
+      -2.6785452651,
+      2.6785452651
+     ],
+     "bursts": 2,
+     "n_scheduled": 0,
+     "frame_bounded": false,
+     "edges": {
+      "data": {
+       "n": 0,
+       "n_rise": 0,
+       "n_fall": 0,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": null,
+       "fall_max_s": null
+      },
+      "enter": {
+       "n": 2,
+       "n_rise": 2,
+       "n_fall": 0,
+       "rise_min_s": 5.409148035790451e-09,
+       "rise_max_s": 5.493110521619813e-09,
+       "fall_min_s": null,
+       "fall_max_s": null
+      },
+      "leave": {
+       "n": 2,
+       "n_rise": 0,
+       "n_fall": 2,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.9618134480256085e-09,
+       "fall_max_s": 5.1006373997983274e-09
+      }
+     },
+     "skew_min_s": null,
+     "skew_max_s": null,
+     "enter_skew_s": null,
+     "leave_skew_s": null,
+     "fit": null,
+     "centred": null,
+     "pulses": [
+      {
+       "level": 2.6785452651,
+       "t_enter": 5.058712366069151e-07,
+       "t_leave": 6.033886451100965e-07,
+       "width": 9.751740850318136e-08,
+       "enter_s": 5.409148035790451e-09,
+       "leave_s": 5.1006373997983274e-09,
+       "peak_v": 2.6785452651
+      },
+      {
+       "level": 2.6785452651,
+       "t_enter": 2.2959290161805033e-06,
+       "t_leave": 2.393339895380766e-06,
+       "width": 9.74108792002626e-08,
+       "enter_s": 5.493110521619813e-09,
+       "leave_s": 4.9618134480256085e-09,
+       "peak_v": 2.6496267305
+      }
+     ]
+    }
+   }
+  },
+  "edge_prbs_tt_27c_3.30v_dt": {
+   "bench": "prbs",
+   "experiment": "tx-edge-prbs",
+   "point": {
+    "corner": "tt",
+    "corner_sections": [
+     "typical",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "tt_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 37
+   },
+   "dt_ns": 0.25,
+   "dt": true,
+   "baseline": "edge_prbs_tt_27c_3.30v",
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_prbs_tt_27c_3.30v_dt",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 6.866552e-11,
+    "mdi_dis_neg": -2.752554e-11,
+    "vpin_p_max": 4.7231999565,
+    "vpin_p_min": 1.0059576008,
+    "vpin_n_max": 4.7227517205,
+    "vpin_n_min": 1.4602274961,
+    "vclamp_max": 1.4591771296,
+    "vgs10p_max": 1.4593459238,
+    "vgd10p_max": 0.38364611474,
+    "vgd10p_min": -4.646217225,
+    "vds10p_max": 4.7231999565,
+    "vds10p_min": 1.0059576008,
+    "vgs10n_max": 1.4581667726,
+    "vgd10n_max": -0.04450232597,
+    "vgd10n_min": -4.673575052,
+    "vds10n_max": 4.7227517205,
+    "vds10n_min": 1.4602274961
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 484644,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.7697398028,
+      2.7706202179999995
+     ],
+     "bursts": 1,
+     "n_scheduled": 1607,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 1607,
+       "n_rise": 804,
+       "n_fall": 803,
+       "rise_min_s": 5.716748861662037e-09,
+       "rise_max_s": 6.155774046368827e-09,
+       "fall_min_s": 5.716702452144098e-09,
+       "fall_max_s": 6.0799959789568404e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.150416295189172e-09,
+       "fall_max_s": 5.150416295189172e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.700052606888849e-09,
+       "fall_max_s": 4.700052606888849e-09
+      }
+     },
+     "skew_min_s": 4.162430110874263e-09,
+     "skew_max_s": 4.542551915133234e-09,
+     "enter_skew_s": 5.522035720103137e-09,
+     "leave_skew_s": 3.136869940572316e-09,
+     "fit": {
+      "t0_s": 5.043039872282636e-07,
+      "period_s": 4.999998025808743e-08,
+      "period_err_ppm": -0.3948382513163651,
+      "n": 1607,
+      "jitter_pp_s": 3.7660720094203086e-10,
+      "residual_min_s": -1.380227721597591e-10,
+      "residual_max_s": 2.3858442878227175e-10,
+      "rise_mean_s": 6.285354482962381e-13,
+      "fall_mean_s": -6.293181904936626e-13
+     },
+     "centred": {
+      "t0_s": 5.042821447123117e-07,
+      "jitter_pp_s": 3.8012180425346516e-10
+     },
+     "pulses": []
+    }
+   }
+  },
+  "edge_link_tt_27c_3.30v_dt": {
+   "bench": "link",
+   "experiment": "tx-edge-link",
+   "point": {
+    "corner": "tt",
+    "corner_sections": [
+     "typical",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "tt_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 37
+   },
+   "dt_ns": 0.25,
+   "dt": true,
+   "baseline": "edge_link_tt_27c_3.30v",
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_link_tt_27c_3.30v_dt",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 6.866552e-11,
+    "mdi_dis_neg": -2.752554e-11,
+    "vpin_p_max": 4.6791422243,
+    "vpin_p_min": 3.2661580738,
+    "vpin_n_max": 4.3339779869,
+    "vpin_n_min": 1.0059445956,
+    "vclamp_max": 0.0274806775,
+    "vgs10p_max": 0.027536420273,
+    "vgd10p_max": -3.266635912,
+    "vgd10p_min": -4.664705307,
+    "vds10p_max": 4.6791422243,
+    "vds10p_min": 3.2661580738,
+    "vgs10n_max": 1.4593460392,
+    "vgd10n_max": 0.38365069985,
+    "vgd10n_min": -3.332884939,
+    "vds10n_max": 4.3339779869,
+    "vds10n_min": 1.0059445956
+   },
+   "row15": {
+    "passed": true,
+    "failures": [],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 13682,
+     "t_start": 0.0,
+     "t_end": 3.39e-06,
+     "levels": [
+      -2.7652510762,
+      2.7652510762
+     ],
+     "bursts": 2,
+     "n_scheduled": 0,
+     "frame_bounded": false,
+     "edges": {
+      "data": {
+       "n": 0,
+       "n_rise": 0,
+       "n_fall": 0,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": null,
+       "fall_max_s": null
+      },
+      "enter": {
+       "n": 2,
+       "n_rise": 2,
+       "n_fall": 0,
+       "rise_min_s": 5.127396234435556e-09,
+       "rise_max_s": 5.223781864729736e-09,
+       "fall_min_s": null,
+       "fall_max_s": null
+      },
+      "leave": {
+       "n": 2,
+       "n_rise": 0,
+       "n_fall": 2,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 4.7942272395598295e-09,
+       "fall_max_s": 4.935442339986716e-09
+      }
+     },
+     "skew_min_s": null,
+     "skew_max_s": null,
+     "enter_skew_s": null,
+     "leave_skew_s": null,
+     "fit": null,
+     "centred": null,
+     "pulses": [
+      {
+       "level": 2.7652510762,
+       "t_enter": 5.05518320995496e-07,
+       "t_leave": 6.032356438747265e-07,
+       "width": 9.771732287923045e-08,
+       "enter_s": 5.127396234435556e-09,
+       "leave_s": 4.935442339986716e-09,
+       "peak_v": 2.7652510762
+      },
+      {
+       "level": 2.7652510762,
+       "t_enter": 2.2955728434101824e-06,
+       "t_leave": 2.393187352614605e-06,
+       "width": 9.761450920442265e-08,
+       "enter_s": 5.223781864729736e-09,
+       "leave_s": 4.7942272395598295e-09,
+       "peak_v": 2.7353998228
+      }
+     ]
+    }
+   }
+  },
+  "edge_prbs_tt_27c_3.30v_rise6": {
+   "bench": "prbs",
+   "experiment": "tx-edge-prbs",
+   "point": {
+    "corner": "tt",
+    "corner_sections": [
+     "typical",
+     "res_typical",
+     "bjt_typical",
+     "diode_typical",
+     "moscap_typical",
+     "mimcap_typical"
+    ],
+    "temp_c": 27.0,
+    "vdd": 3.3,
+    "corner_id": "tt_27c_3.30v"
+   },
+   "params": {
+    "code100": 0,
+    "code10": 37
+   },
+   "dt_ns": 0.5,
+   "fault": "rise6",
+   "baseline": "edge_prbs_tt_27c_3.30v",
+   "where": "sim/tx-edge-10baset/_build/fleet/edge_prbs_tt_27c_3.30v_rise6",
+   "status": "pass",
+   "measurements": {
+    "mdi_dis_pos": 3.838574e-11,
+    "mdi_dis_neg": -3.360423e-12,
+    "vpin_p_max": 4.8568301754,
+    "vpin_p_min": 0.98570010488,
+    "vpin_n_max": 4.7029713299,
+    "vpin_n_min": 1.3225311226,
+    "vclamp_max": 1.4596128992,
+    "vgs10p_max": 1.4598362336,
+    "vgd10p_max": 0.40415276156,
+    "vgd10p_min": -4.770354304,
+    "vds10p_max": 4.8568301754,
+    "vds10p_min": 0.98570010488,
+    "vgs10n_max": 1.4581679108,
+    "vgd10n_max": 0.094132679025,
+    "vgd10n_min": -4.673654737,
+    "vds10n_max": 4.7029713299,
+    "vds10n_min": 1.3225311226
+   },
+   "row15": {
+    "passed": false,
+    "failures": [
+     "row 15: jitter 6.598 ns peak-to-peak over 1607 data crossings about the fitted grid (half bit 50 ns, -0.4027 ppm) outside [0 ns, 5 ns]"
+    ],
+    "limits_status": "proposed",
+    "metrics": {
+     "samples": 274279,
+     "t_start": 0.0,
+     "t_end": 0.00011055,
+     "levels": [
+      -2.769309093,
+      3.0316697691
+     ],
+     "bursts": 1,
+     "n_scheduled": 1607,
+     "frame_bounded": true,
+     "edges": {
+      "data": {
+       "n": 1607,
+       "n_rise": 804,
+       "n_fall": 803,
+       "rise_min_s": 6.03913990363192e-09,
+       "rise_max_s": 7.146571527904983e-09,
+       "fall_min_s": 6.092904659063971e-09,
+       "fall_max_s": 7.034191780600299e-09
+      },
+      "enter": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.360708008445518e-09,
+       "fall_max_s": 5.360708008445518e-09
+      },
+      "leave": {
+       "n": 1,
+       "n_rise": 0,
+       "n_fall": 1,
+       "rise_min_s": null,
+       "rise_max_s": null,
+       "fall_min_s": 5.384455802572214e-09,
+       "fall_max_s": 5.384455802572214e-09
+      }
+     },
+     "skew_min_s": 4.100211418700788e-09,
+     "skew_max_s": 1.0700690566417097e-08,
+     "enter_skew_s": 5.423691797515666e-09,
+     "leave_skew_s": 3.2530511054942304e-09,
+     "fit": {
+      "t0_s": 5.073264316294908e-07,
+      "period_s": 4.999997986706807e-08,
+      "period_err_ppm": -0.40265863854305195,
+      "n": 1607,
+      "jitter_pp_s": 6.5979625312250625e-09,
+      "residual_min_s": -3.2236834613668468e-09,
+      "residual_max_s": 3.3742790698582157e-09,
+      "rise_mean_s": 2.9481212333877884e-09,
+      "fall_mean_s": -2.9517926172503353e-09
+     },
+     "centred": {
+      "t0_s": 5.073041564884528e-07,
+      "jitter_pp_s": 6.600479147716309e-09
+     },
+     "pulses": []
+    }
+   }
+  }
+ },
+ "fleet": {
+  "status": "pass",
+  "submitted": 28,
+  "passed": 28,
+  "errored": 0,
+  "timed_out": 0,
+  "mode": "decks",
+  "shards": [
+   {
+    "job_id": "klt-sim-aaf6e7909d74",
+    "state": "collected",
+    "error": null,
+    "instance_type": "m6i.4xlarge"
+   },
+   {
+    "job_id": "klt-sim-4d77368f8738",
+    "state": "collected",
+    "error": null,
+    "instance_type": "m6i.4xlarge"
+   }
+  ]
+ }
+}
