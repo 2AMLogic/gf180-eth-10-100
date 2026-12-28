@@ -92,6 +92,17 @@ def tenbaset_trace(amplitude=2.5, pulse=2.5, halfbit=50e-9) -> str:
     return wrdata(t, two_level(t, levels, halfbit))
 
 
+def scheduled_traces(bias: str, pulse: float) -> dict[str, str]:
+    """Each traffic bench's schedule under ``bias``: the pattern starts 40 ns
+    after TX enable, Manchester runs 64 half-bits and its link pulse follows."""
+    start = (tx_grade.T_EN_NS + tx_grade.STARTUP_NS[bias] + 40) * 1e-9
+    levels = [2.5, -2.5] * 32 + [0.0] * 9 + [pulse] * 2 + [0.0] * 10
+    t = [i * 1e-9 for i in range(len(levels) * 50 + 1)]
+    ten = wrdata([0.0] + [start + x for x in t[1:]], two_level(t, levels, 50e-9))
+    mlt = [line.split() for line in mlt3_trace(p_level=0.95 if pulse != 2.5 else None).splitlines()]
+    return {"10baset": ten, "mlt3": wrdata([start + float(x) for x, _ in mlt], [float(v) for _, v in mlt])}
+
+
 def ladder(mode: str, a=0.6, b=0.0127) -> tuple[list[float], list[float]]:
     """One mode's 64-code ladder: peaks ``nominal * (a + b * code)`` and their negatives."""
     nominal = tw.LimitsTrim.load().nominal(mode)
@@ -120,7 +131,7 @@ def write_unit(where: Path, measurements: dict[str, float], mdi: str | None = No
 
 def test_an_mlt3_unit_is_graded_into_rows_9_11_12_and_its_first_emission(tmp_path):
     m = {"mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3}
-    result = tx_grade.grade_unit("mlt3", write_unit(tmp_path / "mlt3", m, mlt3_trace()), m)
+    result = tx_grade.grade_unit("mlt3", write_unit(tmp_path / "mlt3", m, mlt3_trace()), m, bias=None)
     assert set(result) == {"measurements", "row9", "row11", "row12", "first_emission", "limits_status"}
     assert result["measurements"] == m
     assert {result[row]["passed"] for row in ("row9", "row11", "row12")} == {True}
@@ -136,21 +147,21 @@ def test_an_mlt3_unit_is_graded_into_rows_9_11_12_and_its_first_emission(tmp_pat
 
 def test_an_mlt3_fault_fails_the_row_that_names_it(tmp_path):
     m = {}
-    diminished = tx_grade.grade_unit("mlt3", write_unit(tmp_path / "diminished", m, mlt3_trace(amplitude=0.9)), m)
+    diminished = tx_grade.grade_unit("mlt3", write_unit(tmp_path / "diminished", m, mlt3_trace(amplitude=0.9)), m, bias=None)
     assert [row for row in ("row9", "row11", "row12") if not diminished[row]["passed"]] == ["row9"]
     assert all(f.startswith("row 9:") for f in diminished["row9"]["failures"])
     assert diminished["first_emission"]["in_window"] is False
-    asymmetric = tx_grade.grade_unit("mlt3", write_unit(tmp_path / "asymmetric", m, mlt3_trace(p_level=0.95)), m)
+    asymmetric = tx_grade.grade_unit("mlt3", write_unit(tmp_path / "asymmetric", m, mlt3_trace(p_level=0.95)), m, bias=None)
     assert not asymmetric["row11"]["passed"] and asymmetric["row11"]["symmetry_pct"] == pytest.approx(95.0)
     assert asymmetric["row12"]["passed"]
-    slow = tx_grade.grade_unit("mlt3", write_unit(tmp_path / "slow", m, mlt3_trace(edge_total=7.5e-9)), m)
+    slow = tx_grade.grade_unit("mlt3", write_unit(tmp_path / "slow", m, mlt3_trace(edge_total=7.5e-9)), m, bias=None)
     assert [row for row in ("row9", "row11", "row12") if not slow[row]["passed"]] == ["row12"]
     assert (slow["row12"]["rise_min"], slow["row12"]["rise_max"]) == pytest.approx((6e-9, 6e-9))
 
 
 def test_a_10baset_unit_is_graded_into_row_14_and_its_first_emission(tmp_path):
     m = {"mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3}
-    result = tx_grade.grade_unit("10baset", write_unit(tmp_path / "ok", m, tenbaset_trace()), m)
+    result = tx_grade.grade_unit("10baset", write_unit(tmp_path / "ok", m, tenbaset_trace()), m, bias=None)
     assert set(result) == {"measurements", "row14", "first_emission", "limits_status"}
     assert result["measurements"] == m
     row14 = result["row14"]
@@ -160,9 +171,23 @@ def test_a_10baset_unit_is_graded_into_row_14_and_its_first_emission(tmp_path):
     assert row14["pulse"] == "2.5 V" and [s["v"] for s in row14["pulse_samples"]] == pytest.approx([2.5])
     assert result["first_emission"]["peak"] == pytest.approx(2.5) and result["first_emission"]["in_window"] is True
     assert result["limits_status"] == tw.Limits10.load().status == "proposed"
-    low = tx_grade.grade_unit("10baset", write_unit(tmp_path / "low", m, tenbaset_trace(pulse=2.1)), m)
+    low = tx_grade.grade_unit("10baset", write_unit(tmp_path / "low", m, tenbaset_trace(pulse=2.1)), m, bias=None)
     assert not low["row14"]["passed"]
     assert [f.rsplit(" at t=", 1)[0] for f in low["row14"]["failures"]] == ["row 14: pulse sample 2.1 V"]
+
+
+def test_first_emission_is_graded_from_the_bench_schedule_of_each_bias(tmp_path):
+    """Both campaigns name only the bias: a weak first half-bit fails row 14."""
+    halfbit = 50e-9
+    levels = [0.0] * 104 + [1.8] + [-2.5, 2.5] * 31 + [-2.5] + [0.0] * 10 + [2.5] * 2 + [0.0] * 10
+    t = [i * 1e-9 for i in range(int(len(levels) * halfbit / 1e-9) + 1)]
+    m = {"ready10_min_error": 0.0, "ready10_max_error": 0.0, "ready10_late": 6e-3}
+    unit = write_unit(tmp_path / "weak", m, wrdata([x + 40e-9 for x in t], two_level(t, levels, halfbit)))
+    result = tx_grade.grade_unit("10baset", unit, m, bias="real")
+    assert result["first_emission"] == {"t": pytest.approx(5.265e-6), "peak": pytest.approx(1.8), "in_window": False}
+    assert any("boundary half-bit 1.8 V" in f for f in result["row14"]["failures"])
+    unready = tx_grade.grade_unit("10baset", unit, {**m, "ready10_max_error": 0.2}, bias="real")
+    assert any("reference not ready" in f for f in unready["row14"]["failures"])
 
 
 def test_a_trim_unit_is_graded_in_both_modes_with_the_provisioning_guard_band():
@@ -226,12 +251,16 @@ def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absen
     assert len(units) == 81 * 4 + 81 * 2 + 10
     point = bias.typ_point()
     trims = {"bias-tx-trim": sweep(), "tx-driver-trim": sweep(0.6, 0.0140)}
+    ready = {f"ready{mode}_{name}": value for mode in ("100", "10")
+             for name, value in (("min_error", 0.0), ("max_error", 0.0), ("late", 2e-3))}
+    trims["bias-tx-trim"] |= ready
     for experiment, measurements in trims.items():
         write_unit(bias.BUILD / "out-trim" / f"{experiment}_{point.corner_id}", measurements)
-    traffic = {"bias-tx-mlt3": mlt3_trace(p_level=0.95), "tx-driver-mlt3": mlt3_trace(),
-               "bias-tx-10baset": tenbaset_trace(pulse=2.1), "tx-driver-10baset": tenbaset_trace()}
+    real, ideal = scheduled_traces("real", 2.1), scheduled_traces("ideal", 2.5)
+    traffic = {"bias-tx-mlt3": real["mlt3"], "tx-driver-mlt3": ideal["mlt3"],
+               "bias-tx-10baset": real["10baset"], "tx-driver-10baset": ideal["10baset"]}
     for experiment, trace in traffic.items():
-        write_unit(bias.BUILD / "out-typ" / f"{experiment}_{point.corner_id}", {"mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3}, trace)
+        write_unit(bias.BUILD / "out-typ" / f"{experiment}_{point.corner_id}", {"mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3, **ready}, trace)
     graded = bias.load_units()
     limits = tw.LimitsTrim.load()
     expected = {mode: tw.grade_trim(tw.TrimSweep(mode, *ladder(mode)), limits, guard_frac=0.4).as_dict()

@@ -42,7 +42,7 @@ from harness import pdk as pdk_mod  # noqa: E402
 from harness import testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid, resolve_corners  # noqa: E402
 from measure import tx_waveform as tw  # noqa: E402
-from measure.tx_grade import grade_trim, grade_unit  # noqa: E402
+from measure.tx_grade import grade_trim, grade_unit, not_ready  # noqa: E402
 
 BUILD = HERE / "_build"
 STAGE = BUILD / "stage"
@@ -180,11 +180,13 @@ def load_units() -> dict[str, dict]:
         exp = meta["experiment"]
         if m and exp == "bias-gen-eq" and (where / "eq.txt").exists():
             res["equilibria_v"] = equilibria(where / "eq.txt")
-        if m and exp in TRIM_BENCHES.values() and "c100_63_pos" in m and "c10_63_neg" in m:
+        if m and exp in TRIM_BENCHES.values() and "c100_63_pos" in m and "c10_63_neg" in m and (
+                exp != TRIM_BENCHES["real"] or not (not_ready(m, "100") or not_ready(m, "10"))):
             res["trim"] = {k: v.as_dict() for k, v in grade_trim(m).items()}
         for bench, pair in TRAFFIC.items():
-            if exp in pair.values() and m and (where / "mdi.txt").exists():
-                res.update(grade_unit(bench, where, m))
+            bias = next((b for b, e in pair.items() if e == exp), None)
+            if bias and m and (where / "mdi.txt").exists():
+                res.update(grade_unit(bench, where, m, bias=bias))
                 res["measurements"] = m
         units[uid] = res
     return units

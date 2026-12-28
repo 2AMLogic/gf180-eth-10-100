@@ -17,7 +17,18 @@ Schematics (xschem), generated (`gen_tx_line_driver.py`,
   take the polarity's reference when the bit is high.
 - `txdrv_pre.sch` -- the sink-gate pre-driver: a current-starved inverter
   ramps the polarity's gate node, and a diode clamp of reference units stops
-  the ramp exactly at the reference VGS.
+  the ramp exactly at the reference VGS.  The sink current per unit is the
+  pull-up current over the clamp's unit count. MPbn and MPcs retain the
+  thin-oxide precision mirror, sized to 4800 um each with the NMOS
+  mirror and 42-unit clamp scaled together. The rail-driven pre-driver,
+  mode switches and trim selectors use 6 V devices because capacitive
+  feedthrough can drive their terminals beyond the 3.63 V thin-oxide
+  limit. The mode and trim pass gates use complementary NMOS and PMOS
+  devices to pass the full reference VGS at the slow, low-supply corner.
+  The 10-mode selectors have more parallel devices for the larger
+  sink-gate charge. The enlarged current sources drive the added gate
+  capacitance. See the appended TX campaign records for measured
+  amplitude, stress and edge-time results.
 - `netlist/tx_line_driver.spice` -- the exported block netlist the benches
   include. Regenerate and check it from this directory:
 

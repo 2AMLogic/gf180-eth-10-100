@@ -11,8 +11,10 @@ T {MP1/MP2/MN1/MN2: n1 = ~(en & x).  MPu/MPcs and MNd/MNcs form a current-starve
 T {g ramps at I_dyn / C_gate; the output current edge is set by that ramp, not by logic speed.} 0 -145 0 0 0.3 0.3 {layer=15}
 T {The pull-up current is a PMOS mirror of pbn; the pull-down is the NMOS mirror of the live} 0 -120 0 0 0.3 0.3 {layer=15}
 T {mode reference (vb100 or vb10), so the slew scales with the mode's reference current.} 0 -95 0 0 0.3 0.3 {layer=15}
-T {MNd (2 um) limits the turn-off's initial pull to the pull-down current, matching the edges.} 0 -50 0 0 0.3 0.3 {layer=15}
-T {Mclamp: CLAMP_M reference units, diode-connected: the ramp stops at the reference VGS.} 0 -70 0 0 0.3 0.3 {layer=15}
+T {MPcs / MPbn are 4800 um and MPu 4800 um (issue #132): the sink current is I_dyn / CLAMP_M} 0 -70 0 0 0.3 0.3 {layer=15}
+T {per unit, so MPcs must stay in saturation at avdd - vgp to copy MNsr, the NMOS mirror of iref.} 0 -45 0 0 0.3 0.3 {layer=15}
+T {MNd (10 um) limits the turn-off's initial pull to the pull-down current, matching the edges.} 0 -25 0 0 0.3 0.3 {layer=15}
+T {Mclamp: CLAMP_M reference units, diode-connected: the ramp stops at the reference VGS.} 0 -5 0 0 0.3 0.3 {layer=15}
 C {devices/ipin.sym} -120 60 0 0 {name=p_en lab=en}
 C {devices/ipin.sym} -120 0 0 0 {name=p_x lab=x}
 C {devices/ipin.sym} 0 -90 0 0 {name=p_avdd lab=avdd}
@@ -21,52 +23,52 @@ C {devices/ipin.sym} 120 60 0 0 {name=p_vb100 lab=vb100}
 C {devices/ipin.sym} 120 90 0 0 {name=p_vb10 lab=vb10}
 C {devices/ipin.sym} 120 0 0 0 {name=p_pbn lab=pbn}
 C {devices/ipin.sym} -120 -60 0 0 {name=p_g lab=g}
-C {symbols/pfet_03v3.sym} 240 120 0 0 {name=MP1
-L=0.3u
-W=4u
+C {symbols/pfet_06v0.sym} 240 120 0 0 {name=MP1
+L=0.55u
+W=60u
 nf=1
-m=1
-model=pfet_03v3
+m=4
+model=pfet_06v0
 spiceprefix=X
 }
 N 220 120 190 120 {
 lab=en}
 C {devices/lab_pin.sym} 190 120 0 0 {name=p0 sig_type=std_logic lab=en}
 N 260 90 260 60 {
-lab=n1}
-C {devices/lab_pin.sym} 260 60 0 0 {name=p1 sig_type=std_logic lab=n1}
-N 260 150 260 180 {
 lab=avdd}
-C {devices/lab_pin.sym} 260 180 0 0 {name=p2 sig_type=std_logic lab=avdd}
+C {devices/lab_pin.sym} 260 60 0 0 {name=p1 sig_type=std_logic lab=avdd}
+N 260 150 260 180 {
+lab=n1}
+C {devices/lab_pin.sym} 260 180 0 0 {name=p2 sig_type=std_logic lab=n1}
 N 260 120 290 120 {
 lab=avdd}
 C {devices/lab_pin.sym} 290 120 0 0 {name=p3 sig_type=std_logic lab=avdd}
-C {symbols/pfet_03v3.sym} 420 120 0 0 {name=MP2
-L=0.3u
-W=4u
+C {symbols/pfet_06v0.sym} 420 120 0 0 {name=MP2
+L=0.55u
+W=60u
 nf=1
-m=1
-model=pfet_03v3
+m=4
+model=pfet_06v0
 spiceprefix=X
 }
 N 400 120 370 120 {
 lab=x}
 C {devices/lab_pin.sym} 370 120 0 0 {name=p0 sig_type=std_logic lab=x}
 N 440 90 440 60 {
-lab=n1}
-C {devices/lab_pin.sym} 440 60 0 0 {name=p1 sig_type=std_logic lab=n1}
-N 440 150 440 180 {
 lab=avdd}
-C {devices/lab_pin.sym} 440 180 0 0 {name=p2 sig_type=std_logic lab=avdd}
+C {devices/lab_pin.sym} 440 60 0 0 {name=p1 sig_type=std_logic lab=avdd}
+N 440 150 440 180 {
+lab=n1}
+C {devices/lab_pin.sym} 440 180 0 0 {name=p2 sig_type=std_logic lab=n1}
 N 440 120 470 120 {
 lab=avdd}
 C {devices/lab_pin.sym} 470 120 0 0 {name=p3 sig_type=std_logic lab=avdd}
-C {symbols/nfet_03v3.sym} 240 300 0 0 {name=MN1
-L=0.3u
-W=8u
+C {symbols/nfet_06v0.sym} 240 300 0 0 {name=MN1
+L=0.7u
+W=96u
 nf=1
-m=1
-model=nfet_03v3
+m=4
+model=nfet_06v0
 spiceprefix=X
 }
 N 220 300 190 300 {
@@ -81,12 +83,12 @@ C {devices/lab_pin.sym} 260 360 0 0 {name=p2 sig_type=std_logic lab=na}
 N 260 300 290 300 {
 lab=vss}
 C {devices/lab_pin.sym} 290 300 0 0 {name=p3 sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 420 300 0 0 {name=MN2
-L=0.3u
-W=8u
+C {symbols/nfet_06v0.sym} 420 300 0 0 {name=MN2
+L=0.7u
+W=96u
 nf=1
-m=1
-model=nfet_03v3
+m=4
+model=nfet_06v0
 spiceprefix=X
 }
 N 400 300 370 300 {
@@ -113,40 +115,40 @@ N 680 120 650 120 {
 lab=pbn}
 C {devices/lab_pin.sym} 650 120 0 0 {name=p0 sig_type=std_logic lab=pbn}
 N 720 90 720 60 {
-lab=ps}
-C {devices/lab_pin.sym} 720 60 0 0 {name=p1 sig_type=std_logic lab=ps}
-N 720 150 720 180 {
 lab=avdd}
-C {devices/lab_pin.sym} 720 180 0 0 {name=p2 sig_type=std_logic lab=avdd}
+C {devices/lab_pin.sym} 720 60 0 0 {name=p1 sig_type=std_logic lab=avdd}
+N 720 150 720 180 {
+lab=ps}
+C {devices/lab_pin.sym} 720 180 0 0 {name=p2 sig_type=std_logic lab=ps}
 N 720 120 750 120 {
 lab=avdd}
 C {devices/lab_pin.sym} 750 120 0 0 {name=p3 sig_type=std_logic lab=avdd}
-C {symbols/pfet_03v3.sym} 700 300 0 0 {name=MPu
-L=0.3u
-W=60u
+C {symbols/pfet_06v0.sym} 700 300 0 0 {name=MPu
+L=0.55u
+W=100u
 nf=1
-m=2
-model=pfet_03v3
+m=48
+model=pfet_06v0
 spiceprefix=X
 }
 N 680 300 650 300 {
 lab=n1}
 C {devices/lab_pin.sym} 650 300 0 0 {name=p0 sig_type=std_logic lab=n1}
 N 720 270 720 240 {
-lab=g}
-C {devices/lab_pin.sym} 720 240 0 0 {name=p1 sig_type=std_logic lab=g}
-N 720 330 720 360 {
 lab=ps}
-C {devices/lab_pin.sym} 720 360 0 0 {name=p2 sig_type=std_logic lab=ps}
+C {devices/lab_pin.sym} 720 240 0 0 {name=p1 sig_type=std_logic lab=ps}
+N 720 330 720 360 {
+lab=g}
+C {devices/lab_pin.sym} 720 360 0 0 {name=p2 sig_type=std_logic lab=g}
 N 720 300 750 300 {
 lab=avdd}
 C {devices/lab_pin.sym} 750 300 0 0 {name=p3 sig_type=std_logic lab=avdd}
-C {symbols/nfet_03v3.sym} 900 300 0 0 {name=MNd
-L=0.3u
-W=2u
+C {symbols/nfet_06v0.sym} 900 300 0 0 {name=MNd
+L=0.7u
+W=10u
 nf=1
 m=1
-model=nfet_03v3
+model=nfet_06v0
 spiceprefix=X
 }
 N 880 300 850 300 {
