@@ -75,7 +75,7 @@ from harness import batch  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import report, runner, testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid  # noqa: E402
-from measure.tx_grade import GUARD_FRAC, grade_trim, grade_unit
+from measure.tx_grade import GUARD_FRAC, STARTUP_NS, grade_trim, grade_unit
 from measure import tx_waveform as tw  # noqa: E402
 
 #: Bench -> experiment directory.  Each issue #48 bench (ideal reference currents)
@@ -690,6 +690,79 @@ def diagnosis_lines(units: dict[str, dict]) -> list[str]:
     return lines
 
 
+def switch_times(startup: float) -> tuple[list[float], list[float]]:
+    """The MLT-3 pattern's sink-on and sink-off times (ns) for a bench's startup."""
+    runs = [(0, 4), (1, 4), (0, 1), (-1, 3), (0, 2), (1, 1), (0, 1), (-1, 1), (0, 3), (1, 5),
+            (0, 1), (-1, 4), (0, 2), (1, 2), (0, 1), (-1, 3), (0, 3), (1, 3), (0, 1), (-1, 1),
+            (0, 2), (1, 4), (0, 1), (-1, 2)]
+    on, off, t, level = [], [], 240.0 + startup, 0
+    for lvl, n in runs:
+        if lvl != level:
+            (off if level else on).append(t)
+            if lvl == 0:
+                on.append(t)
+            level = lvl
+        t += n * 8.0
+    return on, off
+
+
+def mdi_on_off(res: dict, startup: float) -> tuple[str, str]:
+    """Mean duration (ns, count in brackets) of the MDI edges that switch a sink on and off."""
+    on, off = switch_times(startup)
+    ons, offs = [], []
+    for e in res.get("row12", {}).get("edges", []):
+        when = e["t"] * 1e9
+        k = max((t for t in on + off if t - 0.6 <= when <= t + 2.0), default=None)
+        if k is not None:
+            (ons if k in on else offs).append(e["duration"] * 1e9)
+    return (f"{sum(ons) / len(ons):.2f} ({len(ons)})" if ons else "n/a", f"{sum(offs) / len(offs):.2f} ({len(offs)})" if offs else "n/a")
+
+
+def drive_lines(units: dict[str, dict]) -> list[str]:
+    """Row 12 attribution (issue #144): the MDI's sink-on and sink-off edges
+    beside the deck's own gate-drive path measurements: the pull-up and
+    pull-down current peaks, and the lags of the pre-driver output, the mode
+    gate's output and bit 3's bank gate behind the pon edge at 0.5 V and
+    1.0 V.  The difference between two neighbouring nodes is that pass
+    gate's R x C at that level of the ramp."""
+    head = ["| bench | corner | T | VDD | bias |", "|---|---|---|---|---|---|"]
+    on_head = ["code | MDI on | MDI off | pull-up peak (mA) | pull-down peak (mA) | vgp at 0.5 / 1.0 V (ns) | vgp100 lag 0.5 / 1.0 V (ns) | bank gate lag 0.5 / 1.0 V (ns) |",
+               "|---|---|---|---|---|---|---|---|---|---|"]
+    off_head = ["vgp at 1.0 / 0.5 V (ns) | vgp100 lag 1.0 / 0.5 V (ns) | bank gate lag 1.0 / 0.5 V (ns) |", "|---|---|---|---|---|---|---|"]
+    lines = ["", "## Row 12 attribution -- the gate-drive path (issue #144)", "",
+             "From each MLT-3 unit's own deck: the mean MDI edge that switches a sink on and off (count in brackets), the pre-driver's pull-up current peak at the first turn-on and its pull-down's at the first turn-off, and the time after the pon edge (its 1.4 V crossing) at which the pre-driver output (vgp), the mode gate's output (vgp100) and bit 3's bank gate cross 0.5 V and 1.0 V, p side. A lag that grows from one node to the next is that pass gate's R x C; one that grows from 0.5 V to 1.0 V is its resistance rising as the gate approaches the reference VGS.", "",
+             *head[:1], *on_head]
+    for bench in ("mlt3", "mlt3_real"):
+        for uid, res in sorted_units(units, bench):
+            m = res["measurements"]
+            if "drv_on_p_gp_lo" not in m or not res.get("graded"):
+                continue
+            pt = res["point"]
+            on, off = mdi_on_off(res, STARTUP_NS[bias_of(bench)])
+            g = lambda k: m.get(f"drv_{k}")  # noqa: E731
+            ok = lambda *ks: all(g(k) is not None and g(k) >= 0 for k in ks)  # noqa: E731
+            lag = lambda a, b: f"{1e9 * (g(a) - g(b)):.2f}" if ok(a, b) else "n/a"  # noqa: E731
+            at = lambda k: f"{1e9 * g(k):.2f}" if ok(k) else "n/a"  # noqa: E731
+            lines.append(f"| {bench} | {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {res['bias']} | {res['code']} | {on} | {off} | "
+                         f"{1e3 * g('on_p_i'):.1f} | {1e3 * g('off_p_i'):.2f} | {at('on_p_gp_lo')} / {at('on_p_gp_hi')} | "
+                         f"{lag('on_p_g100_lo', 'on_p_gp_lo')} / {lag('on_p_g100_hi', 'on_p_gp_hi')} | {lag('on_p_gb_lo', 'on_p_g100_lo')} / {lag('on_p_gb_hi', 'on_p_g100_hi')} |")
+    lines += ["", "The same lags at the first turn-off (p side): vgp, vgp100 and the bank gate falling through 1.0 V / 0.5 V behind the pon edge.", "",
+              *head, *off_head]
+    for bench in ("mlt3", "mlt3_real"):
+        for uid, res in sorted_units(units, bench):
+            m = res["measurements"]
+            if "drv_off_p_gp_lo" not in m or not res.get("graded"):
+                continue
+            pt = res["point"]
+            g = lambda k: m.get(f"drv_{k}")  # noqa: E731
+            ok = lambda *ks: all(g(k) is not None and g(k) >= 0 for k in ks)  # noqa: E731
+            lag = lambda a, b: f"{1e9 * (g(a) - g(b)):.2f}" if ok(a, b) else "n/a"  # noqa: E731
+            at = lambda k: f"{1e9 * g(k):.2f}" if ok(k) else "n/a"  # noqa: E731
+            lines.append(f"| {bench} | {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {res['bias']} | {at('off_p_gp_hi')} / {at('off_p_gp_lo')} | "
+                         f"{lag('off_p_g100_hi', 'off_p_gp_hi')} / {lag('off_p_g100_lo', 'off_p_gp_lo')} | {lag('off_p_gb_hi', 'off_p_g100_hi')} / {lag('off_p_gb_lo', 'off_p_g100_lo')} |")
+    return lines
+
+
 def codes_text(codes: dict | None) -> str:
     """The provisioned codes line of the record."""
     codes = codes or {}
@@ -819,6 +892,7 @@ def write_record(fleets: dict[str, dict], units: dict[str, dict], codes: dict | 
             if f"{prefix}_late" in m:
                 lines.append(f"| {uid} | {mode} | {1e3*m[prefix+'_min']:.5g} / {1e3*m[prefix+'_max']:.5g} | {1e3*m[prefix+'_late']:.5g} | {100*max(m[prefix+'_min_error'],m[prefix+'_max_error']):.3g} % |")
     lines += attribution_lines(units)
+    lines += drive_lines(units)
     lines += row26_lines(units)
     lines += comparison_lines(units)
     # ---- disabled -------------------------------------------------------------------------
@@ -864,7 +938,7 @@ def write_record(fleets: dict[str, dict], units: dict[str, dict], codes: dict | 
     lines += ["", "## Still missing for each row", "",
               "- Rows 9, 10, 14: the extra 36 M81 points (res_ff, res_ss, mimcap_ff, mimcap_ss -- they matter once the bias generator's resistors exist), 200-draw mismatch Monte Carlo at every point, the section 4.2-4.3 load and transformer tolerance endpoints, and any extracted netlist. The real bias here is the generator and bandgap at the MOS corners with nominal resistors.",
               "- Row 11: mismatch Monte Carlo (the sink and reference units are drawn from the same corner here).",
-              "- Row 12: the selector RC and pre-driver current set the edge rates. The measured misses, including changes versus previous driver sizes, remain open.",
+              "- Row 12: the gate-drive path is tabulated above (issue #144); the measured misses, including changes versus previous driver sizes, remain open where listed.",
               "- Row 13 (jitter), row 15 (10BASE-TX edge and jitter screening), row 16, row 23 and row 27: no bench in this record.",
               "- Row 26: fault and power-sequencing cases of section 6.6 (open, shorted, +/-20 % line-side load; reset and power-up ordering) -- normal traffic and the trim sweep only here -- and the bit cells are probed for bit 5 of each mode's p side, not all 24.",
               "- FLP: not scored (an NLP is); the Clause 14 waveform mask and fixture are not modelled.",
