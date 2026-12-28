@@ -465,11 +465,21 @@ pytest verification/tests -m "not simulator"
 pytest verification/tests
 python3 tools/run_cocotb_ci.py            # every committed request; a skip (exit 77) is a failure
 python3 tools/run_cocotb_ci.py --negative-control --request verification/request-rmii.json
+python3 tools/run_cocotb_ci.py --planted-faults   # the requests, then the planted-fault regressions of tests/
 ```
 
 CI runs all committed requests, then repeats RMII with the receive bits
 swapped on a scratch copy. The negative control checks `results.xml` for
 the 100 Mb/s loopback's RXD mismatch on the first preamble di-bit.
+
+`--planted-faults` is the one command behind the
+[records](records/20261228-011605-44597cc.md) of the digital rows (issue
+#135): after the requests it runs `verification/tests/test_run_cocotb.py`
+under `-m simulator` with the `klt` pass-through tests deselected, and
+fails if any test there is skipped, failed or errored, as a skipped request
+fails the first half. The interpreter needs `pytest` importable as well as
+`cocotb` and Icarus 13.0 on PATH; the run is serial and takes about an hour
+on an unloaded host.
 
 `run_cocotb.py` writes its build and test directories under
 `verification/_build/` (git-ignored); pass `--build-dir` / `--test-dir` to

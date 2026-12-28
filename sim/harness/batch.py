@@ -211,7 +211,12 @@ def build_request(
         "backend": "batch",
         "models": request_models(pdk),
         "decks": units,
-        "options": {"threads_per_worker": num_threads, "require_pdk_match": True},
+        # No ``options.threads_per_worker``: each deck already pins its own
+        # ``set num_threads`` in its control block (compose_deck), and the
+        # request option needs a fleet runner >= 0.10.8, which the published
+        # image (0.10.0) predates, so under the client's default
+        # ``runner_version_check: enforce`` it refuses the submit before launch.
+        "options": {"require_pdk_match": True},
         # One instance for the whole grid (sharding asks the fleet for one per
         # slice, which a busy fleet refuses). A bound that does not fit the
         # ceiling is refused before anything is uploaded.
