@@ -8,8 +8,6 @@ import hashlib
 import json
 import re
 import statistics
-import subprocess
-import sys
 import tempfile
 from pathlib import Path
 

@@ -38,8 +38,6 @@ sys.path.insert(0, str(HERE))
 from harness import batch, pdk as pdk_mod, runner, testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid  # noqa: E402
 
-import grade as grading  # noqa: E402
-
 BUILD = HERE / "_build"
 STAGE = BUILD / "stage"
 OUT = BUILD / "fleet"
