@@ -115,7 +115,7 @@ def test_the_noise_amplitude_is_the_density_over_twice_the_sample_interval():
     assert na == pytest.approx(1.394e-7, rel=1e-3)
     assert set(campaign.S_IN_ESTIMATE) == {p[3] for p in gen_tb.JIT_POINTS}
     units = campaign.jitter_units()
-    assert len(units) == 4 * (campaign.REALIZATIONS + 1) + 2
+    assert len(units) == 4 * campaign.REALIZATIONS + 3   # one floor, one fine and one free-running, all at tt
     assert all(u[2]["na"] > 0 for u in units if u[0].startswith("jit_"))
     assert all(u[2]["na"] == 0 for u in units if u[0].startswith("floor_"))
 

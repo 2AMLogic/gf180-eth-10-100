@@ -76,7 +76,7 @@ T_STOP = T_HOLD + 6.6e-6
 LOCK_TMAX = 100e-12
 R_WIDTH, R_LENGTH = 2e-6, 16.1e-6  # the filter resistor as drawn (25 kohm at 25 C)
 # jitter deck
-JIT_T_W0 = 14e-6       # the window starts at the first CLK0 edge after this
+JIT_T_W0 = 10e-6       # the window starts at the first CLK0 edge after this
 JIT_N = 2048           # 2047 periods
 JIT_NT = 100e-12       # trnoise sample interval
 JIT_TMAX = 50e-12

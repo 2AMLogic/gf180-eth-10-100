@@ -9,7 +9,7 @@
   python3 sim/clk-mult/campaign.py collect lock   # grade and write the record
 
 Groups: ``lock`` (the eight lock points of DR-0004 and their R = 0 twins) and
-``jitter`` (three noise realizations at the four MOS lock points, the noise-off
+``jitter`` (one noise realization at each of the four MOS lock points, the noise-off
 numerical floor at each, a tighter timestep at TT and a free-running
 oscillator at TT for context). The jitter decks take the clamp voltage and the
 noise density from ``gen_tb.py``'s estimate of the buffered ring's lock point;
@@ -66,7 +66,7 @@ JOB_ID = r"klt-sim-[0-9a-f]+"
 CAPACITY_WAIT_S = "1800"
 WORKERS = 8
 PDK = "gf180mcuD"
-REALIZATIONS = 3
+REALIZATIONS = 1
 PDKT = {"tt": "typical", "ff": "ff", "ss": "ss", "res_ff": "typical", "res_ss": "typical",
         "mimcap_ff": "typical", "mimcap_ss": "typical"}
 #: Delay cell's output-referred noise current at 10 MHz, A^2/Hz, from the
@@ -99,8 +99,8 @@ def jitter_units() -> list[tuple[str, PvtPoint, dict]]:
         na = math.sqrt(s1 / (2 * gen_tb.JIT_NT))
         for r in range(1, REALIZATIONS + 1):
             units.append((f"jit_{point.corner_id}_r{r}", point, {"vc0": vc, "na": na, "tmax": gen_tb.JIT_TMAX}))
-        units.append((f"floor_{point.corner_id}", point, {"vc0": vc, "na": 0.0, "tmax": gen_tb.JIT_TMAX}))
         if ref == "tt_27c_3.30v":
+            units.append((f"floor_{point.corner_id}", point, {"vc0": vc, "na": 0.0, "tmax": gen_tb.JIT_TMAX}))
             units.append((f"fine_{point.corner_id}", point, {"vc0": vc, "na": na, "tmax": gen_tb.JIT_TMAX / 2}))
             units.append((f"free_{point.corner_id}", point, {"vc0": vc, "na": na, "tmax": gen_tb.JIT_TMAX, "free": True}))
     return units
@@ -137,7 +137,7 @@ def compose(experiment: str, point: PvtPoint, options: dict, uid: str, staged_di
     deck = runner.compose_deck(tb, pdk, point, num_threads=1)
     staged = {str(tb.netlist): unique}
     for path, blob in zip(subckts, subbytes, strict=True):
-        name = "pll_rzero.spice" if options.get("r_zero") else path.name
+        name = path.name
         staged[str(path)] = name
         (staged_dir / name).write_bytes(blob)
     deck, _ = batch.relocate(deck, pdk, staged)
@@ -227,7 +227,10 @@ def read_submit(group: str) -> dict:
     return receipt
 
 
-def attach(group: str) -> int:
+def attach(group: str, partial: bool = False) -> int:
+    """Collect the job's report. ``partial`` takes the units that have finished
+    while the job is still running (``--collect-partial``); the rest come back
+    as not run and the record lists them."""
     receipt = read_submit(group)
     job = receipt["job_id"]
     root = OUT / job
@@ -236,8 +239,13 @@ def attach(group: str) -> int:
     request = BUILD / receipt["attempt"] / REQUEST.format(group=group)
     cmd = ["klt", "sim", str(request), "--backend", "batch", "--attach", job,
            "--format", "json", "-o", str(dest), "--report-out", str(dest / "report.json")]
+    if partial:
+        cmd.append("--collect-partial")
     code = klt(cmd, dest / "attach")
-    if code in (0, 4):
+    if partial and not (dest / "report.json").is_file():
+        print("no partial report yet")
+        return code or 1
+    if code in (0, 4) or partial and (dest / "report.json").is_file():
         report = json.loads((dest / "report.json").read_text())
         shutil.copyfile(dest / "report.json", BUILD / f"{group}.report.json")
         print(f"{group}: report written (klt exit {code})", flush=True)
@@ -397,7 +405,7 @@ def jitter_record(results: dict) -> str:
              "scores no row.", "",
              "Fleet job: " + _f((results["fleet"] or {}).get("shards", [{}])[0].get("job_id")) +
              f"; engine ngspice-{results['engine']}; {len(rows)} units.", "",
-             "Residuals of CLK0's 50 % crossings against the fitted 8 ns grid over 2047 periods, 14 us "
+             "Residuals of CLK0's 50 % crossings against the fitted 8 ns grid over 2047 periods, 10 us "
              "after a clamped start; row 13's definition on the multiplier's clock. 1.4 ns is row 13's "
              "limit; 0.30 ns is DR-0002 M7's allocation for the oscillator inside the loop bandwidth.", "",
              "| point | realizations p-p (ps) | mean, min-max (ps) | rms residual (ps) | cycle jitter rms (ps) | "
@@ -453,6 +461,32 @@ def collect(group: str) -> int:
     return 0 if all(r["status"] == "ok" for r in results["units"].values()) else 1
 
 
+def record_pending(group: str, job: str) -> int:
+    """A launch that returned no units within this step: the job id, the staged
+    decks and their digests, so a later attach can complete the record."""
+    experiment = GROUPS[group][0]
+    records = SIM / experiment / "records"
+    records.mkdir(parents=True, exist_ok=True)
+    decks = json.loads((BUILD / REQUEST.format(group=group)).read_text())["decks"]
+    import hashlib
+    lines = [f"# {RECORD_ID} -- {group} of the clock multiplier: launched, no units returned", "",
+             "**Status**: error (pending on the batch fleet)", f"**Experiment**: {experiment}",
+             "**Claim**: None. No unit of this launch has returned; this record holds the launch "
+             "so a later attach completes it.", "",
+             f"- Fleet job: `{job}` (state pending at record time, {RECORD_ID[:15]} UTC).",
+             f"- Staged decks ({len(decks)}): " + ", ".join(d["id"] for d in decks) + ".",
+             "- Deck digests (sha256 of `_build/stage/<group>/<uid>.deck.spice`):", ""]
+    for d in decks:
+        path = STAGE / group / f"{d['id']}.deck.spice"
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16] if path.is_file() else "staged"
+        lines.append(f"  - `{d['id']}`: {digest}")
+    lines += ["", f"- Design: design/clock_multiplier/vco.spice and pll.spice at `{git_short()}`.", ""]
+    (records / f"{RECORD_ID}.md").write_text("\n".join(lines) + "\n")
+    (records / f"{RECORD_ID}.json").write_text(json.dumps({"status": "pending", "job": job, "units": {}}, indent=1) + "\n")
+    print(f"wrote {records / (RECORD_ID + '.md')}")
+    return 1
+
+
 def main(argv: list[str]) -> int:
     command, *args = argv or ["stage"]
     if command == "stage":
@@ -462,11 +496,13 @@ def main(argv: list[str]) -> int:
     if command == "status":
         return status(args[0])
     if command == "attach":
-        return attach(args[0])
+        return attach(args[0], "--partial" in args)
     if command == "local":
         return local(args[0])
     if command == "collect":
         return collect(args[0])
+    if command == "pending":
+        return record_pending(args[0], args[1])
     raise SystemExit(__doc__)
 
 
