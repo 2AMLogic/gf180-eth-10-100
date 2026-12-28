@@ -12,9 +12,8 @@ Groups: ``lock`` (the eight near-lock starts, a 0.9 V slow-cold start and their 
 ``jitter`` (four noise realizations at each of the four MOS lock points, the noise-off
 numerical floor at TT, the nominal realization and the floor again at the tighter
 tolerance, and a free-running oscillator at TT for context). The jitter decks take
-the clamp voltage and the noise density from ``gen_tb.py``'s estimate of the
-buffered ring's lock point; the lock bench measures both for comparison before the
-estimates are used as evidence.
+the clamp voltage from ``gen_tb.py``'s estimate of the buffered ring's lock point
+and the noise density the lock bench measured there.
 
 Each group is one request split into jobs of ``UNITS_PER_JOB`` decks, each deck
 on its own worker, so no job outlasts the fleet's whole-job ceiling: a deck
@@ -74,11 +73,12 @@ REALIZATIONS = 4
 UNITS_PER_JOB = {"lock": 6, "jitter": 7}
 PDKT = {"tt": "typical", "ff": "ff", "ss": "ss", "res_ff": "typical", "res_ss": "typical",
         "mimcap_ff": "typical", "mimcap_ss": "typical"}
-#: Delay cell's output-referred noise current at 10 MHz, A^2/Hz, from the
-#: standalone `.noise` probe (one cell, inputs at the ring's common mode, tail
-#: at the estimated lock voltage) that sized the committed jitter decks.
-S_IN_ESTIMATE = {"tt_27c_3.30v": 3.8866e-24, "ff_-40c_3.63v": 6.31441e-24,
-                 "ss_125c_3.63v": 2.56173e-24, "ss_-40c_2.97v": 3.65885e-24}
+#: Delay cell's output-referred noise current at 10 MHz, A^2/Hz, as the lock
+#: bench measures it at each point's locked operating point (column s_in_10m of
+#: record 20261228-195347-671acc1). The standalone probe used before had
+#: overstated the ff point 2.3 times and understated ss / 125 C 1.7 times.
+S_IN_LOCK = {"tt_27c_3.30v": 3.674e-24, "ff_-40c_3.63v": 2.777e-24,
+             "ss_125c_3.63v": 4.466e-24, "ss_-40c_2.97v": 3.901e-24}
 #: reltol of the jitter decks by MOS family; the others take the nominal one.
 JITTER_RELTOL = {"ss": gen_tb.RELTOL_FINE}
 #: Two-sided 95 % Student-t quantiles by degrees of freedom (1..10).
@@ -109,7 +109,7 @@ def jitter_units() -> list[tuple[str, PvtPoint, dict]]:
     for corner, temp, vdd, ref, vc_target in gen_tb.JIT_POINTS:
         point = PvtPoint(CORNERS[corner], float(temp), float(vdd))
         vc = gen_tb.clamp_voltage(vc_target, gen_tb.KVCO[ref])
-        s1 = S_IN_ESTIMATE[ref]
+        s1 = S_IN_LOCK[ref]
         na = math.sqrt(s1 / (2 * gen_tb.JIT_NT))
         # The ss decks did not converge at the default tolerance on the fleet
         # (jobs klt-sim-6520c702a502: timestep too small at the pump output node
