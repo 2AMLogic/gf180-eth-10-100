@@ -74,7 +74,8 @@ from harness import batch  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import report, runner, testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid  # noqa: E402
-from measure.tx_grade import GUARD_FRAC, STARTUP_NS, grade_trim, grade_unit
+from measure.tx_grade import GUARD_FRAC, STARTUP_NS, T_PATTERN, UI, grade_trim, grade_unit
+from measure.tx_grade import switch_times as pattern_switch_times
 from measure import tx_waveform as tw  # noqa: E402
 
 #: Bench -> experiment directory.  Each issue #48 bench (ideal reference currents)
@@ -690,21 +691,8 @@ def diagnosis_lines(units: dict[str, dict]) -> list[str]:
 
 
 def switch_times(startup: float) -> tuple[list[float], list[float]]:
-    """The MLT-3 pattern's sink-on and sink-off times (ns) for a bench's startup."""
-    runs = [(0, 4), (1, 4), (0, 1), (-1, 3), (0, 2), (1, 1), (0, 1), (-1, 1), (0, 3), (1, 5),
-            (0, 1), (-1, 4), (0, 2), (1, 2), (0, 1), (-1, 3), (0, 3), (1, 3), (0, 1), (-1, 1),
-            (0, 2), (1, 4), (0, 1), (-1, 2)]
-    on, off, t, level = [], [], 240.0 + startup, 0
-    for lvl, n in runs:
-        if lvl != level:
-            # A sink switches on when the level leaves 0 and off when it returns.
-            if level == 0:
-                on.append(t)
-            else:
-                off.append(t)
-            level = lvl
-        t += n * 8.0
-    return on, off
+    """The stimulus transitions in ns, including the bias startup delay."""
+    return pattern_switch_times(T_PATTERN + startup)
 
 
 def match_edges(edges: list[dict], startup: float) -> tuple[list[dict], list[dict], list[str]]:
@@ -719,7 +707,7 @@ def match_edges(edges: list[dict], startup: float) -> tuple[list[dict], list[dic
     for edge in edges:
         when = edge["t"] * 1e9
         last = max((ev for ev in events if ev[0] - 0.6 <= when), default=None)
-        if last is None or when - last[0] >= 8.0 or last[0] in found:
+        if last is None or when - last[0] >= UI or last[0] in found:
             unmatched.append(f"edge at {when:.3f} ns")
         else:
             found[last[0]] = (last[1], edge)
@@ -734,52 +722,58 @@ def mdi_on_off(res: dict, startup: float) -> tuple[str, str, list[str]]:
     return mean(ons), mean(offs), unmatched
 
 
+def gate_path_cells(measurements: dict, direction: str, code: int) -> list[str]:
+    """p-side gate crossing times and successive node lags in ns."""
+    prefix = f"drv_{direction}_p_"
+    levels = ("lo", "hi") if direction == "on" else ("hi", "lo")
+
+    def crossings(node: str, upstream: str | None = None) -> str:
+        values = []
+        for level in levels:
+            end = measurements.get(f"{prefix}{node}_{level}")
+            start = measurements.get(f"{prefix}{upstream}_{level}") if upstream else 0.0
+            if start is None or end is None or min(start, end) < 0:
+                values.append("n/a")
+            else:
+                values.append(f"{1e9 * (end - start):.2f}")
+        return " / ".join(values)
+
+    return [crossings("gp"), crossings("g100", "gp"), crossings("gb", "g100") if code else "n/a"]
+
+
 def drive_lines(units: dict[str, dict]) -> list[str]:
-    """Row 12 attribution (issue #144): the MDI's sink-on and sink-off edges
-    beside the deck's own gate-drive path measurements: the pull-up and
-    pull-down current peaks, and the lags of the pre-driver output, the mode
-    gate's output and bit 3's bank gate behind the pon edge at 0.5 V and
-    1.0 V.  The difference between two neighbouring nodes is that pass
-    gate's R x C at that level of the ramp."""
+    """Row 12 edge counts and gate-drive measurements from each graded MLT-3 unit."""
     head = "| bench | corner | T | VDD | bias |"
-    on_head = [head + " code | MDI on | MDI off | pull-up peak (mA) | pull-down peak (mA) | vgp at 0.5 / 1.0 V (ns) | vgp100 lag 0.5 / 1.0 V (ns) | bank gate lag 0.5 / 1.0 V (ns) |",
+    on_rows = [head + " code | MDI on (ns) | MDI off (ns) | pull-up peak (mA) | pull-down peak (mA) | vgp at 0.5 / 1.0 V (ns) | vgp100 lag 0.5 / 1.0 V (ns) | bank gate lag 0.5 / 1.0 V (ns) |",
                "|---" * 13 + "|"]
-    off_head = [head + " vgp at 1.0 / 0.5 V (ns) | vgp100 lag 1.0 / 0.5 V (ns) | bank gate lag 1.0 / 0.5 V (ns) |", "|---" * 8 + "|"]
+    off_rows = [head + " vgp at 1.0 / 0.5 V (ns) | vgp100 lag 1.0 / 0.5 V (ns) | bank gate lag 1.0 / 0.5 V (ns) |",
+                "|---" * 8 + "|"]
     unmatched_all = []
-    lines = ["", "## Row 12 attribution -- the gate-drive path (issue #144)", "",
-             "From each MLT-3 unit's own deck: the mean MDI edge that switches a sink on and off (count in brackets), the pre-driver's pull-up current peak at the first turn-on and its pull-down's at the first turn-off, and the time after the pon edge (its 1.4 V crossing) at which the pre-driver output (vgp), the mode gate's output (vgp100) and the bank gate of the code's highest set bit cross 0.5 V and 1.0 V, p side (no bank lag at code 0). A lag that grows from one node to the next is that pass gate's R x C; one that grows from 0.5 V to 1.0 V is its resistance rising as the gate approaches the reference VGS.", "",
-             *on_head]
+    count = 0
     for bench in ("mlt3", "mlt3_real"):
         for uid, res in sorted_units(units, bench):
-            m = res["measurements"]
-            if "drv_on_p_gp_lo" not in m or not res.get("graded"):
+            if not res.get("graded"):
                 continue
-            pt = res["point"]
-            on, off, unmatched = mdi_on_off(res, STARTUP_NS[bias_of(bench)])
-            unmatched_all += [f"{uid}: {x}" for x in unmatched]
-            g = lambda k: m.get(f"drv_{k}")  # noqa: E731
-            ok = lambda *ks: all(g(k) is not None and g(k) >= 0 for k in ks)  # noqa: E731
-            lag = lambda a, b: f"{1e9 * (g(a) - g(b)):.2f}" if ok(a, b) else "n/a"  # noqa: E731
-            at = lambda k: f"{1e9 * g(k):.2f}" if ok(k) else "n/a"  # noqa: E731
-            lines.append(f"| {bench} | {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {res['bias']} | {res['code']} | {on} | {off} | "
-                         f"{1e3 * g('on_p_i'):.1f} | {1e3 * g('off_p_i'):.2f} | {at('on_p_gp_lo')} / {at('on_p_gp_hi')} | "
-                         f"{lag('on_p_g100_lo', 'on_p_gp_lo')} / {lag('on_p_g100_hi', 'on_p_gp_hi')} | {'n/a' if res['code'] == 0 else lag('on_p_gb_lo', 'on_p_g100_lo') + ' / ' + lag('on_p_gb_hi', 'on_p_g100_hi')} |")
-    lines += ["", "Every graded edge is matched to one stimulus transition (12 sink-on and 11 sink-off per complete unit). Unmatched: " + ("; ".join(unmatched_all) or "none") + "."]
-    lines += ["", "The same lags at the first turn-off (p side): vgp, vgp100 and the bank gate falling through 1.0 V / 0.5 V behind the pon edge.", "",
-              *off_head]
-    for bench in ("mlt3", "mlt3_real"):
-        for uid, res in sorted_units(units, bench):
-            m = res["measurements"]
-            if "drv_off_p_gp_lo" not in m or not res.get("graded"):
-                continue
-            pt = res["point"]
-            g = lambda k: m.get(f"drv_{k}")  # noqa: E731
-            ok = lambda *ks: all(g(k) is not None and g(k) >= 0 for k in ks)  # noqa: E731
-            lag = lambda a, b: f"{1e9 * (g(a) - g(b)):.2f}" if ok(a, b) else "n/a"  # noqa: E731
-            at = lambda k: f"{1e9 * g(k):.2f}" if ok(k) else "n/a"  # noqa: E731
-            lines.append(f"| {bench} | {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {res['bias']} | {at('off_p_gp_hi')} / {at('off_p_gp_lo')} | "
-                         f"{lag('off_p_g100_hi', 'off_p_gp_hi')} / {lag('off_p_g100_lo', 'off_p_gp_lo')} | {lag('off_p_gb_hi', 'off_p_g100_hi')} / {lag('off_p_gb_lo', 'off_p_g100_lo')} |")
-    return lines
+            count += 1
+            m, pt, code = res["measurements"], res["point"], res["code"]
+            on, off, unmatched = mdi_on_off(res, STARTUP_NS[res["bias"]])
+            unmatched_all.extend(f"{uid}: {event}" for event in unmatched)
+            row = f"| {bench} | {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {res['bias']} |"
+            peaks = [f"{1e3 * m[key]:.2f}" if key in m else "n/a" for key in ("drv_on_p_i", "drv_off_p_i")]
+            on_cells = [str(code), on, off, *peaks, *gate_path_cells(m, "on", code)]
+            on_rows.append(row + " " + " | ".join(on_cells) + " |")
+            off_rows.append(row + " " + " | ".join(gate_path_cells(m, "off", code)) + " |")
+
+    return ["", "## Row 12 attribution by gate-drive transition", "",
+            "The MDI columns give the mean edge duration in ns and the number of edges in parentheses. "
+            "The current columns give the p-side pull-up and pull-down peaks at the first turn-on and turn-off. "
+            "The node columns time the first turn-on from the 1.4 V pon crossing. Each lag is relative to the preceding node at the same threshold. "
+            "A missing crossing or an unselected bank at code 0 is marked n/a.", "",
+            *on_rows, "",
+            f"Graded MLT-3 units: {count}. Expected transitions per unit: 12 sink-on and 11 sink-off. "
+            + "Unmatched edges or transitions: " + ("; ".join(unmatched_all) or "none") + ".", "",
+            "At the first p-side turn-off, the same nodes fall through 1.0 V and 0.5 V.", "",
+            *off_rows]
 
 
 def codes_text(codes: dict | None) -> str:

@@ -42,7 +42,7 @@ HERE = Path(__file__).resolve().parent
 SIM = HERE.parent
 sys.path.insert(0, str(SIM))
 
-from measure.tx_grade import STARTUP_NS, T_EN_NS  # noqa: E402
+from measure.tx_grade import MLT3_RUNS, STARTUP_NS, T_EN_NS, T_PATTERN, UI, switch_times  # noqa: E402
 
 DUT = "../../../design/netlist/tx_line_driver.spice"
 MODELS = ["../../models/transformer_ct.spice", "../../models/ref_network.spice"]
@@ -101,14 +101,7 @@ def pwl(name: str, positive: str, negative: str, segments: list[tuple[float, int
 # 100BASE-TX MLT-3 traffic
 # ---------------------------------------------------------------------------
 
-#: (level, UIs) -- MLT-3 runs with holds of 3 to 5 UI for the row 9 sampling
-#: rule (third UI of a hold of at least three UI) and 1-2 UI short levels.
-MLT3_RUNS = [(0, 4), (1, 4), (0, 1), (-1, 3), (0, 2), (1, 1), (0, 1), (-1, 1), (0, 3), (1, 5),
-             (0, 1), (-1, 4), (0, 2), (1, 2), (0, 1), (-1, 3), (0, 3), (1, 3), (0, 1), (-1, 1),
-             (0, 2), (1, 4), (0, 1), (-1, 2)]
-UI = 8.0
 T_EN = T_EN_NS
-T_PATTERN = 240.0
 T_END_MLT3 = T_PATTERN + UI * sum(n for _, n in MLT3_RUNS) + 40
 
 # (level, ns) Manchester half-bit stream of bytes FF 00 55 01: bit 1 is + then -,
@@ -248,21 +241,6 @@ def active_bank_source(pol: str) -> str:
     for k in range(4, -1, -1):
         expr = f"{{code100}} < {2 ** (k + 1)} ? v(xdut.xb100{pol}{k}.g) : ({expr})"
     return f"Bdrvgb{pol} drvgb{pol} 0 V='{{code100}} < 1 ? v(xdut.vg{pol}100) : ({expr})'"
-
-
-def switch_times(pattern_start: float = T_PATTERN) -> tuple[list[float], list[float]]:
-    """The MLT-3 pattern's times (ns) at which a sink switches on (the level
-    leaves 0) and off (the level returns to 0)."""
-    on, off, t, level = [], [], pattern_start, 0
-    for lvl, n in MLT3_RUNS:
-        if lvl != level:
-            if level:
-                off.append(t)
-            if lvl:
-                on.append(t)
-            level = lvl
-        t += n * UI
-    return on, off
 
 
 def gate_drive(pol: str, pattern_start: float) -> tuple[list[str], dict[str, str], dict]:

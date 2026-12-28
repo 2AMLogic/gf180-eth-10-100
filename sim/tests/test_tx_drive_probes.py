@@ -66,3 +66,32 @@ def test_missing_and_duplicate_edges_are_reported():
     assert (len(ons), len(offs)) == (11, 11)
     assert len(unmatched) == 2
     assert f"sink-on at {on[0]:g} ns" in unmatched
+
+
+def test_every_fleet_edge_is_classified_in_stimulus_order():
+    source = SIM / "tx-line-driver/records/20261228-084333-d2f2dca.json"
+    units = json.loads(source.read_text())["units"]
+    for bench in ("mlt3", "mlt3_real"):
+        normal = campaign.sorted_units(units, bench)
+        assert len(normal) == 45
+        for uid, unit in normal:
+            edges = unit["row12"]["edges"]
+            assert len(edges) == 23, uid
+            on, off, unmatched = campaign.match_edges(edges, campaign.STARTUP_NS[unit["bias"]])
+            # The pattern leaves zero on its first transition, then alternates.
+            assert (on, off, unmatched) == (edges[::2], edges[1::2], []), uid
+
+    tables = [line for line in campaign.drive_lines(units) if line.startswith("|")]
+    for columns in (13, 8):
+        rows = [row for row in tables if row.count("|") == columns + 1]
+        assert len(rows) == 92  # one header and one separator above 90 unit rows
+        assert rows[0].startswith("| bench |")
+        assert rows[1] == "|---" * columns + "|"
+        assert all(row.startswith(("| mlt3 |", "| mlt3_real |")) for row in rows[2:])
+
+
+@pytest.mark.parametrize("direction", ["on", "off"])
+def test_code_zero_has_no_bank_lag_even_when_the_probe_copies_the_mode_gate(direction):
+    times = {f"drv_{direction}_p_{node}_{level}": value for level in ("lo", "hi")
+             for node, value in (("gp", 1e-9), ("g100", 2e-9), ("gb", 2e-9))}
+    assert campaign.gate_path_cells(times, direction, 0) == ["1.00 / 1.00", "1.00 / 1.00", "n/a"]

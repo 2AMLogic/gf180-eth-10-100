@@ -193,14 +193,12 @@ PASS_W = "100u"
 #: Parallel fingers per selector width unit (4 in 100BASE-TX, 12 in
 #: 10BASE-TX). At ss / 2.97 V the pass devices' overdrive collapses near
 #: the reference VGS (NMOS: VDD minus VGS minus the body effect; PMOS: VSG
-#: minus |VT|), so their resistance rose 3x during the turn-on, exactly
-#: where the clamp was taking the pull-up current back: the gate path
-#: charged through R x C lags of 2-5 ns (issue #144). Four fingers cut the
-#: lag 4x; RB below keeps the control-edge coupling at the row 26 bound.
+#: minus |VT|). From 1 to 8 ns on the pre-#144 driver at ss / 125 C /
+#: 2.97 V, the mode gate rose from 58 to 290 ohm and the bit 3 selector
+#: from 321 to 1744 ohm (baseline-path record 20261228-093945-e5fba17).
+#: Extra fingers reduce this lag. Rb limits coupling from the trim edge.
 PASS_M = 4
-#: The mode gates carry the same reference VGS at the same rails, so their
-#: resistance fell the same way and sat in front of every bank. Their
-#: control is static, so they are widened without a coupling concern.
+#: The mode gates drive every bank. Their mode control is static during traffic.
 MODE_W = "100u"
 MODE_W10 = "100u"
 #: Mode-gate fingers: 2 (100BASE-TX) and 5 (10BASE-TX) per 100 um before
