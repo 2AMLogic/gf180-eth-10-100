@@ -263,7 +263,7 @@ IDEAL_REFERENCE_TRACKING = (f"IDEAL reference tracking: every instance's vrefp /
                             f"generator are out of scope")
 
 
-def instances(sab_bits: tuple[int, int]) -> list[str]:
+def instances() -> list[str]:
     """The DUT instances: the four boost codes and the sabotaged one, each with
     its own tracking reference pair."""
     out = ["* Five instances of the front end share the pins and the bias: the four boost codes and one",
@@ -366,7 +366,7 @@ def transient_fragment(with_channel: bool) -> tuple[list[str], list[str], dict[s
         "* IDEAL elements: 50 uA into each instance's ibias port (standing for the bias generator, which",
         "* these benches leave out; the DUT's tails mirror it) and the threshold",
         "* reference vrefp / vrefn of every instance (see below)."]
-    lines += instances((1, 1) if with_channel else (0, 0))
+    lines += instances()
     params = {"amp": "1.0", "sab_b1": "1" if with_channel else "0", "sab_b0": "1" if with_channel else "0"}
     if with_channel:
         params["len_m"] = "100"
@@ -430,7 +430,7 @@ def replay_fragment(diff: list[tuple[float, float]], amplitude: float, tstart: f
         "Xterm rxp rxn avdd eth_ct_termination",
     ]
     lines += pwl_volts("Vpin", "rxp rxn", points)
-    lines += instances((1, 1))
+    lines += instances()
     analyses, measure = transient_analyses(tstart, tstop)
     return lines, analyses, measure, {"len_m": "100", "amp": "1.0", "sab_b1": "1", "sab_b0": "1"}
 

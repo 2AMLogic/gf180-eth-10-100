@@ -248,7 +248,6 @@ def pre_sheet() -> str:
            text("Mclamp: CLAMP_M reference units, diode-connected: the ramp stops at the reference VGS.", 0, -5)]
     for n, (dx, dy) in PRE_PINS.items():
         out += pin(n, dx, dy, "ipin")
-    nand = {"n1": "n1", "na": "na"}
     out += pmos(PMOS6, "MP1", 240, 120, {"G": "en", "D": "n1", "S": "avdd", "B": "avdd"}, L="0.55u", W="60u", nf=1, m=NAND_M, model="pfet_06v0", spiceprefix="X")
     out += pmos(PMOS6, "MP2", 420, 120, {"G": "x", "D": "n1", "S": "avdd", "B": "avdd"}, L="0.55u", W="60u", nf=1, m=NAND_M, model="pfet_06v0", spiceprefix="X")
     out += mos(NMOS6, "MN1", 240, 300, {"G": "en", "D": "n1", "S": "na", "B": "vss"}, L="0.7u", W="96u", nf=1, m=NAND_M, model="nfet_06v0", spiceprefix="X")
