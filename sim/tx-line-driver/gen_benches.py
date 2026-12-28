@@ -156,14 +156,31 @@ SLOT = 100.0
 PER = 2 * SLOT
 
 
+def sink_vgd_devices(tag: str) -> list[str]:
+    """The gate node of every device sinking output ``tag``: the fixed offset
+    sink, then the six trim-bank cells, each behind its own selector."""
+    mode, pol = tag[:-1], tag[-1]
+    fixed = next(g for t, g, _ in SINKS if t == tag)
+    return [fixed] + [f"xb{mode}{pol}{bit}.g" for bit in range(6)]
+
+
 def sink_vgd_sources() -> list[str]:
-    """B-sources holding each output sink's signed VGD (issue #142)."""
-    return [f"Bvgd{tag} vgd{tag} 0 V='v(xdut.{g})-v({d})'" for tag, g, d in SINKS]
+    """B-sources holding each output's most negative signed sink VGD over the
+    fixed offset sink and the six trim-bank sinks (issue #142)."""
+    out = []
+    for tag, _, d in SINKS:
+        expr = None
+        for g in sink_vgd_devices(tag):
+            term = f"v(xdut.{g})-v({d})"
+            expr = term if expr is None else f"min({expr},{term})"
+        out.append(f"Bvgd{tag} vgd{tag} 0 V='{expr}'")
+    return out
 
 
 def code_terminals(phase: str, t0: float, analyses: list[str], measure: dict) -> None:
     """Per code of the ``phase`` sweep, over the code's whole slot: every
-    sink's signed VGD minimum, and the pin's peak (the floating end, which a
+    output's signed VGD minimum over its fixed and
+    trim-bank sinks, and the pin's peak (the floating end, which a
     parked sink's gate at vss sees as -VGD) and valley (the driven end).  The
     parked mode's sinks are included: their gates sit at vss while the other
     mode drives the shared pins."""
@@ -553,7 +570,7 @@ def main(real_bias: bool = False) -> None:
         pwl("Vnon", "non", "0", segs_n),
         f"Bcode code 0 V='max(0,min(63,floor((time-{T0_100:g}n)/{PER:g}n)))'",
         f"Bcode10 code10 0 V='max(0,min(63,floor((time-{T0_10:g}n)/{PER:g}n)))'",
-        "* Each output sink's signed VGD as a node, taken per code below (issue #142).",
+        "* Each output's lowest sink VGD (fixed and bank sinks) as a node, taken per code below (issue #142).",
         *sink_vgd_sources(),
     ]
     lines += bit_sources("100", "v(code)") + bit_sources("10", "v(code10)")

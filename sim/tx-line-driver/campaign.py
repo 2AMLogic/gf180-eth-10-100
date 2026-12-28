@@ -289,7 +289,7 @@ def stage(codes: dict | None, benches: list[str] | None = None) -> Path:
         meta["includes"] = {name: sha256_file(stage_dir / name) for name in includes if not name.startswith("$PDK_ROOT/")}
     request = {"backend": "batch", "models": {"pdk": PDK_REL}, "decks": decks,
                "options": {"timeout_s": max(TIMEOUTS.values()), "max_workers": POOL, "ngspice_init": ["set num_threads=1"]},
-               "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
+               "batch": {"job_timeout_s": JOB_TIMEOUT_S, "capacity_wait_s": 600}}
     request_path = BUILD / f"{phase}.request.json"
     request_path.write_text(json.dumps(request, indent=1) + "\n")
     (BUILD / f"inputs-{phase}.json").write_text(json.dumps(staged_benches, indent=1) + "\n")
@@ -817,7 +817,7 @@ def comparison_lines(units: dict[str, dict]) -> list[str]:
     lines = ["", "## Worsened measured misses versus prior records", "",
              "Historical summaries use their own DUT and timing/code choices. Comparison is restricted to matched units with complete present measurements; older peak means do not measure worst holds.", "",
              "| prior record | unit | metric | old | new | increase in miss |", "|---|---|---|---|---|---|"]
-    for record in ("20261224-140729-42e7d63", "20261224-141917-96a7ae2", "20261228-024313-44597cc"):
+    for record in ("20261224-140729-42e7d63", "20261224-141917-96a7ae2", "20261228-024313-44597cc", "20261228-064555-67f11b7"):
         previous = read_json(RECORDS / f"{record}.json").get("units", {})
         for uid, res in sorted(units.items()):
             if not eligible(res) or uid not in previous:
@@ -1131,7 +1131,7 @@ def code_attribution_lines(units: dict[str, dict], codes: dict) -> list[str]:
     overshoot, and the three contributions -- reference current, trim code
     and load swing -- can be read apart."""
     lines = ["", "## Row 26 by trim code -- attribution of the sink VGD excursion (issue #142)", "",
-             "From the trim sweep's per-code probes: every output sink's signed VGD minimum over each code's 200 ns slot (the parked mode's sinks included: their gates sit at vss while the other mode drives the shared pins), and the pin's peak over the slot. "
+             "From the trim sweep's per-code probes: the signed VGD minimum over every output sink (fixed offset and trim bank) over each code's 200 ns slot (the parked mode's sinks included: their gates sit at vss while the other mode drives the shared pins), and the pin's peak over the slot. "
              "The floating end of the center-tapped primary settles at VDD + |MDI| / 2 (DR-0001 D8: I_pin = 2 |V_MDI| (1/R_back + n^2/R_load), so the rise is I_pin x 12.5 ohm = |V_MDI| / 2); a parked sink's gate is at vss, so its VGD is minus the floating end. "
              "\"Peak at 63\" is the largest floating-end voltage over the slot, \"steady at 63\" the D8 value at the sampled MDI; their difference is the switching overshoot. "
              "\"First code\" is the lowest code at which any sink's VGD passes the 6.0 V gate ceiling. Held code: the corner's 27 C / 3.30 V code of the bias.", "",
