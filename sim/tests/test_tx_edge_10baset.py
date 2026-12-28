@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import sys
 import types
@@ -562,6 +563,18 @@ def test_the_committed_fragments_are_what_the_encoders_output_is_now(monkeypatch
     for bench, experiment in campaign.gb.BENCHES.items():
         tb = campaign.tb_mod.load(campaign.SIM / experiment / "testbench")
         assert campaign.st.parse_fragment(tb.netlist.read_text()) == campaign.gb.pattern(bench)[0], bench
+
+
+def test_the_manifest_checks_every_sink_terminal_it_measures():
+    """The sinks' measurements and their D10 checks are the two halves of one
+    probe per device (issue #157): both polarities, p before n, twelve
+    terminals each, every one of them with its check."""
+    tb = gb.manifest("zero", "a frame", 1000.0)
+    sink = re.compile(r"v(?:g[sdb]|d[sb]|sb)10([pn])_(?:max|min)$")
+    sinks = [k for k in tb["measure"] if sink.match(k)]
+    assert len(sinks) == 24
+    assert [sink.match(k)[1] for k in sinks] == ["p"] * 12 + ["n"] * 12
+    assert all(k in tb["checks"] for k in sinks)
 
 
 def _graded(levels, **kwargs):

@@ -144,14 +144,6 @@ def sink_probes(mode: str, pol: str) -> tuple[dict, dict]:
             {name(k): v for k, v in checks.items()})
 
 
-def terminal(mode: str, pol: str) -> dict:
-    return sink_probes(mode, pol)[0]
-
-
-def term_checks(mode: str, pol: str) -> dict:
-    return sink_probes(mode, pol)[1]
-
-
 #: The four output sinks: (tag, gate node, drain pin).  Their signed VGD is
 #: brought out as a node so a `.meas ... FROM/TO` can take it per code.
 SINKS = (("100p", "vgp100", "txp"), ("100n", "vgn100", "txn"),
@@ -413,14 +405,16 @@ def main(real_bias: bool = False) -> None:
     measure = {"mdi_dis_pos": "dis_pos", "mdi_dis_neg": "dis_neg",
                "vpin_p_max": "vecmax(v(txp))", "vpin_p_min": "vecmin(v(txp))",
                "vpin_n_max": "vecmax(v(txn))", "vpin_n_min": "vecmin(v(txn))",
-               "vclamp_max": "vecmax(v(xdut.vgp))", "vclamp_n_max": "vecmax(v(xdut.vgn))",
-               **terminal("100", "p"), **terminal("100", "n")}
+               "vclamp_max": "vecmax(v(xdut.vgp))", "vclamp_n_max": "vecmax(v(xdut.vgn))"}
     checks = {
         "mdi_dis_pos": {"max": 0.01, "description": "TX disabled (en low): |MDI| <= 10 mV -- 30x below the 300 mV the 10BASE-T receiver rejects (row 19) and far under the 0.20 Vpp signal-detect de-assert threshold (row 18), so a disabled driver cannot look like a link"},
         "mdi_dis_neg": {"min": -0.01, "description": "TX disabled (en low): |MDI| <= 10 mV (see mdi_dis_pos)"},
         "vclamp_max": {"max": 3.63, "description": "pre-driver clamp (6 V device): gate/drain at the reference VGS, under the 3.63 V thin-oxide bound"},
-        **term_checks("100", "p"), **term_checks("100", "n"),
     }
+    for pol in ("p", "n"):
+        m, c = sink_probes("100", pol)
+        measure.update(m)
+        checks.update(c)
     analyses = [f"tran 10p {end_mlt3:g}n 0 {50 if real_bias else 20}p",
                 "let mdi = v(mdi_p) - v(mdi_m)",
                 f"meas tran dis_pos MAX v(mdi) FROM=20n TO={en:g}n",
@@ -462,14 +456,16 @@ def main(real_bias: bool = False) -> None:
     measure = {"mdi_dis_pos": "dis_pos", "mdi_dis_neg": "dis_neg",
                "vpin_p_max": "vecmax(v(txp))", "vpin_p_min": "vecmin(v(txp))",
                "vpin_n_max": "vecmax(v(txn))", "vpin_n_min": "vecmin(v(txn))",
-               "vclamp_max": "vecmax(v(xdut.vgp))",
-               **terminal("10", "p"), **terminal("10", "n")}
+               "vclamp_max": "vecmax(v(xdut.vgp))"}
     checks = {
         "mdi_dis_pos": {"max": 0.01, "description": "TX disabled (en low): |MDI| <= 10 mV (see tx-driver-mlt3)"},
         "mdi_dis_neg": {"min": -0.01, "description": "TX disabled (en low): |MDI| <= 10 mV"},
         "vclamp_max": {"max": 3.63, "description": "pre-driver clamp: under the 3.63 V thin-oxide bound"},
-        **term_checks("10", "p"), **term_checks("10", "n"),
     }
+    for pol in ("p", "n"):
+        m, c = sink_probes("10", pol)
+        measure.update(m)
+        checks.update(c)
     analyses = [f"tran 0.5n {end_10:g}n 0 0.5n",
                 "let mdi = v(mdi_p) - v(mdi_m)",
                 f"meas tran dis_pos MAX v(mdi) FROM=20n TO={en:g}n",
@@ -522,8 +518,9 @@ def main(real_bias: bool = False) -> None:
     # The sinks' signed terminals over the whole sweep: its top codes take the pins further than traffic does.
     for mode in ("100", "10"):
         for pol in ("p", "n"):
-            measure.update(terminal(mode, pol))
-            checks.update(term_checks(mode, pol))
+            m, c = sink_probes(mode, pol)
+            measure.update(m)
+            checks.update(c)
     _, m, c = driver_terminals()
     measure.update(m)
     checks.update(c)
