@@ -199,8 +199,9 @@ def pre_driver(pol: str, mode: str, pattern_start: float = T_PATTERN) -> tuple[l
 #: and 1.0 V, so the mode gate's and the selector's lag show against the
 #: pre-driver current at a low and a high level of the ramp. Bit 3's bank
 #: gate is the one probed: every code the trim sweeps have provisioned so far
-#: sets it (16, 28, 29, 30, 43). The MDI edge that switches a sink on is
-#: graded beside them in the record.
+#: sets it (28, 29, 30); the real-bias twins, whose ff code is 16, time the
+#: pre-driver output and the mode gate only. The MDI edge that switches a
+#: sink on is graded beside them in the record.
 DRIVE_BIT = 3
 DRIVE_LEVELS = (("lo", "0.5"), ("hi", "1.0"))
 
@@ -220,15 +221,21 @@ def switch_times(pattern_start: float = T_PATTERN) -> tuple[list[float], list[fl
     return on, off
 
 
-def gate_drive(pol: str, pattern_start: float) -> tuple[list[str], dict[str, str], dict]:
+def gate_drive(pol: str, pattern_start: float, bank_bit: int | None = DRIVE_BIT) -> tuple[list[str], dict[str, str], dict]:
     """The first turn-on and turn-off of ``pol``'s gate-drive path: the
-    pre-driver current and the three node lags at 0.5 V and 1.0 V (issue #144)."""
+    pre-driver current and the node lags at 0.5 V and 1.0 V (issue #144).
+    ``bank_bit`` names the selected bank gate timed behind its selector; None
+    times the pre-driver output and the mode gate's output only (a code may
+    leave a given bit unset, and a measurement that cannot occur would make
+    the unit ungradable)."""
     x, pd = "pon" if pol == "p" else "non", f"xdut.xpd{pol}"
     on, off = switch_times(pattern_start)
     t_on = on[0] if pol == "p" else next(t for t in on if t > on[0])
     t_off = off[0] if pol == "p" else next(t for t in off if t > off[0])
-    nodes = {"gp": f"v(xdut.vg{pol})", "g100": f"v(xdut.vg{pol}100)", "gb": f"v(xdut.xb100{pol}{DRIVE_BIT}.g)"}
-    analyses = [f"save {pd}.xmnd.m0[id]"]
+    nodes = {"gp": f"v(xdut.vg{pol})", "g100": f"v(xdut.vg{pol}100)"}
+    if bank_bit is not None:
+        nodes["gb"] = f"v(xdut.xb100{pol}{bank_bit}.g)"
+    analyses = [f"save @m.{pd}.xmnd.m0[id]"]
     measure = {}
     for kind, edge, t0, dev in (("on", "RISE", t_on, "xmpcs"), ("off", "FALL", t_off, "xmnd")):
         name = f"drv_{kind}_{pol}_i"
@@ -361,7 +368,7 @@ def write(exp: str, name: str, what: str, lines: list[str], analyses: list[str],
     (d / "tb.json").write_text(json.dumps(manifest, indent=2) + "\n")
 
 
-def with_probes(analyses: list[str], measure: dict, checks: dict, mode: str, pattern_start: float) -> tuple[list[str], dict, dict]:
+def with_probes(analyses: list[str], measure: dict, checks: dict, mode: str, pattern_start: float, real_bias: bool = False) -> tuple[list[str], dict, dict]:
     """Put the pre-driver and device probes of a traffic bench around its own
     analyses: the ``save`` cards go before the transient, the measurements after."""
     pre: list[str] = []
@@ -375,8 +382,10 @@ def with_probes(analyses: list[str], measure: dict, checks: dict, mode: str, pat
     measure.update(m)
     checks.update(c)
     if mode == "100":
+        # The ideal benches' codes (28, 29, 30) all set bit 3; the real generator's
+        # ff code (16) leaves it unset, so its twins time the first two nodes only.
         for pol in ("p", "n"):
-            a, m, c = gate_drive(pol, pattern_start)
+            a, m, c = gate_drive(pol, pattern_start, None if real_bias else DRIVE_BIT)
             pre += a
             measure.update(m)
             checks.update(c)
@@ -449,7 +458,7 @@ def main(real_bias: bool = False) -> None:
                 f"meas tran dis_pos MAX v(mdi) FROM=20n TO={en:g}n",
                 f"meas tran dis_neg MIN v(mdi) FROM=20n TO={en:g}n",
                 "wrdata mdi.txt mdi"]
-    analyses, measure, checks = with_probes(analyses, measure, checks, "100", pattern_start)
+    analyses, measure, checks = with_probes(analyses, measure, checks, "100", pattern_start, real_bias)
     measure["transient_end"] = "vecmax(time)"
     if real_bias:
         readiness(analyses, measure, checks, "100", en, end_mlt3 - 10)
