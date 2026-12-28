@@ -48,6 +48,7 @@ VCO = SIM_DIR.parent / "design" / "clock_multiplier" / "vco.spice"
 simulator = pytest.mark.simulator
 
 
+
 def test_the_committed_benches_are_what_the_generator_writes(tmp_path):
     gen_tb.generate(tmp_path)
     for slug in ("clk-mult-lock", "clk-mult-jitter"):
@@ -96,14 +97,17 @@ def test_the_lock_bench_states_its_criterion_and_the_jitter_bench_its_limit():
     lock = testbench.load(SIM_DIR / "clk-mult-lock")
     jitter = testbench.load(SIM_DIR / "clk-mult-jitter")
     assert set(lock.checks) == {
-        "locked", "pulse_ok_post", "slips0", "slips1", "f_err_ppm", "dt0_maxabs", "perr",
+        "locked", "lock_hold", "pulse_ok_post", "slips0", "slips1", "f_err_ppm", "dt0_maxabs", "perr",
         "post_lost", "ringing", "spacing_complete", "gain_complete"}
-    assert lock.checks["dt0_maxabs"]["max"] == 2e-9
+    assert lock.checks["dt0_maxabs"]["max"] == 2e-9 and lock.checks["lock_hold"]["min"] == gen_tb.LOCK_HOLD == 5e-6
     assert jitter.checks["jit8_pp"]["max"] == 0.30e-9 and jitter.checks["locked"]["min"] == 1
     assert gen_tb.LOCK_TOL == 3.5e-9 and gen_tb.JIT_N == 2048 and "8e-9" in " ".join(jitter.analyses)
     for tb in (lock, jitter):
         assert tb.subckts == (VCO, PLL) and tb.netlist_provenance == "schematic"
         assert "scores no row" in tb.claim and "does not claim row 13" in tb.claim
+    # the committed deck is the near-lock bench; the 0.9 V start gets its own, longer one
+    assert gen_tb.TIMES.t_step == gen_tb.T_STEP and gen_tb.Times(gen_tb.T_STEP_SLOW).t_step > gen_tb.T_STEP
+    assert gen_tb.TIMES.n_acq == int((gen_tb.T_STEP - gen_tb.T_RST) // gen_tb.T_CMP)
     assert [p[3] for p in gen_tb.LOCK_POINTS][:4] == ["tt_27c_3.30v", "ff_-40c_3.63v", "ss_125c_3.63v", "ss_-40c_2.97v"]
     assert [p[0] for p in gen_tb.LOCK_POINTS][4:] == ["res_ff", "res_ss", "mimcap_ff", "mimcap_ss"]
 
@@ -120,9 +124,31 @@ def test_the_noise_amplitude_is_the_density_over_twice_the_sample_interval():
     assert na == pytest.approx(1.394e-7, rel=1e-3)
     assert set(campaign.S_IN_ESTIMATE) == {p[3] for p in gen_tb.JIT_POINTS}
     units = campaign.jitter_units()
-    assert len(units) == 4 * campaign.REALIZATIONS + 3   # one floor, one fine and one free-running, all at tt
+    # per point: the realizations; at tt also one floor, one fine, one floor at the fine tolerance and one free-running
+    assert len(units) == 4 * campaign.REALIZATIONS + 4 and campaign.REALIZATIONS >= 2
     assert all(u[2]["na"] > 0 for u in units if u[0].startswith("jit_"))
-    assert all(u[2]["na"] == 0 for u in units if u[0].startswith("floor_"))
+    assert all(u[2]["na"] == 0 for u in units if u[0].startswith(("floor_", "floorfine_")))
+    by_id = {uid: opt for uid, _, opt in units}
+    tag = "tt_27c_3.30v"
+    # the tolerance controls change one thing each against the nominal realization
+    changed = {f"floor_{tag}": {"na"}, f"fine_{tag}": {"reltol"}, f"floorfine_{tag}": {"na", "reltol"}}
+    for control, expected in changed.items():
+        differing = {k for k in by_id[f"jit_{tag}_r1"] if by_id[control][k] != by_id[f"jit_{tag}_r1"][k]}
+        assert differing == expected
+    assert by_id[f"fine_{tag}"]["tmax"] == by_id[f"jit_{tag}_r1"]["tmax"] == gen_tb.JIT_TMAX
+    assert by_id[f"fine_{tag}"]["reltol"] < by_id[f"jit_{tag}_r1"]["reltol"] == gen_tb.RELTOL
+    # every lock unit carries its own step time; only the 0.9 V starts take the long one
+    slow = {uid for uid, _, opt in campaign.lock_units() if opt["t_step"] == gen_tb.T_STEP_SLOW}
+    assert slow == {"lock_floor_ss_-40c_2.97v", "rzero_floor_ss_-40c_2.97v"}
+    assert campaign.UNITS_PER_JOB["lock"] <= 6 and campaign.JOB_TIMEOUT_S <= 3500
+
+
+def test_the_confidence_interval_is_student_t_over_the_realizations():
+    values = [100.0, 110.0, 90.0, 100.0]
+    mean, half = campaign.t_interval(values)
+    assert mean == 100 and half == pytest.approx(3.182 * math.sqrt(200 / 3) / 2)
+    assert campaign.t_interval([5.0]) == (5.0, None)
+    assert campaign.T975[campaign.REALIZATIONS - 2] == 3.182
 
 
 def require_tools():
@@ -276,7 +302,7 @@ def test_the_spacing_of_ideal_phases_is_zero_for_any_window_alignment(tmp_path, 
 
 
 def test_pulse_width_needs_both_edges_in_the_window(tmp_path, monkeypatch):
-    monkeypatch.setattr(gen_tb, "T_STEP", 160e-9)
+    monkeypatch.setattr(gen_tb, "TIMES", gen_tb.Times(160e-9))
     # One pulse ends just inside the interval and the next ends just outside.
     sources = ["Vup xdut.up 0 PWL(0 0 119n 0 119.1n 3.3 121n 3.3 121.1n 0"
                " 159n 0 159.1n 3.3 161n 3.3 161.1n 0)"]
@@ -292,15 +318,20 @@ def test_a_frequency_offset_is_not_graded_as_jitter(tmp_path):
     assert got["pp"] < 1e-12 and got["off"] == pytest.approx(0.4, rel=1e-3)
 
 
-@pytest.mark.parametrize("fault", [None, "drift", "phase", "missing_fb", "misplaced_fb", "wide", "stuck", "post_wide"])
-def test_lock_qualifies_one_pre_step_interval(tmp_path, fault):
+@pytest.mark.parametrize("fault", [None, "drift", "phase", "missing_fb", "misplaced_fb", "wide", "stuck", "post_wide", "late_lock"])
+def test_lock_qualifies_one_pre_step_interval_and_times_the_lock(tmp_path, fault):
+    # Every time is placed from the committed step time (the numbers were first
+    # written for a 30 us step). The sources begin 5.98 us before the step, so a
+    # clean run holds L4 for just under 6 us and locks that long after the reset.
+    step = gen_tb.TIMES.t_step
+    d = step * 1e9 - 30_000
     # CLK0 and its divide-by-five feedback start 2.10 ns late in the drift
-    # control. From 27.06 us they advance 0.8 ns/us until the 30 us step.
-    # The earlier frequency probe would see 0 ppm while phase later passes.
-    nominal = range(24_020, 30_101, 8)
+    # control. From 27.06 us they advance 0.8 ns/us until the step. In the
+    # late_lock control the FB edge alone runs 1.1 ns later for the last 2 us.
+    nominal = [t + d for t in range(24_020, 30_101, 8)]
 
     def clk_edge(t):
-        advance = 0.0008 * max(0, min(t, 30_000) - 27_060) if fault == "drift" else 0
+        advance = 0.0008 * max(0, min(t, 30_000 + d) - (27_060 + d)) if fault == "drift" else 0
         return t + (2.10 if fault in ("drift", "phase") else 1.0) - advance
 
     def clock(name, node, edges):
@@ -308,24 +339,45 @@ def test_lock_qualifies_one_pre_step_interval(tmp_path, fault):
             f"{t-.05:.5f}n 0 {t+.05:.5f}n 3.3 {t+3.95:.5f}n 3.3 {t+4.05:.5f}n 0"
             for t in edges) + ")"
 
-    fb = [clk_edge(t) for t in nominal[::5] if fault != "missing_fb" or t != 29_980]
+    fb = [clk_edge(t) + (1.1 if fault == "late_lock" and t >= 28_000 + d else 0)
+          for t in nominal[::5] if fault != "missing_fb" or t != 29_980 + d]
     if fault == "misplaced_fb":
         # Two FB edges in one slot, none in the next, but still 64 in total.
-        fb[fb.index(clk_edge(29_940))] -= 30
-    pulse = {"stuck": "1", "wide": "pulse(0 1 27.5u .1n .1n 5n 50u)",
-             "post_wide": "pulse(0 1 30.5u .1n .1n 5n 50u)"}.get(fault, "0")
+        fb[fb.index(clk_edge(29_940 + d))] -= 30
+    pulse = {"stuck": "1", "wide": f"pulse(0 1 {27_500 + d}n .1n .1n 5n {50_000 + d}n)",
+             "post_wide": f"pulse(0 1 {30_500 + d}n .1n .1n 5n {50_000 + d}n)"}.get(fault, "0")
     sources = ["Vrail avdd 0 3.3", clock("ref", "xdut.refd", nominal[::5]), clock("fb", "xdut.fb", fb),
                clock("clk", "clk0", map(clk_edge, nominal)), f"Vg g 0 {pulse}"]
     # Execute the committed lock analysis up to the separate step-response measurements.
     analyses = testbench.load(SIM_DIR / "clk-mult-lock").analyses
     step_response = analyses.index("let pulse_ok_post = (g_post < 0.5)") + 1
-    got = measure(tmp_path, sources, ["tran 200p 42u 24u", *analyses[1:step_response]],
-                  ["locked", "dt0_maxabs", "slips0", "f_err_ppm", "pulse_ok_post"])
+    got = measure(tmp_path, sources, [f"tran 200p {42_000 + d}n {24_000 + d}n", *analyses[1:step_response]],
+                  ["locked", "dt0_maxabs", "slips0", "f_err_ppm", "pulse_ok_post", "lock_time", "lock_hold"])
     assert got["locked"] == int(fault in (None, "post_wide"))
     assert got["pulse_ok_post"] == int(fault not in ("post_wide", "stuck"))
     assert got["slips0"] == {"missing_fb": 1, "misplaced_fb": 2}.get(fault, 0)
     assert got["f_err_ppm"] == pytest.approx(800 if fault == "drift" else 0, abs=1)
-    assert (got["dt0_maxabs"] > gen_tb.PHASE_TOL) == (fault == "phase")
+    assert (got["dt0_maxabs"] > gen_tb.PHASE_TOL) == (fault in ("phase", "late_lock"))
+    # The lock time is the start of the final interval meeting L4, held to the step.
+    # The acquisition slots end at the step; the first paired slot holds the first edge.
+    acq0, cmp = gen_tb.TIMES.t_acq0, gen_tb.T_CMP
+    assert step - acq0 == gen_tb.TIMES.n_acq * cmp
+    first_slot_end = acq0 + math.floor((nominal[0] * 1e-9 - acq0) / cmp) * cmp
+    if fault in (None, "post_wide"):
+        assert got["lock_hold"] == pytest.approx(step - first_slot_end, abs=1e-9)
+        assert got["lock_time"] == pytest.approx(first_slot_end - gen_tb.T_RST, abs=1e-9)
+        assert got["lock_hold"] > gen_tb.LOCK_HOLD
+    elif fault == "wide":
+        assert got["lock_hold"] == pytest.approx(2.5e-6, abs=10e-9)
+        assert got["lock_time"] == pytest.approx(step - 2.5e-6 - gen_tb.T_RST, abs=10e-9)
+    elif fault == "late_lock":
+        # the FB edge is 2.10 ns late for the last 2 us: every acquisition slot
+        # from there is bad to the step itself, so nothing was held
+        assert got["lock_hold"] == 0 and got["lock_time"] == gen_tb.UNAVAILABLE and got["locked"] == 0
+    elif fault == "stuck":
+        assert got["lock_hold"] == 0 and got["lock_time"] == gen_tb.UNAVAILABLE
+    else:
+        assert got["lock_hold"] < gen_tb.LOCK_HOLD
 
 
 def _unit(status="ok", *failed):
@@ -342,16 +394,24 @@ def test_a_campaign_passes_only_on_evidence():
     for rzero in (_unit("failed"), _unit("ok", "perr"), _unit("ok", "slips1", "pulse_ok_post"),
                   _unit("ok", "locked"), dict(_unit("ok", "ringing"), measurements={"ringing": float("inf")}), _unit()):
         assert not campaign.campaign_passes("lock", {**ok, "units": {"lock_a": _unit(), "rzero_a": rzero}})
+    # a short sustained interval is evidence of never having locked; an unreported one is not
+    short_hold = dict(_unit("ok", "lock_hold"), measurements={"lock_hold": gen_tb.LOCK_HOLD / 2, "locked": 1})
+    assert ["did not sustain L4 for 5 us before the step"] == campaign.control_evidence(short_hold["measurements"])
+    assert campaign.campaign_passes("lock", {**ok, "units": {"lock_a": _unit(), "rzero_a": short_hold}})
+    assert not campaign.control_evidence({"t_wide_last_rel": 1e-9}) and not campaign.control_evidence({})
+    assert not campaign.control_evidence({"lock_hold": gen_tb.LOCK_HOLD, "locked": 1})
 
 
-def test_the_staged_jitter_decks_carry_their_own_timestep_and_the_local_path_resolves(tmp_path, monkeypatch):
+def test_the_staged_jitter_decks_carry_their_own_tolerance_and_the_local_path_resolves(tmp_path, monkeypatch):
     require_tools()
     monkeypatch.setattr(campaign, "BUILD", tmp_path)
     monkeypatch.setattr(campaign, "STAGE", tmp_path / "stage")
     campaign.stage()
     tag = "tt_27c_3.30v"
-    for uid, tmax in ((f"jit_{tag}_r1", gen_tb.JIT_TMAX), (f"fine_{tag}", gen_tb.JIT_TMAX / 2)):
-        assert gen_tb.tran_line(tmax) in (tmp_path / "stage" / "jitter" / f"{uid}.deck.spice").read_text()
+    for uid, reltol in ((f"jit_{tag}_r1", gen_tb.RELTOL), (f"fine_{tag}", gen_tb.RELTOL_FINE),
+                        (f"floor_{tag}", gen_tb.RELTOL), (f"floorfine_{tag}", gen_tb.RELTOL_FINE)):
+        deck = (tmp_path / "stage" / "jitter" / f"{uid}.deck.spice").read_text()
+        assert f".options reltol={reltol:g}" in deck and gen_tb.tran_line(gen_tb.JIT_TMAX) in deck
     stage = tmp_path / "stage"
     index = json.loads((stage / "units.json").read_text())
     frozen = json.loads((stage / "frozen.json").read_text())
@@ -367,10 +427,22 @@ def test_the_staged_jitter_decks_carry_their_own_timestep_and_the_local_path_res
         assert index[start]["options"]["vc_start"] == 0.9
         assert "2e-08 0.9" in (stage / "lock" / f"{start}.spice").read_text()
         assert index[f"{prefix}_ss_-40c_2.97v"]["options"]["vc_start"] > 1.8
+    # the step time of each lock deck is its own: the committed near-lock bench, or the long one for the 0.9 V start
+    for uid, meta in index.items():
+        if meta["group"] != "lock":
+            continue
+        deck = (stage / "lock" / f"{uid}.deck.spice").read_text()
+        tm = gen_tb.Times(meta["options"]["t_step"])
+        assert f"tran 200p {tm.t_stop!r} 0 1e-10" in deck and f"meas tran g_at_step FIND v(g) AT={tm.t_step!r}" in deck
+        assert ".options reltol=0.001" in deck
     for group in ("lock", "jitter"):
         request = json.loads((stage / f"{group}.request.json").read_text())
         assert request["models"] == frozen["models"] == {"pdk": kit.variant, "pdk_expect": {"stamp_sha256": stamp}}
         assert request["options"]["require_pdk_match"]
+        # every job is one wave of at most UNITS_PER_JOB decks, each with its own worker
+        assert request["batch"]["max_units_per_job"] == request["options"]["max_workers"] == campaign.UNITS_PER_JOB[group]
+        assert request["batch"]["job_timeout_s"] == campaign.JOB_TIMEOUT_S
+        assert all(d["timeout_s"] == campaign.UNIT_TIMEOUT_S for d in request["decks"])
         assert all((stage / d["deck"]).is_file() for d in request["decks"])
         designs = {"vco.spice": VCO.read_bytes(), "pll.spice": PLL.read_bytes()}
         if group == "lock":
@@ -408,7 +480,7 @@ def test_collection_refuses_a_report_from_another_job(tmp_path, monkeypatch):
 def test_jitter_qualifies_the_actual_scored_crossings(tmp_path, monkeypatch, offset_ns, period_ns, skip_fb, locked):
     monkeypatch.setattr(gen_tb, "JIT_T_W0", 100e-9)
     monkeypatch.setattr(gen_tb, "JIT_N", 64)
-    monkeypatch.setattr(gen_tb, "JIT_TSTOP", 700e-9)
+    monkeypatch.setattr(gen_tb, "jitter_stop", lambda _: 700e-9)
     tb = gen_tb.jitter_manifest()
 
     # One REF edge precedes the first scored CLK edge by 1 ns. Its FB partner
@@ -431,8 +503,9 @@ def test_jitter_qualifies_the_actual_scored_crossings(tmp_path, monkeypatch, off
     assert got["vctl_avg"] == pytest.approx(1.7)
 
 
-def test_timestep_pair_replays_the_calibrated_differential_noise(tmp_path):
-    """Measure the injected spectrum near 10 MHz and compare both timestep streams."""
+def test_tolerance_pair_replays_the_calibrated_differential_noise(tmp_path):
+    """Measure the injected spectrum near 10 MHz and compare the nominal and the
+    tighter-tolerance streams: the seed, not the tolerance, sets the noise."""
     if shutil.which(runner.NGSPICE) is None:
         pytest.skip("ngspice is not on PATH")
     tag = "tt_27c_3.30v"
@@ -445,7 +518,7 @@ def test_timestep_pair_replays_the_calibrated_differential_noise(tmp_path):
         spice = gen_tb.jitter_fragment(opt["vc0"], opt["na"])
         sources = [line for line in spice.splitlines() if re.match(r"^In\d+ ", line)]
         assert len(sources) == 4
-        options = gen_tb.jitter_manifest(opt["tmax"], opt["seed"])["options"]
+        options = gen_tb.jitter_manifest(opt["tmax"], opt["seed"], reltol=opt["reltol"])["options"]
         deck = tmp_path / "noise.spice"
         deck.write_text("\n".join(["* four loaded differential ports",
             *[f"R{k} ph{k} 0 1" for k in range(8)], *sources, *[f".options {s}" for s in options],
@@ -640,7 +713,7 @@ def test_collection_uses_submitted_inputs_and_checks_the_worker_toolchain(tmp_pa
     assert record.stem in md.splitlines()[0] and head in md and stamp in md and str(gen_tb.JIT_SEED) in md
     assert "free-running" in md
     result = json.loads(record.with_suffix(".json").read_text())
-    assert result["head"] == head and result["models"] == models and len(result["units"]) == 7
+    assert result["head"] == head and result["models"] == models and len(result["units"]) == 4 * campaign.REALIZATIONS + 4
     assert result["toolchain_pins"] == frozen["toolchain_pins"]
     assert result["dut_sha256"] == frozen["dut_sha256"]["jitter"]
     assert all(digest in md for digest in result["dut_sha256"].values())
@@ -723,51 +796,56 @@ def ideal_kit(tmp_path, monkeypatch):
 
 def lock_probe(response):
     """Known pre-step biases, eight buffered phases and a programmable step response.
-    Keep the production qualification, replica alters, noise analysis and exports."""
+    Keep the production qualification, replica alters, noise analysis and exports.
+    Every time is placed from the committed step time; ``d`` shifts the numbers
+    that were first written for a 30 us step."""
+    tm = gen_tb.TIMES
+    d = tm.t_step * 1e9 - 30_000
     slow = response in ("slow", "stopped")
     clk_period = 25 if slow else 8
+    us = lambda ns: f"{(ns + d) / 1000:g}u"  # noqa: E731
     sources = [
-        "Vavdd avdd 0 3.3", "Vctl vctl 0 PWL(0 1.2 26u 1.2 27u 1.7 44u 1.7 46u 1.72)",
+        "Vavdd avdd 0 3.3", f"Vctl vctl 0 PWL(0 1.2 {us(26_000)} 1.2 {us(27_000)} 1.7 {tm.t_inj0} 1.7 {tm.t_inj1} 1.72)",
         "Bload avdd 0 I=1m*v(vctl)", "Bnb iref 0 V=v(vctl)/2", "Bpb xdut.pb 0 V=v(vctl)+0.4",
         "Bph ph0 0 V=v(vctl)+0.55", "Vnbcal nbcal 0 0", "Vpbcal pbcal 0 0",
         "Vcctl ctlc 0 1", "Vcal calp 0 1", "Vcup cup ctlc 0", "Vcdn cdn ctlc 0",
         "Bup 0 cup I=1u*(v(ctlc)+v(nbcal))", "Bdn cdn 0 I=1u*(v(calp)+v(pbcal))",
         "Ical 0 oc_p dc 0 ac 1", "Rn oc_p 0 1k", "Vn oc_n 0 0",
-        "Vrc cr_a 0 0.25", "Vcc1 cc1 0 PWL(0 0 50u 1)", "Vcc2 cc2 0 PWL(0 0 50u 2)",
+        "Vrc cr_a 0 0.25", f"Vcc1 cc1 0 PWL(0 0 {tm.t_c1 + 1.6e-6:g} 1)", f"Vcc2 cc2 0 PWL(0 0 {tm.t_c1 + 1.6e-6:g} 2)",
         # The last UP pulse straddles the step. The long DN pulse is entirely
         # post-step. Neither is the last *complete* pulse in the L4 interval.
-        "Vup xdut.up 0 PWL(0 0 28u 0 28.0001u 3.3 28.0021u 3.3 28.0022u 0"
-        " 29.999u 0 29.9991u 3.3 30.010u 3.3 30.0101u 0)",
-        "Vdn xdut.dn 0 PWL(0 0 28u 0 28.0001u 3.3 28.0011u 3.3 28.0012u 0"
-        " 31u 0 31.0001u 3.3 31.020u 3.3 31.0201u 0)",
-        "Vg g 0 " + ("pulse(0 1 30.02u .1n .1n 4n 60u)" if response == "monotonic" else "0"),
+        f"Vup xdut.up 0 PWL(0 0 {us(28_000)} 0 {us(28_000.1)} 3.3 {us(28_002.1)} 3.3 {us(28_002.2)} 0"
+        f" {us(29_999)} 0 {us(29_999.1)} 3.3 {us(30_010)} 3.3 {us(30_010.1)} 0)",
+        f"Vdn xdut.dn 0 PWL(0 0 {us(28_000)} 0 {us(28_000.1)} 3.3 {us(28_001.1)} 3.3 {us(28_001.2)} 0"
+        f" {us(31_000)} 0 {us(31_000.1)} 3.3 {us(31_020)} 3.3 {us(31_020.1)} 0)",
+        "Vg g 0 " + (f"pulse(0 1 {us(30_020)} .1n .1n 4n {us(60_000)})" if response == "monotonic" else "0"),
     ]
     for k in range(8):
         node = "nominal2" if response == "spacing" and k == 2 else f"clk{k}"
-        delay = 24_004 + clk_period*k/8
-        drive = "0" if response == "stopped" else f"pulse(0 3.3 {delay}n .1n .1n 3n {clk_period}n)"
+        delay = 24_004 + d + clk_period*k/8
+        drive = "0" if response == "stopped" else f"pulse(0 3.3 {delay:g}n .1n .1n 3n {clk_period}n)"
         sources.append(f"Vc{k} {node} 0 {drive}")
     if response == "spacing":
         # Change partway through qualification, after its first complete cycle.
-        sources += ["Vlate2 late2 0 pulse(0 3.3 24006.4n .1n .1n 3n 8n)",
-                    "Bc2 clk2 0 V=(time < 28.5u ? v(nominal2) : v(late2))"]
+        sources += [f"Vlate2 late2 0 pulse(0 3.3 {24006.4 + d:g}n .1n .1n 3n 8n)",
+                    f"Bc2 clk2 0 V=(time < {us(28_500)} ? v(nominal2) : v(late2))"]
 
     def clock(name, node, edges):
         return f"V{name} {node} 0 PWL(0 0 " + " ".join(
             f"{t-.05:.6f}n 0 {t+.05:.6f}n 3.3 {t+9.95:.6f}n 3.3 {t+10.05:.6f}n 0"
             for t in edges) + ")"
 
-    ref = [t + (1.5 if t >= 30_000 else 0) for t in range(24_020, 48_610, 40)]
+    ref = [t + d + (1.5 if t >= 30_000 else 0) for t in range(24_020, 48_610, 40)]
     sources.append(clock("ref", "xdut.refd", ref))
     if slow:
         sources.append("Vfb xdut.fb 0 " + ("0" if response == "stopped" else
-                                           "pulse(0 3.3 24004n .1n .1n 10n 125n)"))
+                                            f"pulse(0 3.3 {24004 + d}n .1n .1n 10n 125n)"))
     else:
         fb = []
         for t in ref:
             offset = -1.9
-            if t >= 30_000:
-                k = round((t - 30_021.5)/40)
+            if t >= 30_000 + d:
+                k = round((t - (30_021.5 + d))/40)
                 if response == "monotonic":
                     offset -= 1.4 * max(0, 1 - k/18)
                 elif response == "lost" or (response == "recovers_late" and k < gen_tb.N_POST):
@@ -782,7 +860,7 @@ def lock_probe(response):
 @pytest.mark.parametrize("response", ["spacing", "monotonic", "ringing", "lost", "recovers_late", "slow", "stopped"])
 def test_composed_lock_measurements_and_control_verdict(tmp_path, monkeypatch, response):
     kit = ideal_kit(tmp_path, monkeypatch)
-    monkeypatch.setattr(campaign.gen_tb, "lock_fragment", lambda _vc, r_zero: lock_probe(response if r_zero else "aligned"))
+    monkeypatch.setattr(campaign.gen_tb, "lock_fragment", lambda _vc, r_zero, _tm: lock_probe(response if r_zero else "aligned"))
     attempt, fleet = submit_to_test_worker(tmp_path, monkeypatch, kit, group="lock")
     positive, control = "lock_tt_27c_3.30v", "rzero_tt_27c_3.30v"
     if response == "monotonic":
@@ -963,10 +1041,62 @@ def test_attach_surfaces_the_client_error_and_status_names_the_files_it_wrote(tm
     monkeypatch.setattr(campaign.subprocess, "run", client)
     assert campaign.main(["attach", "lock"]) == 1
     assert "batch_boom: client says no" in capsys.readouterr().out
-    with pytest.raises(SystemExit, match="status"):
-        campaign.main(["attach", "lock", "--partial"])
     assert campaign.status("lock") == 1
     printed_paths = capsys.readouterr().out
-    for name in ("lock.status.log", "lock.status.json"):
+    for name in ("lock.klt-sim-abcd.status.log", "lock.klt-sim-abcd.status.json"):
         assert str(tmp_path / name) in printed_paths and (tmp_path / name).is_file()
     assert (tmp_path / "lock.json").read_text() == "an earlier transcript"
+    with pytest.raises(SystemExit, match=r"not \['also'\]"):
+        campaign.main(["attach", "lock", "also"])
+
+
+def test_a_split_submit_attaches_through_its_shard_map(tmp_path, monkeypatch, capsys):
+    """A submit that klt splits into jobs keeps every job id and the map; the
+    attach and the status commands go through them, one job at a time."""
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign, "OUT", tmp_path / "fleet")
+    monkeypatch.setattr(campaign, "STAGE", tmp_path / "stage")
+    design = b"* design\n"
+    frozen = {"dut_sha256": {}, "request_sha256": {}, "units_sha256": hashlib.sha256(b"{}\n").hexdigest()}
+    for group, per_job in campaign.UNITS_PER_JOB.items():
+        (tmp_path / "stage" / group).mkdir(parents=True)
+        (tmp_path / "stage" / group / "pll.spice").write_bytes(design)
+        request = {"decks": [{"id": f"{group}{k}", "deck": f"{group}/{group}{k}.spice", "timeout_s": 3400}
+                             for k in range(per_job)], "options": {}, "models": {}}
+        path = tmp_path / "stage" / f"{group}.request.json"
+        path.write_text(json.dumps(request))
+        frozen["request_sha256"][group] = campaign.batch.request_identity(path)
+        frozen["dut_sha256"][group] = {"pll.spice": hashlib.sha256(design).hexdigest()}
+    (tmp_path / "stage" / "units.json").write_text("{}\n")
+    (tmp_path / "stage" / "frozen.json").write_text(json.dumps(frozen))
+    seen = []
+
+    def client(cmd, stdout, stderr, **_):
+        seen.append(cmd)
+        if "--submit-only" in cmd:
+            attempt = Path(cmd[cmd.index("-o") + 1])
+            stdout.write(json.dumps({"sharded": True, "manifest_path": str(attempt / "batch-shards.json"),
+                                     "shards": [{"index": 0, "job_id": "klt-sim-000000000001", "unit_count": 6},
+                                                {"index": 1, "job_id": "klt-sim-000000000002", "unit_count": 6},
+                                                {"index": 2, "job_id": "klt-sim-000000000003", "unit_count": 6}]}))
+            (attempt / "batch-shards.json").write_text("{}")
+            return subprocess.CompletedProcess(cmd, 0)
+        stderr.write(json.dumps({"error": {"code": "batch_boom", "message": "client says no"}}))
+        return subprocess.CompletedProcess(cmd, 1)
+
+    monkeypatch.setattr(campaign.subprocess, "run", client)
+    assert campaign.submit("lock") == 0
+    receipt = campaign.read_submit("lock")
+    jobs = ["klt-sim-000000000001", "klt-sim-000000000002", "klt-sim-000000000003"]
+    assert campaign.receipt_jobs(receipt) == jobs and receipt["manifest"] == "submit-lock-" + receipt["attempt"][12:] + "/batch-shards.json"
+    assert (tmp_path / receipt["manifest"]).is_file() and receipt["sharded"] is True
+    assert campaign.attach("lock") == 1
+    attach_cmd = seen[-1]
+    assert attach_cmd[attach_cmd.index("--attach") + 1] == str(tmp_path / receipt["manifest"])
+    assert attach_cmd[attach_cmd.index("--max-units-per-job") + 1] == str(campaign.UNITS_PER_JOB["lock"])
+    assert "client says no" in capsys.readouterr().out
+    assert campaign.attach("lock", partial=True) == 1 and "--collect-partial" in seen[-1]
+    assert campaign.status("lock") == 1
+    assert [c[c.index("--job-status") + 1] for c in seen[-3:]] == jobs
+    for job in jobs:
+        assert (tmp_path / f"lock.{job}.status.json").is_file()

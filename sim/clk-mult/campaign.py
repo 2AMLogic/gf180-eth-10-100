@@ -2,18 +2,24 @@
 """Stage, run and record the closed-loop benches of the clock multiplier (#131).
 
   python3 sim/clk-mult/campaign.py stage          # compose every deck, write one request per group
-  python3 sim/clk-mult/campaign.py submit lock    # one `klt sim` job on the batch fleet (never a local grid)
+  python3 sim/clk-mult/campaign.py submit lock    # `klt sim` jobs on the batch fleet (never a local grid)
   python3 sim/clk-mult/campaign.py status lock
-  python3 sim/clk-mult/campaign.py attach lock    # wait for the job and collect its report
+  python3 sim/clk-mult/campaign.py attach lock [--partial]  # collect the group's report
   python3 sim/clk-mult/campaign.py local <uid>    # one debug unit on this host
   python3 sim/clk-mult/campaign.py collect lock   # grade and write the record
 
 Groups: ``lock`` (the eight near-lock starts, a 0.9 V slow-cold start and their R = 0 twins) and
-``jitter`` (one noise realization at each of the four MOS lock points, the noise-off
-numerical floor at TT, a paired tighter timestep at TT and a free-running
-oscillator at TT for context). The jitter decks take the clamp voltage and the
-noise density from ``gen_tb.py``'s estimate of the buffered ring's lock point;
-the lock bench measures both for comparison before the estimates are used as evidence.
+``jitter`` (four noise realizations at each of the four MOS lock points, the noise-off
+numerical floor at TT, the nominal realization and the floor again at the tighter
+tolerance, and a free-running oscillator at TT for context). The jitter decks take
+the clamp voltage and the noise density from ``gen_tb.py``'s estimate of the
+buffered ring's lock point; the lock bench measures both for comparison before the
+estimates are used as evidence.
+
+Each group is one request split into jobs of ``UNITS_PER_JOB`` decks, each deck
+on its own worker, so no job outlasts the fleet's whole-job ceiling: a deck
+takes about 40 s per simulated microsecond, and the 3400 s unit timeout admits
+the 0.9 V start's 55 us and the tighter-tolerance jitter control.
 """
 
 from __future__ import annotations
@@ -61,8 +67,11 @@ REQUEST = "{group}.request.json"
 CAPACITY_REFUSALS = {"batch_no_capacity", "batch_concurrency_cap"}
 JOB_ID = r"klt-sim-[0-9a-f]+"
 CAPACITY_WAIT_S = "1800"
-WORKERS = 8
-REALIZATIONS = 1
+UNIT_TIMEOUT_S = 3400
+JOB_TIMEOUT_S = 3500
+REALIZATIONS = 4
+#: Decks per job: one worker per deck on an 8-core instance, so a job is one wave.
+UNITS_PER_JOB = {"lock": 6, "jitter": 7}
 PDKT = {"tt": "typical", "ff": "ff", "ss": "ss", "res_ff": "typical", "res_ss": "typical",
         "mimcap_ff": "typical", "mimcap_ss": "typical"}
 #: Delay cell's output-referred noise current at 10 MHz, A^2/Hz, from the
@@ -70,6 +79,8 @@ PDKT = {"tt": "typical", "ff": "ff", "ss": "ss", "res_ff": "typical", "res_ss": 
 #: at the estimated lock voltage) that sized the committed jitter decks.
 S_IN_ESTIMATE = {"tt_27c_3.30v": 3.8866e-24, "ff_-40c_3.63v": 6.31441e-24,
                  "ss_125c_3.63v": 2.56173e-24, "ss_-40c_2.97v": 3.65885e-24}
+#: Two-sided 95 % Student-t quantiles by degrees of freedom (1..10).
+T975 = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228)
 
 
 def lock_point_uid(point: tuple) -> str:
@@ -81,12 +92,13 @@ def lock_units() -> list[tuple[str, PvtPoint, dict]]:
     for corner, temp, vdd, ref, vc_target in gen_tb.LOCK_POINTS:
         point = PvtPoint(CORNERS[corner], float(temp), float(vdd))
         vc = gen_tb.clamp_voltage(vc_target, gen_tb.KVCO[ref])
-        units.append((f"lock_{point.corner_id}", point, {"vc_start": vc, "r_zero": False}))
-        units.append((f"rzero_{point.corner_id}", point, {"vc_start": vc, "r_zero": True}))
+        near = {"vc_start": vc, "r_zero": False, "t_step": gen_tb.T_STEP}
+        units.append((f"lock_{point.corner_id}", point, near))
+        units.append((f"rzero_{point.corner_id}", point, {**near, "r_zero": True}))
         if ref == "ss_-40c_2.97v":
             for prefix, r_zero in (("lock", False), ("rzero", True)):
                 units.append((f"{prefix}_floor_{point.corner_id}", point,
-                              {"vc_start": gen_tb.VC_LO, "r_zero": r_zero}))
+                              {"vc_start": gen_tb.VC_LO, "r_zero": r_zero, "t_step": gen_tb.T_STEP_SLOW}))
     return units
 
 
@@ -97,17 +109,20 @@ def jitter_units() -> list[tuple[str, PvtPoint, dict]]:
         vc = gen_tb.clamp_voltage(vc_target, gen_tb.KVCO[ref])
         s1 = S_IN_ESTIMATE[ref]
         na = math.sqrt(s1 / (2 * gen_tb.JIT_NT))
-        nominal = {"vc0": vc, "na": na, "tmax": gen_tb.JIT_TMAX, "seed": gen_tb.JIT_SEED}
+        nominal = {"vc0": vc, "na": na, "tmax": gen_tb.JIT_TMAX, "seed": gen_tb.JIT_SEED,
+                   "reltol": gen_tb.RELTOL}
         for r in range(REALIZATIONS):
             units.append((f"jit_{point.corner_id}_r{r + 1}", point, {**nominal, "seed": gen_tb.JIT_SEED + r}))
         if ref == "tt_27c_3.30v":
             units.append((f"floor_{point.corner_id}", point, {**nominal, "na": 0.0}))
-            units.append((f"fine_{point.corner_id}", point, {**nominal, "tmax": gen_tb.JIT_TMAX / 2}))
+            units.append((f"fine_{point.corner_id}", point, {**nominal, "reltol": gen_tb.RELTOL_FINE}))
+            units.append((f"floorfine_{point.corner_id}", point,
+                          {**nominal, "na": 0.0, "reltol": gen_tb.RELTOL_FINE}))
             units.append((f"free_{point.corner_id}", point, {**nominal, "free": True}))
     return units
 
 
-GROUPS = {"lock": ("clk-mult-lock", lock_units, 3400), "jitter": ("clk-mult-jitter", jitter_units, 3400)}
+GROUPS = {"lock": ("clk-mult-lock", lock_units), "jitter": ("clk-mult-jitter", jitter_units)}
 
 
 def rzero_design(pll: bytes) -> bytes:
@@ -131,12 +146,14 @@ def pinned_testbench(experiment: str, head: str) -> tb_mod.Testbench:
 
 def compose(pdk: pdk_mod.Pdk, tb: tb_mod.Testbench, point: PvtPoint, options: dict,
             uid: str, staged_dir: Path) -> tb_mod.Testbench:
-    """Compose one unit's deck from this unit's own fragment and design
+    """Compose one unit's deck from this unit's own fragment, timing and design
     variant, relocate its includes for the fleet, and write the fragment, the
     design files and the deck into ``staged_dir``."""
     subckts, subbytes = list(tb.subckts), list(tb.captured_subckts())
     if tb.experiment == "clk-mult-lock":
-        fragment = gen_tb.lock_fragment(options["vc_start"], options["r_zero"])
+        tm = gen_tb.Times(options["t_step"])
+        fragment = gen_tb.lock_fragment(options["vc_start"], options["r_zero"], tm)
+        manifest = gen_tb.lock_manifest(tm, options["r_zero"])
         if options["r_zero"]:
             pll = next(i for i, path in enumerate(subckts) if path.name == "pll.spice")
             subckts[pll] = subckts[pll].with_name("pll_rzero.spice")
@@ -144,9 +161,10 @@ def compose(pdk: pdk_mod.Pdk, tb: tb_mod.Testbench, point: PvtPoint, options: di
     else:
         free = options.get("free", False)
         fragment = gen_tb.jitter_fragment(options["vc0"], options["na"], free=free)
-        manifest = gen_tb.jitter_manifest(tmax=options["tmax"], seed=options["seed"], free=free)
-        tb = replace(tb, analyses=tuple(manifest["analyses"]), options=tuple(manifest["options"]),
-                     measure=manifest["measure"], checks=manifest["checks"])
+        manifest = gen_tb.jitter_manifest(tmax=options["tmax"], seed=options["seed"], free=free,
+                                          reltol=options.get("reltol", gen_tb.RELTOL))
+    tb = replace(tb, analyses=tuple(manifest["analyses"]), options=tuple(manifest["options"]),
+                 measure=manifest["measure"], checks=manifest["checks"])
     unique = f"{uid}.spice"
     tb = replace(tb, netlist=tb.directory / unique, netlist_bytes=fragment.encode(),
                  subckts=tuple(subckts), subckt_bytes=tuple(subbytes), manifest_bytes=None)
@@ -170,14 +188,14 @@ def stage() -> None:
     if drifts:
         raise SystemExit(toolchain.format_drifts(drifts))
     models = batch.request_models(pdk)
-    benches = {experiment: pinned_testbench(experiment, head) for experiment, _, _ in GROUPS.values()}
+    benches = {experiment: pinned_testbench(experiment, head) for experiment, _ in GROUPS.values()}
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
     index = {}
     request_sha256 = {}
     dut_sha256 = {}
-    for group, (experiment, units, timeout) in GROUPS.items():
+    for group, (experiment, units) in GROUPS.items():
         decks = []
         staged_dir = STAGE / group
         staged_dir.mkdir()
@@ -186,13 +204,14 @@ def stage() -> None:
             tb = compose(pdk, benches[experiment], point, options, uid, staged_dir)
             for path, blob in zip(tb.subckts, tb.captured_subckts(), strict=True):
                 dut_sha256[group][path.name] = hashlib.sha256(blob).hexdigest()
-            decks.append({"id": uid, "deck": f"{group}/{uid}.deck.spice", "timeout_s": timeout})
+            decks.append({"id": uid, "deck": f"{group}/{uid}.deck.spice", "timeout_s": UNIT_TIMEOUT_S})
             index[uid] = {"group": group, "experiment": experiment, "corner": point.corner.name,
                           "temp_c": point.temp_c, "vdd": point.vdd, "options": options,
                           "grading": {"measure": list(tb.measure), "checks": tb.checks}}
+        per_job = UNITS_PER_JOB[group]
         request = {"backend": "batch", "models": models, "decks": decks,
-                   "options": {"max_workers": WORKERS, "require_pdk_match": True},
-                   "batch": {"job_timeout_s": 3500}}
+                   "options": {"max_workers": per_job, "require_pdk_match": True},
+                   "batch": {"job_timeout_s": JOB_TIMEOUT_S, "max_units_per_job": per_job}}
         # beside the group's directory: deck paths resolve against the request
         request_path = STAGE / REQUEST.format(group=group)
         request_path.write_text(json.dumps(request, indent=1) + "\n")
@@ -227,6 +246,13 @@ def error_envelope(stdout: str, stderr: str) -> dict:
     return {}
 
 
+def receipt_jobs(receipt: dict) -> list[str]:
+    """Every job id of a submission: its one job, or every shard's."""
+    if receipt.get("sharded"):
+        return [str(s.get("job_id")) for s in receipt.get("shards") or []]
+    return [str(receipt.get("job_id"))]
+
+
 def snapshot_matches(group: str, attempt: Path, frozen: dict, index_bytes: bytes) -> bool:
     """Check the copied unit index and all request inputs against the stage snapshot."""
     expected = frozen.get("request_sha256", {}).get(group)
@@ -254,6 +280,7 @@ def submit(group: str, wait_s: str = CAPACITY_WAIT_S) -> int:
     if not snapshot_matches(group, attempt, frozen, (attempt / "units.json").read_bytes()):
         raise SystemExit("Staged inputs do not match their snapshot. Run stage again before submit.")
     cmd = ["klt", "sim", str(request), "--backend", "batch", "--submit-only",
+           "--max-units-per-job", str(UNITS_PER_JOB[group]),
            "--wait-for-capacity", wait_s, "--format", "json", "-o", str(attempt)]
     started = time.monotonic()
     code = klt(cmd, attempt / "submit")
@@ -266,12 +293,22 @@ def submit(group: str, wait_s: str = CAPACITY_WAIT_S) -> int:
         body = json.loads(receipt.read_text())
     except ValueError:
         body = None
-    if not isinstance(body, dict) or not re.fullmatch(JOB_ID, str(body.get("job_id"))):
+    jobs = receipt_jobs(body if isinstance(body, dict) else {})
+    if not jobs or not all(re.fullmatch(JOB_ID, j) for j in jobs):
         print(f"No admitted job receipt in {receipt}: {receipt.read_text()[-2000:]}")
         return 1
-    body.update(attempt=attempt.name, submitted_s=round(time.monotonic() - started))
+    manifest = ""
+    if body.get("sharded"):
+        path = Path(str(body.get("manifest_path") or ""))
+        if not path.is_absolute():
+            path = attempt / path
+        if path.name != "batch-shards.json" or not path.is_file():
+            print(f"The split submit left no shard map at {path}")
+            return 1
+        manifest = str(path.relative_to(BUILD)) if path.is_relative_to(BUILD) else str(path)
+    body.update(attempt=attempt.name, manifest=manifest, submitted_s=round(time.monotonic() - started))
     (BUILD / f"{group}.submit.json").write_text(json.dumps(body, indent=1) + "\n")
-    print(f"{group}: job {body['job_id']} submitted", flush=True)
+    print(f"{group}: jobs {', '.join(jobs)} submitted", flush=True)
     return 0
 
 
@@ -281,24 +318,33 @@ def read_submit(group: str) -> dict:
         receipt = json.loads(path.read_text())
     except (OSError, ValueError):
         receipt = None
-    if not isinstance(receipt, dict) or not re.fullmatch(JOB_ID, str(receipt.get("job_id"))):
+    jobs = receipt_jobs(receipt if isinstance(receipt, dict) else {})
+    if not jobs or not all(re.fullmatch(JOB_ID, j) for j in jobs):
         raise SystemExit(f"No admitted job for {group}: inspect {path}")
     return receipt
 
 
-def attach(group: str) -> int:
-    """Wait for the job and collect its report. Each group is one unsharded job,
-    for which klt has no partial collection; use ``status`` while it runs."""
+def attach_target(receipt: dict, group: str) -> list[str]:
+    """The `--attach` arguments: the shard map of a split submit, else its job id."""
+    if receipt.get("sharded"):
+        return ["--attach", str(BUILD / receipt["manifest"]), "--max-units-per-job", str(UNITS_PER_JOB[group])]
+    return ["--attach", receipt["job_id"]]
+
+
+def attach(group: str, partial: bool = False) -> int:
+    """Collect the group's report. ``partial`` reads each job's state once
+    instead of waiting: finished shards are merged, every other shard's units
+    come back ``lost_shard`` (klt exit 4) and a later attach finishes them."""
     receipt = read_submit(group)
-    job = receipt["job_id"]
-    root = OUT / job
+    root = OUT / receipt["attempt"]
     root.mkdir(parents=True, exist_ok=True)
     dest = Path(tempfile.mkdtemp(prefix="attach-", dir=root))
     request = BUILD / receipt["attempt"] / REQUEST.format(group=group)
-    cmd = ["klt", "sim", str(request), "--backend", "batch", "--attach", job,
-           "--format", "json", "-o", str(dest), "--report-out", str(dest / "report.json")]
+    cmd = ["klt", "sim", str(request), "--backend", "batch", *attach_target(receipt, group),
+           "--format", "json", "-o", str(dest), "--report-out", str(dest / "report.json"),
+           *(["--collect-partial"] if partial else [])]
     code = klt(cmd, dest / "attach")
-    if code in (0, 4) and (dest / "report.json").is_file():
+    if (dest / "report.json").is_file() and (code in (0, 4)):
         shutil.copyfile(dest / "report.json", BUILD / receipt["attempt"] / "report.json")
         print(f"{group}: report written (klt exit {code})", flush=True)
         return code
@@ -313,8 +359,11 @@ def attach(group: str) -> int:
 def status(group: str) -> int:
     receipt = read_submit(group)
     request = BUILD / receipt["attempt"] / REQUEST.format(group=group)
-    return klt(["klt", "sim", str(request), "--job-status", receipt["job_id"], "--format", "json"],
-               BUILD / f"{group}.status")
+    code = 0
+    for job in receipt_jobs(receipt):
+        code |= klt(["klt", "sim", str(request), "--job-status", job, "--format", "json"],
+                    BUILD / f"{group}.{job}.status")
+    return code
 
 
 def local(uid: str) -> int:
@@ -325,7 +374,6 @@ def local(uid: str) -> int:
     meta = index[uid]
     return batch.run_local(STAGE / REQUEST.format(group=meta["group"]), uid, cwd=REPO,
                            pdk_root=pdk_mod.find_pdk(SIM).path.parent, drop_pdk_match=True, omp_threads=1)
-
 
 # ------------------------------------------------------------------ collection
 
@@ -352,6 +400,24 @@ def diagnostics(streams: list[str], missing_pulse_end: bool) -> list[str]:
     return found
 
 
+def shard_workers(fleet: dict) -> list[dict]:
+    """The worker environment of every shard (a report without a shard list
+    stands as its own single shard)."""
+    remote = (fleet.get("environment") or {}).get("remote") or {}
+    return [((s.get("remote") or s).get("worker_environment") or {}) for s in (remote.get("shards") or [remote]) if s]
+
+
+def shard_drifts(fleet: dict, pins: dict) -> list:
+    """Toolchain drift of any shard; empty when every shard satisfies the pins."""
+    engine = (fleet.get("environment") or {}).get("engine_version")
+    found = []
+    for worker in shard_workers(fleet):
+        _, _, drifts = batch.worker_toolchain(
+            {"environment": {"engine_version": engine, "remote": {"worker_environment": worker}}}, pins)
+        found += [str(d) for d in drifts]
+    return found
+
+
 def unit_results(group: str) -> dict[str, dict]:
     """Measurements and the fleet's verdict per unit of a group, read with the
     units, manifest and commit frozen beside the submitted decks."""
@@ -362,34 +428,36 @@ def unit_results(group: str) -> dict[str, dict]:
         raise SystemExit(f"No report for {group}: run attach first.")
     fleet = json.loads(report_path.read_text())
     remote = (fleet.get("environment") or {}).get("remote") or {}
-    job = remote.get("job_id") or next((s.get("job_id") for s in remote.get("shards") or []), None)
-    if job != receipt["job_id"]:
-        raise SystemExit(f"{report_path} is for job {job!r}, not the submitted {receipt['job_id']}")
+    jobs = [str(sh.get("job_id")) for sh in (remote.get("shards") or [remote]) if sh]
+    if sorted(jobs) != sorted(receipt_jobs(receipt)):
+        raise SystemExit(f"{report_path} is for jobs {jobs!r}, not the submitted {receipt_jobs(receipt)!r}")
     outdir = fleet.get("outdir")
     if isinstance(outdir, dict):
         base = (REPO / outdir["path"]).resolve() if outdir.get("scope") == "repo" else None
     else:
         base = Path(outdir).resolve() if outdir else None
     if base is None:
-        bases = sorted(OUT.glob(f"{job}/attach-*"), key=lambda p: p.stat().st_mtime)
+        bases = sorted(OUT.glob(f"{receipt['attempt']}/attach-*/"), key=lambda p: p.stat().st_mtime)
         base = bases[-1] if bases else None
     index_bytes = (attempt / "units.json").read_bytes()
     index = json.loads(index_bytes)
     frozen = json.loads((attempt / "frozen.json").read_text())
     models = frozen.get("models", {})
     expected_stamp = models.get("pdk_expect", {}).get("stamp_sha256")
-    worker = remote.get("worker_environment") or {}
-    actual_stamp = (worker.get("pdk") or {}).get("stamp_sha256")
+    workers = shard_workers(fleet)
+    stamps = {((w.get("pdk") or {}).get("stamp_sha256")) for w in workers}
     pins = frozen.get("toolchain_pins", {})
-    _, _, drifts = batch.worker_toolchain(fleet, pins)
+    drifts = shard_drifts(fleet, pins)
     dut_sha256 = frozen.get("dut_sha256", {}).get(group, {})
     unverified = ""
-    if not expected_stamp or actual_stamp != expected_stamp:
+    if not workers or len(stamps) != 1 or stamps == {None}:
+        unverified = "a fleet worker reported no PDK stamp"
+    elif stamps != {expected_stamp}:
         unverified = "worker PDK stamp does not match a pinned submission"
     elif not pins.get("ngspice_min_major"):
         unverified = "submission did not record a simulator pin"
     elif drifts:
-        unverified = "fleet toolchain drift: " + "; ".join(map(str, drifts))
+        unverified = "fleet toolchain drift: " + "; ".join(drifts)
     elif not snapshot_matches(group, attempt, frozen, index_bytes):
         unverified = "submitted DUT and request inputs could not be verified"
     results = {}
@@ -431,10 +499,11 @@ def unit_results(group: str) -> dict[str, dict]:
                         "vdd": meta["vdd"]}
         if unavailable:
             results[uid]["unavailable"] = unavailable
-    return {"job_id": job, "head": frozen["head"], "models": models, "dut_sha256": dut_sha256,
+    return {"job_id": jobs[0] if len(jobs) == 1 else None, "job_ids": jobs, "head": frozen["head"],
+            "models": models, "dut_sha256": dut_sha256,
             "request_sha256": frozen.get("request_sha256", {}).get(group), "toolchain_pins": pins,
             "pdk_revision": frozen.get("pdk_revision"), "expected": [u for u, m in index.items() if m["group"] == group],
-            "fleet": batch.fleet_summary(fleet), "environment": worker,
+            "fleet": batch.fleet_summary(fleet), "environment": (workers[0] if workers else {}),
             "engine": (fleet.get("environment") or {}).get("engine_version"), "units": results}
 
 
@@ -447,9 +516,12 @@ def _point_result(meta, verdict, measurements, message):
 
 def control_evidence(measurements: dict) -> list[str]:
     """Measured outcomes that demonstrate the effect of shorting the resistor."""
-    outcomes = (("locked", 0, "failed pre-step L4"), ("post_lost", 1, "sustained loss before hold-off"),
-                ("ringing", 1, "ringing in the step response"))
-    return [reason for name, value, reason in outcomes if measurements.get(name) == value]
+    outcomes = (("locked", lambda m: m.get("locked") == 0, "failed pre-step L4"),
+                ("lock_hold", lambda m: m.get("lock_hold") is not None and m["lock_hold"] < gen_tb.LOCK_HOLD,
+                 f"did not sustain L4 for {gen_tb.LOCK_HOLD * 1e6:g} us before the step"),
+                ("post_lost", lambda m: m.get("post_lost") == 1, "sustained loss before hold-off"),
+                ("ringing", lambda m: m.get("ringing") == 1, "ringing in the step response"))
+    return [reason for _, seen, reason in outcomes if seen(measurements)]
 
 
 def campaign_passes(group: str, results: dict) -> bool:
@@ -493,8 +565,8 @@ def dut_provenance(results: dict) -> list[str]:
 
 
 def record_header(group, title, results, identifier):
-    job = results.get("job_id") or results.get("job") or next(
-        (s.get("job_id") for s in (results.get("fleet") or {}).get("shards", [])), None)
+    jobs = results.get("job_ids") or [results.get("job_id") or results.get("job") or next(
+        (s.get("job_id") for s in (results.get("fleet") or {}).get("shards", [])), None)]
     expected_stamp = results.get("models", {}).get("pdk_expect", {}).get("stamp_sha256")
     worker = results.get("environment", {}).get("pdk") or {}
     return [f"# {identifier} -- {title}", "",
@@ -503,7 +575,7 @@ def record_header(group, title, results, identifier):
             "**Claim**: None. Schematic clock-multiplier bench for DR-0005.", "",
             *dut_provenance(results),
             f"- Submitted request SHA-256: {results.get('request_sha256') or 'not recorded'}.",
-            f"- Fleet job: `{job or 'unknown'}`, ngspice-{results.get('engine') or 'unknown'}.",
+            f"- Fleet jobs: {', '.join(f'`{j}`' for j in jobs if j)}, ngspice-{results.get('engine') or 'unknown'}.",
             f"- Submitted ngspice major floor: {results.get('toolchain_pins', {}).get('ngspice_min_major', 'not recorded')}.",
             f"- Submitted PDK revision: {results.get('pdk_revision') or 'not recorded'}. "
             f"Expected SOURCES SHA-256: {expected_stamp or 'not recorded'}.",
@@ -558,22 +630,28 @@ def model_columns(m, r_zero):
 def lock_record(results: dict, identifier: str | None = None) -> str:
     lines = record_header("lock", "lock of the 125 MHz clock multiplier (DR-0005)", results,
                           identifier or record_id(results.get("head", "unknown")))
-    lines += ["R=0 units short the damping resistor. VCTL, ripple, pump biases, supply current "
-              "and phase spacing refer to the pre-step L4 window. On an unlocked unit these "
-              "characterize the observed bias point. The model uses the measured UP and DN "
-              "current plateaus at that bias. A negative settling-time sentinel "
-              "in the raw data means the observation window ended before settling.", "",
-              "| unit | start (V) | last wide pulse after reset (µs) | phase mean / max (ns) | "
-              "VCTL (V) | ripple (mV) | f err (ppm) | overshoot (ns) | 5% settling (µs) | "
-              "Kvco (MHz/V) | R (kΩ), C1, C2 (pF) | UP / DN (µA) | IDD (µA) | spacing error (ps) | "
-              "Sᵢ at 10 MHz (A²/Hz) | UP / DN model (kHz, ζ) | verdict |",
-              "|" + "---|" * 17]
+    lines += ["R=0 units short the damping resistor. Lock time is the time from the reset release to "
+              "the start of the final interval before the reference step in which every comparison slot "
+              "pairs within 2 ns with no slip, every 256-period CLK0 mean is within 500 ppm and no pump "
+              f"pulse is wide; the hold is that interval's length, and lock requires at least "
+              f"{gen_tb.LOCK_HOLD * 1e6:g} us of it. VCTL, ripple, pump biases, supply current and phase "
+              "spacing refer to the final 64 comparison cycles before the step. On an unlocked unit "
+              "these characterize the observed bias point. The model uses the measured UP and DN current "
+              "plateaus at that bias. A negative settling-time sentinel in the raw data means the "
+              "observation window ended before settling. Units suffixed _floor start at 0.9 V with a "
+              f"{gen_tb.T_STEP_SLOW * 1e6:g} us step time; the others start at the estimated lock point "
+              f"with a {gen_tb.T_STEP * 1e6:g} us one.", "",
+              "| unit | start (V) | lock time (µs) | hold (µs) | last wide pulse after reset (µs) | "
+              "phase mean / max (ns) | VCTL (V) | ripple (mV) | f err (ppm) | overshoot (ns) | "
+              "5% settling (µs) | Kvco (MHz/V) | R (kΩ), C1, C2 (pF) | UP / DN (µA) | IDD (µA) | "
+              "spacing error (ps) | Sᵢ at 10 MHz (A²/Hz) | UP / DN model (kHz, ζ) | verdict |",
+              "|" + "---|" * 19]
     for uid in expected_units("lock", results):
         unit = results["units"].get(uid)
         negative = uid.startswith("rzero_")
         verdict = unit_verdict(unit, negative=negative)
         if not unit or unit["status"] != "ok":
-            lines.append("| " + " | ".join([uid, *(["—"] * 15), verdict]) + " |")
+            lines.append("| " + " | ".join([uid, *(["—"] * 17), verdict]) + " |")
             continue
         m = unit["measurements"]
         settle = reading(m, "t_settle", 1e6)
@@ -582,7 +660,8 @@ def lock_record(results: dict, identifier: str | None = None) -> str:
             settle = (f"did not settle within {window * 1e6:g} µs" if window and window > 0
                       else "did not settle within the observation window")
         pulse_end = "n/a" if m.get("t_wide_last") == -1 else reading(m, "t_wide_last_rel", 1e6)
-        cols = [uid, _f(unit["options"].get("vc_start")), pulse_end,
+        cols = [uid, _f(unit["options"].get("vc_start")), reading(m, "lock_time", 1e6), reading(m, "lock_hold", 1e6),
+                pulse_end,
                 f"{reading(m, 'dt0_mean', 1e9)} / {reading(m, 'dt0_maxabs', 1e9)}",
                 reading(m, "vctl_avg"), reading(m, "vctl_pp", 1e3), reading(m, "f_err_ppm"),
                 reading(m, "e_pos", 1e9), settle, reading(m, "kvco", 1e-6),
@@ -594,31 +673,82 @@ def lock_record(results: dict, identifier: str | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
+def t_interval(values: list[float]) -> tuple[float, float | None]:
+    """The mean and the half-width of its two-sided 95 % Student-t interval."""
+    n = len(values)
+    mean = sum(values) / n
+    if n < 2 or n - 1 > len(T975):
+        return mean, None
+    s = math.sqrt(sum((v - mean) ** 2 for v in values) / (n - 1))
+    return mean, T975[n - 2] * s / math.sqrt(n)
+
+
+def point_interval(results: dict, tag: str, name: str) -> tuple[list[float], float, float | None, list[float], float, float | None]:
+    """Per-realization values of ``name`` (ps) at ``tag``, their mean and
+    interval, and the same for ``jit8_rms``."""
+    def values(measurement):
+        """A returned realization's value in ps; an incomplete window has none."""
+        found = []
+        for r in range(1, REALIZATIONS + 1):
+            unit = results["units"].get(f"jit_{tag}_r{r}") or {}
+            value = unit.get("measurements", {}).get(measurement) if unit.get("status") == "ok" else None
+            if value is not None:
+                found.append(value * 1e12)
+        return found
+
+    pp, rms = values(name), values("jit8_rms")
+    pp_mean, pp_half = t_interval(pp) if pp else (float("nan"), None)
+    rms_mean, rms_half = t_interval(rms) if rms else (float("nan"), None)
+    return pp, pp_mean, pp_half, rms, rms_mean, rms_half
+
+
 def jitter_record(results: dict, identifier: str | None = None) -> str:
     lines = record_header("jitter", "jitter of the 125 MHz clock (DR-0005)", results,
                           identifier or record_id(results.get("head", "unknown")))
     lines += ["CLK0 residuals use a fitted grid over 2047 periods. Only an L4-qualified "
               "window measures locked jitter. The oscillator allocation is 0.30 ns p-p "
-              "of the 1.4 ns MDI limit. Each nominal unit is one thermal-noise realization.", "",
-              "At TT, floor is the zero-current control, fine halves the maximum timestep with "
-              "the nominal realization, and free holds the detector in reset and both filter nodes "
-              "at the start bias.", "",
-              "| unit | seed | max step (ps) | noise σ (A) | window p-p (ps) | rms (ps) | "
+              "of the 1.4 ns MDI limit. Schematic, thermal-noise-only, multiplier-only "
+              f"evidence: each point has {REALIZATIONS} independent noise realizations "
+              "(seeds JIT_SEED + 0..), and the interval is the two-sided 95 % Student-t "
+              "interval of the mean over the realizations, with REALIZATIONS - 1 degrees of "
+              "freedom; the peak-to-peak residual of one 2047-period window is itself a "
+              "random variable, so the per-realization values are listed beside it.", "",
+              "At TT, floor is the zero-current control, fine repeats the nominal realization "
+              "at reltol 1e-4 against the nominal 1e-3 (the adaptive step, not the maximum "
+              "timestep, sets the step count), floorfine is the floor at that tolerance, and "
+              "free holds the detector in reset and both filter nodes at the start bias.", "",
+              "| unit | seed | reltol | max step (ps) | noise σ (A) | window p-p (ps) | rms (ps) | "
               "cycle rms (ps) | fitted period offset (ps) | L4 period error (ppm) | "
-              "max phase error (ns) | slip violations | VCTL (V) | verdict |", "|" + "---|" * 13]
+              "max phase error (ns) | slip violations | VCTL (V) | verdict |", "|" + "---|" * 14]
     for uid in expected_units("jitter", results):
         unit = results["units"].get(uid)
         verdict = unit_verdict(unit, free=uid.startswith("free_"))
         if not unit or unit["status"] != "ok":
-            lines.append("| " + " | ".join([uid, *(["—"] * 11), verdict]) + " |")
+            lines.append("| " + " | ".join([uid, *(["—"] * 12), verdict]) + " |")
             continue
         m, opt = unit["measurements"], unit["options"]
-        cols = [uid, str(opt.get("seed", "not recorded")), reading(opt, "tmax", 1e12),
-                reading(opt, "na"), reading(m, "jit8_pp", 1e12), reading(m, "jit8_rms", 1e12),
+        cols = [uid, str(opt.get("seed", "not recorded")), str(opt.get("reltol", gen_tb.RELTOL)),
+                reading(opt, "tmax", 1e12),
+                reading(m, "jit8_pp", 1e12), reading(m, "jit8_rms", 1e12),
                 reading(m, "per_rms", 1e12), reading(m, "per_fit_ps"), reading(m, "f_err_ppm"),
                 reading(m, "phase_max", 1e9) if m.get("phase_max", -1) >= 0 else "n/a",
                 reading(m, "slips"), reading(m, "vctl_avg"), verdict]
         lines.append("| " + " | ".join(cols) + " |")
+    lines += ["", "## Peak-to-peak residual over the realizations, with its 95 % interval", "",
+              "| point | realizations | p-p per realization (ps) | mean p-p (ps) | 95 % interval (ps) | "
+              "mean rms (ps) | 95 % interval (ps) | against 0.30 ns |", "|" + "---|" * 8]
+    for corner, temp, vdd, ref, _ in gen_tb.JIT_POINTS:
+        tag = PvtPoint(CORNERS[corner], float(temp), float(vdd)).corner_id
+        pp, pp_mean, pp_half, rms, rms_mean, rms_half = point_interval(results, tag, "jit8_pp")
+        if not pp:
+            lines.append(f"| {tag} | 0 | — | — | — | — | — | no returned realization |")
+            continue
+        verdict = ("upper bound inside" if pp_half is not None and (pp_mean + pp_half) * 1e-12 < 300e-12
+                   else "upper bound above" if pp_half is not None else "no interval")
+        lines.append(f"| {tag} | {len(pp)} | {', '.join(f'{v:.1f}' for v in pp)} | {pp_mean:.1f} | "
+                     f"{'±' + format(pp_half, '.1f') if pp_half is not None else 'n/a'} | "
+                     f"{rms_mean:.2f} | {'±' + format(rms_half, '.2f') if rms_half is not None else 'n/a'} | "
+                     f"{verdict} |")
     return "\n".join(lines) + "\n"
 
 
@@ -640,15 +770,14 @@ def collect(group: str) -> int:
     return 0 if campaign_passes(group, results) else 1
 
 
-def record_pending(group: str, job: str) -> int:
-    """A launch that returned no units within this step: the job id, the staged
+def record_pending(group: str) -> int:
+    """A launch that returned no units within this step: the job ids, the staged
     decks and their digests, so a later attach can complete the record."""
     experiment = GROUPS[group][0]
     records = SIM / experiment / "records"
     records.mkdir(parents=True, exist_ok=True)
     receipt = read_submit(group)
-    if receipt["job_id"] != job:
-        raise SystemExit(f"{job} is not the submitted job {receipt['job_id']}")
+    jobs = receipt_jobs(receipt)
     attempt = BUILD / receipt["attempt"]
     decks = json.loads((attempt / REQUEST.format(group=group)).read_text())["decks"]
     frozen = json.loads((attempt / "frozen.json").read_text())
@@ -661,7 +790,7 @@ def record_pending(group: str, job: str) -> int:
              "**Status**: error (pending on the batch fleet)", f"**Experiment**: {experiment}",
              "**Claim**: None. No unit of this launch has returned; this record holds the launch "
              "so a later attach completes it.", "",
-             f"- Fleet job: `{job}` (state pending at record time, {identifier[:15]} UTC).",
+             f"- Fleet jobs: {', '.join(f'`{j}`' for j in jobs)} (state pending at record time, {identifier[:15]} UTC).",
              f"- Submitted PDK revision: {frozen.get('pdk_revision') or 'not recorded'}. "
              f"Expected SOURCES SHA-256: {frozen.get('models', {}).get('pdk_expect', {}).get('stamp_sha256', 'not recorded')}.",
              f"- Staged decks ({len(decks)}): " + ", ".join(d["id"] for d in decks) + ".",
@@ -674,7 +803,7 @@ def record_pending(group: str, job: str) -> int:
     with (records / f"{identifier}.md").open("x") as out:
         out.write("\n".join(lines) + "\n")
     with (records / f"{identifier}.json").open("x") as out:
-        out.write(json.dumps({"status": "pending", "job": job, **provenance,
+        out.write(json.dumps({"status": "pending", "job_ids": jobs, **provenance,
                               "models": frozen.get("models", {}), "pdk_revision": frozen.get("pdk_revision"),
                               "expected": [d["id"] for d in decks], "units": {}}, indent=1) + "\n")
     print(f"wrote {records / (identifier + '.md')}")
@@ -690,15 +819,15 @@ def main(argv: list[str]) -> int:
     if command == "status":
         return status(args[0])
     if command == "attach":
-        if args[1:]:
-            raise SystemExit(f"attach takes only a group, not {args[1:]}; use status while the job runs")
-        return attach(args[0])
+        if args[1:] and args[1:] != ["--partial"]:
+            raise SystemExit(f"attach takes a group and optionally --partial, not {args[1:]}; use status while the jobs run")
+        return attach(args[0], partial=bool(args[1:]))
     if command == "local":
         return local(args[0])
     if command == "collect":
         return collect(args[0])
     if command == "pending":
-        return record_pending(args[0], args[1])
+        return record_pending(args[0])
     raise SystemExit(__doc__)
 
 
