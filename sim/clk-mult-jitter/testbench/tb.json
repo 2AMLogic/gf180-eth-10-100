@@ -25,7 +25,7 @@
   "analyses": [
     "tran 100p 2.6684000000000004e-05 0 5e-11",
     "let vh = vecmax(v(avdd))/2",
-    "meas tran t_lock WHEN v(g)=0.5 FALL=last TD=4.5e-08",
+    "meas tran t_wide_last WHEN v(g)=0.5 FALL=last TD=4.5e-08",
     "let locked = 0",
     "let ns = length(time)-1",
     "let ta = time[0,ns-1]",
@@ -145,7 +145,7 @@
     "abstol=1e-11"
   ],
   "measure": {
-    "t_lock": "t_lock",
+    "t_wide_last": "t_wide_last",
     "locked": "locked",
     "f_err_ppm": "f_err_ppm",
     "phase_max": "phase_max",

@@ -349,7 +349,8 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   `attach`, `local <unit>`, `collect`). `loopmath.py` is the linear loop
   maths (crossover and damping from the pump current, the oscillator gain and
   the filter). `clk-mult-lock/` is one transient per point from an unlocked
-  start: lock time from a pulse-width discriminator, comparison phase error,
+  start: a pulse-width lock discriminator (the end of its last wide pulse is
+  a diagnostic, not a lock time, which is not measured), comparison phase error,
   ripple, pump currents, the response to a 1.5 ns reference step, the
   oscillator gain at the lock point, the filter's R and C measured on copies
   in the deck, and the delay cell's output-referred noise current there from

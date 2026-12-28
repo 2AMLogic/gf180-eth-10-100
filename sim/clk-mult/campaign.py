@@ -206,9 +206,11 @@ def stage() -> None:
 
 
 def klt(cmd: list[str], stem: Path) -> int:
-    with stem.with_suffix(".log").open("w") as err, stem.with_suffix(".json").open("w") as out:
+    # appended, not with_suffix: that would turn "lock.status" into "lock.json"
+    log, out_path = Path(f"{stem}.log"), Path(f"{stem}.json")
+    with log.open("w") as err, out_path.open("w") as out:
         done = subprocess.run(cmd, stdout=out, stderr=err, cwd=REPO, check=False)
-    print(f"klt sim exit {done.returncode} (see {stem}.log and {stem}.json)", flush=True)
+    print(f"klt sim exit {done.returncode} (see {log} and {out_path})", flush=True)
     return done.returncode
 
 
@@ -284,10 +286,9 @@ def read_submit(group: str) -> dict:
     return receipt
 
 
-def attach(group: str, partial: bool = False) -> int:
-    """Collect the job's report. ``partial`` takes the units that have finished
-    while the job is still running (``--collect-partial``); the rest come back
-    as not run and the record lists them."""
+def attach(group: str) -> int:
+    """Wait for the job and collect its report. Each group is one unsharded job,
+    for which klt has no partial collection; use ``status`` while it runs."""
     receipt = read_submit(group)
     job = receipt["job_id"]
     root = OUT / job
@@ -296,16 +297,17 @@ def attach(group: str, partial: bool = False) -> int:
     request = BUILD / receipt["attempt"] / REQUEST.format(group=group)
     cmd = ["klt", "sim", str(request), "--backend", "batch", "--attach", job,
            "--format", "json", "-o", str(dest), "--report-out", str(dest / "report.json")]
-    if partial:
-        cmd.append("--collect-partial")
     code = klt(cmd, dest / "attach")
-    if partial and not (dest / "report.json").is_file():
-        print("no partial report yet")
-        return code or 1
-    if code in (0, 4) or partial and (dest / "report.json").is_file():
+    if code in (0, 4) and (dest / "report.json").is_file():
         shutil.copyfile(dest / "report.json", BUILD / receipt["attempt"] / "report.json")
         print(f"{group}: report written (klt exit {code})", flush=True)
-    return code
+        return code
+    streams = [(dest / f"attach.{ext}") for ext in ("json", "log")]
+    stdout, stderr = (p.read_text(errors="replace") if p.is_file() else "" for p in streams)
+    error = error_envelope(stdout, stderr)
+    detail = f"{error.get('code')}: {error.get('message')}" if error else (stderr or stdout)[-3000:]
+    print(f"{group}: no report collected. {detail}", flush=True)
+    return code or 1
 
 
 def status(group: str) -> int:
@@ -326,6 +328,23 @@ def local(uid: str) -> int:
 
 
 # ------------------------------------------------------------------ collection
+
+# ngspice exits 0 after a failed `alter`, `let` or `meas` in a control block and
+# goes on to export whatever values it holds, possibly stale ones.
+DIAGNOSTIC_RE = re.compile(
+    r"^\s*(?:(?:Error|ERROR|Fatal|fatal error|doAnalyses:)|.*: no such command available"
+    r"|.*simulation\(s\) aborted|.*Simulation interrupted due to error).*$", re.MULTILINE)
+#: What ngspice prints when the discriminator never falls, so there is no last wide pulse.
+NO_WIDE_PULSE_END_RE = re.compile(
+    r'Error: (?:measure\s+t_wide_last\s+when\(WHEN\) : out of interval|RHS "t_wide_last-[^"]*" invalid)')
+
+
+def diagnostics(streams: list[str], unlocked: bool) -> list[str]:
+    """Simulator error lines in the captured streams. On an unlocked unit the
+    two that only say ``t_wide_last`` is absent are expected."""
+    found = [match.group().strip() for text in streams for match in DIAGNOSTIC_RE.finditer(text)]
+    return [line for line in found if not (unlocked and NO_WIDE_PULSE_END_RE.fullmatch(line))]
+
 
 def unit_results(group: str) -> dict[str, dict]:
     """Measurements and the fleet's verdict per unit of a group, read with the
@@ -371,18 +390,27 @@ def unit_results(group: str) -> dict[str, dict]:
     for unit in fleet.get("units") or []:
         uid = unit["id"]
         meta = index[uid]
-        stream = base / uid / "stdout.bin" if base else None
-        text = stream.read_text(errors="replace") if stream and stream.is_file() else ""
+        streams = [base / uid / name for name in ("stdout.bin", "stderr.bin")] if base else []
+        captured = [p.read_text(errors="replace") for p in streams if p.is_file()]
+        text = captured[0] if streams and streams[0].is_file() else ""
         verdict, message = batch.unit_verdict(unit)
         if verdict == "ok" and unverified:
             verdict, message = "unverified", unverified
         measurements = runner.parse_measurements(text) if verdict == "ok" else {}
         grading = meta.get("grading") or frozen.get("manifests", {}).get(meta["experiment"], {})
-        # A loop that never locks has no lock time.
-        optional = {"t_lock", "t_lock_rel"} if measurements.get("locked") == 0 else set()
+        # A discriminator that never falls has no last wide pulse.
+        unlocked = measurements.get("locked") == 0
+        optional = {"t_wide_last", "t_wide_last_rel"} if unlocked else set()
         missing = [n for n in grading.get("measure", ()) if n not in optional and n not in measurements]
         if verdict == "ok" and missing:
             verdict, message = "failed", "measurements missing: " + ", ".join(missing)
+        if verdict in ("ok", "failed"):
+            errors = diagnostics(captured, unlocked)
+            if errors or len(captured) != 2:
+                reason = ("simulator diagnostic: " + "; ".join(errors[:5]) if errors
+                          else "a captured stream is missing, so errors cannot be ruled out")
+                message = f"{reason} ({message})" if verdict == "failed" else reason
+                verdict, measurements = "failed", {}
         failures = report.evaluate_checks(grading["checks"], [_point_result(meta, verdict, measurements, message)],
                                           {}, {}) if verdict == "ok" else []
         results[uid] = {"status": verdict, "message": message, "measurements": measurements,
@@ -404,7 +432,7 @@ def _point_result(meta, verdict, measurements, message):
 
 
 #: The measurements whose failure shows a loop that rings or does not lock.
-LOCK_CRITERIA = {"locked", "t_lock", "f_err_ppm", "dt0_maxabs", "slips0", "slips1"}
+LOCK_CRITERIA = {"locked", "f_err_ppm", "dt0_maxabs", "slips0", "slips1"}
 
 
 def campaign_passes(group: str, results: dict) -> bool:
@@ -528,7 +556,7 @@ def lock_record(results: dict, identifier: str | None = None) -> str:
             window = m.get("settle_window", m.get("t_settle"))
             settle = (f"did not settle within {window * 1e6:g} µs" if window and window > 0
                       else "did not settle within the observation window")
-        cols = [uid, _f(unit["options"].get("vc_start")), reading(m, "t_lock_rel", 1e6),
+        cols = [uid, _f(unit["options"].get("vc_start")), reading(m, "t_wide_last_rel", 1e6),
                 f"{reading(m, 'dt0_mean', 1e9)} / {reading(m, 'dt0_maxabs', 1e9)}",
                 reading(m, "vctl_avg"), reading(m, "vctl_pp", 1e3), reading(m, "f_err_ppm"),
                 reading(m, "e_pos", 1e9), settle, reading(m, "kvco", 1e-6),
@@ -636,7 +664,9 @@ def main(argv: list[str]) -> int:
     if command == "status":
         return status(args[0])
     if command == "attach":
-        return attach(args[0], "--partial" in args)
+        if args[1:]:
+            raise SystemExit(f"attach takes only a group, not {args[1:]}; use status while the job runs")
+        return attach(args[0])
     if command == "local":
         return local(args[0])
     if command == "collect":

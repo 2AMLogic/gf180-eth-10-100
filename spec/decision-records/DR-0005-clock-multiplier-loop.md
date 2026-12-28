@@ -67,9 +67,12 @@ loop corners include `res_ff`, `res_ss`, `mimcap_ff` and `mimcap_ss` (spec
 §2.1); the bench measures R, C1 and C2 on copies inside every deck.
 
 The acquisition is slew-limited while the detector slips cycles. The lock time
-of this sizing has not been measured (the first fleet run used a 0.5 µA pump
-with the filter miswired, and its figures do not carry over). Nothing in the
-spec bounds the multiplier's lock time.
+of this sizing has not been measured, and the lock bench does not measure it:
+it records the end of the last wide pump pulse as a diagnostic, but pulses
+narrow under 3.5 ns before the phase error meets L4's 2 ns. Measuring it needs
+a sustained interval that satisfies L4 and is deferred. (The first fleet run
+used a 0.5 µA pump with the filter miswired, and its figures do not carry
+over.) Nothing in the spec bounds the multiplier's lock time.
 
 ### L2 — Dividers and buffers
 

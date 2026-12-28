@@ -27,8 +27,8 @@
   "analyses": [
     "tran 200p 4.86e-05 0 1e-10",
     "let vh = vecmax(v(avdd))/2",
-    "meas tran t_lock WHEN v(g)=0.5 FALL=last TD=4.5e-08",
-    "let t_lock_rel = t_lock-5e-08",
+    "meas tran t_wide_last WHEN v(g)=0.5 FALL=last TD=4.5e-08",
+    "let t_wide_last_rel = t_wide_last-5e-08",
     "meas tran g_win MAX v(g) FROM=2.8e-05 TO=4.19e-05",
     "let locked = (g_win < 0.5 ? 1 : 0)",
     "meas tran tr0_0 WHEN v(xdut.refd)=$&vh RISE=1 TD=2.728e-05",
@@ -1352,8 +1352,8 @@
     "abstol=1e-11"
   ],
   "measure": {
-    "t_lock": "t_lock",
-    "t_lock_rel": "t_lock_rel",
+    "t_wide_last": "t_wide_last",
+    "t_wide_last_rel": "t_wide_last_rel",
     "locked": "locked",
     "slips0": "slips0",
     "dt0_mean": "dt0_mean",
@@ -1400,10 +1400,6 @@
       "max": 0.5,
       "description": "no cycle slip inside the phase-error window"
     },
-    "t_lock": {
-      "max": 2.8e-05,
-      "description": "the loop is locked (every pump pulse shorter than lock_tol = 3.5 ns, i.e. the comparison phase error under about 3 ns, held to the end of the run) at least 2 us before the reference step at 30 us"
-    },
     "f_err_ppm": {
       "min": -500.0,
       "max": 500.0,
@@ -1425,8 +1421,8 @@
       "Loop": "design/clock_multiplier/pll.spice: PFD, 3.125 uA charge pump, 25 kohm + 68 pF + 6.8 pF filter, /2 and /5",
       "Reference": "ideal 50 MHz CMOS clock, 0.5 ns edges, 50 % duty; 1.5 ns phase step at 30 us",
       "Bias": "ideal 50 uA into IREF; every other current is mirrored on chip",
-      "Lock criterion": "every pump pulse under 3.5 ns from t_lock to the end of the run",
-      "Per-point table columns": "t_lock_rel,dt0_mean,dt0_maxabs,vctl_avg,vctl_pp,t_mean,f_err_ppm,e_pos,t_settle,kvco,r_lf,c1,c2,i_up,i_dn,s_in_10m"
+      "Lock criterion": "L4 in the windows before the reference step; acquisition time is not measured",
+      "Per-point table columns": "t_wide_last_rel,dt0_mean,dt0_maxabs,vctl_avg,vctl_pp,t_mean,f_err_ppm,e_pos,t_settle,kvco,r_lf,c1,c2,i_up,i_dn,s_in_10m"
     }
   }
 }

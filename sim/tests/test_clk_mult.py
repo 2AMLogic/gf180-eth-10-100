@@ -95,8 +95,7 @@ def test_every_subcircuit_port_is_connected_and_transmission_gates_are_wired():
 def test_the_lock_bench_states_its_criterion_and_the_jitter_bench_its_limit():
     lock = testbench.load(SIM_DIR / "clk-mult-lock")
     jitter = testbench.load(SIM_DIR / "clk-mult-jitter")
-    assert {k for k, v in lock.checks.items() if v} == {"locked", "slips0", "slips1", "t_lock", "f_err_ppm", "dt0_maxabs", "perr"}
-    assert lock.checks["t_lock"]["max"] == gen_tb.T_STEP - 2e-6
+    assert {k for k, v in lock.checks.items() if v} == {"locked", "slips0", "slips1", "f_err_ppm", "dt0_maxabs", "perr"}
     assert lock.checks["dt0_maxabs"]["max"] == 2e-9
     assert jitter.checks["jit8_pp"]["max"] == 0.30e-9 and jitter.checks["locked"]["min"] == 1
     assert gen_tb.LOCK_TOL == 3.5e-9 and gen_tb.JIT_N == 2048 and "8e-9" in " ".join(jitter.analyses)
@@ -581,6 +580,7 @@ def test_collection_uses_submitted_inputs_and_checks_the_worker_toolchain(tmp_pa
         stream = worker_dir / uid / "stdout.bin"
         stream.parent.mkdir(parents=True)
         stream.write_text("".join(f"m_{name} = {int(name == 'locked')}\n" for name in meta["grading"]["measure"]))
+        stream.with_name("stderr.bin").write_text("")
         fleet["units"].append({"id": uid, "status": "pass", "exit_code": 0})
     report_path = attempt / "report.json"
     report_path.write_text(json.dumps(fleet))
@@ -595,6 +595,32 @@ def test_collection_uses_submitted_inputs_and_checks_the_worker_toolchain(tmp_pa
     assert result["toolchain_pins"] == frozen["toolchain_pins"]
     assert result["dut_sha256"] == frozen["dut_sha256"]["jitter"]
     assert all(digest in md for digest in result["dut_sha256"].values())
+
+    # ngspice exits 0 after a failed `alter`: every value is there, none is evidence
+    uid = next(u for u in result["units"] if not u.startswith("free_"))
+    stderr = worker_dir / uid / "stderr.bin"
+    for name in ("stderr.bin", "stdout.bin"):
+        stream = stderr.with_name(name)
+        clean = stream.read_text()
+        stream.write_text(clean + "Error: no such device or model name vmissing\n")
+        rejected = campaign.unit_results("jitter")
+        assert rejected["units"][uid]["status"] == "failed" and not rejected["units"][uid]["measurements"]
+        assert "vmissing" in rejected["units"][uid]["message"]
+        assert not campaign.campaign_passes("jitter", rejected)
+        stream.write_text(clean)
+    stdout = stderr.with_name("stdout.bin")
+    complete = stdout.read_text()
+    # an unlocked unit may lack the last wide pulse, with ngspice's two lines saying so
+    stdout.write_text("".join(f"m_{n} = 0\n" for n in index[uid]["grading"]["measure"] if n != "t_wide_last"))
+    absent = ('Error: measure  t_wide_last  when(WHEN) : out of interval\n'
+              'Error: RHS "t_wide_last-5e-08" invalid\n')
+    stderr.write_text(absent)
+    assert campaign.unit_results("jitter")["units"][uid]["status"] == "ok"
+    stdout.write_text(complete)
+    assert campaign.unit_results("jitter")["units"][uid]["status"] == "failed"
+    stderr.unlink()
+    assert "stream is missing" in campaign.unit_results("jitter")["units"][uid]["message"]
+    stderr.write_text("")
 
     def assert_unverified(reason):
         report_path.write_text(json.dumps(fleet))
@@ -660,3 +686,59 @@ def test_free_running_control_holds_both_filter_nodes_at_the_start_bias(tmp_path
                   ["set num_threads=1", "tran 100p 1u 0 50p", *measurements],
                   ["vctl_early", "vctl_late", "vz_early", "vz_late"])
     assert [got[key] for key in ("vctl_early", "vctl_late", "vz_early", "vz_late")] == pytest.approx([vc] * 4, abs=1e-4)
+
+
+def test_early_pulse_narrowing_is_not_reported_as_acquisition(tmp_path):
+    """UP pulses of 2.87 ns (2.60 ns phase error) are under the discriminator's
+    width, so it goes quiet at reset release, long before L4 is met."""
+    lock = testbench.load(SIM_DIR / "clk-mult-lock")
+    discriminator = [line for line in gen_tb.circuit()
+                     if line.split()[0] in ("Eup", "Edn", "Tup", "Tdn", "Rdup", "Rddn", "Bgl")]
+    analyses = [line for line in lock.analyses if "t_wide_last" in line]
+    got = measure(tmp_path, [
+        "Vrst rst_n 0 PWL(0 0 50n 0 50.5n 3.3)",
+        "Vup xdut.up 0 pulse(0 3.3 100n 10p 10p 2.86n 40n)",
+        "Vdn xdut.dn 0 0", ".param vdd_val=3.3", *discriminator],
+        ["tran 100p 2u 0 100p", *analyses], ["t_wide_last_rel"])
+    assert got["t_wide_last_rel"] < 1e-9
+    assert not {"t_wide_last", "t_wide_last_rel"} & (set(lock.checks) | campaign.LOCK_CRITERIA)
+    assert not any(name.startswith("t_lock") for name in [*lock.measure, *lock.checks])
+
+
+def test_failed_control_commands_are_diagnosed_although_ngspice_exits_zero(tmp_path):
+    if shutil.which(runner.NGSPICE) is None:
+        pytest.skip(f"{runner.NGSPICE} is not on PATH")
+    deck = tmp_path / "d.spice"
+    deck.write_text("\n".join([
+        "* diagnostics probe", "Vg g 0 1", "R1 g 0 1k", ".control", "tran 1n 10n",
+        "meas tran t_wide_last WHEN v(g)=0.5 FALL=last TD=0", "let t_wide_last_rel = t_wide_last-5e-08",
+        "alter vmissing dc = 1", ".endc", ".end"]) + "\n")
+    done = subprocess.run([runner.NGSPICE, "-b", str(deck)], capture_output=True, text=True, cwd=tmp_path)
+    assert done.returncode == 0
+    streams = [done.stdout, done.stderr]
+    assert any("vmissing" in line for line in campaign.diagnostics(streams, unlocked=True))
+    assert len(campaign.diagnostics(streams, unlocked=True)) == 1
+    assert len(campaign.diagnostics(streams, unlocked=False)) == 3
+
+
+def test_attach_surfaces_the_client_error_and_status_names_the_files_it_wrote(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign, "OUT", tmp_path / "fleet")
+    (tmp_path / "lock.submit.json").write_text(json.dumps({"job_id": "klt-sim-abcd", "attempt": "a"}))
+    (tmp_path / "lock.json").write_text("an earlier transcript")
+
+    def client(cmd, stdout, stderr, **_):
+        assert "--collect-partial" not in cmd
+        stderr.write(json.dumps({"error": {"code": "batch_boom", "message": "client says no"}}))
+        return subprocess.CompletedProcess(cmd, 1)
+
+    monkeypatch.setattr(campaign.subprocess, "run", client)
+    assert campaign.main(["attach", "lock"]) == 1
+    assert "batch_boom: client says no" in capsys.readouterr().out
+    with pytest.raises(SystemExit, match="status"):
+        campaign.main(["attach", "lock", "--partial"])
+    assert campaign.status("lock") == 1
+    printed_paths = capsys.readouterr().out
+    for name in ("lock.status.log", "lock.status.json"):
+        assert str(tmp_path / name) in printed_paths and (tmp_path / name).is_file()
+    assert (tmp_path / "lock.json").read_text() == "an earlier transcript"

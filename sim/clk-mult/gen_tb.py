@@ -14,11 +14,12 @@ in 20 ns, no ``.ic``, no ``uic``).
 ``clk-mult-lock`` -- one long transient per point, starting unlocked with the
 both filter capacitors at the specified start voltage:
 
-* lock time from a pulse-width discriminator (``Bgl``): ``g`` is high while
+* a pulse-width discriminator (``Bgl``): ``g`` is high while
   ``RST_N`` is low or while an UP or DN pulse has lasted ``lock_tol`` (an
-  ideal delay line holds the pulse back by ``lock_tol``); ``t_lock`` is the
-  last falling edge of ``g``, after which every pump pulse is shorter than
-  ``lock_tol``;
+  ideal delay line holds the pulse back by ``lock_tol``); ``t_wide_last``, the
+  last falling edge of ``g``, is a diagnostic only. Pulses narrow before the
+  L4 phase error is met, so it is not an acquisition time, which this bench
+  does not measure;
 * the comparison phase error over 64 cycles before the step and 128 cycles
   after it, the control-voltage ripple, the pump plateaus at the measured
   bias, the mean clock period in lock and the eight-phase spacing;
@@ -347,11 +348,14 @@ def lock_manifest(r_zero: bool = False) -> dict:
 
     analyses += half_supply()
     # ---- lock ----------------------------------------------------------
-    # t_lock is absent when the discriminator never falls; `locked` (g low
+    # t_wide_last is the end of the last wide pump pulse: a diagnostic, not the
+    # acquisition time (pulses narrow before the phase error meets L4, which
+    # is not measured cycle by cycle over the whole run), so nothing grades
+    # it. It is absent when the discriminator never falls; `locked` (g low
     # throughout the qualifying window) is what is always defined.
-    analyses.append(f"meas tran t_lock WHEN v(g)=0.5 FALL=last TD={_e(T_RST - 5e-9)}")
-    measure["t_lock"] = "t_lock"
-    m("t_lock_rel", f"t_lock-{_e(T_RST)}")
+    analyses.append(f"meas tran t_wide_last WHEN v(g)=0.5 FALL=last TD={_e(T_RST - 5e-9)}")
+    measure["t_wide_last"] = "t_wide_last"
+    m("t_wide_last_rel", f"t_wide_last-{_e(T_RST)}")
     analyses += locked_lines(T_QUAL0, T_QUAL1)
     measure["locked"] = "locked"
     # ---- comparison phase error before the step ------------------------
@@ -449,10 +453,6 @@ def lock_manifest(r_zero: bool = False) -> dict:
         "hold-off")}
     for name in ("slips0", "slips1"):
         checks[name] = {"max": 0.5, "description": "no cycle slip inside the phase-error window"}
-    checks["t_lock"] = {"max": T_STEP - 2e-6, "description": (
-        "the loop is locked (every pump pulse shorter than lock_tol = 3.5 ns, i.e. the "
-        "comparison phase error under about 3 ns, held to the end of the run) at least "
-        "2 us before the reference step at 30 us")}
     checks["f_err_ppm"] = {"min": -PERIOD_TOL_PPM, "max": PERIOD_TOL_PPM, "description": (
         "mean CLK0 period over 256 cycles in lock within 500 ppm of 8 ns (frequency "
         "criterion; the reference itself is exact in this bench)")}
@@ -491,8 +491,8 @@ def lock_manifest(r_zero: bool = False) -> dict:
             "Loop": "design/clock_multiplier/pll.spice: PFD, 3.125 uA charge pump, 25 kohm + 68 pF + 6.8 pF filter, /2 and /5",
             "Reference": f"ideal 50 MHz CMOS clock, 0.5 ns edges, 50 % duty; {STEP * 1e9:g} ns phase step at {T_STEP * 1e6:g} us",
             "Bias": "ideal 50 uA into IREF; every other current is mirrored on chip",
-            "Lock criterion": "every pump pulse under 3.5 ns from t_lock to the end of the run",
-            "Per-point table columns": "t_lock_rel,dt0_mean,dt0_maxabs,vctl_avg,vctl_pp,t_mean,f_err_ppm,"
+            "Lock criterion": "L4 in the windows before the reference step; acquisition time is not measured",
+            "Per-point table columns": "t_wide_last_rel,dt0_mean,dt0_maxabs,vctl_avg,vctl_pp,t_mean,f_err_ppm,"
                                        "e_pos,t_settle,kvco,r_lf,c1,c2,i_up,i_dn,s_in_10m",
         }},
     }
@@ -590,8 +590,8 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
 
     # Leave jitter absent if the oscillator did not supply a complete window.
     if not free:
-        analyses += [f"meas tran t_lock WHEN v(g)=0.5 FALL=last TD={_e(T_RST - 5e-9)}", "let locked = 0"]
-        measure["t_lock"] = "t_lock"
+        analyses += [f"meas tran t_wide_last WHEN v(g)=0.5 FALL=last TD={_e(T_RST - 5e-9)}", "let locked = 0"]
+        measure["t_wide_last"] = "t_wide_last"
     analyses += [
         "let ns = length(time)-1", "let ta = time[0,ns-1]",
         "let tb = time[1,ns]",
