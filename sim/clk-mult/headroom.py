@@ -7,9 +7,11 @@
 One DC deck per MOS lock point: the design's own bias entry (50 uA into IREF)
 and held-on copies of the pump's source and sink at control voltages from
 0.9 V to VDD - 0.2 V, the upper control limit of DR-0002 M4. Each copy reports
-its delivered current and, for the source mirror and its switch and for the
-sink, |VDS| against |VDSAT|. The limit holds at a point when the source mirror
-is still in saturation at VDD - 0.2 V.
+its delivered current and, for the source mirror, the source pair's output
+transistor, the sink pair's output transistor and the sink mirror, |VDS|
+against |VDSAT|. The limit holds at a point when, at VDD - 0.2 V, the source
+mirror is still in saturation and both halves deliver within PLATEAU_TOL of
+their current at 1.5 V.
 """
 
 from __future__ import annotations
@@ -46,30 +48,53 @@ campaign = _module("clk_mult_campaign_headroom", HERE / "campaign.py")
 BUILD = campaign.BUILD / "headroom"
 POINTS = gen_tb.LOCK_POINTS[:4]          # the four MOS points; the passive corners share tt devices
 STEPS = (0.9, 1.2, 1.5, 1.8, 2.1, None)  # None: VDD - 0.2 V, the M4 upper limit
+REFERENCE_STEP = 2                       # the 1.5 V row a plateau is referred to
+PLATEAU_TOL = 0.10                       # delivered current within this of the 1.5 V value
 
 
-def fragment() -> str:
-    lines = ["* pump headroom -- held-on source and sink copies of pll_cp at stepped control voltages",
+def controls(vdd: float) -> list[float]:
+    """The stepped control voltages of a point: the fixed steps, then VDD - 0.2 V."""
+    return [round(vdd - 0.2, 9) if vctl is None else vctl for vctl in STEPS]
+
+
+def fragment(vdd: float) -> str:
+    lines = ["* pump headroom -- one held-on pair of pll_cp copies, stepped up the control range",
              "* The copies take the design's own mirror nodes: NB the diode of the bias entry, PB the PMOS mirror gate.",
-             "Iunit 0 nb 50u", "MBN nb nb 0 0 nfet_03v3 w=20u l=1u", "XB nb pb vdd 0 pll_bias"]
-    for k, vctl in enumerate(STEPS):
-        value = "{vdd_val-0.2}" if vctl is None else repr(vctl)
-        lines += [f"Vcup{k} cup{k} ctl{k} 0", f"Vcdn{k} cdn{k} ctl{k} 0", f"Vctl{k} ctl{k} 0 {value}",
-                  f"Xpup{k} vdd 0 nb pb cup{k} vdd 0 pll_cp", f"Xpdn{k} 0 vdd nb pb cdn{k} vdd 0 pll_cp"]
+             "* The control voltage rises from step to step with each operating point solved from the one before,",
+             "* as the loop's control node rises, so the copies stay in their delivering state.",
+             "Vdd vdd 0 {vdd_val}", "Iunit 0 nb 50u", "MBN nb nb 0 0 nfet_03v3 w=20u l=1u",
+             "XB nb pb vdd 0 pll_bias",
+             f"Vctl ctl 0 {controls(vdd)[0]!r}", "Vcup cup ctl 0", "Vcdn cdn ctl 0",
+             "Xpup vdd 0 nb pb cup vdd 0 pll_cp", "Xpdn 0 vdd nb pb cdn vdd 0 pll_cp"]
     return "\n".join(lines) + "\n"
 
 
-def manifest() -> dict:
-    measure, analyses = {}, ["op"]
-    for k in range(len(STEPS)):
-        for name, expr in (
-                (f"i_up{k}", f"i(Vcup{k})"), (f"i_dn{k}", f"-i(Vcdn{k})"),
-                (f"src_vds{k}", f"abs(@m.xpup{k}.mpl[vds])"), (f"src_vdsat{k}", f"abs(@m.xpup{k}.mpl[vdsat])"),
-                (f"sw_vds{k}", f"abs(@m.xpup{k}.mps[vds])"), (f"sw_vdsat{k}", f"abs(@m.xpup{k}.mps[vdsat])"),
-                (f"snk_vds{k}", f"abs(@m.xpdn{k}.mnl[vds])"), (f"snk_vdsat{k}", f"abs(@m.xpdn{k}.mnl[vdsat])"),
-                (f"snksw_vds{k}", f"abs(@m.xpdn{k}.mns[vds])"), (f"snksw_vdsat{k}", f"abs(@m.xpdn{k}.mns[vdsat])")):
-            analyses.append(f"let {name} = {expr}")
-            measure[name] = name
+#: One reading per operating point: both delivered currents and, for the
+#: source mirror (MPL), the source pair's output transistor (MPU), the sink
+#: pair's output transistor (MNU) and the sink mirror (MNS), |VDS| and |VDSAT|.
+READINGS = (
+    ("i_up", "i(Vcup)"), ("i_dn", "-i(Vcdn)"),
+    ("src_vds", "abs(@m.xpup.mpl[vds])"), ("src_vdsat", "abs(@m.xpup.mpl[vdsat])"),
+    ("srcsw_vds", "abs(@m.xpup.mpu[vds])"), ("srcsw_vdsat", "abs(@m.xpup.mpu[vdsat])"),
+    ("snksw_vds", "abs(@m.xpdn.mnu[vds])"), ("snksw_vdsat", "abs(@m.xpdn.mnu[vdsat])"),
+    ("snk_vds", "abs(@m.xpdn.mns[vds])"), ("snk_vdsat", "abs(@m.xpdn.mns[vdsat])"))
+
+
+def manifest(vdd: float) -> dict:
+    """``op`` at every control voltage, each solved from the previous one; the
+    readings of step ``k`` are kept in that step's plot (``op{k + 1}``) and
+    copied under their step's name into the last plot for the export."""
+    steps = controls(vdd)
+    measure, analyses = {}, []
+    for k, control in enumerate(steps):
+        if k:
+            analyses.append(f"alter vctl dc = {control!r}")
+        analyses.append("op")
+        analyses += [f"let {name} = {expr}" for name, expr in READINGS]
+    for k in range(len(steps)):
+        for name, _ in READINGS:
+            analyses.append(f"let {name}{k} = op{k + 1}.{name}")
+            measure[f"{name}{k}"] = f"{name}{k}"
     return {"analyses": analyses, "measure": measure}
 
 
@@ -82,13 +107,13 @@ def run() -> int:
         raise SystemExit(toolchain.format_drifts(drifts))
     bench = campaign.pinned_testbench("clk-mult-lock", head)
     pll = next(i for i, path in enumerate(bench.subckts) if path.name == "pll.spice")
-    spec = manifest()
     decks, units = [], []
     BUILD.mkdir(parents=True, exist_ok=True)
     for corner, temp, vdd, ref, _ in POINTS:
         point = PvtPoint(CORNERS[corner], float(temp), float(vdd))
+        spec = manifest(float(vdd))
         tb = replace(bench, name="clk-mult-headroom", netlist=BUILD / f"{point.corner_id}.spice",
-                     netlist_bytes=fragment().encode(), analyses=tuple(spec["analyses"]),
+                     netlist_bytes=fragment(float(vdd)).encode(), analyses=tuple(spec["analyses"]),
                      measure=spec["measure"], checks={}, options=("method=gear",),
                      subckts=(bench.subckts[pll],), subckt_bytes=(bench.captured_subckts()[pll],), manifest_bytes=None)
         deck = runner.compose_deck(tb, pdk, point, num_threads=1)
@@ -153,32 +178,42 @@ def collect(units=None) -> int:
              f"- Fleet job: `{job}`, ngspice-{fleet.get('environment', {}).get('engine_version')}.",
              f"- Worker PDK: {(workers[0].get('pdk') or {}).get('stamp_text', 'not reported') if workers else 'not reported'}; "
              f"SOURCES SHA-256: {next(iter(stamp)) if stamp else 'not reported'} against the expected `{expected_stamp}`.", "",
-             "Held-on copies of the pump's source (MPL, the mirror, switched by MPS) and sink (MNL, switched by MNS) "
-             "at the design's own bias from an ideal 50 uA. A mirror is in saturation while |VDS| exceeds |VDSAT| "
-             "(ngspice's operating-point `vdsat`). The M4 upper control limit holds at a point when the source "
-             "mirror is in saturation at VDD - 0.2 V.", "",
-             "| point | control (V) | I up (µA) | I dn (µA) | source \\|VDS\\| / \\|VDSAT\\| (V) | source switch \\|VDS\\| / \\|VDSAT\\| (V) | "
-             "sink \\|VDS\\| / \\|VDSAT\\| (V) | source in saturation |", "|" + "---|" * 8]
+             "Held-on copies of the current-steering pump's source half (MPL, the mirror, whose pair MPU "
+             "delivers) and sink half (whose pair MNU delivers into MNS, the mirror) at the design's own bias "
+             "from an ideal 50 uA. A device is in saturation while |VDS| exceeds |VDSAT| (ngspice's operating-point "
+             "`vdsat`). The M4 upper control limit holds at a point when, at VDD - 0.2 V, the source mirror is in "
+             f"saturation and both halves deliver within {PLATEAU_TOL:.0%} of their current at "
+             f"{STEPS[REFERENCE_STEP]:g} V.", "",
+             "| point | control (V) | I up (µA) | I dn (µA) | source mirror \\|VDS\\| / \\|VDSAT\\| (V) | "
+             "source pair \\|VDS\\| / \\|VDSAT\\| (V) | sink pair \\|VDS\\| / \\|VDSAT\\| (V) | "
+             "sink mirror \\|VDS\\| / \\|VDSAT\\| (V) | in saturation (source mirror, source pair, sink pair, sink mirror) | "
+             f"currents within {PLATEAU_TOL:.0%} of the {STEPS[REFERENCE_STEP]:g} V row; on the M4 limit row, whether the limit holds |",
+             "|" + "---|" * 10]
+    last = len(STEPS) - 1
     for point, ref, vdd in units:
         row = rows.get(point.corner_id) or {"status": "missing", "measurements": {}}
         m = row["measurements"]
         if row["status"] != "ok":
-            lines.append(f"| {point.corner_id} | — | — | — | — | — | — | {row['status']}: {row.get('message', '')} |")
+            lines.append(f"| {point.corner_id} | — | — | — | — | — | — | — | — | {row['status']}: {row.get('message', '')} |")
             continue
         for k, vctl in enumerate(STEPS):
             control = vdd - 0.2 if vctl is None else vctl
             try:
-                src = m[f"src_vds{k}"] / m[f"src_vdsat{k}"]
-                sw = m[f"sw_vds{k}"] / m[f"sw_vdsat{k}"]
-                snk = m[f"snk_vds{k}"] / m[f"snk_vdsat{k}"]
-                sat = "yes" if m[f"src_vds{k}"] > m[f"src_vdsat{k}"] else "**no**"
+                pairs = [(m[f"{name}_vds{k}"], m[f"{name}_vdsat{k}"]) for name in ("src", "srcsw", "snksw", "snk")]
+                flags = ["yes" if vds > vdsat else "**no**" for vds, vdsat in pairs]
+                ref_up, ref_dn = m[f"i_up{REFERENCE_STEP}"], m[f"i_dn{REFERENCE_STEP}"]
+                up, dn = m[f"i_up{k}"], m[f"i_dn{k}"]
+                plateau = abs(up - ref_up) <= PLATEAU_TOL * abs(ref_up) and abs(dn - ref_dn) <= PLATEAU_TOL * abs(ref_dn)
+                cells = [f"{vds:.3f} / {vdsat:.3f} ({vds / vdsat:.2f})" for vds, vdsat in pairs]
+                # the last row is the M4 upper control limit: it holds when the
+                # source mirror is in saturation and both halves keep their plateau
+                verdict = ('yes' if plateau else '**no**') if k != last else (
+                    '**M4 limit holds**' if flags[0] == "yes" and plateau else '**M4 limit does not hold**')
                 lines.append(f"| {point.corner_id} | {control:.2f}{', M4 limit' if vctl is None else ''} | "
-                             f"{m[f'i_up{k}'] * 1e6:.3f} | {m[f'i_dn{k}'] * 1e6:.3f} | "
-                             f"{m[f'src_vds{k}']:.3f} / {m[f'src_vdsat{k}']:.3f} ({src:.2f}) | "
-                             f"{m[f'sw_vds{k}']:.3f} / {m[f'sw_vdsat{k}']:.3f} ({sw:.2f}) | "
-                             f"{m[f'snk_vds{k}']:.3f} / {m[f'snk_vdsat{k}']:.3f} ({snk:.2f}) | {sat} |")
+                             f"{up * 1e6:.3f} | {dn * 1e6:.3f} | " + " | ".join(cells)
+                             + f" | {', '.join(flags)} | {verdict} |")
             except (KeyError, ZeroDivisionError) as exc:
-                lines.append(f"| {point.corner_id} | {control:.2f} | — | — | — | — | — | missing {exc} |")
+                lines.append(f"| {point.corner_id} | {control:.2f} | — | — | — | — | — | — | missing {exc} |")
     records = SIM / "clk-mult-lock" / "records"
     records.mkdir(parents=True, exist_ok=True)
     with (records / f"{identifier}-headroom.md").open("x") as out:

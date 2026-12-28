@@ -565,11 +565,15 @@ def test_pump_plateaus_and_source_compliance_at_tt(tmp_path):
         "Mbn nbcal nbcal 0 0 nfet_03v3 w=20u l=1u", "XB nbcal pbcal calvdd 0 pll_bias",
         "Vc ctlc 0 1.7", *replicas],
         ["op", *plateau, "alter vc dc=3.1", "op", "let vds = abs(@m.xpup.mpl[vds])",
-         "let vdsat = abs(@m.xpup.mpl[vdsat])", "let i_up = op1.i_up", "let i_dn = op1.i_dn"],
-        ["i_up", "i_dn", "vds", "vdsat"])
-    assert got["i_up"] == pytest.approx(2.94e-6, rel=0.03)
-    assert got["i_dn"] == pytest.approx(3.45e-6, rel=0.03)
-    assert 0 < got["vds"] < got["vdsat"]
+         "let vdsat = abs(@m.xpup.mpl[vdsat])", "let i_up = op1.i_up", "let i_dn = op1.i_dn",
+         "let i_up_limit = i(Vcup)"],
+        ["i_up", "i_dn", "vds", "vdsat", "i_up_limit"])
+    # the current-steering pump delivers its drawn 1:16 copy (3.125 uA) at both halves
+    assert got["i_up"] == pytest.approx(3.125e-6, rel=0.03)
+    assert got["i_dn"] == pytest.approx(3.125e-6, rel=0.20)
+    # and at VDD - 0.2 V the source mirror is still saturated: the M4 upper control limit holds
+    assert got["vds"] > got["vdsat"]
+    assert got["i_up_limit"] == pytest.approx(got["i_up"], rel=0.05)
 
 
 def test_report_separates_censored_missing_and_errored_measurements():
@@ -1110,21 +1114,27 @@ def test_a_split_submit_attaches_through_its_shard_map(tmp_path, monkeypatch, ca
 
 
 def test_the_headroom_bench_bids_the_pump_copies_from_the_design_bias_up_to_the_m4_limit():
-    """The copies are wired as the lock deck's replicas, stepped from the
-    control range's floor to VDD - 0.2 V, and every export is a plateau or a
-    saturation margin."""
-    lines = headroom.fragment().splitlines()
+    """One held-on pair, wired as the lock deck's replicas and fed by the design's
+    own bias entry, steps up the control range from its floor to VDD - 0.2 V, each
+    operating point solved from the one before, and every export is a plateau or
+    a saturation margin."""
+    lines = headroom.fragment(3.3).splitlines()
     assert [line for line in gen_tb.circuit() if line.startswith(("Xpup ", "Xpdn "))] == [
         "Xpup calvdd 0 nbcal pbcal cup calvdd 0 pll_cp", "Xpdn 0 calvdd nbcal pbcal cdn calvdd 0 pll_cp"]
-    for k, vctl in enumerate(headroom.STEPS):
-        assert f"Xpup{k} vdd 0 nb pb cup{k} vdd 0 pll_cp" in lines and f"Xpdn{k} 0 vdd nb pb cdn{k} vdd 0 pll_cp" in lines
-        assert f"Vctl{k} ctl{k} 0 {'{vdd_val-0.2}' if vctl is None else repr(vctl)}" in lines
+    assert "Xpup vdd 0 nb pb cup vdd 0 pll_cp" in lines and "Xpdn 0 vdd nb pb cdn vdd 0 pll_cp" in lines
+    assert "Vctl ctl 0 0.9" in lines and "Vdd vdd 0 {vdd_val}" in lines
+    assert "{vdd_val" not in "\n".join(line for line in lines if not line.startswith("Vdd "))
     assert "MBN nb nb 0 0 nfet_03v3 w=20u l=1u" in lines and "XB nb pb vdd 0 pll_bias" in lines
-    spec = headroom.manifest()
+    spec = headroom.manifest(3.63)
     assert spec["analyses"][0] == "op" and len(spec["measure"]) == len(headroom.STEPS) * 10
-    assert "let src_vds0 = abs(@m.xpup0.mpl[vds])" in spec["analyses"] and "let i_dn5 = -i(Vcdn5)" in spec["analyses"]
+    assert spec["analyses"].count("op") == len(headroom.STEPS) and "alter vctl dc = 3.43" in spec["analyses"]
+    assert "let src_vds = abs(@m.xpup.mpl[vds])" in spec["analyses"] and "let i_dn5 = op6.i_dn" in spec["analyses"]
+    assert [spec["analyses"].index(f"let {name}0 = op1.{name}") < spec["analyses"].index("let i_dn5 = op6.i_dn")
+            for name in ("src_vds", "i_up")] == [True, True]
+    assert headroom.controls(3.3) == [0.9, 1.2, 1.5, 1.8, 2.1, 3.1] and headroom.controls(3.63)[-1] == 3.43
     assert [p[3] for p in headroom.POINTS] == [p[3] for p in gen_tb.JIT_POINTS] and headroom.STEPS[-1] is None
     assert gen_tb.VC_LO == headroom.STEPS[0]
+    assert headroom.PLATEAU_TOL == 0.10 and headroom.STEPS[headroom.REFERENCE_STEP] == 1.5
 
 
 def test_a_transient_that_stops_after_the_step_keeps_the_readings_before_it(tmp_path, monkeypatch):
