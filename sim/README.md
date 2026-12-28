@@ -350,6 +350,32 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   [20261227-165121-de4e222](vco-tuning/records/20261227-165121-de4e222.md)
   supersedes both with the lengthened lowest-step windows: all 45 points from
   one fleet job (klt-sim-26f083489ae8) pass every check.
+- `clk-mult/` — the closed loop of the clock multiplier
+  ([DR-0005](../spec/decision-records/DR-0005-clock-multiplier-loop.md),
+  issue #131): `gen_tb.py` writes two benches from one stimulus definition
+  (never edit them by hand) and `campaign.py` stages, submits, attaches and
+  records them on the batch fleet (`stage`, `submit <group>`, `status`,
+  `attach`, `local <unit>`, `collect`). `loopmath.py` is the linear loop
+  maths (crossover and damping from the pump current, the oscillator gain and
+  the filter). `clk-mult-lock/` is one transient per point from an unlocked
+  start: a pulse-width lock discriminator (the end of its last wide pulse is
+  a diagnostic, not a lock time, which is not measured), comparison phase error,
+  ripple, pump currents, the response to a 1.5 ns reference step, the
+  oscillator gain at the lock point, the filter's R and C measured on copies
+  in the deck, and the delay cell's output-referred noise current there from
+  `.noise`. Its corner set is tt, both gain extremes of the oscillator record
+  and ss / −40 °C / 2.97 V, plus the four passive corners at TT. A separate
+  slow-cold unit starts both filter nodes at 0.9 V. Each has an R = 0 twin.
+  `clk-mult-jitter/` injects one seeded Gaussian current across each delay
+  cell's differential output. It qualifies lock over the same 2047 CLK0
+  periods used for the fitted-grid jitter measurement. The TT controls are
+  a noise-off floor, a halved timestep with the nominal noise realization,
+  and a free-running oscillator held at the TT start bias. The free-running
+  capture is sized for 2,048 edges down to 100 MHz. Staging verifies the DUT
+  netlists against the pinned Git commit. The records include the netlist
+  digests, including the R = 0 variant, and grading requires the worker to
+  satisfy the submitted PDK and simulator pins. Row 13 awaits a valid
+  measurement.
 
 ## Running it
 

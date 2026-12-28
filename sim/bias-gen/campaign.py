@@ -115,6 +115,7 @@ def stage(codes: dict | None) -> None:
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
     pdk = batch.pin_pdk_sources(pdk)
+    models = batch.request_models(pdk)
     files: dict[str, Path] = {}
     decks: dict[str, list] = {g: [] for g in GROUPS}
     units, benches = {}, {}
@@ -142,7 +143,7 @@ def stage(codes: dict | None) -> None:
         decks[group].append({"id": uid, "deck": f"stage/{uid}.spice", "outputs": outputs_of(exp),
                              "timeout_s": GROUPS[group][0]})
     for group, items in decks.items():
-        (BUILD / f"{group}.request.json").write_text(json.dumps(group_request(group, items, stamp_of(pdk)), indent=1) + "\n")
+        (BUILD / f"{group}.request.json").write_text(json.dumps(group_request(group, items, models), indent=1) + "\n")
     (BUILD / "units.json").write_text(json.dumps(units, indent=1) + "\n")
     print({g: len(v) for g, v in decks.items()})
 
@@ -156,12 +157,7 @@ def file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def stamp_of(pdk: pdk_mod.Pdk) -> str:
-    """The ``sources-sha256`` stamp of a PDK install pinned by ``pin_pdk_sources``."""
-    return hashlib.sha256(pdk.sources_snapshot.encode("utf-8")).hexdigest()
-
-
-def group_request(group: str, items: list[dict], stamp: str) -> dict:
+def group_request(group: str, items: list[dict], models: dict) -> dict:
     """One `klt sim` request for a group's decks.
 
     The fleet worker must carry the PDK stamp of the staging host, so that the
@@ -173,7 +169,7 @@ def group_request(group: str, items: list[dict], stamp: str) -> dict:
     default version check the submit is refused before launch
     (``batch_runner_feature_unsupported``).
     """
-    return {"backend": "batch", "models": {"pdk": "gf180mcuD", "pdk_expect": {"stamp_sha256": stamp}}, "decks": items,
+    return {"backend": "batch", "models": models, "decks": items,
             "options": {"timeout_s": GROUPS[group][0], "max_workers": POOL, "require_pdk_match": True},
             "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
 
@@ -427,7 +423,8 @@ def library_matches(op: list[dict]) -> bool:
     if not stamps:
         return True
     try:
-        return stamps == {stamp_of(batch.pin_pdk_sources(pdk_mod.find_pdk(SIM)))}
+        models = batch.request_models(pdk_mod.find_pdk(SIM))
+        return stamps == {models["pdk_expect"]["stamp_sha256"]}
     except (pdk_mod.PdkNotFound, pdk_mod.PdkConfigError, batch.BatchError):
         return False
 

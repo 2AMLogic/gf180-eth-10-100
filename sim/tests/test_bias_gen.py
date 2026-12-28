@@ -240,9 +240,10 @@ def test_a_unit_that_no_longer_matches_what_was_submitted_is_not_read(tmp_path, 
 
 def test_the_request_does_not_ask_for_a_fleet_runner_option_the_image_predates():
     """Each deck pins its own num_threads; ``threads_per_worker`` is refused before launch."""
-    request = campaign.group_request("bias", [{"id": "u"}], "abc")
+    models = {"pdk": "gf180mcuD", "pdk_expect": {"stamp_sha256": "abc"}}
+    request = campaign.group_request("bias", [{"id": "u"}], models)
     assert request["decks"] == [{"id": "u"}] and request["options"] == {"timeout_s": 380, "max_workers": 8, "require_pdk_match": True}
-    assert request["models"]["pdk_expect"] == {"stamp_sha256": "abc"}
+    assert request["models"] == models
     assert "threads_per_worker" not in request["options"]
 
 
@@ -300,8 +301,7 @@ def test_the_worker_stamp_is_read_from_one_job_or_from_every_shard():
 
 def test_the_library_is_quoted_only_when_it_matches_the_workers_stamp(monkeypatch):
     monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda *_: None)
-    monkeypatch.setattr(campaign.batch, "pin_pdk_sources", lambda pdk: pdk)
-    monkeypatch.setattr(campaign, "stamp_of", lambda _: "host")
+    monkeypatch.setattr(campaign.batch, "request_models", lambda _: {"pdk_expect": {"stamp_sha256": "host"}})
     assert campaign.library_matches([{"status": "pass", "pdk_stamp": "host"}, {"status": "local"}])
     assert not campaign.library_matches([{"status": "pass", "pdk_stamp": "other"}])
     assert not campaign.library_matches([{"status": "pass", "pdk_stamp": None}])

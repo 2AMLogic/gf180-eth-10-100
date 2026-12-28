@@ -57,8 +57,7 @@ PREAMBLE_BYTES = 7
 SFD_BYTE = 0xD5
 #: the preamble and SFD a MAC sends, and that the PHY regenerates on receive
 PREAMBLE_SFD_BYTES = PREAMBLE_BYTES + 1
-#: the smallest and largest Ethernet frames from destination address to FCS
-MIN_FRAME_BYTES = 64
+#: the largest Ethernet frame from destination address to FCS
 MAX_FRAME_BYTES = 1518
 #: the longest frame the spec's row 21 names, preamble and SFD included
 ROW_21_FRAME_BYTES = 1526
@@ -192,23 +191,6 @@ def rx_dibits_10(bits, error: bool = False) -> list[tuple[int, int, int]]:
         return []
     preamble = [(dibit, 1, 0) for dibit in preamble_sfd_dibits()]
     return preamble + data
-
-
-def idle(cycles: int) -> list[tuple[int, int, int]]:
-    """``cycles`` RMII receive cycles with carrier sense low."""
-    return [IDLE] * cycles
-
-
-def rx_stream_100(frames) -> list[tuple[int, int, int]]:
-    """Consecutive 100BASE-TX receive frames as one cycle list, each as
-    ``(nibbles, bad_end)``, with nothing between them."""
-    return [cycle for nibbles, bad_end in frames for cycle in rx_dibits_100(nibbles, bad_end=bad_end)]
-
-
-def rx_stream_10(frames) -> list[tuple[int, int, int]]:
-    """Consecutive 10BASE-T receive frames as one cycle list, each as
-    ``(bits, error)``, with nothing between them."""
-    return [cycle for bits, error in frames for cycle in rx_dibits_10(bits, error)]
 
 
 def frame_start(log, start: int = 0) -> int | None:
