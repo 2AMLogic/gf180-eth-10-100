@@ -1,0 +1,106 @@
+{
+ "status": "error",
+ "job_ids": [
+  "klt-sim-e773cbe55b7d",
+  "klt-sim-4ffa062c2349",
+  "klt-sim-6520c702a502"
+ ],
+ "head": "cf6f1d0138536cf930a9ef032c5e658a4810ad3c",
+ "dut_sha256": {
+  "vco.spice": "c665739964c152a766514f1f0fa1d471cd8c4bb1c0b1f2d9cfa68b164695797e",
+  "pll.spice": "82c825c38994b7c587e680feafbcf01005c78e5a59cdeea8914cff001f33442c"
+ },
+ "request_sha256": "beb5385b8f438514f47f265b5515860a1600575906a10e0d84a0f321a932f75e",
+ "failed": {
+  "jit_ss_125c_3.63v_r3": {
+   "duration_s": 448.973,
+   "diagnostics": [
+    {
+     "severity": "error",
+     "code": "engine_exit",
+     "message": "ngspice exited with code 1"
+    },
+    {
+     "severity": "error",
+     "code": "engine_output_tail",
+     "message": "ngspice stderr tail: doAnalyses: TRAN:  Timestep too small; time = 7.9945e-06, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!"
+    }
+   ]
+  },
+  "jit_ss_125c_3.63v_r4": {
+   "duration_s": 594.772,
+   "diagnostics": [
+    {
+     "severity": "error",
+     "code": "engine_exit",
+     "message": "ngspice exited with code 1"
+    },
+    {
+     "severity": "error",
+     "code": "engine_output_tail",
+     "message": "ngspice stderr tail: doAnalyses: TRAN:  Timestep too small; time = 1.05617e-05, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!"
+    }
+   ]
+  },
+  "jit_ss_-40c_2.97v_r1": {
+   "duration_s": 519.379,
+   "diagnostics": [
+    {
+     "severity": "error",
+     "code": "engine_exit",
+     "message": "ngspice exited with code 1"
+    },
+    {
+     "severity": "error",
+     "code": "engine_output_tail",
+     "message": "ngspice stderr tail: Note: Starting dynamic gmin stepping\nNote: Dynamic gmin stepping completed\ndoAnalyses: TRAN:  Timestep too small; time = 7.69025e-06, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!"
+    }
+   ]
+  },
+  "jit_ss_-40c_2.97v_r2": {
+   "duration_s": 534.135,
+   "diagnostics": [
+    {
+     "severity": "error",
+     "code": "engine_exit",
+     "message": "ngspice exited with code 1"
+    },
+    {
+     "severity": "error",
+     "code": "engine_output_tail",
+     "message": "ngspice stderr tail: Note: Starting dynamic gmin stepping\nNote: Dynamic gmin stepping completed\ndoAnalyses: TRAN:  Timestep too small; time = 7.93025e-06, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!"
+    }
+   ]
+  },
+  "jit_ss_-40c_2.97v_r3": {
+   "duration_s": 539.449,
+   "diagnostics": [
+    {
+     "severity": "error",
+     "code": "engine_exit",
+     "message": "ngspice exited with code 1"
+    },
+    {
+     "severity": "error",
+     "code": "engine_output_tail",
+     "message": "ngspice stderr tail: Note: Starting dynamic gmin stepping\nNote: Dynamic gmin stepping completed\ndoAnalyses: TRAN:  Timestep too small; time = 7.89025e-06, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!"
+    }
+   ]
+  },
+  "jit_ss_-40c_2.97v_r4": {
+   "duration_s": 516.052,
+   "diagnostics": [
+    {
+     "severity": "error",
+     "code": "engine_exit",
+     "message": "ngspice exited with code 1"
+    },
+    {
+     "severity": "error",
+     "code": "engine_output_tail",
+     "message": "ngspice stderr tail: Note: Starting dynamic gmin stepping\nNote: Dynamic gmin stepping completed\ndoAnalyses: TRAN:  Timestep too small; time = 7.67025e-06, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!"
+    }
+   ]
+  }
+ }
+}

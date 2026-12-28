@@ -1,0 +1,820 @@
+{
+ "job_id": null,
+ "job_ids": [
+  "klt-sim-638c32da796a",
+  "klt-sim-4ec39cb9b403",
+  "klt-sim-b43b73b03a19"
+ ],
+ "head": "cf6f1d0138536cf930a9ef032c5e658a4810ad3c",
+ "models": {
+  "pdk": "gf180mcuD",
+  "pdk_expect": {
+   "stamp_sha256": "4ca10280ae9f293aa1ff69f0060a52e0026929111bda881503717469b429ce67"
+  }
+ },
+ "dut_sha256": {
+  "vco.spice": "c665739964c152a766514f1f0fa1d471cd8c4bb1c0b1f2d9cfa68b164695797e",
+  "pll.spice": "82c825c38994b7c587e680feafbcf01005c78e5a59cdeea8914cff001f33442c"
+ },
+ "request_sha256": "7b74ca20146f4a96e335d2ebae57008eaea0931ed47cf721724a8fd2c7de4b03",
+ "toolchain_pins": {
+  "pdk_version": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+  "ngspice_min_major": 46,
+  "python_min": "3.11"
+ },
+ "pdk_revision": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+ "expected": [
+  "jit_tt_27c_3.30v_r1",
+  "jit_tt_27c_3.30v_r2",
+  "jit_tt_27c_3.30v_r3",
+  "jit_tt_27c_3.30v_r4",
+  "floor_tt_27c_3.30v",
+  "fine_tt_27c_3.30v",
+  "floorfine_tt_27c_3.30v",
+  "free_tt_27c_3.30v",
+  "jit_ff_-40c_3.63v_r1",
+  "jit_ff_-40c_3.63v_r2",
+  "jit_ff_-40c_3.63v_r3",
+  "jit_ff_-40c_3.63v_r4",
+  "jit_ss_125c_3.63v_r1",
+  "jit_ss_125c_3.63v_r2",
+  "jit_ss_125c_3.63v_r3",
+  "jit_ss_125c_3.63v_r4",
+  "jit_ss_-40c_2.97v_r1",
+  "jit_ss_-40c_2.97v_r2",
+  "jit_ss_-40c_2.97v_r3",
+  "jit_ss_-40c_2.97v_r4"
+ ],
+ "fleet": {
+  "status": "error",
+  "submitted": 20,
+  "passed": 6,
+  "errored": 14,
+  "timed_out": 0,
+  "mode": "decks",
+  "shards": [
+   {
+    "job_id": "klt-sim-638c32da796a",
+    "state": "failed",
+    "error": null,
+    "instance_type": "m6i.4xlarge"
+   },
+   {
+    "job_id": "klt-sim-4ec39cb9b403",
+    "state": "failed",
+    "error": null,
+    "instance_type": "m6i.4xlarge"
+   },
+   {
+    "job_id": "klt-sim-b43b73b03a19",
+    "state": "failed",
+    "error": null,
+    "instance_type": "c6i.4xlarge"
+   }
+  ]
+ },
+ "environment": {
+  "capture": "ok",
+  "simulator": {
+   "requested_binary": "ngspice",
+   "binary_source": "PATH",
+   "selected_path": "/usr/local/bin/ngspice",
+   "version_banner": "******\n** ngspice-47 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2026, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at http://ngspice.sourceforge.net/bugrep.html\n** Creation Date: Mon Dec  7 11:16:27 UTC 2026\n******\n",
+   "version_probe": "ok"
+  },
+  "pdk": {
+   "variant": "gf180mcuD",
+   "root": "/opt/pdk",
+   "stamp_scheme": "sources-sha256",
+   "stamp_sha256": "4ca10280ae9f293aa1ff69f0060a52e0026929111bda881503717469b429ce67",
+   "stamp_text": "open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+   "models_staged": false,
+   "stamp_scope": "executed",
+   "install": null,
+   "store_layout": "flat"
+  },
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz",
+  "omp_num_threads": null,
+  "image_manifest": null,
+  "model_inputs": null,
+  "model_inputs_closure": null,
+  "diagnostics": [],
+  "pdk_stamp_comparison": {
+   "status": "match",
+   "expected": {
+    "stamp_sha256": "4ca10280ae9f293aa1ff69f0060a52e0026929111bda881503717469b429ce67"
+   },
+   "required": true
+  },
+  "ngspice_init": null,
+  "threads_per_worker": null
+ },
+ "engine": "47",
+ "units": {
+  "jit_tt_27c_3.30v_r1": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: doAnalyses: TRAN:  Timestep too small; time = 7.87025e-06, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "t_wide_last",
+    "locked",
+    "n_tj",
+    "f_err_ppm",
+    "phase_max",
+    "slips",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 480.009,
+   "options": {
+    "vc0": 1.6843269291610625,
+    "na": 1.3940229553346675e-07,
+    "tmax": 5e-11,
+    "seed": 131001,
+    "reltol": 0.001
+   },
+   "corner": "tt",
+   "temp_c": 27.0,
+   "vdd": 3.3
+  },
+  "jit_tt_27c_3.30v_r2": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: doAnalyses: TRAN:  Timestep too small; time = 1.13902e-05, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "t_wide_last",
+    "locked",
+    "n_tj",
+    "f_err_ppm",
+    "phase_max",
+    "slips",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 700.009,
+   "options": {
+    "vc0": 1.6843269291610625,
+    "na": 1.3940229553346675e-07,
+    "tmax": 5e-11,
+    "seed": 131002,
+    "reltol": 0.001
+   },
+   "corner": "tt",
+   "temp_c": 27.0,
+   "vdd": 3.3
+  },
+  "jit_tt_27c_3.30v_r3": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: doAnalyses: TRAN:  Timestep too small; time = 1.82302e-05, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "t_wide_last",
+    "locked",
+    "n_tj",
+    "f_err_ppm",
+    "phase_max",
+    "slips",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 1149.319,
+   "options": {
+    "vc0": 1.6843269291610625,
+    "na": 1.3940229553346675e-07,
+    "tmax": 5e-11,
+    "seed": 131003,
+    "reltol": 0.001
+   },
+   "corner": "tt",
+   "temp_c": 27.0,
+   "vdd": 3.3
+  },
+  "jit_tt_27c_3.30v_r4": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: doAnalyses: TRAN:  Timestep too small; time = 1.44702e-05, timestep = 6.25e-23: trouble with node \"vref#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "t_wide_last",
+    "locked",
+    "n_tj",
+    "f_err_ppm",
+    "phase_max",
+    "slips",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 917.158,
+   "options": {
+    "vc0": 1.6843269291610625,
+    "na": 1.3940229553346675e-07,
+    "tmax": 5e-11,
+    "seed": 131004,
+    "reltol": 0.001
+   },
+   "corner": "tt",
+   "temp_c": 27.0,
+   "vdd": 3.3
+  },
+  "floor_tt_27c_3.30v": {
+   "status": "ok",
+   "message": "",
+   "measurements": {
+    "t_wide_last": 2.8660760515e-05,
+    "locked": 0.0,
+    "n_tj": 2048.0,
+    "f_err_ppm": 0.017767025406,
+    "phase_max": 8.133350764e-09,
+    "slips": 0.0,
+    "jit8_pp": 5.0145638274e-11,
+    "jit8_rms": 1.1319690482e-11,
+    "per_fit_ps": -0.001683529339,
+    "per_rms": 1.3128898039e-11,
+    "per_pp": 4.7790661074e-11,
+    "vctl_avg": 1.771534,
+    "vctl_pp": 0.009728607
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "tt_27c_3.30v"
+    }
+   ],
+   "seconds": 1255.149,
+   "options": {
+    "vc0": 1.6843269291610625,
+    "na": 0.0,
+    "tmax": 5e-11,
+    "seed": 131001,
+    "reltol": 0.001
+   },
+   "corner": "tt",
+   "temp_c": 27.0,
+   "vdd": 3.3
+  },
+  "fine_tt_27c_3.30v": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: doAnalyses: TRAN:  Timestep too small; time = 8.55025e-06, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "t_wide_last",
+    "locked",
+    "n_tj",
+    "f_err_ppm",
+    "phase_max",
+    "slips",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 748.897,
+   "options": {
+    "vc0": 1.6843269291610625,
+    "na": 1.3940229553346675e-07,
+    "tmax": 5e-11,
+    "seed": 131001,
+    "reltol": 0.0001
+   },
+   "corner": "tt",
+   "temp_c": 27.0,
+   "vdd": 3.3
+  },
+  "floorfine_tt_27c_3.30v": {
+   "status": "ok",
+   "message": "",
+   "measurements": {
+    "t_wide_last": 2.8660754653e-05,
+    "locked": 0.0,
+    "n_tj": 2048.0,
+    "f_err_ppm": -0.07587140549,
+    "phase_max": 8.1230191252e-09,
+    "slips": 0.0,
+    "jit8_pp": 8.5596190462e-11,
+    "jit8_rms": 2.0387947317e-11,
+    "per_fit_ps": 0.0030139446878,
+    "per_rms": 1.40816516e-11,
+    "per_pp": 4.925708333e-11,
+    "vctl_avg": 1.772155,
+    "vctl_pp": 0.009786699
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "tt_27c_3.30v"
+    }
+   ],
+   "seconds": 2198.516,
+   "options": {
+    "vc0": 1.6843269291610625,
+    "na": 0.0,
+    "tmax": 5e-11,
+    "seed": 131001,
+    "reltol": 0.0001
+   },
+   "corner": "tt",
+   "temp_c": 27.0,
+   "vdd": 3.3
+  },
+  "free_tt_27c_3.30v": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: doAnalyses: TRAN:  Timestep too small; time = 7.81025e-06, timestep = 6.25e-23: trouble with node \"vref#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "n_tj",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 532.873,
+   "options": {
+    "vc0": 1.6843269291610625,
+    "na": 1.3940229553346675e-07,
+    "tmax": 5e-11,
+    "seed": 131001,
+    "reltol": 0.001,
+    "free": true
+   },
+   "corner": "tt",
+   "temp_c": 27.0,
+   "vdd": 3.3
+  },
+  "jit_ff_-40c_3.63v_r1": {
+   "status": "ok",
+   "message": "",
+   "measurements": {
+    "t_wide_last": 2.866053031e-05,
+    "locked": 0.0,
+    "n_tj": 2048.0,
+    "f_err_ppm": 6.2245325532,
+    "phase_max": 9.5506454981e-09,
+    "slips": 0.0,
+    "jit8_pp": 3.5381846836e-10,
+    "jit8_rms": 5.3604323815e-11,
+    "per_fit_ps": -0.001031375077,
+    "per_rms": 2.4630447842e-11,
+    "per_pp": 1.3104922292e-10,
+    "vctl_avg": 1.330596,
+    "vctl_pp": 0.01204448
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "ff_-40c_3.63v"
+    },
+    {
+     "measurement": "jit8_pp",
+     "kind": "max",
+     "limit": 3e-10,
+     "value": 3.5381846836e-10,
+     "at": "ff_-40c_3.63v"
+    }
+   ],
+   "seconds": 1966.85,
+   "options": {
+    "vc0": 1.2641697937114431,
+    "na": 1.776852554378106e-07,
+    "tmax": 5e-11,
+    "seed": 131001,
+    "reltol": 0.001
+   },
+   "corner": "ff",
+   "temp_c": -40.0,
+   "vdd": 3.63
+  },
+  "jit_ff_-40c_3.63v_r2": {
+   "status": "ok",
+   "message": "",
+   "measurements": {
+    "t_wide_last": 2.8660530787e-05,
+    "locked": 0.0,
+    "n_tj": 2048.0,
+    "f_err_ppm": -3.67278778,
+    "phase_max": 9.5627293222e-09,
+    "slips": 0.0,
+    "jit8_pp": 3.893016204e-10,
+    "jit8_rms": 6.4493467052e-11,
+    "per_fit_ps": 0.0081245131874,
+    "per_rms": 2.4840294557e-11,
+    "per_pp": 1.4636067401e-10,
+    "vctl_avg": 1.330581,
+    "vctl_pp": 0.01213586
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "ff_-40c_3.63v"
+    },
+    {
+     "measurement": "jit8_pp",
+     "kind": "max",
+     "limit": 3e-10,
+     "value": 3.893016204e-10,
+     "at": "ff_-40c_3.63v"
+    }
+   ],
+   "seconds": 1982.393,
+   "options": {
+    "vc0": 1.2641697937114431,
+    "na": 1.776852554378106e-07,
+    "tmax": 5e-11,
+    "seed": 131002,
+    "reltol": 0.001
+   },
+   "corner": "ff",
+   "temp_c": -40.0,
+   "vdd": 3.63
+  },
+  "jit_ff_-40c_3.63v_r3": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: doAnalyses: TRAN:  Timestep too small; time = 1.50791e-05, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "t_wide_last",
+    "locked",
+    "n_tj",
+    "f_err_ppm",
+    "phase_max",
+    "slips",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 1023.044,
+   "options": {
+    "vc0": 1.2641697937114431,
+    "na": 1.776852554378106e-07,
+    "tmax": 5e-11,
+    "seed": 131003,
+    "reltol": 0.001
+   },
+   "corner": "ff",
+   "temp_c": -40.0,
+   "vdd": 3.63
+  },
+  "jit_ff_-40c_3.63v_r4": {
+   "status": "ok",
+   "message": "",
+   "measurements": {
+    "t_wide_last": 2.8660527129e-05,
+    "locked": 0.0,
+    "n_tj": 2048.0,
+    "f_err_ppm": 2.6852260875,
+    "phase_max": 9.5493625736e-09,
+    "slips": 0.0,
+    "jit8_pp": 3.5338183526e-10,
+    "jit8_rms": 5.8978291948e-11,
+    "per_fit_ps": -0.003347106542,
+    "per_rms": 2.4734386075e-11,
+    "per_pp": 1.2961052167e-10,
+    "vctl_avg": 1.330599,
+    "vctl_pp": 0.01202167
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "ff_-40c_3.63v"
+    },
+    {
+     "measurement": "jit8_pp",
+     "kind": "max",
+     "limit": 3e-10,
+     "value": 3.5338183526e-10,
+     "at": "ff_-40c_3.63v"
+    }
+   ],
+   "seconds": 1970.587,
+   "options": {
+    "vc0": 1.2641697937114431,
+    "na": 1.776852554378106e-07,
+    "tmax": 5e-11,
+    "seed": 131004,
+    "reltol": 0.001
+   },
+   "corner": "ff",
+   "temp_c": -40.0,
+   "vdd": 3.63
+  },
+  "jit_ss_125c_3.63v_r1": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: doAnalyses: TRAN:  Timestep too small; time = 1.10137e-05, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "t_wide_last",
+    "locked",
+    "n_tj",
+    "f_err_ppm",
+    "phase_max",
+    "slips",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 858.203,
+   "options": {
+    "vc0": 2.37542067283753,
+    "na": 1.1317530649395212e-07,
+    "tmax": 5e-11,
+    "seed": 131001,
+    "reltol": 0.0001
+   },
+   "corner": "ss",
+   "temp_c": 125.0,
+   "vdd": 3.63
+  },
+  "jit_ss_125c_3.63v_r2": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: doAnalyses: TRAN:  Timestep too small; time = 9.8502e-06, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "t_wide_last",
+    "locked",
+    "n_tj",
+    "f_err_ppm",
+    "phase_max",
+    "slips",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 762.881,
+   "options": {
+    "vc0": 2.37542067283753,
+    "na": 1.1317530649395212e-07,
+    "tmax": 5e-11,
+    "seed": 131002,
+    "reltol": 0.0001
+   },
+   "corner": "ss",
+   "temp_c": 125.0,
+   "vdd": 3.63
+  },
+  "jit_ss_125c_3.63v_r3": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: doAnalyses: TRAN:  Timestep too small; time = 1.21302e-05, timestep = 6.25e-23: trouble with node \"vref#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "t_wide_last",
+    "locked",
+    "n_tj",
+    "f_err_ppm",
+    "phase_max",
+    "slips",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 936.192,
+   "options": {
+    "vc0": 2.37542067283753,
+    "na": 1.1317530649395212e-07,
+    "tmax": 5e-11,
+    "seed": 131003,
+    "reltol": 0.0001
+   },
+   "corner": "ss",
+   "temp_c": 125.0,
+   "vdd": 3.63
+  },
+  "jit_ss_125c_3.63v_r4": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: doAnalyses: TRAN:  Timestep too small; time = 9.8502e-06, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "t_wide_last",
+    "locked",
+    "n_tj",
+    "f_err_ppm",
+    "phase_max",
+    "slips",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 766.003,
+   "options": {
+    "vc0": 2.37542067283753,
+    "na": 1.1317530649395212e-07,
+    "tmax": 5e-11,
+    "seed": 131004,
+    "reltol": 0.0001
+   },
+   "corner": "ss",
+   "temp_c": 125.0,
+   "vdd": 3.63
+  },
+  "jit_ss_-40c_2.97v_r1": {
+   "status": "ok",
+   "message": "",
+   "measurements": {
+    "t_wide_last": 2.8660872093e-05,
+    "locked": 0.0,
+    "n_tj": 2048.0,
+    "f_err_ppm": -10.68103431,
+    "phase_max": 6.448410795e-09,
+    "slips": 0.0,
+    "jit8_pp": 2.1425337935e-10,
+    "jit8_rms": 3.6400823126e-11,
+    "per_fit_ps": -0.04912546721,
+    "per_rms": 1.6128078241e-11,
+    "per_pp": 6.8677811298e-11,
+    "vctl_avg": 1.872704,
+    "vctl_pp": 0.007860826
+   },
+   "missing": [],
+   "failures": [
+    {
+     "measurement": "locked",
+     "kind": "min",
+     "limit": 1,
+     "value": 0.0,
+     "at": "ss_-40c_2.97v"
+    }
+   ],
+   "seconds": 2845.766,
+   "options": {
+    "vc0": 1.8004387380027251,
+    "na": 1.3525623830345127e-07,
+    "tmax": 5e-11,
+    "seed": 131001,
+    "reltol": 0.0001
+   },
+   "corner": "ss",
+   "temp_c": -40.0,
+   "vdd": 2.97
+  },
+  "jit_ss_-40c_2.97v_r2": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: Note: Starting dynamic gmin stepping\nNote: Dynamic gmin stepping completed\ndoAnalyses: TRAN:  Timestep too small; time = 9.5357e-06, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "t_wide_last",
+    "locked",
+    "n_tj",
+    "f_err_ppm",
+    "phase_max",
+    "slips",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 922.689,
+   "options": {
+    "vc0": 1.8004387380027251,
+    "na": 1.3525623830345127e-07,
+    "tmax": 5e-11,
+    "seed": 131002,
+    "reltol": 0.0001
+   },
+   "corner": "ss",
+   "temp_c": -40.0,
+   "vdd": 2.97
+  },
+  "jit_ss_-40c_2.97v_r3": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: Note: Starting dynamic gmin stepping\nNote: Dynamic gmin stepping completed\ndoAnalyses: TRAN:  Timestep too small; time = 8.63025e-06, timestep = 6.25e-23: trouble with node \"vrst#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "t_wide_last",
+    "locked",
+    "n_tj",
+    "f_err_ppm",
+    "phase_max",
+    "slips",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 831.536,
+   "options": {
+    "vc0": 1.8004387380027251,
+    "na": 1.3525623830345127e-07,
+    "tmax": 5e-11,
+    "seed": 131003,
+    "reltol": 0.0001
+   },
+   "corner": "ss",
+   "temp_c": -40.0,
+   "vdd": 2.97
+  },
+  "jit_ss_-40c_2.97v_r4": {
+   "status": "error",
+   "message": "unit status 'error', exit code 1 (engine_exit: ngspice exited with code 1; engine_output_tail: ngspice stderr tail: Note: Starting dynamic gmin stepping\nNote: Dynamic gmin stepping completed\ndoAnalyses: TRAN:  Timestep too small; time = 7.85025e-06, timestep = 6.25e-23: trouble with node \"v.xdut.vsense#branch\"\ntran simulation(s) aborted\nError: incomplete or empty netlist\n       or no \".plot\", \".print\", or \".fourier\" lines in batch mode;\nno simulations run!)",
+   "measurements": {},
+   "missing": [
+    "t_wide_last",
+    "locked",
+    "n_tj",
+    "f_err_ppm",
+    "phase_max",
+    "slips",
+    "jit8_pp",
+    "jit8_rms",
+    "per_fit_ps",
+    "per_rms",
+    "per_pp",
+    "vctl_avg",
+    "vctl_pp"
+   ],
+   "failures": [],
+   "seconds": 763.766,
+   "options": {
+    "vc0": 1.8004387380027251,
+    "na": 1.3525623830345127e-07,
+    "tmax": 5e-11,
+    "seed": 131004,
+    "reltol": 0.0001
+   },
+   "corner": "ss",
+   "temp_c": -40.0,
+   "vdd": 2.97
+  }
+ }
+}

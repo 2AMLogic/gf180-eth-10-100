@@ -132,7 +132,7 @@ def test_a_removed_row_fails():
     (9, 2, "passing", "is not one of"),
     (9, 2, "pass", "not extracted-netlist evidence"),
     (9, 2, "fail", "not extracted-netlist evidence"),
-    (13, 2, "interim (schematic)", "exactly one record link"),
+    (8, 2, "interim (schematic)", "exactly one record link"),
     (9, 2, "no evidence", "carries a record or commit"),
 ])
 def test_a_planted_fault_fails(number, cell, value, message):

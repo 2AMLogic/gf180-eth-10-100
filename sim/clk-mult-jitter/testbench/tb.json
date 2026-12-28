@@ -23,7 +23,7 @@
     "lock_tol": "3.5e-09"
   },
   "analyses": [
-    "tran 100p 2.6684000000000004e-05 0 5e-11",
+    "tran 100p 2.8684000000000002e-05 0 5e-11",
     "let vh = vecmax(v(avdd))/2",
     "let ns = length(time)-1",
     "let ta = time[0,ns-1]",
@@ -39,7 +39,7 @@
     "let vb = v(clk0)[1,ns]",
     "let crossing = (va < vh) & (vb >= vh)",
     "let cross_t = ta + (vh-va)*(tb-ta)/((vb-va)*crossing+(1-crossing))",
-    "let take = crossing & (cross_t >= 1e-05)",
+    "let take = crossing & (cross_t >= 1.2e-05)",
     "let n_tj = floor(mean(take)*ns+0.5)",
     "let n_tj = min(n_tj,2048)",
     "let order = sortorder(vector(ns)+(1-take)*ns)",
@@ -156,7 +156,7 @@
   "options": [
     "seed=131001",
     "method=gear",
-    "reltol=1e-4",
+    "reltol=0.001",
     "abstol=1e-11"
   ],
   "measure": {
