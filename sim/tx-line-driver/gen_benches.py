@@ -23,7 +23,9 @@ current per unit comes from), and the signed terminal voltages of every 3.3 V
 device of the pre-driver, the mode gates, the top-level mirror and one bit
 cell per mode (row 26; the earlier records tabulated the output sinks only).
 sim/bias-gen/gen_benches.py builds the real-bias twins from this module's
-main(), so they carry the same probes.
+main(), so they carry the same probes.  The MLT-3 bench also times the
+gate-drive path (issue #144, ``gate_drive``): the pre-driver output, the
+mode gate's output and one bank gate against the pon / non edge.
 """
 
 from __future__ import annotations
@@ -191,6 +193,56 @@ def pre_driver(pol: str, mode: str, pattern_start: float = T_PATTERN) -> tuple[l
     return analyses, measure, checks
 
 
+#: The gate-drive path probes of the MLT-3 bench (issue #144): the time
+#: after the pon / non edge (its 1.4 V crossing) at which the pre-driver output (vgp / vgn), the
+#: mode gate's output (vgp100 / vgn100) and a selected bank gate cross 0.5 V
+#: and 1.0 V, so the mode gate's and the selector's lag show against the
+#: pre-driver current at a low and a high level of the ramp. Bit 3's bank
+#: gate is the one probed: every code the trim sweeps have provisioned so far
+#: sets it (16, 28, 29, 30, 43). The MDI edge that switches a sink on is
+#: graded beside them in the record.
+DRIVE_BIT = 3
+DRIVE_LEVELS = (("lo", "0.5"), ("hi", "1.0"))
+
+
+def switch_times(pattern_start: float = T_PATTERN) -> tuple[list[float], list[float]]:
+    """The MLT-3 pattern's times (ns) at which a sink switches on (the level
+    leaves 0) and off (the level returns to 0)."""
+    on, off, t, level = [], [], pattern_start, 0
+    for lvl, n in MLT3_RUNS:
+        if lvl != level:
+            if level:
+                off.append(t)
+            if lvl:
+                on.append(t)
+            level = lvl
+        t += n * UI
+    return on, off
+
+
+def gate_drive(pol: str, pattern_start: float) -> tuple[list[str], dict[str, str], dict]:
+    """The first turn-on and turn-off of ``pol``'s gate-drive path: the
+    pre-driver current and the three node lags at 0.5 V and 1.0 V (issue #144)."""
+    x, pd = "pon" if pol == "p" else "non", f"xdut.xpd{pol}"
+    on, off = switch_times(pattern_start)
+    t_on = on[0] if pol == "p" else next(t for t in on if t > on[0])
+    t_off = off[0] if pol == "p" else next(t for t in off if t > off[0])
+    nodes = {"gp": f"v(xdut.vg{pol})", "g100": f"v(xdut.vg{pol}100)", "gb": f"v(xdut.xb100{pol}{DRIVE_BIT}.g)"}
+    analyses = [f"save {pd}.xmnd.m0[id]"]
+    measure = {}
+    for kind, edge, t0, dev in (("on", "RISE", t_on, "xmpcs"), ("off", "FALL", t_off, "xmnd")):
+        name = f"drv_{kind}_{pol}_i"
+        analyses.append(f"meas tran {name} MAX @m.{pd}.{dev}.m0[id] FROM={t0:g}n TO={t0 + 12:g}n")
+        measure[name] = name
+        for node, expr in nodes.items():
+            for tag, level in DRIVE_LEVELS:
+                name = f"drv_{kind}_{pol}_{node}_{tag}"
+                # The trigger level is literal: meas takes no expression in VAL (vdd_val/2 fails silently).
+                analyses.append(f"meas tran {name} TRIG v({x}) VAL=1.4 {edge}=1 TARG {expr} VAL={level} {edge}=1")
+                measure[name] = name
+    return analyses, measure, {}
+
+
 #: Signed terminal voltages of one device of the driver (row 26, DR-0001 D10):
 #: ``inst`` is the device's instance path under ``xdut`` and g, d, s, b its
 #: node expressions.  ``grade`` is 3.3 (thin oxide: |VGS|, |VGD|, |VGB| and
@@ -249,7 +301,8 @@ def driver_devices() -> list[tuple[str, str, str, str, str, str, float, bool]]:
                     (f"pd{mode}{pol}", f"xdut.xmpd{mode}{pol}", mode_node[other], vb, "vss", "vss", 6, True)]
     for mode in ("100", "10"):
         bc = f"xdut.xb{mode}p5"
-        out += [(f"bpass{mode}", f"{bc}.xmpass", f"t{mode}_5", f"{bc}.g", f"xdut.vgp{mode}", "vss", 6, True),
+        # The selector's gate sits behind the cell's control resistor Rb (issue #144).
+        out += [(f"bpass{mode}", f"{bc}.xmpass", f"{bc}.bi", f"{bc}.g", f"xdut.vgp{mode}", "vss", 6, True),
                 (f"bpassp{mode}", f"{bc}.xmpassp", f"{bc}.bn", f"{bc}.g", f"xdut.vgp{mode}", "avdd", 6, False),
                 (f"bpd{mode}", f"{bc}.xmpd", f"{bc}.bn", f"{bc}.g", "vss", "vss", 6, True),
                 (f"bpbn{mode}", f"{bc}.xmpbn", f"t{mode}_5", f"{bc}.bn", "avdd", "avdd", 6, False),
@@ -321,6 +374,12 @@ def with_probes(analyses: list[str], measure: dict, checks: dict, mode: str, pat
     pre += a
     measure.update(m)
     checks.update(c)
+    if mode == "100":
+        for pol in ("p", "n"):
+            a, m, c = gate_drive(pol, pattern_start)
+            pre += a
+            measure.update(m)
+            checks.update(c)
     return [x for x in pre if x.startswith("save ")] + analyses + [x for x in pre if not x.startswith("save ")], measure, checks
 
 

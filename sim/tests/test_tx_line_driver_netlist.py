@@ -27,7 +27,8 @@ def _intent(monkeypatch, sheet: str) -> dict[str, list[str]]:
     # The PDK's pfet symbols mirror D and S against nfet; the device is symmetric.
     monkeypatch.setattr(gen, "mos", lambda sym, name, x, y, nets, **a: want.update(
         {f"X{name}": [nets[p] for p in ("SGDB" if "pfet" in sym else "DGSB")]}) or [])
-    monkeypatch.setattr(gen, "cap", lambda name, x, y, top, bottom: want.update({f"X{name}": [top, bottom]}) or [])
+    monkeypatch.setattr(gen, "cap", lambda name, x, y, top, bottom, **a: want.update({f"X{name}": [top, bottom]}) or [])
+    monkeypatch.setattr(gen, "res", lambda name, x, y, nets, **a: want.update({f"X{name}": [nets["M"], nets["P"], nets["B"]]}) or [])
     monkeypatch.setattr(gen, "block", lambda sym, name, x, y, nets, pins, **a: want.update(
         {name: [nets[p] for p in order[sym]]}) or [])
     getattr(gen, sheet)()
@@ -35,7 +36,7 @@ def _intent(monkeypatch, sheet: str) -> dict[str, list[str]]:
 
 
 @pytest.mark.parametrize(("sheet", "subckt", "instances"), [
-    ("top_sheet", "tx_line_driver", 47), ("bit_sheet", "txdrv_bit", 5), ("pre_sheet", "txdrv_pre", 10)])
+    ("top_sheet", "tx_line_driver", 49), ("bit_sheet", "txdrv_bit", 6), ("pre_sheet", "txdrv_pre", 10)])
 def test_netlist_connections_match_the_generator(monkeypatch, sheet, subckt, instances):
     want = _intent(monkeypatch, sheet)
     text = (DESIGN / "netlist" / "tx_line_driver.spice").read_text().replace("\n+", " ")

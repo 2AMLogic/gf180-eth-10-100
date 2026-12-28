@@ -14,7 +14,9 @@ Schematics (xschem), generated (`gen_tx_line_driver.py`,
   with its center tap at `avdd` turns the pin current into the MDI voltage.
   `en` low disables both polarities whatever the inputs hold.
 - `txdrv_bit.sch` -- one trim bit: `cnt` unit `nfet_06v0` sinks whose gates
-  take the polarity's reference when the bit is high.
+  take the polarity's reference when the bit is high.  A poly resistor `Rb`
+  in the control path slows the static trim edge so it does not couple
+  onto the small bank gate (issue #144).
 - `txdrv_pre.sch` -- the sink-gate pre-driver: a current-starved inverter
   ramps the polarity's gate node, and a diode clamp of reference units stops
   the ramp exactly at the reference VGS.  The sink current per unit is the
@@ -27,7 +29,17 @@ Schematics (xschem), generated (`gen_tx_line_driver.py`,
   devices to pass the full reference VGS at the slow, low-supply corner.
   The 10-mode selectors have more parallel devices for the larger
   sink-gate charge. The enlarged current sources drive the added gate
-  capacitance. See the appended TX campaign records for measured
+  capacitance. Issue #144 (row 12): at ss / 2.97 V the pass gates'
+  overdrive collapses as the gate node nears the reference VGS, so their
+  resistance rose 3x during the turn-on while the clamp took the pull-up
+  current back; the gate path then charged through 2-5 ns R x C lags
+  behind a clamp node that had already arrived, and the sinks' square-law
+  current turned the last 3 % of gate voltage into the last 10 % of MDI
+  edge (11 ns). The mode gates are 8x wider (16 and 40 fingers), the
+  selectors 4x (4 and 12 fingers per width unit, with `Rb`), the
+  pre-driver's NAND 2x, and a 16 pF MIM on each pre-driver output
+  (`Cslewp` / `Cslewn`) sets the edge time against the PVT-stable
+  pull-up current. See the appended TX campaign records for measured
   amplitude, stress and edge-time results.
 - `netlist/tx_line_driver.spice` -- the exported block netlist the benches
   include. Regenerate and check it from this directory:
