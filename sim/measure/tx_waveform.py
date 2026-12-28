@@ -997,6 +997,509 @@ def grade_waveform_10baset(t, v, limits: Limits10) -> Verdict10:
 
 
 # ---------------------------------------------------------------------------
+# 10BASE-TX: edge times and jitter on the half-bit grid (row 15)
+# ---------------------------------------------------------------------------
+
+#: Committed row-15 thresholds, relative to this file.
+DEFAULT_TIMING_LIMITS_PATH = Path(__file__).resolve().parent.parent / "limits" / "tx_10baset_timing.json"
+
+#: The least gap at the middle level that is idle, unless the limits file sets it.
+MIN_IDLE_PULSES_TIMING = 1.5
+
+
+@dataclass(frozen=True)
+class LimitsTiming:
+    """Row-15 thresholds read from a JSON config (see :func:`LimitsTiming.load`).
+
+    ``rise_max_s`` / ``fall_max_s`` bound every edge's 10 %-90 % time, the
+    edges to and from idle and the link pulses' included. ``jitter_max_s``
+    bounds the peak-to-peak spread of the data crossings' residuals about the
+    fitted grid. ``halfbit_s`` is the nominal half bit the grid is built on
+    and ``max_skew_s`` how far a measured crossing may sit from its nominal
+    time for the trace to be the scheduled pattern at all (a quarter of a
+    half bit unless set). ``min_crossings`` is how many data crossings a
+    frame must have to be graded; ``pulse_s`` the nominal link pulse width
+    and ``min_pulses`` how many a link pulse trace must hold. ``row``,
+    ``status`` and ``source`` travel with every verdict."""
+
+    rise_max_s: float
+    fall_max_s: float
+    jitter_max_s: float
+    halfbit_s: float
+    low_pct: float
+    high_pct: float
+    band: float
+    min_idle_s: float | None
+    min_crossings: int
+    pulse_s: float
+    min_pulses: int
+    row: int
+    status: str
+    source: str
+    path: str
+    max_skew_s: float | None = None
+
+    @property
+    def idle_s(self) -> float:
+        """The least gap that counts as idle, in seconds."""
+        return MIN_IDLE_PULSES_TIMING * self.pulse_s if self.min_idle_s is None else self.min_idle_s
+
+    @property
+    def skew_s(self) -> float:
+        return self.halfbit_s / 4 if self.max_skew_s is None else self.max_skew_s
+
+    @classmethod
+    def load(cls, path: str | os.PathLike[str] | None = None) -> "LimitsTiming":
+        path = Path(path) if path is not None else DEFAULT_TIMING_LIMITS_PATH
+        try:
+            text = path.read_text()
+        except OSError as exc:
+            raise WaveformError(f"{path}: cannot be read: {exc}") from exc
+        try:
+            doc = json.loads(text)
+        except ValueError as exc:
+            raise WaveformError(f"{path} is not valid JSON: {exc}") from exc
+        return cls.from_dict(doc, where=str(path), path=str(path))
+
+    @classmethod
+    def from_dict(cls, doc, where: str = "limits", path: str = "") -> "LimitsTiming":
+        if not isinstance(doc, dict):
+            raise WaveformError(f"{where}: limits must be a JSON object, got {type(doc).__name__}")
+        w = f"{where}: "
+        rise = _number(doc, "rise_s", w, 0.0, math.inf)
+        fall = _number(doc, "fall_s", w, 0.0, math.inf)
+        jitter = _number(doc, "jitter_s", w, 0.0, math.inf)
+        halfbit = _number(doc, "halfbit_s", w, 1e-15, math.inf)
+        edge = _object(doc, "edge", w)
+        low_pct = _number(edge, "low_pct", w + "'edge': ", 0.0, 1.0)
+        high_pct = _number(edge, "high_pct", w + "'edge': ", 0.0, 1.0)
+        if not low_pct < high_pct:
+            raise WaveformError(f"{w}'edge.low_pct' must be below 'edge.high_pct'")
+        band = _number(edge, "band", w + "'edge': ", 0.0, 0.5)
+        if band == 0.0:
+            raise WaveformError(f"{w}'edge.band' must be above 0")
+        min_crossings = doc.get("min_crossings", 2)
+        if isinstance(min_crossings, bool) or not isinstance(min_crossings, int) or min_crossings < 2:
+            raise WaveformError(f"{w}'min_crossings' must be an integer >= 2, got {min_crossings!r}")
+        pulse = _number(doc, "pulse_s", w, 1e-15, math.inf)
+        min_pulses = doc.get("min_pulses", 0)
+        if isinstance(min_pulses, bool) or not isinstance(min_pulses, int) or min_pulses < 0:
+            raise WaveformError(f"{w}'min_pulses' must be an integer >= 0, got {min_pulses!r}")
+        row = doc.get("row", 15)
+        if isinstance(row, bool) or not isinstance(row, int) or row < 1:
+            raise WaveformError(f"{w}'row' must be an integer >= 1, got {row!r}")
+        status = doc.get("status", "unspecified")
+        if not isinstance(status, str) or not status.strip():
+            raise WaveformError(f"{w}'status' must be a non-blank string, got {status!r}")
+        source = doc.get("source", "")
+        if not isinstance(source, str):
+            raise WaveformError(f"{w}'source' must be a string, got {type(source).__name__}")
+        min_idle = doc.get("min_idle_s")
+        if min_idle is not None:
+            min_idle = _number(doc, "min_idle_s", w, 1e-15, math.inf)
+        skew = doc.get("max_skew_s")
+        if skew is not None:
+            skew = _number(doc, "max_skew_s", w, 0.0, math.inf)
+        return cls(rise, fall, jitter, halfbit, low_pct, high_pct, band, min_idle, min_crossings, pulse,
+                   min_pulses, row, status.strip(), source, path, skew)
+
+
+@dataclass(frozen=True)
+class StreamEdge:
+    """One edge of a two-level stream that rests at idle between bursts.
+
+    ``kind`` is ``enter`` (idle to the first level of a burst), ``data`` (one
+    level to the other inside a burst) or ``leave`` (the last level back to
+    idle). ``edge`` carries the levels and the crossings, idle being the
+    middle level; ``rising`` and ``falling`` speak of the MDI voltage."""
+
+    kind: str
+    edge: Edge
+
+    @property
+    def rising(self) -> bool:
+        return self.edge.rising
+
+    @property
+    def falling(self) -> bool:
+        return self.edge.falling
+
+    @property
+    def duration(self) -> float:
+        return self.edge.duration
+
+
+def _stream_edge(t, v, v_from, v_to, departure, arrival, stop, floor, low_pct, high_pct) -> Edge:
+    """The edge from ``v_from`` to ``v_to`` that leaves sample ``departure``
+    and arrives at ``arrival``, its crossings searched as far as ``stop``, the
+    far end of the level or idle it arrives in (a half step's 90 % point
+    lies deeper than the level's band); the walk back to before the
+    near-from crossing stops at ``floor``."""
+    upward = v_to > v_from
+    low = v_from + low_pct * (v_to - v_from)
+    high = v_from + high_pct * (v_to - v_from)
+    start = departure
+    while start > floor and (v[start] > low if upward else v[start] < low):
+        start -= 1
+    segment, t_low = _crossing(t, v, start, stop, low, upward)
+    _, t_high = _crossing(t, v, segment, stop, high, upward)
+    _, t_mid = _crossing(t, v, segment, stop, v_from + 0.5 * (v_to - v_from), upward)
+    return Edge(v_from, v_to, t[departure], t[arrival], t_low, t_high, t_mid)
+
+
+def stream_edges(
+    t, v, *, levels, band: float = 0.1, low_pct: float = 0.1, high_pct: float = 0.9, min_idle: float = 150e-9,
+) -> list[list[StreamEdge]]:
+    """The bursts of a two-level waveform that rests at the middle level:
+    one list of edges per burst, in order.
+
+    ``levels`` are the two driven levels ``(bottom, top)``; the idle is their
+    middle. A visit to the middle level that lasts ``min_idle`` is an idle,
+    and the trace between two idles is a burst. A sample is at a level when
+    within ``band`` of the bottom-to-top swing of it; a burst's visits to
+    the two levels, in order, give its edges: ``enter`` from the idle before
+    the burst (when the trace has one) to its first level, ``data`` between
+    consecutive levels, ``leave`` from its last level to the idle after it
+    (when the trace has one). A burst that begins or ends with the trace
+    has no edge on that side. Each edge's crossings are interpolated between
+    the edge's own levels (10 %, 50 % and 90 %); an edge without samples
+    bracketing them raises :class:`WaveformError`."""
+    if not 0 <= low_pct < high_pct <= 1:
+        raise WaveformError(f"need 0 <= low_pct < high_pct <= 1, got {low_pct!r}, {high_pct!r}")
+    if not 0 < band < 0.5:
+        raise WaveformError(f"band must be in (0, 0.5) of a level step, got {band!r}")
+    if len(levels) != 2 or levels[1] <= levels[0]:
+        raise WaveformError(f"levels must be (bottom, top) with top above bottom, got {tuple(levels)!r}")
+    lo, hi = levels
+    mid = (lo + hi) / 2
+    tol = band * (hi - lo)
+    visits = list(_level_visits(v, [lo, mid, hi], tol))
+    idles = [(first, last) for level, first, last in visits if level == mid and t[last] - t[first] >= min_idle]
+    starts = [0] + [last + 1 for _, last in idles]
+    stops = [first - 1 for first, _ in idles] + [len(t) - 1]
+    bursts: list[list[StreamEdge]] = []
+    for k, (a, b) in enumerate(zip(starts, stops, strict=True)):
+        if b < a:
+            continue
+        inside = [(level, first + a, last + a) for level, first, last in _level_visits(v[a:b + 1], [lo, hi], tol)]
+        if not inside:
+            continue
+        edges: list[StreamEdge] = []
+        if k > 0:
+            idle_first, idle_last = idles[k - 1]
+            edges.append(StreamEdge("enter", _stream_edge(t, v, mid, inside[0][0], idle_last, inside[0][1], inside[0][2],
+                                                           idle_first, low_pct, high_pct)))
+        edges += [StreamEdge("data", _stream_edge(t, v, v_from, v_to, last, first, last_to, first_from, low_pct, high_pct))
+                  for (v_from, first_from, last), (v_to, first, last_to) in pairwise(inside)]
+        if k < len(idles):
+            idle_first, idle_last = idles[k]
+            edges.append(StreamEdge("leave", _stream_edge(t, v, inside[-1][0], mid, inside[-1][2], idle_first, idle_last,
+                                                          inside[-1][1], low_pct, high_pct)))
+        if edges:
+            bursts.append(edges)
+    return bursts
+
+
+@dataclass(frozen=True)
+class Pulse:
+    """One link pulse: a burst that is a single excursion from idle back to
+    idle. ``t_enter`` / ``t_leave`` are the 50 % crossings of its two edges,
+    ``width`` their difference, ``enter_s`` / ``leave_s`` the edges' 10 %-90 %
+    times (a positive pulse's are its rise and its fall) and ``peak`` the
+    largest magnitude reached."""
+
+    level: float
+    t_enter: float
+    t_leave: float
+    enter_s: float
+    leave_s: float
+    peak: float
+
+    @property
+    def width(self) -> float:
+        return self.t_leave - self.t_enter
+
+
+@dataclass(frozen=True)
+class GridFit:
+    """A line ``t = t0 + period * g`` through the data crossings' 50 % times
+    against their half-bit indices ``g``, and what is left of each crossing
+    once it is removed. ``rise_mean`` / ``fall_mean`` are the rising and the
+    falling crossings' mean residuals (their difference is the duty-cycle
+    distortion the peak-to-peak figure includes)."""
+
+    t0: float
+    period: float
+    residuals: tuple[float, ...]
+    halfbit_s: float
+    rise_mean: float | None = None
+    fall_mean: float | None = None
+
+    @property
+    def n(self) -> int:
+        return len(self.residuals)
+
+    @property
+    def jitter_pp(self) -> float:
+        """``max - min`` of the residuals, in seconds."""
+        return max(self.residuals) - min(self.residuals)
+
+    @property
+    def period_err_ppm(self) -> float:
+        """The fitted half bit against the nominal one, in parts per million."""
+        return 1e6 * (self.period / self.halfbit_s - 1.0)
+
+
+def fit_grid(times, indices, halfbit: float, *, rising=None) -> GridFit:
+    """The least-squares line through ``(indices, times)``: the grid's offset
+    ``t0`` and its period, which stands for the clock's frequency offset.
+    ``rising`` marks the rising crossings, for :attr:`GridFit.rise_mean`
+    and :attr:`GridFit.fall_mean`."""
+    if len(times) != len(indices) or len(times) < 2:
+        raise WaveformError(f"the grid fit needs as many times as indices, at least two: {len(times)} and {len(indices)}")
+    n = len(times)
+    sg, st = sum(indices), sum(times)
+    sgg = sum(g * g for g in indices)
+    sgt = sum(g * x for g, x in zip(indices, times, strict=True))
+    if n * sgg == sg * sg:
+        raise WaveformError("the grid fit needs crossings on at least two half-bits")
+    period = (n * sgt - sg * st) / (n * sgg - sg * sg)
+    t0 = (st - period * sg) / n
+    residuals = tuple(x - (t0 + period * g) for g, x in zip(indices, times, strict=True))
+    return GridFit(t0, period, residuals, halfbit_s=halfbit,
+                   rise_mean=_mean(r for r, up in zip(residuals, rising, strict=True) if up) if rising is not None else None,
+                   fall_mean=_mean(r for r, up in zip(residuals, rising, strict=True) if not up) if rising is not None else None)
+
+
+def centre_grid(times, indices, halfbit: float, *, rising=None) -> GridFit:
+    """:func:`fit_grid` with the period held at the nominal half bit: only
+    the grid's offset is fitted, so a frequency offset stays in the
+    residuals."""
+    if len(times) != len(indices) or not times:
+        raise WaveformError(f"the grid needs as many times as indices, at least one: {len(times)} and {len(indices)}")
+    t0 = sum(x - g * halfbit for g, x in zip(indices, times, strict=True)) / len(times)
+    residuals = tuple(x - (t0 + g * halfbit) for g, x in zip(indices, times, strict=True))
+    return GridFit(t0, halfbit, residuals, halfbit_s=halfbit,
+                   rise_mean=_mean(r for r, up in zip(residuals, rising, strict=True) if up) if rising is not None else None,
+                   fall_mean=_mean(r for r, up in zip(residuals, rising, strict=True) if not up) if rising is not None else None)
+
+
+@dataclass
+class Timing10:
+    """What :func:`measure_frame_timing` / :func:`measure_pulse_timing` found
+    in a 10BASE-TX differential waveform.
+
+    ``bursts`` are :func:`stream_edges`' lists; ``frame`` the one with data
+    edges (``None`` if there is none); ``pulses`` the bursts that are single
+    excursions from idle to idle. ``schedule`` is the frame's nominal data
+    crossings ``(time, half-bit index)`` from the stimulus, ``n_scheduled``
+    how many it names, ``skew`` each measured crossing's offset from its
+    nominal time, ``enter_skew`` / ``leave_skew`` the frame's two idle edges'
+    50 % crossings' offsets from theirs, ``fit`` the grid with the frequency
+    removed and ``centred`` the same with only the offset removed."""
+
+    samples: int
+    t_start: float
+    t_end: float
+    levels: list[float]
+    bursts: list[list[StreamEdge]]
+    frame: list[StreamEdge] | None = None
+    pulses: list[Pulse] = field(default_factory=list)
+    schedule: list[tuple[float, float]] = field(default_factory=list)
+    n_scheduled: int = 0
+    skew: list[float] = field(default_factory=list)
+    enter_skew: float | None = None
+    leave_skew: float | None = None
+    fit: GridFit | None = None
+    centred: GridFit | None = None
+
+    @property
+    def edges(self) -> list[StreamEdge]:
+        return [edge for burst in self.bursts for edge in burst]
+
+    def of(self, kind: str) -> list[StreamEdge]:
+        return [edge for edge in self.edges if edge.kind == kind]
+
+    def durations(self, kind: str, rising: bool | None = None) -> list[float]:
+        return [edge.duration for edge in self.of(kind) if rising is None or edge.rising == rising]
+
+    @property
+    def data(self) -> list[StreamEdge]:
+        """The frame's data crossings, or every data edge when there is no frame bounded by idle."""
+        return self.of("data") if self.frame is None else [edge for edge in self.frame if edge.kind == "data"]
+
+
+def _pulses(bursts, t, v) -> list[Pulse]:
+    out = []
+    for burst in bursts:
+        if [edge.kind for edge in burst] != ["enter", "leave"]:
+            continue
+        enter, leave = burst
+        first = bisect.bisect_left(t, enter.edge.t_start)
+        last = bisect.bisect_right(t, leave.edge.t_end)
+        out.append(Pulse(enter.edge.v_to, enter.edge.t_mid, leave.edge.t_mid, enter.duration, leave.duration,
+                         max(abs(x) for x in v[first:last])))
+    return out
+
+
+def measure_frame_timing(t, v, limits: LimitsTiming, schedule, *, levels=None) -> Timing10:
+    """The row 15 timing of one 10BASE-TX frame: every edge of the burst that
+    carries data, and the data crossings against ``schedule`` -- the
+    stimulus's nominal ``(launch time, kind)`` edges, ``enter`` at the frame's
+    first half bit, ``data`` at each half-bit boundary where the level
+    changes and ``leave`` where the line is released. The half-bit index of a
+    data crossing is its nominal time's distance from the ``enter`` edge's,
+    in half bits; the grid is fitted to the measured 50 % crossings with
+    :func:`fit_grid` and, for comparison, with :func:`centre_grid`. A crossing
+    farther from its nominal time than ``limits.skew_s`` is reported through
+    ``skew`` for the grade to refuse. ``levels`` override the trace's own two
+    (bottom, top)."""
+    _check_waveform("waveform", t, v)
+    lv = nominal_levels(v, 2) if levels is None else [float(x) for x in levels]
+    # A flat trace has no two levels to find edges between: nothing is found,
+    # and the grade says so rather than raising.
+    bursts = [] if lv[1] <= lv[0] else stream_edges(t, v, levels=lv, band=limits.band, low_pct=limits.low_pct, high_pct=limits.high_pct,
+                                                    min_idle=limits.idle_s)
+    frames = [burst for burst in bursts if any(edge.kind == "data" for edge in burst)]
+    m = Timing10(len(t), t[0], t[-1], lv, bursts, frames[0] if len(frames) == 1 else None)
+    m.pulses = _pulses(bursts, t, v)
+    enter = [when for when, kind in schedule if kind == "enter"]
+    data = [(when, kind) for when, kind in schedule if kind == "data"]
+    m.n_scheduled = len(data)
+    if m.frame is None or len(enter) != 1 or not data:
+        return m
+    indices = []
+    for when, _ in data:
+        g = (when - enter[0]) / limits.halfbit_s
+        if abs(g - round(g)) > 1e-6:
+            raise WaveformError(f"the schedule launches a data edge at {when!r}, not on the half-bit grid")
+        indices.append(int(round(g)))
+    m.schedule = list(zip([when for when, _ in data], indices, strict=True))
+    measured = m.data
+    m.skew = [edge.edge.t_mid - when for edge, (when, _) in zip(measured, m.schedule, strict=False)]
+    enters = [edge for edge in m.frame if edge.kind == "enter"]
+    leaves = [edge for edge in m.frame if edge.kind == "leave"]
+    m.enter_skew = enters[0].edge.t_mid - enter[0] if enters else None
+    leave = [when for when, kind in schedule if kind == "leave"]
+    m.leave_skew = leaves[0].edge.t_mid - leave[0] if leaves and len(leave) == 1 else None
+    if len(measured) == len(indices) and len(measured) >= 2:
+        times = [edge.edge.t_mid for edge in measured]
+        rising = [edge.rising for edge in measured]
+        m.fit = fit_grid(times, indices, limits.halfbit_s, rising=rising)
+        m.centred = centre_grid(times, indices, limits.halfbit_s, rising=rising)
+    return m
+
+
+def measure_pulse_timing(t, v, limits: LimitsTiming, *, levels=None) -> Timing10:
+    """The row 15 timing of a trace of link pulses: each pulse's two edges
+    and its width (see :class:`Pulse`). ``levels`` override the trace's own
+    two: a trace that only goes up rests at its bottom level, so the idle
+    has to be named as the middle of ``(bottom, top)``."""
+    _check_waveform("waveform", t, v)
+    lv = nominal_levels(v, 2) if levels is None else [float(x) for x in levels]
+    bursts = [] if lv[1] <= lv[0] else stream_edges(t, v, levels=lv, band=limits.band, low_pct=limits.low_pct, high_pct=limits.high_pct,
+                                                    min_idle=limits.idle_s)
+    m = Timing10(len(t), t[0], t[-1], lv, bursts)
+    m.pulses = _pulses(bursts, t, v)
+    return m
+
+
+@dataclass
+class VerdictTiming:
+    """:func:`grade_10baset_timing` of one waveform against :class:`LimitsTiming`."""
+
+    passed: bool
+    failures: list[str] = field(default_factory=list)
+    metrics: Timing10 | None = None
+    limits: LimitsTiming | None = None
+
+    @property
+    def limits_status(self) -> str:
+        return self.limits.status if self.limits is not None else "unspecified"
+
+    def as_dict(self) -> dict:
+        m, fit, centred = self.metrics, None if self.metrics is None else self.metrics.fit, None if self.metrics is None else self.metrics.centred
+        kinds = {}
+        for kind in ("data", "enter", "leave"):
+            rises, falls = m.durations(kind, True), m.durations(kind, False)
+            kinds[kind] = {"n": len(rises) + len(falls), "n_rise": len(rises), "n_fall": len(falls),
+                           "rise_min_s": min(rises, default=None), "rise_max_s": max(rises, default=None),
+                           "fall_min_s": min(falls, default=None), "fall_max_s": max(falls, default=None)}
+        return {
+            "passed": self.passed,
+            "failures": list(self.failures),
+            "limits_status": self.limits_status,
+            "metrics": None if m is None else {
+                "samples": m.samples, "t_start": m.t_start, "t_end": m.t_end, "levels": list(m.levels),
+                "bursts": len(m.bursts), "n_scheduled": m.n_scheduled,
+                "frame_bounded": m.frame is not None and [e.kind for e in m.frame][0] == "enter" and [e.kind for e in m.frame][-1] == "leave",
+                "edges": kinds,
+                "skew_min_s": min(m.skew, default=None), "skew_max_s": max(m.skew, default=None),
+                "enter_skew_s": m.enter_skew, "leave_skew_s": m.leave_skew,
+                "fit": None if fit is None else {"t0_s": fit.t0, "period_s": fit.period, "period_err_ppm": fit.period_err_ppm,
+                                                 "n": fit.n, "jitter_pp_s": fit.jitter_pp,
+                                                 "residual_min_s": min(fit.residuals), "residual_max_s": max(fit.residuals),
+                                                 "rise_mean_s": fit.rise_mean, "fall_mean_s": fit.fall_mean},
+                "centred": None if centred is None else {"t0_s": centred.t0, "jitter_pp_s": centred.jitter_pp},
+                "pulses": [{"level": p.level, "t_enter": p.t_enter, "t_leave": p.t_leave, "width": p.width,
+                            "enter_s": p.enter_s, "leave_s": p.leave_s, "peak_v": p.peak} for p in m.pulses],
+            },
+        }
+
+
+def _edge_timing_failures(edges: list[StreamEdge], kind: str, limits: LimitsTiming, row: str) -> list[str]:
+    out = []
+    for edge in edges:
+        bound, name = (limits.rise_max_s, "rise") if edge.rising else (limits.fall_max_s, "fall")
+        if edge.duration > bound:
+            out.append(f"{row}{kind} {name} time {_fmt_seconds(edge.duration)} at t={_fmt_seconds(edge.edge.t_low)} "
+                       f"outside [0 ns, {_fmt_seconds(bound)}]")
+    return out
+
+
+def grade_10baset_timing(metrics: Timing10, limits: LimitsTiming) -> VerdictTiming:
+    """Row 15: every edge's rise and fall time within the bound, the frame's
+    data crossings as many as the schedule launches and each near its nominal
+    time, and their peak-to-peak jitter about the fitted grid within the
+    bound; a pulse trace must hold the expected link pulses."""
+    row = f"row {limits.row}: "
+    failures: list[str] = []
+    expecting_frame = metrics.n_scheduled > 0
+    if expecting_frame:
+        data = metrics.data
+        if metrics.frame is None:
+            failures.append(f"{row}no burst with data edges bounded by idle was found (flat, truncated or never idle trace)")
+        else:
+            kinds = [edge.kind for edge in metrics.frame]
+            if kinds[0] != "enter" or kinds[-1] != "leave":
+                failures.append(f"{row}the frame is not bounded by idle on both sides: its edges start with {kinds[0]} and end with {kinds[-1]}")
+        if len(data) < limits.min_crossings:
+            failures.append(f"{row}only {len(data)} data crossing(s), at least {limits.min_crossings} expected (flat, idle or truncated waveform)")
+        if len(data) != metrics.n_scheduled:
+            failures.append(f"{row}{len(data)} data crossing(s) in the trace, {metrics.n_scheduled} in the schedule")
+        far = [(edge.edge.t_mid, skew) for edge, skew in zip(data, metrics.skew, strict=False) if abs(skew) > limits.skew_s]
+        failures += [f"{row}data crossing at t={_fmt_seconds(when)} is {_fmt_seconds(abs(skew))} from its nominal time, "
+                     f"more than {_fmt_seconds(limits.skew_s)}: the trace is not the scheduled pattern"
+                     for when, skew in far]
+        if metrics.fit is None:
+            if not failures:
+                failures.append(f"{row}jitter not measured: the data crossings do not match the schedule")
+        elif metrics.fit.jitter_pp > limits.jitter_max_s:
+            failures.append(f"{row}jitter {_fmt_seconds(metrics.fit.jitter_pp)} peak-to-peak over {metrics.fit.n} data crossings "
+                            f"about the fitted grid (half bit {_fmt_seconds(metrics.fit.period)}, "
+                            f"{metrics.fit.period_err_ppm:+.4g} ppm) outside [0 ns, {_fmt_seconds(limits.jitter_max_s)}]")
+        for kind in ("data", "enter", "leave"):
+            failures += _edge_timing_failures(metrics.of(kind), kind, limits, row)
+    else:
+        if len(metrics.pulses) < limits.min_pulses:
+            failures.append(f"{row}only {len(metrics.pulses)} link pulse(s) scored, at least {limits.min_pulses} expected "
+                            "(missing, merged, or not bounded by idle)")
+        for kind in ("enter", "leave"):
+            failures += _edge_timing_failures(metrics.of(kind), f"link pulse {kind}", limits, row)
+    return VerdictTiming(passed=not failures, failures=failures, metrics=metrics, limits=limits)
+
+
+# ---------------------------------------------------------------------------
 # trim sweep (row 10)
 # ---------------------------------------------------------------------------
 
