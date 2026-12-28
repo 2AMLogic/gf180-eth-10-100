@@ -19,7 +19,7 @@ estimates are used as evidence.
 Each group is one request split into jobs of ``UNITS_PER_JOB`` decks, each deck
 on its own worker, so no job outlasts the fleet's whole-job ceiling: a deck
 takes about 40 s per simulated microsecond, and the 3400 s unit timeout admits
-the 0.9 V start's 55 us and the tighter-tolerance jitter control.
+the 0.9 V start's 71 us and the tighter-tolerance jitter control.
 """
 
 from __future__ import annotations

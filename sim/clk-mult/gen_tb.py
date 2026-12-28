@@ -78,7 +78,8 @@ PERIOD_TOL_PPM = 500.0
 LOCK_TOL = 3.5e-9      # pump pulse width that still counts as unlocked
 T_STEP = 20e-6         # reference phase step of the near-lock bench (the TT loop locks in about 7 us
                        # from its clamp, which sits 0.1 V under the lock point)
-T_STEP_SLOW = 42e-6    # ... of the 0.9 V start: about 1 V of pump slew, then the pull-in
+T_STEP_SLOW = 52e-6    # ... of the 0.9 V start: about 1 V of pump slew, then the pull-in (it locked
+                       # at 41 us, record 20261228-195347-671acc1, so the step leaves the hold)
 LOCK_HOLD = 5e-6       # a sustained L4 interval of this length before the step defines lock
 STEP = 1.5e-9
 N_PRE = 64             # comparison cycles read before the step
