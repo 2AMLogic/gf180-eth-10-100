@@ -635,7 +635,7 @@ def test_staging_refuses_uncommitted_dut_bytes(tmp_path, monkeypatch):
     subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
                     "commit", "--no-gpg-sign", "-qm", "Pin the DUT"], cwd=repo, check=True)
     modified = design / PLL.name
-    modified.write_text(modified.read_text().replace("w=25u", "w=50u", 1))
+    modified.write_text(modified.read_text().replace("w=80u", "w=50u", 1))
     assert modified.read_bytes() != PLL.read_bytes()
     monkeypatch.setattr(campaign, "REPO", repo)
     monkeypatch.setattr(campaign, "SIM", sim)
