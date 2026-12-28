@@ -40,7 +40,15 @@ NS = 1e-9
 A = 2.5
 HB = 50 * NS
 IVERILOG = shutil.which("iverilog") and shutil.which("vvp")
-needs_iverilog = pytest.mark.skipif(not IVERILOG, reason="needs Icarus (iverilog, vvp) to run the encoder")
+
+
+def needs_iverilog(test):
+    """A test that runs the encoder in Icarus: marked ``iverilog``, the
+    selection the CI job with Icarus runs (tools/run_cocotb_ci.py, where a
+    skip is a failure), and skipped, with the reason, where Icarus is
+    missing. The unit-test job has no Icarus and skips it."""
+    test = pytest.mark.skipif(not IVERILOG, reason="needs Icarus (iverilog, vvp) to run the encoder")(test)
+    return pytest.mark.iverilog(test)
 
 
 # ---------------------------------------------------------------------------
@@ -563,6 +571,21 @@ def test_the_committed_fragments_are_what_the_encoders_output_is_now(monkeypatch
     for bench, experiment in campaign.gb.BENCHES.items():
         tb = campaign.tb_mod.load(campaign.SIM / experiment / "testbench")
         assert campaign.st.parse_fragment(tb.netlist.read_text()) == campaign.gb.pattern(bench)[0], bench
+
+
+@needs_iverilog
+def test_the_committed_benches_are_what_the_generator_writes(monkeypatch, tmp_path):
+    """The five committed fragments and manifests are what
+    sim/tx-edge-10baset/gen_benches.py writes -- its main(), run now into a
+    scratch tree -- so none was edited by hand, and none was left behind by
+    a change to the generator or to sim/tx-line-driver/gen_benches.py, whose
+    sink probes the manifests carry (issue #160)."""
+    monkeypatch.setattr(gb, "SIM", tmp_path)
+    gb.main()
+    written = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("testbench/*"))
+    assert written == sorted(f"tx-edge-{name}/testbench/{f}" for name in (*st.PATTERNS, "link") for f in ("tb.json", f"tx_edge_{name}.spice"))
+    for rel in written:
+        assert (tmp_path / rel).read_text() == (SIM / rel).read_text(), f"{rel} is not what sim/tx-edge-10baset/gen_benches.py writes; re-run it"
 
 
 def test_the_manifest_checks_every_sink_terminal_it_measures():

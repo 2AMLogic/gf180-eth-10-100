@@ -1,12 +1,12 @@
-"""Verdicts for the CI runner's negative control."""
+"""Verdicts for the CI runner's negative control and its pytest runs."""
 
 from pathlib import Path
 
 import pytest
 
 from tools.run_cocotb_ci import (
-    BROKEN_REQUEST, PLANTED_FAULTS, REGRESSIONS, SKIP_EXIT, TOP_MISMATCH, TOP_QUIET_TESTS, TOP_REQUEST,
-    TOP_TESTCASE, planted_fault_verdict, summarize,
+    BROKEN_REQUEST, ICARUS_SELECTION, ICARUS_TESTS, PLANTED_FAULTS, REGRESSIONS, SKIP_EXIT, TOP_MISMATCH,
+    TOP_QUIET_TESTS, TOP_REQUEST, TOP_TESTCASE, report_verdict, summarize,
 )
 
 
@@ -24,7 +24,7 @@ def test_planted_faults_pass_only_when_every_test_ran(tmp_path, capsys, report, 
     path = tmp_path / "results.xml"
     if report is not None:
         path.write_text(f"<testsuites><testsuite>{report}</testsuite></testsuites>")
-    assert planted_fault_verdict(path) == expected_status
+    assert report_verdict(path, "planted faults") == expected_status
     out = capsys.readouterr().out
     assert ("planted faults: OK (2 passed)" if expected_status == 0 else "planted faults: FAIL") in out
 
@@ -37,15 +37,35 @@ def test_planted_faults_name_the_tests_that_did_not_pass(tmp_path, capsys):
         '<testcase name="test_b"><failure type="AssertionError" message="x"/></testcase>'
         '<testcase name="test_c"/></testsuite></testsuites>'
     )
-    assert planted_fault_verdict(path) == 1
+    assert report_verdict(path, "planted faults") == 1
     out = capsys.readouterr().out
     assert "planted faults: test_a: FAIL" in out and "planted faults: test_b: FAIL" in out
     assert "planted faults: FAIL (2 of 3 skipped, failed or errored)" in out
 
 
+def test_the_verdict_of_a_run_is_reported_under_its_own_name(tmp_path, capsys):
+    """The Icarus-gated unit tests get the same verdict, under their name."""
+    path = tmp_path / "results.xml"
+    path.write_text('<testsuites><testsuite><testcase name="test_a">'
+                    '<skipped type="pytest.skip" message="needs Icarus (iverilog, vvp) to run the encoder"/>'
+                    '</testcase></testsuite></testsuites>')
+    assert report_verdict(path, "icarus tests") == 1
+    out = capsys.readouterr().out
+    assert "icarus tests: test_a: FAIL (skipped, failed or errored)" in out and "icarus tests: FAIL (1 of 1" in out
+    assert "planted faults" not in out
+
+
 def test_the_planted_fault_run_selects_the_simulator_regressions_without_klt():
     assert REGRESSIONS.name == "test_run_cocotb.py" and REGRESSIONS.is_file()
     assert PLANTED_FAULTS[:2] == ("-m", "simulator") and "not passes_through_klt" in PLANTED_FAULTS
+
+
+def test_the_icarus_run_selects_the_iverilog_tests_of_the_sim_suite():
+    """The Icarus-gated unit tests are selected by their marker over the whole
+    sim suite, so a test that gains the marker runs in the job that has
+    Icarus without a change here."""
+    assert ICARUS_TESTS.is_dir() and ICARUS_TESTS.parent.name == "sim"
+    assert ICARUS_SELECTION == ("-m", "iverilog")
 
 
 @pytest.mark.parametrize(

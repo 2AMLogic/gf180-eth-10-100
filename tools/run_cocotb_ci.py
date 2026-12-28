@@ -1,6 +1,7 @@
 """Run every committed cocotb request the way CI must: a skip is a failure.
 
     python3 tools/run_cocotb_ci.py [--request PATH ...] [--negative-control]
+                                   [--planted-faults] [--icarus-tests]
 
 For each ``verification/request-*.json`` that git tracks (or for the
 requests named), run ``verification/run_cocotb.py`` with its own build and
@@ -26,9 +27,17 @@ plants one fault in the RTL or the test-only top and requires its bench to
 fail on exactly the tests that look at that behaviour, with the clean tree
 passing the same scratch path. The exit is ``1`` when any of them is
 skipped -- a missing prerequisite skips them, as it skips a request. The
-``klt`` pass-through tests are left out, as they need ``klt``. Standard
-library only; the interpreter running this script needs ``cocotb``,
-``pytest`` and the simulator on PATH for this option.
+``klt`` pass-through tests are left out, as they need ``klt``.
+
+``--icarus-tests`` then runs the unit tests of ``sim/tests`` marked
+``iverilog`` -- the row 15 benches' committed-equals-generated guard and
+the encoder checks, which the unit-test job skips for want of Icarus -- in
+the job that has it, and requires each to run and pass: the exit is ``1``
+when any is skipped, as it is for a request.
+
+Standard library only; the interpreter running this script needs ``cocotb``
+and the simulator on PATH for ``--planted-faults``, and ``pytest`` for
+either pytest option.
 """
 
 from __future__ import annotations
@@ -167,6 +176,13 @@ EXPECTED_FAILURES = {BROKEN_REQUEST: detected_swap, TOP_REQUEST: detected_top_sw
 REGRESSIONS = ROOT / "verification" / "tests" / "test_run_cocotb.py"
 PLANTED_FAULTS = ("-m", "simulator", "-k", "not passes_through_klt")
 PLANTED_FAULTS_DIR = BUILD_ROOT / "planted-faults"
+#: The unit tests of ``sim/tests`` that need Icarus (``-m iverilog``): the
+#: row 15 benches' committed-equals-generated guard and the encoder checks.
+#: The unit-test job installs no Icarus and skips them; this job has it, and
+#: here a skip is a failure, as a request's is (issue #160).
+ICARUS_TESTS = ROOT / "sim" / "tests"
+ICARUS_SELECTION = ("-m", "iverilog")
+ICARUS_TESTS_DIR = BUILD_ROOT / "icarus-tests"
 
 
 def summarize(verdicts: dict[str, int], expecting_failure, build_root: Path = BUILD_ROOT) -> int:
@@ -197,42 +213,55 @@ def summarize(verdicts: dict[str, int], expecting_failure, build_root: Path = BU
     return 1 if bad else 0
 
 
-def planted_fault_verdict(report: Path) -> int:
-    """Print the verdict of the planted-fault regressions from their junit
-    ``report``: ``0`` when at least one test ran and none was skipped,
-    failed or errored; ``1`` otherwise, naming each."""
+def report_verdict(report: Path, label: str) -> int:
+    """Print the verdict of a pytest run from its junit ``report``, ``label``
+    naming it in what is printed: ``0`` when at least one test ran and none
+    was skipped, failed or errored; ``1`` otherwise, naming each."""
     try:
         root = ET.parse(report).getroot()
     except (OSError, ET.ParseError):
-        print("planted faults: FAIL (no report: pytest did not run)")
+        print(f"{label}: FAIL (no report: pytest did not run)")
         return 1
     cases = root.findall(".//testcase")
     bad = {case.get("name") for case in cases
            if any(case.find(tag) is not None for tag in ("skipped", "failure", "error"))}
     for name in sorted(bad):
-        print(f"planted faults: {name}: FAIL (skipped, failed or errored)")
+        print(f"{label}: {name}: FAIL (skipped, failed or errored)")
     if not cases:
-        print("planted faults: FAIL (no test ran)")
+        print(f"{label}: FAIL (no test ran)")
         return 1
-    print(f"planted faults: OK ({len(cases)} passed)" if not bad
-          else f"planted faults: FAIL ({len(bad)} of {len(cases)} skipped, failed or errored)")
+    print(f"{label}: OK ({len(cases)} passed)" if not bad
+          else f"{label}: FAIL ({len(bad)} of {len(cases)} skipped, failed or errored)")
     return 1 if bad else 0
 
 
-def planted_faults(work: Path = PLANTED_FAULTS_DIR) -> int:
-    """Run the planted-fault regressions under ``work``; their verdict."""
+def pytest_run(selection: tuple[str, ...], target: Path, work: Path, label: str) -> int:
+    """Run pytest over ``target`` with ``selection`` (its ``-m`` and ``-k``
+    arguments) under ``work`` from the repository root, print its output and
+    return :func:`report_verdict` on the report it writes."""
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
     proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *PLANTED_FAULTS,
-         f"--junitxml={work / 'results.xml'}", str(REGRESSIONS)],
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", *selection,
+         f"--junitxml={work / 'results.xml'}", str(target)],
         cwd=ROOT, capture_output=True, text=True, errors="replace", check=False,
     )
     output = (proc.stdout + proc.stderr).rstrip()
     if output:
         print(output)
-    return planted_fault_verdict(work / "results.xml")
+    return report_verdict(work / "results.xml", label)
+
+
+def planted_faults(work: Path = PLANTED_FAULTS_DIR) -> int:
+    """Run the planted-fault regressions under ``work``; their verdict."""
+    return pytest_run(PLANTED_FAULTS, REGRESSIONS, work, "planted faults")
+
+
+def icarus_tests(work: Path = ICARUS_TESTS_DIR) -> int:
+    """Run the Icarus-gated unit tests of ``sim/tests`` under ``work``; their
+    verdict."""
+    return pytest_run(ICARUS_SELECTION, ICARUS_TESTS, work, "icarus tests")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -244,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--planted-faults", action="store_true",
                         help="also run the planted-fault regressions of verification/tests/test_run_cocotb.py "
                              "(a skip is a failure)")
+    parser.add_argument("--icarus-tests", action="store_true",
+                        help="also run the unit tests of sim/tests marked iverilog (a skip is a failure)")
     args = parser.parse_args(argv)
 
     requests = args.request or committed_requests()
@@ -271,6 +302,8 @@ def main(argv: list[str] | None = None) -> int:
     code = summarize(verdicts, expecting, BUILD_ROOT)
     if args.planted_faults:
         code = planted_faults() or code
+    if args.icarus_tests:
+        code = icarus_tests() or code
     return code
 
 
