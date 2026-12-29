@@ -809,7 +809,7 @@ def jitter_record(results: dict, identifier: str | None = None) -> str:
               "The ss decks run at reltol 1e-4: at 1e-3 the simulator stopped 8 to 11 us "
               "into the pull-in with a timestep too small at the pump output node (jobs "
               "klt-sim-6520c702a502, the first launch).", "",
-              "| unit | seed | reltol | max step (ps) | noise σ (A) | window p-p (ps) | rms (ps) | "
+              "| unit | seed | reltol | max step (ps) | thermal σ (A) | window p-p (ps) | rms (ps) | "
               "cycle rms (ps) | fitted period offset (ps) | L4 period error (ppm) | "
               "max phase error (ns) | slip violations | VCTL (V) | verdict |", "|" + "---|" * 14]
     for uid in expected_units("jitter", results):

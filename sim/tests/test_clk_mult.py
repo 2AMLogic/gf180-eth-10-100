@@ -1278,10 +1278,10 @@ def test_the_jitter_record_names_each_reading_under_its_own_heading(tmp_path, mo
             cells = [c.strip() for c in line.strip("|").split("|")]
             rows[cells[0]] = cells
     heading = rows["unit"]
-    assert len(heading) == 14 and heading[4:7] == ["noise σ (A)", "window p-p (ps)", "rms (ps)"]
+    assert len(heading) == 14 and heading[4:7] == ["thermal σ (A)", "window p-p (ps)", "rms (ps)"]
     assert all(len(cells) == 14 for uid, cells in rows.items() if uid.startswith(("jit_", "floor_")))
     nominal, floor = rows["jit_ff_-40c_3.63v_r1"], rows["floor_tt_27c_3.30v"]
-    assert nominal[1:8] == ["131001", "0.001", "50", "1.178e-07", "353.8", "53.6", "0"]
+    assert nominal[1:8] == ["131001", "0.001", "50", "9.953e-08", "353.8", "53.6", "0"]
     assert nominal[10:13] == ["9.551", "0", "0"]
     assert nominal[13] == "locked min=1 (got 0); jit8_pp max=3.000000e-10 (got 3.538185e-10)"
     assert floor[13] == "locked min=1 (got 0)"
