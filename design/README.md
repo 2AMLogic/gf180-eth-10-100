@@ -265,11 +265,11 @@ each length, and every code fails at 100 m (their eyes differ).
 
 - `bias_gen.sch` -- ports `avdd vss vref mode10 iref100 iref10 irx
   rtrim0..rtrim4`. An OTA drives a cascoded `pfet_03v3` master until the
-  voltage across `RREF` equals `vref`, so the unit current is `vref / R` =
-  50 uA and the reference sees one MOS gate. Outputs are unit ratios: 48
-  (`iref100`, 2.4 mA), 120 (`iref10`, 6.0 mA), 1 (`irx`, 50 uA). `mode10`
-  puts the unused output's cascode gate at `avdd`. The OTA tail has its own
-  resistor, so the loop has no self-biased zero-current state.
+  voltage across `RREF` equals `vref`, for a nominal unit current of
+  `vref / R` = 50 uA. The reference sees one MOS gate. The output ratios are
+  48 for `iref100` (2.4 mA), 120 for `iref10` (6.0 mA) and 1 for `irx`
+  (50 uA). `mode10` puts the unused output's cascode gate at `avdd`. The OTA
+  tail has its own resistor to keep the OTA biased at zero master current.
 - The reference is the sibling `gf180-bandgap`, pinned in `reuse.lock.json`
   (DR-0001 D12). The upstream netlist is committed verbatim under
   `third_party/`; `gen_bandgap_include.py` derives the includable
@@ -289,20 +289,24 @@ each length, and every code fails at 100 m (their eyes differ).
   `ppolyf_u` base (2 um x 102 um) in series with five binary-weighted
   segments (437.5 ohm x 1 / 2 / 4 / 8 / 16, 2 um wide, 2.09 to 38.6 um
   long), each shorted by a `nfet_03v3` shunt (40 um / 0.3 um) on its bit of
-  the 5-bit code `rtrim`. A high bit shorts its segment, so the current rises
-  monotonically with the code from 0.75x nominal (code 0, every segment in)
-  to 1.31x (code 31) at the typical sheet; one code per process case, chosen
-  at 27 C / 3.30 V as the one nearest 2.4 mA and held (18 at tt, 5 at ff, 27
-  at ss in the op bench), brings `iref100` within a half step of nominal
-  everywhere. `rtrim` resets to 0, the lowest current. Every bench drives the
-  bits from one harness parameter, `rtrim`; the loop itself is unchanged.
+  the 5-bit code `rtrim`. Each high bit shunts its segment. Ideal switches
+  and a 1.2 V reference give sizing estimates of 0.751x and 1.304x nominal
+  at codes 0 and 31. At tt / 27 C / 3.30 V, the schematic sweep measured
+  1.807 and 3.105 mA (0.753x and 1.294x of 2.4 mA), with finite shunt
+  resistance at code 31. All nine process sweeps were monotonic. The op
+  bench selects the code nearest 2.4 mA at 27 C / 3.30 V (18 at tt, 5 at
+  ff, 27 at ss). At these calibration points, the measured residuals span
+  -0.836 to +0.862 %. With each selected code held over M81, `iref100`
+  spans 2.358 to 2.421 mA. `rtrim` resets to 0, the lowest current. The
+  benches drive the five bits from the harness parameter `rtrim`.
 - Regenerate with `python3 gen_bias_gen.py`, then the `klt netlist` commands
   above on `bias_gen.sch`, output `netlist/bias_gen.spice`.
 - Evidence: `sim/bias-gen/records/` (benches `sim/bias-*/`, run with
   `sim/bias-gen/campaign.py`).
 
-Measured so far at tt / 27 C / 3.30 V only; **the M81 campaign is pending**
-(the batch fleet admitted none of its jobs):
+Earlier measurements with the untrimmed generator at tt / 27 C / 3.30 V
+(issue #65). Startup, dead-state recovery and equilibrium measurements
+remain pending on the trimmed generator:
 
 - 2.400 mA, 6.001 mA and 50.0 uA into the three consumers. The generator and
   bandgap overhead beside the delivered currents is under 0.3 mA of supply

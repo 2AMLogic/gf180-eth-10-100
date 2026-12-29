@@ -130,10 +130,62 @@ def test_a_non_monotonic_sweep_is_reported_and_selects_no_code():
 
     # with no tt code the RX unit ran at the reset code: nothing is "provisioned"
     units = {f"bias-gen-op_{point.corner_id}": unit("tt", bad),
-             f"bias-rx-ac_{point.corner_id}": {"params": {"rtrim": campaign.RTRIM_RESET}, "measurements": {"v_st": 0.445}}}
+             f"bias-rx-ac_{point.corner_id}": {"experiment": "bias-rx-ac", "point": point.as_dict(),
+                                              "params": {"rtrim": campaign.RTRIM_RESET}, "measurements": {"v_st": 0.445}}}
     lines = campaign.reset_lines(units)
     assert row(lines, "v_st")[1:] == ["0.445", "n/a"]
-    assert row(lines, "irx from the op bench's sweep, uA")[2] == "n/a"
+    assert row(lines, "irx from the op bench's sweep, uA")[1:] == ["41.67", "n/a"]
+
+
+def test_record_labels_typical_local_traffic_and_reads_reset_current_from_the_op_sweep():
+    record = SIM / "bias-gen/records/20261229-084701-0b8c5d8.json"
+    data = json.loads(record.read_text())
+    units, codes = data["units"], data["codes"]
+    references = campaign.traffic_reference_codes(units)
+
+    traffic = campaign.traffic_lines(units, codes, references)
+    typical = campaign.typical_lines(units, codes, references)
+    reset = campaign.reset_lines(units)
+    description = "amplitude code 32, rtrim 18 (local debug, default amplitude, calibration unverified)"
+    assert "| mlt3 | tt | row9 | 0 / 0 | none |" in traffic
+    assert f"| mlt3 | tt_27c_3.30v | {description} |" in traffic
+    assert f"| 100: measured setup | {description} | not run |" in typical
+    assert "| 10: measured setup | not run | not run |" in typical
+    assert "| quantity | reset code 0 | provisioned code 18 |" in reset
+    assert "| irx from the op bench's sweep, uA | 37.66 | 49.80 |" in reset
+
+    text = record.with_suffix(".md").read_text()
+    for section in (traffic, typical, reset):
+        assert "\n".join(section) in text
+
+
+def test_held_traffic_requires_a_measured_amplitude_pair_and_the_selected_reference():
+    point = campaign.typ_point().as_dict()
+    op = {"point": point, "experiment": "bias-gen-op", "status": "pass",
+          "rtrim_sweep": {"monotonic": True, "code": 18}}
+    trim = {"point": point, "experiment": "bias-tx-trim", "params": {"rtrim": 18},
+            "trim": {"100": {"code": 32}, "10": {"code": 29}}}
+    traffic = {"point": point, "experiment": "bias-tx-mlt3", "status": "pass",
+               "params": {"code100": 32, "rtrim": 18}, "measurements": {"ready": 1},
+               "row9": {"passed": True, "failures": []}}
+    units = {"op": op, f"bias-tx-trim_{point['corner_id']}": trim, "traffic": traffic}
+
+    def counts():
+        lines = campaign.traffic_lines(units, campaign.codes_of(units), campaign.traffic_reference_codes(units))
+        return next(line for line in lines if line.startswith("| mlt3 | tt | row9 |"))
+
+    assert counts() == "| mlt3 | tt | row9 | 1 / 1 | none |"
+    traffic["status"] = "local"
+    assert counts() == "| mlt3 | tt | row9 | 0 / 0 | none |"
+    traffic["status"] = "pass"
+    for key, wrong in (("code100", 31), ("rtrim", 0)):
+        actual = traffic["params"][key]
+        traffic["params"][key] = wrong
+        assert counts() == "| mlt3 | tt | row9 | 0 / 0 | none |"
+        traffic["params"][key] = actual
+
+    trim["params"]["rtrim"] = 0
+    assert counts() == "| mlt3 | tt | row9 | 0 / 0 | none |"
 
 
 def test_row10_removal_is_claimed_only_when_the_real_bias_ff_and_ss_sweeps_ran_and_passed():

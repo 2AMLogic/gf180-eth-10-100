@@ -123,14 +123,15 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   32 reference codes as operating points beside its two mode points, `rcodes`
   reads the 27 C / 3.30 V one of each case into `_build/rcodes.json`, and
   `stage --rcodes` requires all nine codes and holds each over its grid.
-  Omit the file for the initial calibration at reset code 0. The
-  `traffic` group is the real-bias TX traffic over M81 on the held codes. Each
-  launch writes its
-  own output directory, and `collect` reads a unit only from the group's latest
-  one, with a passing report and receipt that match the staged deck and the
-  netlists captured at `stage`, values from the hashed `scalars.txt` output, and
-  quotes the library's sheet resistance only when its stamp is the fleet
-  worker's. Its TX trim and
+  Omit the file for the initial calibration at reset code 0. Stage the
+  `traffic` group with the amplitude codes from `codes` and the reference
+  codes from `rcodes`. The report counts fleet traffic toward held-code
+  coverage when both settings match the nominal sweeps for that process case.
+  Each launch writes its own output directory, and `collect` reads a unit only
+  from the group's latest one, with a passing report and receipt that match
+  the staged deck and the netlists captured at `stage`. It reads values from
+  the hashed `scalars.txt` output and quotes the library's sheet resistance
+  only when its stamp is the fleet worker's. Its TX trim and
   traffic units are graded by `measure/tx_grade.py`, the TX line driver
   campaign's grader, imported as a module; the bias campaign does not load that
   campaign's script. The record's resistor table (`RREF = ratio x vfb / I_out`

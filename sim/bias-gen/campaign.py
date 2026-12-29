@@ -83,6 +83,8 @@ CAPACITY_WAIT_S = 600
 GROUPS = {"bias": (380, 54), "trim": (380, 27), "traffic": (300, 27), "typ": (1500, 10)}
 #: The real-bias TX traffic benches over M81 (rows 9 and 14 with the generator).
 M81_TRAFFIC = {"mlt3": "bias-tx-mlt3", "10baset": "bias-tx-10baset"}
+TRAFFIC_MODE = {"mlt3": "100", "10baset": "10"}
+DEFAULT_AMPLITUDE_CODE = 32
 #: The reference trim (issue #155): the unit current's target through iref100
 #: (48 units).
 I_REF100_NOM = 2.4e-3
@@ -142,10 +144,11 @@ def plan(codes: dict | None, rcodes: dict | None = None) -> list[tuple[str, str,
     return out
 
 
-def codes_for(codes: dict | None, bias: str, corner: str) -> dict[str, int] | None:
-    """The provisioned TX pair of ``corner`` under ``bias``; the nominal pair when nothing is provisioned."""
+def codes_for(codes: dict | None, bias: str, corner: str, *, use_default: bool = True) -> dict[str, int] | None:
+    """Return a valid amplitude pair, optionally using midscale for a missing corner."""
     table = (codes or {}).get(bias, {})
-    pair = table.get(corner, {"100": 32, "10": 32}) if isinstance(table, dict) else None
+    default = {"100": DEFAULT_AMPLITUDE_CODE, "10": DEFAULT_AMPLITUDE_CODE} if use_default else None
+    pair = table.get(corner, default) if isinstance(table, dict) else None
     return pair if isinstance(pair, dict) and all(type(pair.get(m)) is int and 0 <= pair[m] <= 63 for m in ("100", "10")) else None
 
 
@@ -737,21 +740,72 @@ def terminal_lines(units: dict[str, dict]) -> list[str]:
     return L
 
 
-def traffic_lines(units: dict[str, dict]) -> list[str]:
+def traffic_reference_codes(units: dict[str, dict]) -> dict[str, int]:
+    """Selected reference codes also used in the real-bias nominal amplitude sweep."""
+    references = {}
+    for corner, op in calibration_sweeps(units).items():
+        sweep = op["rtrim_sweep"]
+        trim = units.get(f"{TRIM_BENCHES['real']}_{cid(op)}", {})
+        if sweep["monotonic"] and trim.get("params", {}).get("rtrim") == sweep["code"]:
+            references[corner] = sweep["code"]
+    return references
+
+
+def traffic_codes_match(unit: dict, mode: str, bias: str, codes: dict, references: dict) -> bool:
+    """The active amplitude code and, for real bias, reference code match calibration."""
+    corner = unit["point"]["corner"]
+    pair = codes_for(codes, bias, corner, use_default=False)
+    params = unit.get("params", {})
+    return (pair is not None and params.get(f"code{mode}") == pair[mode]
+            and (bias == "ideal" or (corner in references and params.get("rtrim") == references[corner])))
+
+
+def traffic_setup(unit: dict, mode: str, bias: str, codes: dict, references: dict) -> str:
+    if not unit.get("measurements"):
+        return "not run"
+    params = unit.get("params", {})
+    amplitude = params.get(f"code{mode}")
+    settings = f"amplitude code {amplitude}" if amplitude is not None else "amplitude code unavailable"
+    if bias == "real":
+        reference = params.get("rtrim")
+        settings += f", rtrim {reference}" if reference is not None else ", rtrim unavailable"
+    source = "local debug" if unit["status"] == "local" else "fleet"
+    if traffic_codes_match(unit, mode, bias, codes, references):
+        return f"{settings} ({source}, calibrated codes)"
+    pair = codes_for(codes, bias, unit["point"]["corner"], use_default=False)
+    calibration = "calibration unverified"
+    if pair is None and amplitude == DEFAULT_AMPLITUDE_CODE:
+        calibration = f"default amplitude, {calibration}"
+    return f"{settings} ({source}, {calibration})"
+
+
+def traffic_lines(units: dict[str, dict], codes: dict, references: dict) -> list[str]:
     """The real-bias traffic benches over M81 on the held codes: rows 9, 11, 12 and 14 per corner."""
     rows = [u for u in units.values() if u["experiment"] in M81_TRAFFIC.values() and u.get("measurements")]
     if not rows:
         return ["", "## Rows 9, 11, 12 and 14 with the real bias generator on the held codes over M81", "", "No traffic unit returned measurements."]
     L = ["", "## Rows 9, 11, 12 and 14 with the real bias generator on the held codes over M81", "",
-         "Each unit at its process case's TX code (27 C / 3.30 V, from the trim sweep) and reference code. Pass counts over the nine temperature-supply points; every miss is listed with its failures. A unit marked `local` is a single-unit debug run on the dispatch host, not fleet evidence.", "",
+         "Pass counts cover fleet units whose active TX amplitude code and reference code match the process case's 27 C / 3.30 V calibration. Each miss lists its failures.", "",
          "| bench | corner | row | pass / run | misses |", "|---|---|---|---|---|"]
+    diagnostic = []
     for bench, exp in M81_TRAFFIC.items():
+        mode = TRAFFIC_MODE[bench]
+        held = []
+        for u in rows:
+            if u["experiment"] != exp:
+                continue
+            if u["status"] == "pass" and traffic_codes_match(u, mode, "real", codes, references):
+                held.append(u)
+            else:
+                diagnostic.append(f"| {bench} | {cid(u)} | {traffic_setup(u, mode, 'real', codes, references)} |")
         for row in (("row9", "row11", "row12") if bench == "mlt3" else ("row14",)):
             for corner in [c.name for c in resolve_corners(["m81"])]:
-                us = [u for u in rows if u["experiment"] == exp and u["point"]["corner"] == corner and row in u]
+                us = [u for u in held if u["point"]["corner"] == corner and row in u]
                 miss = [f"{u['point']['temp_c']:g} C / {u['point']['vdd']:g} V ({'; '.join(u[row]['failures'])})" for u in us if not u[row]["passed"]]
-                local = sum(u["status"] == "local" for u in us)
-                L.append(f"| {bench} | {corner} | {row} | {sum(u[row]['passed'] for u in us)} / {len(us)}{f' ({local} local)' if local else ''} | {'; '.join(miss) if miss else 'none'} |")
+                L.append(f"| {bench} | {corner} | {row} | {sum(u[row]['passed'] for u in us)} / {len(us)} | {'; '.join(miss) if miss else 'none'} |")
+    if diagnostic:
+        L += ["", "Traffic outside the held-code fleet counts:", "",
+              "| bench | point | measured setup |", "|---|---|---|", *diagnostic]
     return L
 
 
@@ -871,8 +925,9 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
             L.append(f"| {corner} | {mode} | {cell[0]} | {cell[1]} | {mono} |")
     L += row10_lines(by, units)
     L += terminal_lines(units)
-    L += traffic_lines(units)
-    L += typical_lines(units)
+    references = traffic_reference_codes(units)
+    L += traffic_lines(units, codes, references)
+    L += typical_lines(units, codes, references)
     L += reset_lines(units)
     L += ["", "## Units with no measurements", ""]
     empty = [f"- {uid}: {u['status']}" for uid, u in units.items() if not u["measurements"]]
@@ -890,16 +945,21 @@ def reset_lines(units: dict[str, dict]) -> list[str]:
     prov, reset = get("bias-rx-ac"), get("bias-rx-ac-reset")
     if not prov.get("measurements") and not reset.get("measurements"):
         return []
-    sweep = prov.get("rtrim_sweep")
+    sweep = calibration_sweeps(units).get(TYP[0], {}).get("rtrim_sweep")
     code = sweep["code"] if sweep and sweep["monotonic"] else None
-    # plan() gives the "provisioned" units the reset code when tt selects none
-    ran_at_reset = lambda u: u.get("params", {}).get("rtrim") == RTRIM_RESET  # noqa: E731
-    split = lambda r, p: (p, {}) if ran_at_reset(p) else (r, p)  # noqa: E731
-    irx = lambda c: "n/a" if sweep is None or c is None else g(1e6 * sweep["irx"][c])  # noqa: E731
+
+    def split(reset_unit: dict, staged_unit: dict) -> tuple[dict, dict]:
+        staged_code = staged_unit.get("params", {}).get("rtrim")
+        if staged_code == RTRIM_RESET and not reset_unit.get("measurements"):
+            reset_unit = staged_unit
+        return reset_unit, staged_unit if code is not None and staged_code == code else {}
+
+    irx = lambda c: "n/a" if sweep is None or c is None else f"{1e6 * sweep['irx'][c]:.2f}"  # noqa: E731
     reset, shown = split(reset, prov)
+    provisioned = f"provisioned code {code}" if code is not None else "provisioned"
     L = ["", "## RX benches at the reset reference code (tt / 27 C / 3.30 V)", "",
          "The same RX dc/ac and terminal benches with the reference code at its reset value 0 (every segment in: the lowest current) against the provisioned tt code. `irx` is the generator's receive output at each.", "",
-         "| quantity | reset code 0 | provisioned |", "|---|---|---|"]
+         f"| quantity | reset code 0 | {provisioned} |", "|---|---|---|"]
     keys = ("v_st", "v_fp", "v_slicer_ns", "eq_out_cm_v", "eq_gain_dc", "th_sp_in_v", "th_sn_in_v", "i_tail_fol", "i_tail_eq", "i_tail_slicer")
     L.append(f"| irx from the op bench's sweep, uA | {irx(RTRIM_RESET)} | {irx(code)} |")
     for key in keys:
@@ -911,16 +971,18 @@ def reset_lines(units: dict[str, dict]) -> list[str]:
     return L
 
 
-def typical_lines(units: dict[str, dict]) -> list[str]:
+def typical_lines(units: dict[str, dict], codes: dict, references: dict) -> list[str]:
     point = typ_point().corner_id
     get = lambda name: units.get(f"{name}_{point}", {})  # noqa: E731
     g = lambda x: "n/a" if x is None else f"{x:.4g}"  # noqa: E731
     L = ["", "## Typical corner (tt / 27 C / 3.30 V): TX traffic, real against ideal bias", "",
-         "Each bias at its own tt code from the trim sweep; the real bias at the staged tt reference code.", "",
+         "The setup rows give the codes used for each measurement and whether they match calibration. The pass or fail entries are grades for those measurements.", "",
          "| quantity | real | ideal |", "|---|---|---|"]
     mr, mi = get("bias-tx-mlt3"), get("tx-driver-mlt3")
     tr, ti = get("bias-tx-10baset"), get("tx-driver-10baset")
-    L.append(f"| code (100 / 10) | {mr.get('params', {}).get('code100')} / {tr.get('params', {}).get('code10')} | {mi.get('params', {}).get('code100')} / {ti.get('params', {}).get('code10')} |")
+    for mode, real, ideal in (("100", mr, mi), ("10", tr, ti)):
+        L.append(f"| {mode}: measured setup | {traffic_setup(real, mode, 'real', codes, references)} | "
+                 f"{traffic_setup(ideal, mode, 'ideal', codes, references)} |")
     for label, pair, row, key, scale in (
             ("100: +1 peak, V", (mr, mi), "row9", "peak_pos", 1), ("100: -1 peak, V", (mr, mi), "row9", "peak_neg", 1),
             ("100: symmetry, %", (mr, mi), "row11", "symmetry_pct", 1), ("100: rise max, ns", (mr, mi), "row12", "rise_max", 1e9),

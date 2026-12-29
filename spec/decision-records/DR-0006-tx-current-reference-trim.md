@@ -1,9 +1,9 @@
 # DR-0006: TX current reference — a switched reference resistor provisioned per process case
 
-- **Status**: proposed — schematic measurements of the trimmed generator
-  recorded on #155 (2026-12-29). Not yet shown: row 10 under mismatch Monte
-  Carlo and on an extracted netlist, and the receive path at the reset code
-  over the grid (see "Consequences").
+- **Status**: proposed. Issue #155 has schematic measurements of the
+  trimmed generator (2026-12-29). The full M81 row 10 sweep, mismatch
+  Monte Carlo, extracted verification and receive-path qualification
+  at the reset code remain open.
 - **Date**: 2026-12-29
 - **Proposed in**: issue #155
 - **Related**: [DR-0001](DR-0001-target-spec.md) D8 (on-chip amplitude trim,
@@ -51,7 +51,7 @@ spec change.
 
 | # | Decision | Rows |
 |---|---|---|
-| R1 | The reference resistor is trimmed on chip: an 18.4 kΩ `ppolyf_u` base in series with five binary-weighted segments (437.5 Ω × 1 / 2 / 4 / 8 / 16), each shorted by an NMOS on its bit of a 5-bit code `rtrim[4:0]`; the unit current rises monotonically with the code, 0.75× to 1.31× nominal at the typical sheet | 9, 10, 14 |
+| R1 | The reference resistor is trimmed on chip. An 18.4 kΩ `ppolyf_u` base is in series with five binary-weighted segments (437.5 Ω × 1 / 2 / 4 / 8 / 16), each shunted by an NMOS controlled by one bit of `rtrim[4:0]`. All nine measured process sweeps at 27 °C / 3.30 V are monotonic. At `tt`, the measured `iref100` endpoints are 0.753× and 1.294× nominal. | 9, 10, 14 |
 | R2 | One reference code per process case, selected at 27 °C / 3.30 V as the code whose `iref100` is nearest 2.4 mA (the lower code when two are equally near) and held over temperature and supply, as section 6.3 holds the amplitude codes | 9, 10, 14 |
 | R3 | The reference code is factory-measured with the two amplitude codes, written to a vendor MDIO shadow field, read back and committed with them; the line driver is enabled only after that commit | 9, 10, 14 |
 | R4 | `rtrim` resets to 0: every segment in, the lowest current (0.63× to 0.94× nominal over the resistor corners at 27 °C / 3.30 V). Until the host writes the code the receive front end runs at that bias and the line driver stays disabled | — |
@@ -60,46 +60,58 @@ spec change.
 
 ### R1 — Why a switched resistor and nothing else
 
-Any current reference is a voltage over a resistor, so its absolute accuracy
-is the resistor's unless the resistor is trimmed. An external bias resistor is
-ruled out by DR-0001, a resistor type with a tighter absolute spread does not
-exist in this PDK's corner set, and a wider or finer driver ladder cannot
-cross the 1.149× bound derived above. The switched resistor is the smallest
-change that closes the gap: six resistors and five NMOS shunts around the
-existing loop, which is untouched.
+The loop sets current from the ratio of the bandgap voltage to the effective
+reference resistance. The untrimmed spread here is dominated by the resistor.
+DR-0001 rules out an external bias resistor. The PDK's corner set offers
+no resistor type with a tighter absolute spread, and a wider or finer driver
+ladder cannot cross the 1.149× bound derived above. The switched resistor
+adds six resistors and five NMOS shunts around the existing loop.
 
 The trim needs two properties.
 
 - **Range.** The nominal resistance the loop wants is 24 kΩ × (1 + bandgap
   error) / (sheet ratio × geometry error). Over the resistor corners the sheet
   ratio is 0.8 to 1.2; reserving ±2 % for the bandgap's untrimmed spread and a
-  few per cent for geometry gives 19 kΩ to 32 kΩ. The string covers 18.4 kΩ
-  (code 31) to 31.96 kΩ (code 0). On the grid the typical case sits at code
+  few per cent for geometry gives 19 kΩ to 32 kΩ. With ideal switches the
+  nominal string spans 18.4 kΩ (code 31) to 31.96 kΩ (code 0), implying
+  0.751× to 1.304× of 2.4 mA at a 1.2 V reference and a 48:1 mirror ratio.
+  The schematic sweep at `tt` / 27 °C / 3.30 V measured 1.807 and 3.105 mA
+  (0.753× and 1.294× nominal). Finite shunt on-resistance adds to the
+  effective resistance at code 31. In the calibration sweeps `tt` selects code
   18, `ff` and `res_ff` at 5 and 4, `ss` and `res_ss` at 27 and 28, leaving
   four steps down to 0 and three up to 31. Mismatch coverage is pending.
-- **Resolution.** Around nominal the step is 1.6 to 1.8 % of current, so the
-  residual after choosing the code is within ±0.9 %. The driver's largest step
-  at nominal is 1.53 to 1.55 % against the 1.6 % limit (3 % of headroom), so
-  the reference must stay within about +3 % of nominal; the residual and the
-  held drift (−1.1 % at −40 °C from the poly's temperature coefficient, under
-  0.1 % over supply) fit inside that with the current never above nominal by
-  more than 0.9 %.
+- **Resolution.** The reference step varies by code and process. At `ss`,
+  codes 27 and 28 bracket 2.4 mA at 2.37993 and 2.43780 mA, a step of 2.41 %
+  of the 2.4 mA target. Across the nine process sweeps at 27 °C / 3.30 V, the
+  selected codes give residuals of −0.836 % to +0.862 % relative to 2.4 mA.
+  This is a schematic result for those sweeps. The separate 6-bit TX
+  amplitude ladder has about 3 % step headroom at nominal
+  (1.53 to 1.55 % measured against the 1.6 % limit). The real-bias row 10
+  sweep checks that headroom point by point.
 
 The shunts are NMOS with their gate at the bit's avdd level: about 20 Ω against
 437 Ω for the least significant segment, which sits at vss where `VGS` is the
 full rail, and under 1 % of the most significant segment at the top. Their
-resistance is part of what the code is chosen against, so its own spread
-matters only as drift: under 0.1 % of the reference over the grid.
+resistance contributes to the effective resistance during calibration and
+as temperature and supply vary at the held code.
 
 ### R2 — One code per process case, held
 
 The selection is the reference's counterpart of section 6.3's rule for the
-amplitude codes: choose once at the nominal supply and temperature for each
-process case and hold. The code is a property of the die's sheet resistance,
-not of the board, so the fixture measures it with the amplitude codes on the
-same isolated board. Because the poly tracks itself, the held current moves
-with the poly's temperature coefficient alone; over M81 that is −1.1 % at
-−40 °C and under +0.1 % at 125 °C, and under 0.1 % over supply.
+amplitude codes. Choose once at the nominal supply and temperature for each
+process case and hold. The selection accounts for the die's effective
+reference resistance and bandgap voltage. The fixture selects it on the same
+isolated board used to calibrate the amplitude codes.
+
+The loop gives approximately `iref100 = 48 × vref / Reffective`. At `tt`
+and 3.30 V, `vref` falls from 1.20198 V at 27 °C to 1.19728 V at 125 °C.
+Both the bandgap and effective resistance therefore contribute to drift.
+At 3.30 V, relative to each process case's own 27 °C current, measured
+`iref100` changes by −1.105 % to −0.755 % at −40 °C and −0.417 % to
++0.125 % at 125 °C. The largest measured change between the 2.97 V and
+3.63 V endpoints is at `ss` / 125 °C, from 2.37286 to 2.37588 mA, or
++0.127 % relative to the 2.97 V current. These measurements use held codes
+at all 81 operating points in the [#155 schematic record][trim-record].
 
 ### R3 — Provisioning
 
@@ -108,6 +120,11 @@ record and the same commit sequence: written to a vendor MDIO shadow field,
 read back, committed together. Nothing changes in the reset handling of
 section 6.3 except that the commit now carries three codes. Hardware enables
 TX only after the commit and reference start-up complete, as before.
+
+The schematic bench reads `iref100` through the internal zero-volt probe
+`Vi100`. Fixture qualification must demonstrate how the isolated board
+measures that current or a calibrated proxy, with measurement uncertainty
+accounted for when selecting `rtrim` before selecting either amplitude code.
 
 ### R4 — Unprovisioned and reset behaviour
 
@@ -139,15 +156,18 @@ reference code is simply re-measured after it.
 
 ## Consequences
 
-- Row 10 with the real generator: the reference current spans 1.53× untrimmed
-  and about 1.0× trimmed; the real-bias trim sweep over M81 and its misses,
-  if any, are in the #155 record. The baseline misses of record
-  `20261228-084333-d2f2dca` stay as they were.
-- Every other bias output moves with the reference: `iref10`, `irx` and the
-  RX tails were 0.83× to 1.25× nominal over the resistor corners and are now
-  within the residual of nominal after provisioning. The RX benches that
-  depend on `irx` are measured with the provisioned and the reset code in the
-  same record.
+- The reference current spans 1.53× untrimmed and 1.027× with held codes.
+  The [#155 schematic record][trim-record] reports 56 passing real-bias
+  row 10 point-modes out of 56 measured. The `tt`, `ff`, `ss`, `res_ff`
+  and `mimcap_ss` sweeps remain pending, including the `ff` and `ss` misses
+  from the baseline record `20261228-084333-d2f2dca`.
+- The generator outputs `iref10` and `irx` track `iref100` over the 81
+  operating points. They span 5.895 to 6.053 mA and 49.13 to 50.45 µA,
+  respectively. The loaded RX equalizer tail spans 104.4 to 208.3 µA,
+  including 104.4 µA at `ss` / −40 °C / 2.97 V versus 199.2 µA at
+  `tt` / 27 °C / 3.30 V. Generator output tracking does not bound the
+  current in that tail transistor. The same record gives the RX dc/ac and
+  terminal comparison at `tt` with the provisioned and reset codes.
 - A third code to provision. The fixture step and the host record gain one
   field; the MDIO shadow register map (DR-0001 D8, row 10) must carry it. The
   reset default is the lowest current, so the receive path before
@@ -159,3 +179,5 @@ reference code is simply re-measured after it.
 - The driver's step headroom at nominal stays at 3 %. A later driver resize
   that moves nominal from code 29 to 32 would widen it; that is not part of
   this record.
+
+[trim-record]: ../../sim/bias-gen/records/20261229-084701-0b8c5d8.md
