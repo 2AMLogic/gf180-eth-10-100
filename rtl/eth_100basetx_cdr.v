@@ -44,51 +44,73 @@ module eth_100basetx_cdr (
   // bias in the state so its integer part selects the nearest tap. The
   // biased eye center is (k - 1/2) + 4 + 1/2 = k + 4. Subtraction modulo
   // 512 interpreted as signed takes the short way around the phase circle.
-  reg [8:0] estimate;
+  //
   // The error e is the signed nine-bit {crossing ^ 4, 6'b0} - estimate, and
-  // the correction is floor((e + 4) / 8) = floor(e / 8) + e[2]. The target's
-  // low six bits are zero, so e splits into a negation of the estimate's low
-  // bits and a three-bit subtraction, and e[2] is the adder's carry in: one
-  // nine-bit addition, to close 125 MHz (issue #166).
-  wire [3:0] error_low = 4'd0 - estimate[5:2] - {3'd0, |estimate[1:0]}; // e[5:2]
-  wire [2:0] error_high = (crossing ^ 3'd4) - estimate[8:6] - {2'd0, |estimate[5:0]}; // e[8:6]
-  wire [8:0] next_estimate = (changed && !freeze)
-                             ? estimate + {{3{error_high[2]}}, error_high, error_low[3:1]}
-                               + {8'd0, error_low[0]}
-                             : estimate;
+  // the correction is floor((e + 4) / 8) = floor(e / 8) + e[2]. To close
+  // 125 MHz (issue #166) the state is not held as a plain nine-bit number:
+  //
+  //   - The negated estimate is held beside the estimate. The target's low
+  //     six bits are zero, so e's low six bits are then register bits and
+  //     only its top three need an adder.
+  //   - Each of the two is held as low six bits, high three bits and a
+  //     pending +1 or -1 to the high bits (never both). An update adds into
+  //     the low bits only and records what it carries into the high bits; the
+  //     next edge folds that in. So no carry chain exceeds six bits.
+  //
+  // The value {high + up - down, low} is, after every edge, exactly what a
+  // single nine-bit register updated in one addition would hold.
+  reg [5:0] est_low, neg_low;     // estimate, -estimate mod 512
+  reg [2:0] est_high, neg_high;
+  reg       est_up, est_down, neg_up, neg_down;
+  wire [2:0] pick = est_high + {est_down, est_down, est_down | est_up}; // estimate[8:6]
+  wire [2:0] neg_top = neg_high + {neg_down, neg_down, neg_down | neg_up};
+  wire [2:0] error_high = (crossing ^ 3'd4) + neg_top;                  // e[8:6]
+  wire [5:0] step = {error_high, neg_low[5:3]};  // floor(e/8), sign error_high[2]
+  wire negative = error_high[2];
+  // Each carry in is the carry out of an extra bit 0 (1 + carry_in), so each
+  // sum is one adder.
+  wire [7:0] est_sum = {1'b0, est_low, 1'b1} + {1'b0, step, neg_low[2]};
+  // -(estimate + floor(e/8) + e[2]) = -estimate + ~floor(e/8) + !e[2].
+  wire [7:0] neg_sum = {1'b0, neg_low, 1'b1} + {1'b0, ~step, !neg_low[2]};
+  wire update = changed && !freeze;
 
   // One update moves at most half a tap. Moving earlier from 0 to 7
   // recovers both ends of THIS word. Moving later from 7 to 0 defers the
   // sample to the next word. No phase mux on a clock net.
-  wire [2:0] pick = estimate[8:6];
   // How many symbols the word just registered holds follows from the pick it
-  // was taken with and the pick that followed, both registers, so the count
-  // is decoded here and not behind the phase adder. The decode has its own
-  // copy of the pick, and flags for the two previous picks that matter: the
-  // estimate's own bits also drive the sample multiplexer, too much load for
-  // the path into the receiver (issue #166).
-  (* keep *) reg [2:0] count_pick;
-  reg       last_was_0, last_was_7;
+  // was taken with (est_high) and the pick that followed (pick). The two
+  // differ by the pending step, so a wrap between 0 and 7 reads straight off
+  // registers, without forming the pick first (issue #166).
   reg       live;   // a word has been registered since reset
-  wire take_two = last_was_0 && (count_pick == 7);
-  wire skip_word = last_was_7 && (count_pick == 0);
+  wire take_two = est_down && (est_high == 0);   // pick went 0 -> 7
+  wire skip_word = est_up && (est_high == 7);    // pick went 7 -> 0
   wire [1:0] count = !live ? 2'd0 : take_two ? 2'd2 : skip_word ? 2'd0 : 2'd1;
   reg [3:0] levels;
   always @(posedge clk) begin
     if (!rst_n) begin
       previous  <= 2'b00;
-      estimate  <= {3'd4, 6'd32};
-      count_pick <= 3'd4;
-      last_was_0 <= 1'b0;
-      last_was_7 <= 1'b0;
+      est_high  <= 3'd4;          // tap 4, half way: 288
+      est_low   <= 6'd32;
+      neg_high  <= 3'd3;          // 512 - 288 = 224
+      neg_low   <= 6'd32;
+      est_up    <= 1'b0;
+      est_down  <= 1'b0;
+      neg_up    <= 1'b0;
+      neg_down  <= 1'b0;
       live      <= 1'b0;
       levels    <= 4'd0;
     end else begin
       previous  <= samples[15:14];
-      estimate  <= next_estimate;
-      count_pick <= next_estimate[8:6];
-      last_was_0 <= (count_pick == 0);
-      last_was_7 <= (count_pick == 7);
+      est_high  <= pick;
+      neg_high  <= neg_top;
+      if (update) begin
+        est_low <= est_sum[6:1];
+        neg_low <= neg_sum[6:1];
+      end
+      est_up    <= update && est_sum[7] && !negative;
+      est_down  <= update && !est_sum[7] && negative;
+      neg_up    <= update && neg_sum[7] && negative;
+      neg_down  <= update && !neg_sum[7] && !negative;
       live      <= 1'b1;
       levels    <= {samples[15:14], samples[2*pick +: 2]};
     end

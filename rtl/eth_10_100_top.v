@@ -410,9 +410,16 @@ module eth_10_100_top #(
 
   // The CDR and the shared receiver it holds: in reset while the mode is
   // 10BASE-TX, so the receiver is quiet and starts clean when it is not.
+  // The reset fans out to every flip-flop of both, so it leaves a register,
+  // to close 125 MHz (issue #166). It takes the mode from the first
+  // synchroniser stage, so a mode change still arrives on the same edge; only
+  // rst_n itself reaches this pair one line clock later.
+  reg cdr_rst_n;
+  always @(posedge line_clk) cdr_rst_n <= rst_n && !mode10_line_s[0];
+
   eth_100basetx_cdr u_cdr (
       .clk      (line_clk),
-      .rst_n    (rst_n && !mode10_line_s[1]),
+      .rst_n    (cdr_rst_n),
       .samples  (rx_samples),
       .freeze   (1'b0),
       .rx_nibble     (rx_nibble),

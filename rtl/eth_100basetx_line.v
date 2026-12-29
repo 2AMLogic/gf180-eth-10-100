@@ -392,7 +392,12 @@ module eth_100basetx_rx (
   reg        a_v0, a_v1, a_p0, a_p1, a_al0, a_al1, a_ll0, a_ll1;
   reg        a_lock;    // lock state after the word
   // Stage B's framing state, one register per state, read back here.
-  reg        hunt_q, ssd_q, data_q, false_q;
+  reg        hunt_q, ssd_q, false_q;
+  // The data state is held inverted, so it is a flip-flop apart from the
+  // rx_in_frame output, which has the same value: the framing terms then do
+  // not carry that output's load (issue #166).
+  reg        data_n;
+  wire       data_q = !data_n;
   reg        damaged_q;
 
   // Flags of run_q and of lfsr_q against hist_q, held as registers so the
@@ -607,7 +612,7 @@ module eth_100basetx_rx (
       damaged_q    <= 1'b0;
       hunt_q       <= 1'b1;
       ssd_q        <= 1'b0;
-      data_q       <= 1'b0;
+      data_n       <= 1'b1;
       false_q      <= 1'b0;
       rx_group_valid <= 1'b0;
       rx_end_skip <= 2'd0;
@@ -628,7 +633,7 @@ module eth_100basetx_rx (
       index_q    <= index_next;
       hunt_q     <= !busy_next;
       ssd_q      <= ssd_next;
-      data_q     <= data_next;
+      data_n     <= !data_next;
       false_q    <= false_next;
       if (in_ssd) begin
         recent_t_q   <= 3'd0;

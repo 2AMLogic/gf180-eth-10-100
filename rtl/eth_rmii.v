@@ -297,21 +297,22 @@ module eth_rmii #(
 
   // ---------------------------------------------------------------- TX 100 Mb/s (line_clk)
   wire [5:0] tx100_head, tx100_tail;
-  wire [$clog2(TX100_DEPTH):0] tx100_count;
-  wire       tx100_full, tx100_empty, tx100_pop;
+  wire       tx100_full, tx100_empty;
+  reg        tx100_pop;
 
-  eth_rmii_fifo #(.WIDTH(6), .DEPTH(TX100_DEPTH)) u_tx100 (
+  eth_rmii_fifo #(.WIDTH(6), .DEPTH(TX100_DEPTH), .MARK(TX100_START)) u_tx100 (
       .wclk(ref_clk), .wrst_n(rst_n), .push(tx100_push), .din(tx100_din),
       .full(tx100_full), .overflow(),
       .rclk(line_clk), .rrst_n(rst_n), .pop(tx100_pop),
-      .dout(tx100_head), .empty(tx100_empty), .tail(tx100_tail), .count(tx100_count)
+      .dout(tx100_head), .empty(tx100_empty), .tail(tx100_tail), .count(), .short(t100_short)
   );
 
   reg        t100_in_frame;
   reg        tx100_uf;
 
   // The first nibble waits for TX100_START nibbles, or for the whole frame.
-  wire t100_filled = (tx100_count >= TX100_START);
+  wire t100_short;                       // under TX100_START entries
+  wire t100_filled = !t100_short;
   wire t100_whole  = (tx100_tail[5:4] == K_END);
 
   // The buffer's status is registered before it is acted on, to close
@@ -364,7 +365,10 @@ module eth_rmii #(
     end
   end
 
-  assign tx100_pop = tx_ready && t100_take;
+  // The pop is registered, to close 125 MHz (issue #166). The buffer is read
+  // again five line clocks later, at the next tx_ready, so the line sees the
+  // same entries; the writer sees the space one line clock later.
+  always @(posedge line_clk) tx100_pop <= rst_n && tx_ready && t100_take;
 
   // ---------------------------------------------------------------- RX 100 Mb/s writer (line_clk)
   // Keep the last payload nibble plus the longest still-ambiguous
@@ -823,13 +827,14 @@ endmodule
 // entries it has (count).
 module eth_rmii_fifo #(
     parameter integer WIDTH = 6,
-    parameter integer DEPTH = 8
+    parameter integer DEPTH = 8,
+    parameter integer MARK  = 0      // `short` is count < MARK
 ) (
     input  wire                   wclk,
     input  wire                   wrst_n,
     input  wire                   push,
     input  wire [WIDTH-1:0]       din,
-    output wire                   full,
+    output reg                    full,
     output reg                    crowded,   // at the last wclk edge, under three free
     output reg                    overflow,
     input  wire                   rclk,
@@ -838,7 +843,8 @@ module eth_rmii_fifo #(
     output wire [WIDTH-1:0]       dout,
     output wire                   empty,
     output wire [WIDTH-1:0]       tail,
-    output wire [$clog2(DEPTH):0] count
+    output wire [$clog2(DEPTH):0] count,
+    output reg                    short
 );
   localparam integer AW = $clog2(DEPTH);
   localparam [AW:0] CAPACITY = DEPTH;
@@ -875,16 +881,36 @@ module eth_rmii_fifo #(
   // Full and empty compare the Gray pointers directly, without decoding them
   // first (issue #166): full is a distance of DEPTH, which in Gray code is
   // the other pointer with its top two bits inverted.
+  // The flag is a register of the value the pointers will have, so it equals
+  // the comparison of the present ones and a push starts from a flip-flop.
   localparam [AW:0] FULL_GRAY = CAPACITY | (CAPACITY >> 1);
-  assign full  = ((wgray ^ rgray_s2) == FULL_GRAY);
+  wire [AW:0] wgray_next = wr_en ? gray_of(wbin_up) : wgray;
   // Sized to the pointers, so the distance wraps with them.
   localparam [AW:0] CROWDED_ABOVE = DEPTH - 3;
   wire [AW:0] wr_count = wbin - bin_of(rgray_s2);
   assign empty = (wgray_s2 == rgray);
   // Pointer distances are modulo twice the capacity, including after wrap.
   assign count = wbin_sync - rbin;
+  // count < MARK, asked as "the write pointer is one of the MARK values from
+  // the read pointer up": equality tests of Gray pointers instead of a
+  // decode, a subtraction and a comparison, to close 125 MHz (issue #166).
+  integer   n;
+  reg [AW:0] ahead;
+  always @(*) begin
+    short = 1'b0;
+    for (n = 0; n < MARK; n = n + 1) begin
+      ahead = rbin + n[AW:0];
+      if (wgray_s2 == gray_of(ahead)) short = 1'b1;
+    end
+  end
+
   assign dout  = mem[rbin[AW-1:0]];
-  assign tail  = mem[wbin_sync[AW-1:0] - 1'b1];
+  // The newest entry's index, wbin_sync - 1, held in a register formed from
+  // the synchroniser's first stage, so it equals the present value and the
+  // read of tail starts at a flip-flop (issue #166).
+  reg [AW-1:0] newest;
+  wire [AW:0]  wbin_next = bin_of(wgray_s1);
+  assign tail  = mem[newest];
 
   always @(posedge wclk) begin
     if (!wrst_n) begin
@@ -894,7 +920,9 @@ module eth_rmii_fifo #(
       rgray_s2  <= 0;
       overflow  <= 1'b0;
       crowded   <= 1'b0;
+      full      <= 1'b0;
     end else begin
+      full <= ((wgray_next ^ rgray_s1) == FULL_GRAY);
       crowded <= (wr_count > CROWDED_ABOVE);
       if (wr_en) begin
         wbin  <= wbin_up;
@@ -913,7 +941,9 @@ module eth_rmii_fifo #(
       rgray     <= 0;
       wgray_s1  <= 0;
       wgray_s2  <= 0;
+      newest    <= {AW{1'b1}};
     end else begin
+      newest   <= wbin_next[AW-1:0] - 1'b1;
       if (pop) begin
         rbin  <= rbin_up;
         rgray <= gray_of(rbin_up);
