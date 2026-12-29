@@ -1026,7 +1026,9 @@ RMII_PLANTED_FAULTS = [
     ("the 100 Mb/s receive buffer cut below what it needs", RMII_WRAPPER,
      "    parameter integer RX100_DEPTH     = 8,",
      "    parameter integer RX100_DEPTH     = 4,",
-     RMII_RECEIVE_100),
+     # The writer-stage test watches this buffer's writes, which a full
+     # buffer refuses.
+     [*RMII_RECEIVE_100, RMII_WRITER_STAGE]),
     ("the 10 Mb/s receive buffer cut below what it needs", RMII_WRAPPER,
      "    parameter integer RX10_DEPTH      = 64\n",
      "    parameter integer RX10_DEPTH      = 16\n",
