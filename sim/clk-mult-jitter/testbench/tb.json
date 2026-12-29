@@ -9,14 +9,12 @@
   ],
   "netlist_provenance": "schematic",
   "nominal_supply_v": 3.3,
-  "supply_tolerance": 0.1,
   "temperatures_c": [
-    -40,
-    27,
-    125
+    27
   ],
+  "supply_tolerance": 0.0,
   "corners": [
-    "mos"
+    "tt"
   ],
   "params": {
     "iref": "5e-05",
@@ -192,6 +190,7 @@
     "record_kind": "corner-matrix",
     "extra": {
       "Noise": "Seed 131001, independent Gaussian samples every 100 ps across each phase pair; thermal NA = sqrt(S_th/(2 NT)), flicker as 6 one-pole-filtered sources per pair; densities from noise record 20261229-040455-610656c-noise",
+      "Supported conditions": "tt, 27 C, 3.3 V only (the committed deck's calibration); other points run through sim/clk-mult/campaign.py, not by overriding --corners",
       "Window": "2047 periods of CLK0 from 10 us, residuals against the fitted grid (phase and period)",
       "Per-point table columns": "jit8_pp,jit8_rms,per_fit_ps,per_rms,per_pp,vctl_avg,vctl_pp"
     }

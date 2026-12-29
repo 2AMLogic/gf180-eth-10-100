@@ -3,8 +3,9 @@
 - **Status**: proposed — closed-loop schematic measurements of the corrected
   pump recorded on #131 (2026-12-28): the loop locks at every measured point
   and the M4 upper control limit holds. Missed: M6's 200 kHz floor in the model
-  at two points. The M7 jitter allocation is met at the four MOS points for the
-  noise the bench injects (#167, 2026-12-29; L5 states what it leaves out).
+  at two points. The full M7 jitter allocation is **not shown**: the
+  differential-port noise the bench injects stays under it at the four MOS
+  points, and the tail transistor's share is unbounded (#167, 2026-12-29; L5).
 - **Date**: 2026-12-28
 - **Proposed in**: issue #131. Numbered DR-0004 while proposed; renumbered
   because `main` took that number first. Run records written before then cite
@@ -294,7 +295,10 @@ waveform is represented only as far as a current at the output port produces
 it. The differential port rejects the tail transistor's noise, thermal and
 flicker, which modulates the delay as control-voltage noise does; it is not
 injected. A local single-point estimate at TT (not a record) puts its effect at
-a few ps rms after the loop. The densities are the PDK model's, not checked
+a few ps rms after the loop. No record bounds its contribution to the
+closed-loop peak-to-peak residual, and M7 allots the 0.30 ns to the whole
+oscillator, tail devices included, so the allocation is **not shown**. The
+figures below are the differential-port part only. The densities are the PDK model's, not checked
 against silicon. Jitter from the driver, PCS and reference is outside this
 measurement.
 
@@ -329,7 +333,7 @@ The window opens at 12 µs.
 returned all 32 units; every closed-loop one is in lock over its 2047-period
 window. Schematic, multiplier-only evidence:
 
-| point | realizations | mean p-p (ps) | 95 % interval (ps) | share of row 13's 1.4 ns | against the M7 0.30 ns |
+| point | realizations | mean p-p (ps) | 95 % interval (ps) | share of row 13's 1.4 ns | differential-port part against 0.30 ns |
 |---|---|---|---|---|---|
 | tt | 4 | 142.8 | ± 26.2 | 10 % | inside (upper bound 169) |
 | ff / −40 °C / 3.63 V | 16 | 233.2 | ± 14.7 | 17 % | inside (upper bound 248; largest realization 277.8) |
@@ -396,9 +400,10 @@ lock, headroom and jitter records and the `26a3ad9` headroom record.
 - The loop locks on the schematic netlist at every point measured, the 0.9 V
   start included, and the DR-0002 M4 upper control limit holds at the four MOS
   points.
-- Row 13 is not claimed. The multiplier's part is inside the 0.30 ns that
-  DR-0002 M7 allots at all four MOS points (**met**, on the schematic, for the
-  noise L5 injects; the tail transistor's noise is not in it).
+- Row 13 is not claimed. DR-0002 M7's 0.30 ns oscillator allocation is **not
+  shown**. The differential-port noise L5 injects passes it at all four MOS
+  points (schematic); the tail transistor's noise is not injected and no record
+  bounds it.
 - **Missed in the linear model: DR-0002 M6's 200 kHz floor**, with the source
   current, at the slow gain extreme (187 kHz) and at res_ff (197 kHz). The
   sink current gives 213 and 221 kHz. The buffered gain is lower than the

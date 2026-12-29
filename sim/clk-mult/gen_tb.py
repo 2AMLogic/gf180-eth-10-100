@@ -896,9 +896,12 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
         "subckts": [VCO, PLL],
         "netlist_provenance": "schematic",
         "nominal_supply_v": 3.3,
-        "supply_tolerance": 0.1,
-        "temperatures_c": [-40, 27, 125],
-        "corners": ["mos"],
+        # The committed fragment carries one point's noise calibration, so the
+        # generic harness entry point is restricted to that point. Multi-point
+        # runs go through campaign.py, which composes a calibrated deck per point.
+        "temperatures_c": [27],
+        "supply_tolerance": 0.0,
+        "corners": ["tt"],
         "params": JIT_PARAMS,
         "analyses": analyses,
         "options": [f"seed={seed}", "method=gear", f"reltol={reltol:g}", "abstol=1e-11"],
@@ -908,6 +911,8 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
             "Noise": f"Seed {seed}, independent Gaussian samples every {JIT_NT * 1e12:g} ps across each phase pair; thermal "
                      f"NA = sqrt(S_th/(2 NT)), flicker as {len(FL_CORNERS)} one-pole-filtered sources per pair; densities from "
                      f"noise record {NOISE_RECORD}",
+            "Supported conditions": "tt, 27 C, 3.3 V only (the committed deck's calibration); other points run through "
+                                    "sim/clk-mult/campaign.py, not by overriding --corners",
             "Window": "2047 periods of CLK0 from 10 us, residuals against the fitted grid (phase and period)",
             "Per-point table columns": "jit8_pp,jit8_rms,per_fit_ps,per_rms,per_pp,vctl_avg,vctl_pp",
         }},
@@ -977,8 +982,8 @@ def generate(sim: Path = SIM, vc0: float = None, na: float = None) -> None:
           lock_manifest(), lock_fragment(clamp_voltage(1.51924, KVCO["tt_27c_3.30v"])))
     vc0 = clamp_voltage(1.51924, KVCO["tt_27c_3.30v"]) if vc0 is None else vc0
     na = white_sigma(S_TH_LOCK["tt_27c_3.30v"]) if na is None else na
-    write(sim / "clk-mult-jitter" / "testbench",
-          jitter_manifest(), jitter_fragment(vc0, na, flicker=flicker_weights(*S_FL_LOCK["tt_27c_3.30v"])))
+    flicker = flicker_weights(*S_FL_LOCK["tt_27c_3.30v"]) if na else ()  # na 0: the noise-off control
+    write(sim / "clk-mult-jitter" / "testbench", jitter_manifest(), jitter_fragment(vc0, na, flicker=flicker))
 
 
 def main(argv=None) -> int:
