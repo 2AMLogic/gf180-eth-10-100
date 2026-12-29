@@ -374,11 +374,15 @@ memory. A board without a qualified pair stays disabled.
 
 On reset, Clause 22 MDIO is accessible while the line driver and link
 pulse sequencer are disabled. Host firmware validates the calibration
-record, writes both codes to vendor MDIO shadow fields, reads them back,
-then commits them together. Hardware enables TX only after that commit
+record, writes the three fields (the 100BASE-TX amplitude code, the
+10BASE-T amplitude code and, under DR-0006 (proposed), the reference code
+`rtrim`) to vendor MDIO shadow fields, reads all three back, then commits
+them together. Hardware enables TX only after that commit
 and reference startup are complete, and no sooner than 10 µs after the
-commit (proposed; DR-0006) so the reference current has settled at the
-committed code. The wait applies before the first NLP, FLP or data
+commit, so the reference current has settled at the committed code. The
+10 µs figure is a **candidate** (DR-0006, proposed), open until transient
+evidence covers the permitted code transitions in both speed modes over M81
+and the first emission is checked against the commit time. The wait applies before the first NLP, FLP or data
 emission, after every commit including a recommit. Reset clears the valid state.
 Changing any code, the reference code below included, requires disabling
 TX and recommitting the complete calibrated set: the amplitude pair and,

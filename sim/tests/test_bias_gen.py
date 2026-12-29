@@ -701,6 +701,30 @@ def test_a_sweep_off_the_selected_reference_supplies_no_code_and_no_count():
     assert not campaign.codes_of(units).get("real")
 
 
+@pytest.mark.parametrize("missing", ["100", "10"])
+def test_a_board_without_both_codes_has_no_provisioned_peak_pass(missing):
+    point = campaign.typ_point()
+    op = {"point": point.as_dict(), "experiment": "bias-gen-op", "status": "pass",
+          "rtrim_sweep": {"monotonic": True, "code": 18}}
+    meas = {f"c{m}_30_{s}": v for m, v in (("100", 1.0), ("10", 2.5)) for s in ("pos", "neg")}
+    trim = {"point": point.as_dict(), "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 18},
+            "trim": {m: {"code": None if m == missing else 30} for m in ("100", "10")}, "measurements": meas}
+    units = {"op": op, f"bias-tx-trim_{point.corner_id}": trim}
+    rows = {r["mode"]: r["real"] for r in campaign.calibrated(units, campaign.codes_of(units))
+            if (r["corner"], r["temp_c"], r["vdd"]) == campaign.TYP}
+    other = rows["10" if missing == "100" else "100"]
+    assert rows[missing]["result"] == "FAIL"
+    assert other["result"] == "diagnostic" and "provisioning failed" in other["why"] and "pos" in other
+
+
+def test_the_start_up_bench_recommits_up_and_down_in_both_modes():
+    for mode in ("100", "10"):
+        codes = [code for _, code, m, _ in campaign.RECOMMITS if m == mode]
+        assert {(a, b) for a, b in zip(codes, codes[1:])} >= ({(31, 0)} if mode == "10" else {(31, 0), (0, 31)})
+    # 10BASE-T is entered at the code committed from reset, so its first recommit is the upward one
+    assert [c for _, c, m, _ in campaign.RECOMMITS if m == "10"] == [31, 0]
+
+
 def test_an_excursion_in_an_incomplete_sweep_stays_visible_and_the_ceiling_is_inclusive():
     point = {"corner": "ff", "corner_id": "ff_x", "temp_c": 27.0, "vdd": 3.63}
     meas = {f"vgd{m}_{tag}_c{c}": -5.0 for m in ("100", "10") for tag in campaign.SINK_TAGS for c in range(64)}

@@ -135,8 +135,17 @@ A commit moves the reference current after power-up is long over: at `ss` /
 local single-point startup transient (debug, not evidence) enters the final
 ±1 % band 0.318 µs after the commit. The hardware therefore waits at least
 10 µs after every commit, the first and each recommit, before the first NLP,
-FLP or data emission. The 10 µs figure is a proposed design margin. It is to
-be confirmed by the startup bench over M81, which has returned no points.
+FLP or data emission. The 10 µs figure is a candidate, not a verified bound.
+
+The startup bench commits the process case's code from reset in 100BASE-TX,
+then makes full-scale recommits: codes 31 and 0 in 10BASE-T, and 31, 0 and 31
+again in 100BASE-TX. It times each into the ±1 % band of the live output. At
+`ss` / 27 °C / 3.30 V, a local single-point run (debug, not evidence) settles
+every recommit within 0.42 µs. Confirmation still needs that bench over M81.
+The full-scale steps are the largest permitted transitions, but they do not
+prove a bound for every pair of codes. The bench times the current only. The
+first emission against the commit time needs the provisioning sequencer, which
+does not exist yet.
 
 The schematic bench reads `iref100` through the internal zero-volt probe
 `Vi100`. Fixture qualification must demonstrate how the isolated board
