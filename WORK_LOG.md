@@ -10,6 +10,43 @@ _None yet._
 
 ## Entries
 
+### 2026-12-29
+
+- **PR #164**: Lock the clock multiplier's loop and measure its jitter (issue #131)
+- **Issue #131** (closed): Close the loop of the 125 MHz clock multiplier and measure its transmit jitter
+
+### 2026-12-28
+
+- **PR #163**: Use one KLT error-envelope parser in two simulation campaigns
+- **PR #162**: Record the lock, headroom and jitter campaigns of the clock multiplier (issue #131)
+- **PR #152**: TX driver: widen the gate-drive path and pin its edge time with a slew MIM; attribute row 12 (issue #144)
+- **PR #161**: test(sim): regenerate the tx-edge manifests and pin them to their generator (issue #160)
+- **PR #158**: refactor(tx): unpack sink measurements and checks once per device in both bench generators
+- **PR #156**: Attribute the TX driver's real-bias row 10 misses to the bias generator's reference resistor over M81 (issue #132)
+- **PR #141**: Close the loop of the 125 MHz clock multiplier and its jitter benches (DR-0004)
+- **PR #154**: Drop the RMII model's idle and receive-stream helpers that no bench calls
+- **PR #153**: Drop six unused leftovers from the bench generators, the TX driver generator and the RMII model
+- **PR #150**: test(tx): probe every output sink's VGD per trim code; attribute the ff / 3.63 V excursion (DR-0004)
+- **PR #146**: Share fleet command execution and transcript capture across both TX campaigns (issue #140)
+- **PR #145**: Drop three unused imports from the RX squelch campaign and record writer
+- **PR #139**: Keep the TX driver's pull-up mirror in saturation so the slow corner reaches its amplitude
+- **PR #138**: Record the 45-point MDI return-loss grid on the batch fleet with the bias generator (#134)
+- **PR #137**: Record the digital rows' cocotb benches at main and index them (issue #135)
+- **PR #136**: Add the 10BASE-TX edge and jitter bench for the transmitter (issue #133)
+- **Issue #159** (closed): Use one KLT error-envelope parser in two simulation campaigns
+- **Issue #144** (closed): TX driver: row 12 edge time and mismatch regress to 12 ns / 8.7 ns at the slow corner with the thick-oxide gate drive
+- **Issue #160** (closed): Committed tx-edge tb.json manifests differ from their generator's output
+- **Issue #157** (closed): Unpack TX sink measurements and checks once per device in both bench generators
+- **Issue #132** (closed): Raise the transmit driver's output and trim range so that the slow corner reaches its amplitude
+- **Issue #147** (closed): Drop the RMII model's idle and receive-stream helpers that no bench calls
+- **Issue #148** (closed): Drop five unused leftovers from the bench generators, the TX driver generator and the RMII model
+- **Issue #142** (closed): TX driver: real-bias ff / 3.63 V output-sink VGD exceeds the D10 6 V gate screen
+- **Issue #140** (closed): Share fleet command execution and transcript capture across both TX campaigns
+- **Issue #143** (closed): Drop three unused imports from the RX squelch campaign and record writer
+- **Issue #134** (closed): Run the return-loss bench over its 45 points and commit the record
+- **Issue #135** (closed): Commit recorded results for the digital rows: MAC interface, management, auto-negotiation, elasticity and protocol
+- **Issue #133** (closed): Add the 10BASE-T edge and jitter bench for the transmitter
+
 ### 2026-12-27
 
 - **PR #129**: Record the 45-point oscillator tuning grid on the batch fleet and cite it in DR-0002 (issue #50)
