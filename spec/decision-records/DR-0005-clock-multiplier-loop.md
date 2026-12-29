@@ -417,6 +417,6 @@ lock, headroom and jitter records and the `26a3ad9` headroom record.
 - The follower adds two tails of about 10 µA each; the loop's measured supply
   current is 0.8 to 1.6 mA.
 - Open: layout, mismatch Monte Carlo for the phase spacing, the pump and the
-  follower's offset, xschem capture and `klt netlist` export, the thermal-only
-  the tail transistor's
-  noise in the jitter bench, and the jitter the driver, the PCS and the reference clock add.
+  follower's offset, xschem capture and `klt netlist` export, the tail
+  transistor's noise in the jitter bench, and the jitter the driver, the PCS and the
+  reference clock add.
