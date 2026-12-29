@@ -7,6 +7,10 @@ from harness.strict_json import no_duplicate_keys
 
 RT_BITS = 5
 RTRIM_RESET = 0
+# The start-up bench's recommits after the first one: (time in us, code, speed
+# mode, end of the segment in us). Codes 31 and 0 are the string's ends. The mode
+# returns to 100BASE-TX at 800 us.
+RECOMMITS = ((500, 31, "10", 600), (600, 0, "10", 800), (900, 31, "100", 1000), (1000, 0, "100", 1100), (1100, 31, "100", 1200))
 
 
 def read_rcodes(path: Path) -> dict:

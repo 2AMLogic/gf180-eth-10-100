@@ -26,6 +26,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -50,6 +51,8 @@ GENERATOR = [
 #: inputs of bias_gen, decoded from the harness parameter ``rtrim`` by voltage
 #: sources at vdd_val, in the subcircuit's port order rtrim0 .. rtrim4.
 RT_BITS = 5
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from measure.reference_trim import RECOMMITS  # noqa: E402
 
 
 def rtrim_sources(tag: str = "") -> tuple[list[str], list[str]]:
@@ -172,17 +175,22 @@ def generator_benches(sim: Path) -> None:
           subckts, analyses, measure, params={"rtrim": 0})
 
     # Reset to provisioned (DR-0006 R4): every bit low through the ramp, the code at 200 us.
-    commit = ["* the reference code is 0 through the supply ramp; the host commits rtrim at 200 us"]
+    commit = ["* the reference code is 0 through the supply ramp; the host commits rtrim at 200 us",
+              "* then full-scale recommits: up and down in 10BASE-T, down and up in 100BASE-TX"]
     for k, line in enumerate(rtrim_sources()[0]):
         name, node, gnd, value = line.split(" ", 3)
-        commit.append(f"{name} {node} {gnd} PWL(0 0 200u 0 200.01u {value})")
-    analyses = ["tran 0.1u 500u",
+        pwl, held = ["0 0"], "0"
+        for at, level in [(200, value)] + [(at, "{vdd_val}" if code else "0") for at, code, _, _ in RECOMMITS]:
+            pwl.append(f"{at}u {held} {at}.01u {level}")
+            held = level
+        commit.append(f"{name} {node} {gnd} PWL({' '.join(pwl)})")
+    analyses = ["tran 0.1u 1200u",
                 "let rts = " + "+".join(f"v({n})" for n in rtrim_sources()[1]),
                 "meas tran rtpre max rts from=0 to=199.9u",
                 "meas tran f0 find i(vi100) at=199u", "meas tran f0rx find i(virx) at=199u",
                 "meas tran f100 find i(vi100) at=399u", "meas tran frx find i(virx) at=399u", "meas tran f10 find i(vi10) at=499u",
                 "let a = i(vi100)", "let b = i(virx)", "let c = i(vi10)",
-                "meas tran pk100 max a", "meas tran pkrx max b", "meas tran pk10 max c", "meas tran pkfb max v(xb.vfb)",
+                *(f"meas tran {n} max {x} from=0 to=500u" for n, x in (("pk100", "a"), ("pkrx", "b"), ("pk10", "c"), ("pkfb", "v(xb.vfb)"))),
                 "let e0 = abs(a-f0)-0.01*f0", "let e0rx = abs(b-f0rx)-0.01*f0rx", "let e10 = abs(c-f10)-0.01*f10",
                 "meas tran t100 when e0=0 cross=last from=0 to=199u", "meas tran trx when e0rx=0 cross=last from=0 to=199u",
                 # last entry into the band (not the last outside sample), interpolated; held outside before the commit, so a
@@ -190,11 +198,17 @@ def generator_benches(sim: Path) -> None:
                 "let oc = (time lt 200u) + (time ge 200u)*(abs(a-f100)-0.01*f100)",
                 "let ocrx = (time lt 200u) + (time ge 200u)*(abs(b-frx)-0.01*frx)",
                 "meas tran tc100 when oc=0 cross=last from=0 to=399u", "meas tran tcrx when ocrx=0 cross=last from=0 to=399u",
-                "meas tran t10 when e10=0 cross=last from=400u to=500u"]
-    names = ("rtpre", "f0", "f0rx", "f100", "frx", "f10", "pk100", "pkrx", "pk10", "pkfb", "t100", "trx", "tc100", "tcrx", "t10")
-    write(sim, "bias-gen-startup", "Bias generator start-up from a 10 us supply ramp at reference code 0, the code committed at 200 us, then 100 to 10 mode at 400 us (issues #65, #155).",
+                "meas tran t10 when e10=0 cross=last from=400u to=499u"]
+    # each recommit: last entry into +/-1 % of the live output's settled value, as tc100 above
+    for k, (at, _, mode, end) in enumerate(RECOMMITS):
+        live, name = {"100": ("a", "vi100"), "10": ("c", "vi10")}[mode]
+        analyses += [f"meas tran rf{k} find i({name}) at={end - 1}u",
+                     f"let o{k} = (time lt {at}u) + (time ge {at}u)*(abs({live}-rf{k})-0.01*rf{k})",
+                     f"meas tran rc{k} when o{k}=0 cross=last from=0 to={end - 1}u"]
+    names = (*(f"{p}{k}" for k in range(len(RECOMMITS)) for p in ("rf", "rc")), "rtpre", "f0", "f0rx", "f100", "frx", "f10", "pk100", "pkrx", "pk10", "pkfb", "t100", "trx", "tc100", "tcrx", "t10")
+    write(sim, "bias-gen-startup", "Bias generator start-up from a 10 us supply ramp at reference code 0, the code committed at 200 us, 100 to 10 mode at 400 us, then full-scale recommits in both modes (issues #65, #155).",
           bias_bench("bias_gen_startup -- supply ramp, then the mode switch", "Vbvdd bvdd 0 PWL(0 0 10u {vdd_val})",
-                     "Vm mode10 0 PWL(0 0 400u 0 400.01u {vdd_val})", bits=commit),
+                     "Vm mode10 0 PWL(0 0 400u 0 400.01u {vdd_val} 800u {vdd_val} 800.01u 0)", bits=commit),
           subckts, analyses, {n: f"tran1.{n}" for n in names}, params={"rtrim": 0})
 
     dead = [".ic v(xb.pbias)={vdd_val} v(xb.vcas)={vdd_val} v(xb.nbias)=0 v(xb.vfb)=0 v(vref)=0 v(xbg.fb)={vdd_val}",

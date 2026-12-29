@@ -1,6 +1,6 @@
 {
   "name": "bias_gen_startup",
-  "description": "Bias generator start-up from a 10 us supply ramp at reference code 0, the code committed at 200 us, then 100 to 10 mode at 400 us (issues #65, #155).",
+  "description": "Bias generator start-up from a 10 us supply ramp at reference code 0, the code committed at 200 us, 100 to 10 mode at 400 us, then full-scale recommits in both modes (issues #65, #155).",
   "claim": "None. Schematic-level evidence for the bias generator (issue #65; DR-0001 D12); the spec is `proposed`. Scores no row (spec section 2.3).",
   "netlist": "bias_gen_startup.spice",
   "subckts": [
@@ -24,7 +24,7 @@
     "rtrim": 0
   },
   "analyses": [
-    "tran 0.1u 500u",
+    "tran 0.1u 1200u",
     "let rts = v(rt0)+v(rt1)+v(rt2)+v(rt3)+v(rt4)",
     "meas tran rtpre max rts from=0 to=199.9u",
     "meas tran f0 find i(vi100) at=199u",
@@ -35,10 +35,10 @@
     "let a = i(vi100)",
     "let b = i(virx)",
     "let c = i(vi10)",
-    "meas tran pk100 max a",
-    "meas tran pkrx max b",
-    "meas tran pk10 max c",
-    "meas tran pkfb max v(xb.vfb)",
+    "meas tran pk100 max a from=0 to=500u",
+    "meas tran pkrx max b from=0 to=500u",
+    "meas tran pk10 max c from=0 to=500u",
+    "meas tran pkfb max v(xb.vfb) from=0 to=500u",
     "let e0 = abs(a-f0)-0.01*f0",
     "let e0rx = abs(b-f0rx)-0.01*f0rx",
     "let e10 = abs(c-f10)-0.01*f10",
@@ -48,7 +48,22 @@
     "let ocrx = (time lt 200u) + (time ge 200u)*(abs(b-frx)-0.01*frx)",
     "meas tran tc100 when oc=0 cross=last from=0 to=399u",
     "meas tran tcrx when ocrx=0 cross=last from=0 to=399u",
-    "meas tran t10 when e10=0 cross=last from=400u to=500u"
+    "meas tran t10 when e10=0 cross=last from=400u to=499u",
+    "meas tran rf0 find i(vi10) at=599u",
+    "let o0 = (time lt 500u) + (time ge 500u)*(abs(c-rf0)-0.01*rf0)",
+    "meas tran rc0 when o0=0 cross=last from=0 to=599u",
+    "meas tran rf1 find i(vi10) at=799u",
+    "let o1 = (time lt 600u) + (time ge 600u)*(abs(c-rf1)-0.01*rf1)",
+    "meas tran rc1 when o1=0 cross=last from=0 to=799u",
+    "meas tran rf2 find i(vi100) at=999u",
+    "let o2 = (time lt 900u) + (time ge 900u)*(abs(a-rf2)-0.01*rf2)",
+    "meas tran rc2 when o2=0 cross=last from=0 to=999u",
+    "meas tran rf3 find i(vi100) at=1099u",
+    "let o3 = (time lt 1000u) + (time ge 1000u)*(abs(a-rf3)-0.01*rf3)",
+    "meas tran rc3 when o3=0 cross=last from=0 to=1099u",
+    "meas tran rf4 find i(vi100) at=1199u",
+    "let o4 = (time lt 1100u) + (time ge 1100u)*(abs(a-rf4)-0.01*rf4)",
+    "meas tran rc4 when o4=0 cross=last from=0 to=1199u"
   ],
   "options": [
     "method=gear",
@@ -56,6 +71,16 @@
     "wnflag=1"
   ],
   "measure": {
+    "rf0": "tran1.rf0",
+    "rc0": "tran1.rc0",
+    "rf1": "tran1.rf1",
+    "rc1": "tran1.rc1",
+    "rf2": "tran1.rf2",
+    "rc2": "tran1.rc2",
+    "rf3": "tran1.rf3",
+    "rc3": "tran1.rc3",
+    "rf4": "tran1.rf4",
+    "rc4": "tran1.rc4",
     "rtpre": "tran1.rtpre",
     "f0": "tran1.f0",
     "f0rx": "tran1.f0rx",

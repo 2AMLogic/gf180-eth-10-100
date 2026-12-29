@@ -71,7 +71,7 @@ from harness import pdk as pdk_mod  # noqa: E402
 from harness import testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid, resolve_corners  # noqa: E402
 from measure import tx_waveform as tw  # noqa: E402
-from measure.reference_trim import RT_BITS, RTRIM_RESET, read_rcodes, reference_text, rtrim_of  # noqa: E402
+from measure.reference_trim import RECOMMITS, RT_BITS, RTRIM_RESET, read_rcodes, reference_text, rtrim_of  # noqa: E402
 from measure.tx_grade import grade_trim, grade_unit, not_ready  # noqa: E402
 
 BUILD = HERE / "_build"
@@ -477,7 +477,9 @@ def calibrated(units: dict[str, dict], codes: dict) -> list[dict]:
     """Every M81 point and mode: the peaks at the process corner's 27 C / 3.30 V code.
 
     A sweep that does not count (local, or real bias off the selected reference)
-    keeps its peaks as ``diagnostic``, with no pass or fail.
+    keeps its peaks as ``diagnostic``, with no pass or fail. So does a mode whose
+    own code qualified while the other speed's did not: a board without the pair
+    stays disabled (spec section 6.3), so there is no provisioned pass.
     """
     out = []
     references = rtrim_codes(units)
@@ -495,8 +497,11 @@ def calibrated(units: dict[str, dict], codes: dict) -> list[dict]:
                 else:
                     pos, neg = (abs(u["measurements"][f"c{mode}_{code}_{s}"]) for s in ("pos", "neg"))
                     ok = all(win[mode][0] <= x <= win[mode][1] for x in (pos, neg))
-                    result = ("pass" if ok else "FAIL") if counts_for_row10(u, references) else "diagnostic"
+                    paired = calibrated_pair(codes, bias, point.corner.name) is not None
+                    result = ("pass" if ok else "FAIL") if paired and counts_for_row10(u, references) else "diagnostic"
                     row[bias] = {"result": result, "code": code, "pos": pos, "neg": neg}
+                    if not paired:
+                        row[bias]["why"] = "provisioning failed: no qualified code pair"
             out.append(row)
     return out
 
@@ -975,7 +980,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     L += resistor_lines(op)
     L += rtrim_lines(op, units)
     L += ["", "## Start-up (10 us supply ramp, mode 100; switch to mode 10 at 400 us)", "",
-          "The reference code is 0 through the supply ramp and the unit's code is applied at 200 us (the host's commit). Times are the last crossing into the +/-1 % band: around the reset-code current at 199 us, from the start of the ramp; around the current at 399 us, from the commit; around the current at 499 us, from the mode switch at 400 us. Peaks are over the whole run.", "",
+          "The reference code is 0 through the supply ramp and the unit's code is applied at 200 us (the host's commit). Times are the last crossing into the +/-1 % band: around the reset-code current at 199 us, from the start of the ramp; around the current at 399 us, from the commit; around the current at 499 us, from the mode switch at 400 us. Full-scale recommits follow (31 and 0 in 10BASE-T from 500 us, then 31, 0, 31 in 100BASE-TX from 900 us), each timed from its commit into the band around the live output at the end of its segment. Peaks are over the first 500 us.", "",
           "| quantity | min (corner) | tt / 27 C / 3.30 V | max (corner) |", "|---|---|---|---|"]
     for u in st:
         if "t10" in u["measurements"]:
@@ -983,9 +988,14 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
         for name in ("tc100", "tcrx"):  # the commit itself when the current never left the band
             if name in u["measurements"]:
                 u["measurements"][f"{name}_after"] = max(0.0, u["measurements"][name] - COMMIT_S)
+        for k, (at, *_) in enumerate(RECOMMITS):
+            if f"rc{k}" in u["measurements"]:
+                u["measurements"][f"rc{k}_after"] = max(0.0, u["measurements"][f"rc{k}"] - at * 1e-6)
     for label, key, scale in (("iref100 settle at reset code, us", "t100", 1e6), ("irx settle at reset code, us", "trx", 1e6),
                               ("iref100 settle after commit, us", "tc100_after", 1e6), ("irx settle after commit, us", "tcrx_after", 1e6),
                               ("sum of the five bit gates before commit, max V", "rtpre", 1), ("iref10 settle after switch, us", "t10_after", 1e6),
+                              *((f"iref{mode} settle after recommit to code {code} in {mode} mode, us", f"rc{k}_after", 1e6)
+                                for k, (_, code, mode, _) in enumerate(RECOMMITS)),
                               ("iref100 peak, mA", "pk100", 1e3), ("iref10 peak, mA", "pk10", 1e3), ("irx peak, uA", "pkrx", 1e6), ("vfb peak, V", "pkfb", 1)):
         L.append(f"| {label} | {spread(st, key, scale)} |")
     opm = {cid(u): u["measurements"] for u in op}
@@ -994,7 +1004,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
         m, ref = u["measurements"], opm.get(cid(u), {})
         if {"f100", "frx", "f10"} <= m.keys() and all(ref.get(k) for k in ("i100_m100", "irx_m100", "i10_m10")):
             reach.append(max(abs(m["f100"] / ref["i100_m100"] - 1), abs(m["frx"] / ref["irx_m100"] - 1), abs(m["f10"] / ref["i10_m10"] - 1)))
-    unsettled = [cid(u) for u in st if u["measurements"] and not {"t100", "trx", "tc100", "tcrx", "t10"} <= u["measurements"].keys()]
+    unsettled = [cid(u) for u in st if u["measurements"] and not {"t100", "trx", "tc100", "tcrx", "t10", *(f"rc{k}" for k in range(len(RECOMMITS)))} <= u["measurements"].keys()]
     L += ["", f"- Currents at the end of the ramp run against the DC operating point of the same corner: worst difference {100 * max(reach):.3g} % over {len(reach)} points." if reach else "- Final currents: not compared.",
           f"- Points without a settle time: {', '.join(unsettled) or 'none'} ({len(st) - sum(not u['measurements'] for u in st)} of {len(st)} points ran).",
           "", "## Zero-current state", ""]
@@ -1020,6 +1030,10 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
             rows = [r for r in cal if r["corner"] == corner and r["mode"] == mode]
             code = lambda b: codes.get(b, {}).get(corner, {}).get(mode, "not run")  # noqa: E731
             L.append(f"| {corner} | {mode} | {code('real')} | {code('ideal')} | {inside(rows, 'real')} | {inside(rows, 'ideal')} |")
+    unpaired = [f"{corner} ({bias})" for bias in TRIM_BENCHES for corner, by_mode in codes.get(bias, {}).items()
+                if calibrated_pair(codes, bias, corner) is None]
+    if unpaired:
+        L += ["", f"Provisioning failed, no qualified code pair: {', '.join(unpaired)}. Peaks read at the other speed's code are `diagnostic`, not provisioned passes."]
     L += ["", "| corner | T | VDD | mode | real +/- V | real | ideal +/- V | ideal |", "|---|---|---|---|---|---|---|---|"]
     missing = [r for r in cal if r["real"]["result"] == "not run" and r["ideal"]["result"] == "not run"]
     if missing:
