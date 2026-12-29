@@ -80,8 +80,10 @@ def stage() -> None:
             deck, _ = batch.relocate(runner.compose_deck(tb, pdk, point, num_threads=1), pdk, staged)
             (STAGE / f"{uid}.spice").write_text(deck)
             decks.append({"id": uid, "deck": f"stage/{uid}.spice", "outputs": outputs, "timeout_s": timeout})
+    # No ``options.threads_per_worker``: each deck pins ``set num_threads=1``
+    # (compose_deck), and the fleet runner predates the request option.
     request = {"backend": "batch", "models": {"pdk": PDK}, "decks": decks,
-               "options": {"threads_per_worker": 1, "max_workers": WORKERS, "require_pdk_match": True},
+               "options": {"max_workers": WORKERS, "require_pdk_match": True},
                "batch": {"job_timeout_s": 3500}}
     (BUILD / REQUEST).write_text(json.dumps(request, indent=1) + "\n")
 
