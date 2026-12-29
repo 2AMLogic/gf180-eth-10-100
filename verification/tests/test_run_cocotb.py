@@ -975,6 +975,7 @@ RMII_ELASTICITY_100_MINUS = "test_rx_elasticity_100_at_minus_100_ppm"
 RMII_ELASTICITY_10_PLUS = "test_rx_elasticity_10_at_plus_100_ppm"
 RMII_ELASTICITY_10_MINUS = "test_rx_elasticity_10_at_minus_100_ppm"
 RMII_SHIFTED_EPOCHS = "test_ideal_cdr_delivers_all_symbols_at_shifted_epochs"
+RMII_WRITER_STAGE = "test_rx_100_entry_reaches_the_buffer_one_line_clock_after_the_writer"
 RMII_IPG = "test_receive_interpacket_spacing_at_both_speeds"
 RMII_EMBEDDED_SFD = "test_manchester_error_ignores_embedded_preamble_until_carrier_loss"
 RMII_TOGGLE = "test_crs_dv_toggles_after_carrier_loss_at_both_speeds"
@@ -997,6 +998,7 @@ RMII_TESTCASES = [
     RMII_IPG,
     RMII_TOGGLE,
     RMII_FIFO_WRAP,
+    RMII_WRITER_STAGE,
     RMII_OVERFLOW,
     RMII_SHORT_10,
     RMII_CARRIER_ONLY,

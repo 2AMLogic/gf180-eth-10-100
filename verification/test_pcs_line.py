@@ -95,6 +95,12 @@ def traffic():
     return plan, frames
 
 
+#: line_clk cycles the receive pipeline adds to the fixed-rate line path
+#: (issue #166), measured by test_external_rx_decodes_clause_24_wire_order.
+RX_LATENCY = 2
+RX_FIELDS = ("nibble", "valid", "eop", "error", "locked", "in_frame")
+
+
 class Sample(NamedTuple):
     scr: int        #: tx_scr_bit
     nrzi: int       #: tx_nrzi_level
@@ -147,7 +153,7 @@ class Line:
             nibble, valid = self._next_drive()
         else:
             nibble, valid = 0, 0
-        level = next(self.levels) if self.levels is not None else 0
+        level = next(self.levels, 0) if self.levels is not None else 0
         self._drive(nibble, valid, level)
         await RisingEdge(self.dut.clk)
         await FallingEdge(self.dut.clk)
@@ -194,6 +200,24 @@ class Line:
                 return 0, 0
             self.plan.popleft()
         return 0, 0
+
+
+async def aligned(line, count):
+    """``count`` intervals, each with its transmit observables and the
+    receive outputs that answer it, which leave RX_LATENCY intervals later.
+    Before the first of those the receive outputs must be at rest."""
+    raw = []
+    for index in range(count + RX_LATENCY):
+        raw.append(await line.ui())
+        if index < RX_LATENCY:
+            seen = raw[-1]
+            assert (seen.valid, seen.eop, seen.error, seen.in_frame, seen.locked) == (0, 0, 0, 0, 0), (
+                f"unit interval {index}: receive outputs before the pipeline filled: {seen}"
+            )
+    return [
+        sent._replace(**{name: getattr(later, name) for name in RX_FIELDS})
+        for sent, later in zip(raw, raw[RX_LATENCY:])
+    ]
 
 
 def check_tx(index, seen, step):
@@ -275,8 +299,7 @@ async def test_loopback_recovers_frames_after_descrambler_lock(dut):
     await line.start()
     lock_ui = None
     recovered, current, errors = [], [], []
-    for index, step in enumerate(steps):
-        seen = await line.ui()
+    for index, (step, seen) in enumerate(zip(steps, await aligned(line, len(steps)))):
         check_tx(index, seen, step)
         check_rx(index, seen, parsed.events[index])
         if seen.locked and lock_ui is None:
@@ -323,8 +346,7 @@ async def test_external_rx_acquires_from_independent_scrambler_phases(dut):
         await line.start()
         lock_ui = None
         recovered, current = [], []
-        for index, _ in enumerate(steps):
-            seen = await line.ui()
+        for index, seen in enumerate(await aligned(line, len(steps))):
             check_rx(index, seen, parsed.events[index])
             if seen.locked and lock_ui is None:
                 lock_ui = index
@@ -346,9 +368,11 @@ async def test_external_rx_decodes_clause_24_wire_order(dut):
     levels, _ = model.mlt3_encode(scrambled)
     line = Line(dut, levels=[model.level_code(level) for level in levels], loopback=False)
     await line.start()
-    samples = [await line.ui() for _ in wire_bits]
-    assert [(index, sample.nibble) for index, sample in enumerate(samples) if sample.valid] == [(134, 1), (139, 2)]
-    assert [index for index, sample in enumerate(samples) if sample.eop] == [149]
+    # Read raw, without aligned(): the nibbles end on bits 134 and 139 and the
+    # delimiter on bit 149, and each leaves RX_LATENCY intervals after that.
+    samples = [await line.ui() for _ in range(len(wire_bits) + RX_LATENCY)]
+    assert [(index, sample.nibble) for index, sample in enumerate(samples) if sample.valid] == [(136, 1), (141, 2)]
+    assert [index for index, sample in enumerate(samples) if sample.eop] == [151]
     assert not any(sample.error for sample in samples)
     assert not samples[-1].in_frame
 
@@ -370,7 +394,7 @@ async def test_external_rx_reacquires_after_locking_on_payload(dut):
         levels, _ = model.mlt3_encode(scrambled)
         line = Line(dut, levels=[model.level_code(level) for level in levels], loopback=False)
         await line.start()
-        samples = [await line.ui() for _ in wire_bits]
+        samples = await aligned(line, len(wire_bits))
         for index, (sample, event) in enumerate(zip(samples, model.parse_stream(scrambled).events)):
             check_rx(index, sample, event)
         assert samples[32].locked, "the payload vector did not produce a false lock"
@@ -398,7 +422,7 @@ async def test_external_rx_recovers_after_a_lost_symbol(dut):
         damaged = levels[:missing] + levels[missing + 1:]
         line = Line(dut, levels=[model.level_code(level) for level in damaged], loopback=False)
         await line.start()
-        samples = [await line.ui() for _ in damaged]
+        samples = await aligned(line, len(damaged))
         decoded = model.parse_stream(model.line_decode(damaged))
         assert decoded.frames == (tuple(nibbles),)
         for index, (sample, event) in enumerate(zip(samples, decoded.events)):
@@ -436,8 +460,7 @@ async def test_external_rx_flags_a_corrupt_code_group(dut):
     line = Line(dut, levels=[step.level_code for step in steps], loopback=False)
     await line.start()
     recovered, faults = [], []
-    for index, _ in enumerate(steps):
-        seen = await line.ui()
+    for index, seen in enumerate(await aligned(line, len(steps))):
         check_rx(index, seen, parsed.events[index])
         if seen.eop:
             recovered.append(index)
