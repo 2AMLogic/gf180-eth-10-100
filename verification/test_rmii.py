@@ -666,8 +666,11 @@ class FifoDriver:
     def __init__(self, dut, speed):
         adapter = dut.u_dut
         self.fifo = getattr(adapter, f"u_rx{speed}")
-        self.push = getattr(adapter, f"rx{speed}_push")
-        self.din = getattr(adapter, f"rx{speed}_din")
+        # The 100 Mb/s writer registers its entry on the way into the buffer
+        # (issue #166): drive the buffer's own port, as at 10 Mb/s.
+        stage = "_q" if speed == 100 else ""
+        self.push = getattr(adapter, f"rx{speed}_push{stage}")
+        self.din = getattr(adapter, f"rx{speed}_din{stage}")
         self.pop = getattr(adapter, f"rx{speed}_pop")
         self.wclk = dut.line_clk if speed == 100 else dut.ten_clk
         self.rclk = dut.ref_clk
@@ -716,6 +719,43 @@ async def test_fifo_full_after_wrap_preserves_unread_entries(dut):
     assert int(driver.fifo.full.value) == 1, "a full FIFO appeared writable after pointer wrap"
     await driver.drain(refill)
     driver.release()
+
+
+@cocotb.test()
+async def test_rx_100_entry_reaches_the_buffer_one_line_clock_after_the_writer(dut):
+    """The 100 Mb/s writer's entry is registered on the way into the receive
+    buffer (issue #166). Measure that stage over a frame: the buffer's write
+    pointer moves on exactly the line clock after each one in which the
+    writer offered an entry, and on no other."""
+    b = Rmii(dut)
+    await b.start(speed_100=1)
+    adapter = dut.u_dut
+    payload = bytes(range(60))
+    nibbles = model.tx_nibbles_100(list(payload + crc32(payload).to_bytes(4, "little")))
+    offered, moved = [], []
+
+    async def watch():
+        pointer = int(adapter.u_rx100.wbin.value)
+        cycle = 0
+        while True:
+            await FallingEdge(dut.line_clk)
+            now = int(adapter.u_rx100.wbin.value)
+            if now != pointer:
+                moved.append(cycle)
+            if int(adapter.rx100_push.value):
+                offered.append(cycle)
+            pointer = now
+            cycle += 1
+
+    monitor = cocotb.start_soon(watch())
+    await b.far_stream_100(far_levels_100([nibbles]), 0)
+    await b.wait(3_000)
+    monitor.cancel()
+    assert len(offered) >= len(nibbles)
+    # An entry offered before edge n is held after it and written at edge
+    # n + 1, so the pointer is seen to move two samples after the offer: one
+    # line clock more than the unregistered write.
+    assert moved == [cycle + 2 for cycle in offered]
 
 
 @cocotb.test()

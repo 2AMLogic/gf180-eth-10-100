@@ -64,6 +64,10 @@ a routed layout to check.
   per-clock target), the 125 MHz line clock's. The response, the
   commit-safe Yosys script and the cell statistics are kept under
   `records/` with the synthesis record.
+  `synthesis.abc_script` is `abc-delay.abc` (issue #166): a delay-oriented
+  ABC script with the default's buffering and sizing steps, which takes
+  more cell area than the default mapping for shorter paths. A custom
+  script gets no delay target from `clock_period_ns`.
 - `request-sta-{ref-clk,line-clk,ten-clk,mdc}.json` — `klt sta` of that
   netlist at `ss_125C_3v00`, one request per clock: each declares its one
   clock, so the registers of the other domains are simply unclocked there
