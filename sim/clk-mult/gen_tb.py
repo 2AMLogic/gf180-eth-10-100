@@ -135,8 +135,8 @@ def band_frequencies() -> list[float]:
     return [10 ** (lo + (hi - lo) * k / 200) for k in range(201)]
 
 
-def lorentzians(weights: tuple, f: float) -> float:
-    return sum(w / (1 + (f / fc) ** 2) for w, fc in zip(weights, FL_CORNERS))
+def lorentzians(weights: tuple, f: float, poles: tuple = FL_CORNERS) -> float:
+    return sum(w / (1 + (f / fc) ** 2) for w, fc in zip(weights, poles, strict=True))
 
 
 def flicker_weights(s_1m: float, s_100m: float) -> tuple[float, ...]:
@@ -843,8 +843,46 @@ def jitter_lock_lines(n: int) -> list[str]:
     return lines
 
 
+def _calibrated(na: float, flicker: tuple) -> tuple[bool, bool]:
+    """Whether the white and flicker settings are those of the TT calibration."""
+    return (na == white_sigma(S_TH_LOCK["tt_27c_3.30v"]),
+            tuple(flicker) == flicker_weights(*S_FL_LOCK["tt_27c_3.30v"]))
+
+
+def noise_summary(na: float, flicker: tuple) -> str:
+    """The sources a fragment built with ``na`` and ``flicker`` drives."""
+    if not na and not flicker:
+        return "noise-off control, no live noise source"
+    white_cal, flicker_cal = _calibrated(na, flicker)
+    white = ("no white source" if not na else
+             "each delay cell's output-referred thermal noise density injected as white noise" if white_cal else
+             f"white noise of a custom, uncalibrated amplitude ({na:.4g} A)")
+    filtered = ("no flicker source" if not flicker else
+                "its flicker noise separately with its own spectrum" if flicker_cal else
+                "filtered noise of custom, uncalibrated weights")
+    return f"{white}, {filtered}, across its differential output"
+
+
+def noise_evidence(seed: int, na: float, flicker: tuple) -> str:
+    if not na and not flicker:
+        return "Noise-off control: no live noise source"
+    white_cal, flicker_cal = _calibrated(na, flicker)
+    text = (f"Seed {seed}, independent Gaussian samples every {JIT_NT * 1e12:g} ps across each phase pair; "
+            + noise_summary(na, flicker) + f"; white NA = {na:.4g} A, "
+            f"{len(flicker)} one-pole-filtered sources per pair")
+    calibrated = [name for name, used, cal in (("white", na, white_cal), ("flicker", flicker, flicker_cal))
+                  if used and cal]
+    if calibrated:
+        text += f"; {' and '.join(calibrated)} densities from noise record {NOISE_RECORD}"
+    return text
+
+
 def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool = False,
-                    reltol: float = RELTOL) -> dict:
+                    reltol: float = RELTOL, na: float | None = None, flicker: tuple | None = None) -> dict:
+    """``na`` and ``flicker`` are the fragment's source settings, which the
+    manifest describes; omitted, they are the TT calibration."""
+    na = white_sigma(S_TH_LOCK["tt_27c_3.30v"]) if na is None else na
+    flicker = flicker_weights(*S_FL_LOCK["tt_27c_3.30v"]) if flicker is None else tuple(flicker)
     n = JIT_N
     analyses = [tran_line(tmax, free=free), *half_supply(), *sample_intervals()]
     measure: dict[str, str] = {}
@@ -884,9 +922,7 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
     return {
         "name": "clk-mult-jitter",
         "description": (
-            "Jitter of the locked 125 MHz clock (DR-0005): each delay cell's output-referred "
-            "thermal noise density injected as white noise, and its flicker noise separately with "
-            "its own spectrum, across its differential output; "
+            f"Jitter of the locked 125 MHz clock (DR-0005): {noise_summary(na, flicker)}; "
             "2047 periods of CLK0 scored against the fitted timing grid."),
         "claim": (
             "None -- closed-loop schematic evidence for DR-0005, the multiplier's "
@@ -902,17 +938,16 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
         "temperatures_c": [27],
         "supply_tolerance": 0.0,
         "corners": ["tt"],
+        "calibrated_corners_only": True,
         "params": JIT_PARAMS,
         "analyses": analyses,
         "options": [f"seed={seed}", "method=gear", f"reltol={reltol:g}", "abstol=1e-11"],
         "measure": measure,
         "checks": {"n_tj": checks["n_tj"]} if free else checks,
         "evidence": {"record_kind": "corner-matrix", "extra": {
-            "Noise": f"Seed {seed}, independent Gaussian samples every {JIT_NT * 1e12:g} ps across each phase pair; thermal "
-                     f"NA = sqrt(S_th/(2 NT)), flicker as {len(FL_CORNERS)} one-pole-filtered sources per pair; densities from "
-                     f"noise record {NOISE_RECORD}",
+            "Noise": noise_evidence(seed, na, flicker),
             "Supported conditions": "tt, 27 C, 3.3 V only (the committed deck's calibration); other points run through "
-                                    "sim/clk-mult/campaign.py, not by overriding --corners",
+                                    "sim/clk-mult/campaign.py (the harness refuses other --corners)",
             "Window": "2047 periods of CLK0 from 10 us, residuals against the fitted grid (phase and period)",
             "Per-point table columns": "jit8_pp,jit8_rms,per_fit_ps,per_rms,per_pp,vctl_avg,vctl_pp",
         }},
@@ -983,7 +1018,8 @@ def generate(sim: Path = SIM, vc0: float = None, na: float = None) -> None:
     vc0 = clamp_voltage(1.51924, KVCO["tt_27c_3.30v"]) if vc0 is None else vc0
     na = white_sigma(S_TH_LOCK["tt_27c_3.30v"]) if na is None else na
     flicker = flicker_weights(*S_FL_LOCK["tt_27c_3.30v"]) if na else ()  # na 0: the noise-off control
-    write(sim / "clk-mult-jitter" / "testbench", jitter_manifest(), jitter_fragment(vc0, na, flicker=flicker))
+    write(sim / "clk-mult-jitter" / "testbench", jitter_manifest(na=na, flicker=flicker),
+          jitter_fragment(vc0, na, flicker=flicker))
 
 
 def main(argv=None) -> int:

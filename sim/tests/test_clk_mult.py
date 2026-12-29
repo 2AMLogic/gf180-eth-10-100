@@ -1422,3 +1422,54 @@ def test_an_incomplete_noise_run_is_still_recorded_as_a_failure(tmp_path, monkey
     row = next(line for line in md.splitlines() if line.startswith(f"| {uid} |"))
     assert "**Status**: fail" in md and "n/a" in row and "simulation error" in row
     assert row.count("|") == 17 and record.with_suffix(".json").is_file()
+
+
+@pytest.mark.parametrize("extra", [["--corners", "ff"], ["--corners", "tt,ss"], ["--sabotage"]])
+def test_the_cli_refuses_an_uncalibrated_jitter_selection_before_launch(monkeypatch, capsys, extra):
+    def launched(*args, **kwargs):
+        raise AssertionError("reached PDK resolution")
+    monkeypatch.setattr(cli, "_resolve_pdk", launched)
+    assert cli.main(["run", str(SIM_DIR / "clk-mult-jitter"), "--no-write", *extra]) == 2
+    assert "calibrated only for corners tt" in capsys.readouterr().err
+
+
+def test_the_cli_admits_the_calibrated_jitter_corner(monkeypatch):
+    monkeypatch.setattr(cli, "_resolve_pdk", lambda: None)
+    assert cli.main(["run", str(SIM_DIR / "clk-mult-jitter"), "--corners", "tt", "--no-write"]) == 1
+
+
+def test_the_jitter_manifest_describes_the_sources_of_its_fragment(tmp_path):
+    def text(na):
+        gen_tb.generate(tmp_path, na=na)
+        manifest = json.loads((tmp_path / "clk-mult-jitter" / "testbench" / "tb.json").read_text())
+        return manifest["description"], manifest["evidence"]["extra"]["Noise"]
+
+    description, noise = text(0)
+    assert "no live noise source" in description and "no live noise source" in noise
+    assert "thermal" not in description + noise and gen_tb.NOISE_RECORD not in noise
+    description, noise = text(2e-7)
+    assert "custom, uncalibrated amplitude (2e-07 A)" in description and "2e-07 A" in noise
+    assert f"flicker densities from noise record {gen_tb.NOISE_RECORD}" in noise
+    assert "white and flicker densities" in text(None)[1]
+
+
+def test_the_density_report_does_not_follow_the_collectors_synthesis(monkeypatch):
+    old = _record_json("clk-mult-jitter", "20261228-205751-c2b27dd")
+    new = _record_json("clk-mult-jitter", "20261229-045632-21a9cce")
+    before = campaign.injected_table(old), campaign.injected_table(new)
+    monkeypatch.setattr(campaign.gen_tb, "JIT_NT", 2 * gen_tb.JIT_NT)
+    monkeypatch.setattr(campaign.gen_tb, "FL_CORNERS", tuple(2 * f for f in gen_tb.FL_CORNERS))
+    assert (campaign.injected_table(old), campaign.injected_table(new)) == before
+    unknown = "\n".join(campaign.injected_table({**new, "head": "0" * 40}))
+    assert "| tt_27c_3.30v | not recorded | not recorded | not recorded |" in unknown
+    legacy = campaign.jitter_record(old, "old")
+    assert "thermal (white)" not in legacy and "thermal σ" not in legacy and "thermal sigma" not in legacy
+    assert "white (total 10 MHz density, flicker included)" in legacy and "white σ (A)" in legacy
+
+
+def test_the_intervals_use_the_submitted_realizations_not_the_collectors_plan(monkeypatch):
+    new = _record_json("clk-mult-jitter", "20261229-045632-21a9cce")
+    before = campaign.jitter_record(new, "new")
+    monkeypatch.setattr(campaign, "POINT_REALIZATIONS", {})
+    assert campaign.jitter_record(new, "new") == before
+    assert len(campaign.locked_values(new, "ff_-40c_3.63v", "jit8_pp")) == 16

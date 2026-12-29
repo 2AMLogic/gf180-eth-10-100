@@ -231,6 +231,7 @@ MANIFEST_KEYS = (
     "supply_tolerance",
     "temperatures_c",
     "corners",
+    "calibrated_corners_only",
     "analyses",
     "measure",
     "params",
@@ -465,6 +466,9 @@ class Testbench:
     supply_tolerance: float = DEFAULT_SUPPLY_TOLERANCE
     temperatures_c: tuple[float, ...] = DEFAULT_TEMPERATURES_C
     corners: tuple[str, ...] = (DEFAULT_CORNER_SET,)
+    #: The fragment carries calibration valid only at the manifest's ``corners``:
+    #: the CLI refuses any other selection, and ``--sabotage``, before launch.
+    calibrated_corners_only: bool = False
     analyses: tuple[str, ...] = ("op",)
     measure: dict[str, str] = field(default_factory=dict)
     params: dict[str, str | float] = field(default_factory=dict)
@@ -818,6 +822,13 @@ def _check_manifest_keys(manifest: dict, path: Path, extra_keys: tuple[str, ...]
         )
 
 
+def _manifest_bool(manifest: dict, key: str, path: Path) -> bool:
+    value = manifest.get(key, False)
+    if not isinstance(value, bool):
+        raise ValueError(f"{path}: '{key}' must be true or false, got {value!r}")
+    return value
+
+
 def load(directory: str | Path, extra_keys: tuple[str, ...] = ()) -> Testbench:
     """Load a testbench manifest into a :class:`Testbench`.
 
@@ -921,6 +932,7 @@ def load(directory: str | Path, extra_keys: tuple[str, ...] = ()) -> Testbench:
         supply_tolerance=supply_tolerance,
         temperatures_c=temperatures_c,
         corners=_manifest_corners(manifest, manifest_path),
+        calibrated_corners_only=_manifest_bool(manifest, "calibrated_corners_only", manifest_path),
         analyses=analyses,
         measure=measure,
         params=params,

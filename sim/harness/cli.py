@@ -122,7 +122,16 @@ def _select_corners(args: argparse.Namespace, tb) -> list[Corner] | None:
     """
     try:
         cli_names = parse_corner_list(args.corners) if args.corners is not None else None
-        return resolve_corners(select_corner_names(cli_names, tb.corners))
+        selected = resolve_corners(select_corner_names(cli_names, tb.corners))
+        if tb.calibrated_corners_only:
+            calibrated = resolve_corners(select_corner_names(None, tb.corners))
+            extra = [c.name for c in selected if c not in calibrated]
+            if extra or getattr(args, "sabotage", False):
+                what = f"--corners {', '.join(extra)}" if extra else "--sabotage"
+                print(f"error: {tb.name} is calibrated only for corners "
+                      f"{', '.join(c.name for c in calibrated)}; refusing {what}", file=sys.stderr)
+                return None
+        return selected
     except CornerSelectionError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return None
