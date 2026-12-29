@@ -505,6 +505,11 @@ def test_mc_record_uses_the_deck_output_crossing_at_high_supply(staged, monkeypa
                                source="test", model_lib_rel="model.spice")
     monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda _: pdk)
     campaign.stage()
+    # Each deck pins its own thread count; the fleet runner predates the request option.
+    staged_request = json.loads((campaign.BUILD / campaign.REQUEST).read_text())
+    assert "threads_per_worker" not in staged_request["options"]
+    assert all("set num_threads=1" in (campaign.STAGE / f"{unit['id']}.spice").read_text()
+               for unit in staged_request["decks"])
     uid = "mc_ff_-40c_3.63v"
     deck = campaign.STAGE / f"{uid}.spice"
     measures = [line.strip() for line in deck.read_text().splitlines() if line.strip().startswith("meas dc")]
