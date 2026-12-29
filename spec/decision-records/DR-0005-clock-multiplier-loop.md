@@ -1,10 +1,11 @@
 # DR-0005: Clock multiplier — detector, pump, filter, dividers, the closed loop and its jitter
 
-- **Status**: proposed — closed-loop schematic measurements recorded on #131
-  (2026-12-28): the loop misses L4 at every measured point, the M4 upper
-  control limit holds at none, and the one jitter point with an interval
-  reads above its oscillator allocation; ratification waits on the pump
-  correction.
+- **Status**: proposed — closed-loop schematic measurements of the corrected
+  pump recorded on #131 (2026-12-28): the loop locks at every measured point
+  and the M4 upper control limit holds. Missed or not shown: M6's 200 kHz
+  floor in the model at two points, and the M7 jitter allocation at ff /
+  −40 °C (see "Consequences"). The jitter figures are a white-noise
+  approximation; a thermal-only density is not yet measured (L5).
 - **Date**: 2026-12-28
 - **Proposed in**: issue #131. Numbered DR-0004 while proposed; renumbered
   because `main` took that number first. Run records written before then cite
@@ -30,31 +31,43 @@ closes is what decides whether that allocation holds.
 |---|---|---|
 | L1 | Phase-frequency detector from two resettable flip-flops and a reset NAND; a 3.125 µA charge pump mirrored from the 50 µA unit; a passive filter at the control node, 6.8 pF in parallel with 25 kΩ in series with 68 pF | 13 |
 | L2 | Reference ÷2 and feedback ÷5 as transmission-gate flip-flops in 3.3 V CMOS; eight differential-to-CMOS phase buffers | 13, 20 |
-| L3 | Loop crossover 358 kHz and damping 0.99 at the nominal oscillator gain; 204 kHz / 0.71 at the slow extreme and 581 kHz / 1.33 at the fast one, inside DR-0002 M6 (linear model) | 13 |
+| L3 | Loop crossover 358 kHz and damping 0.99 at the nominal oscillator gain; 204 kHz / 0.71 at the slow extreme and 581 kHz / 1.33 at the fast one, inside DR-0002 M6 (linear model, sizing values; the measured values under L3 are lower) | 13 |
 | L4 | "Locked" means every pump pulse under 3.5 ns throughout the scoring window with no cycle slip inside it, with the mean clock period within 500 ppm of 8 ns and every comparison phase error within 2 ns | — |
-| L5 | The multiplier's part of row 13 is measured by injecting each delay cell's output-referred thermal noise across its differential port and scoring 2047 periods of the 125 MHz clock against the fitted timing grid, frequency offset reported separately | 13 |
+| L5 | The multiplier's part of row 13 is measured by injecting each delay cell's output-referred noise (white-noise approximation) across its differential port and scoring 2047 periods of the 125 MHz clock against the fitted timing grid, frequency offset reported separately | 13 |
 
 ### L1 — Detector, pump and filter
 
 The detector is the conventional tri-state phase-frequency detector: two
 master-slave flip-flops set by the divided reference and the divided
 oscillator, cleared when both outputs are high or while `RST_N` is low. The
-pump is sized for a 1:16 copy (3.125 µA) of the 50 µA bias unit. The source
-mirror connects to VDD through its source terminal, and its switch sits in the
-drain path, between the mirror and the control node; the sink mirror has a
-switch between its source and VSS. **The DR-0002 M4 upper control limit does
-not hold at any lock point.** In the headroom record
-[`20261228-141450-cf6f1d0`](../../sim/clk-mult-lock/records/20261228-141450-cf6f1d0-headroom.md)
-(held-on copies of both pump halves at the design's own 50 µA bias, DC
-operating points on the batch fleet, job `klt-sim-d89ee3ba6b5e`) the source
-mirror is in saturation from 0.9 V to 2.1 V at tt, ff and ss / 125 °C, but at
-VDD − 0.2 V it is out of saturation at every point: |VDS| / |VDSAT| is 0.87 at
-tt, 0.87 at ff, 0.74 at ss / 125 °C and 0.90 at ss / −40 °C, and the source
-half then *sinks* 45 to 52 µA instead of sourcing about 3 µA. At ss / −40 °C /
-2.97 V it leaves saturation already at 2.1 V (|VDS| 0.040 V against 0.227 V,
-−1.3 µA), 0.2 V above that point's lock voltage. At the lock voltages the
-delivered plateaus are 2.83 to 3.13 µA from the source and 3.25 to 3.70 µA
-into the sink.
+pump is a current-steering pair on each side of a 1:16 copy (3.125 µA) of the
+50 µA bias unit: UP turns the source pair from a dummy node `dm` to the control
+node, DN the sink pair. `dm` is held at the control voltage by a unity-gain
+follower (two five-transistor amplifiers in parallel, NMOS and PMOS input, for
+range) with a 2 pF MIM capacitor on it, so neither pair's common source moves
+when its current changes sides. The follower is part of `pll_cp`.
+
+Two earlier pumps failed, and are why the follower is there:
+
+- A source switch in the mirror's drain path (lock record
+  [`20261228-144205-cf6f1d0`](../../sim/clk-mult-lock/records/20261228-144205-cf6f1d0.md),
+  headroom record
+  [`20261228-141450-cf6f1d0`](../../sim/clk-mult-lock/records/20261228-141450-cf6f1d0-headroom.md))
+  left the divided feedback 6.4 to 9.4 ns off at every start. That headroom
+  record's deck left the copies' supply floating, so its reading that the
+  source half sinks 45 to 52 µA at the limit is an artefact of the bench
+  ([correction](../../sim/clk-mult-lock/records/20261228-205838-5aff81f-headroom-correction.md)).
+- Current steering with a separate dummy load per half (commit `26a3ad9`,
+  headroom record
+  [`20261228-175236-26a3ad9`](../../sim/clk-mult-lock/records/20261228-175236-26a3ad9-headroom.md))
+  did not lock in a local single-corner probe (not a record), about 17 ns
+  off. An open-loop probe of that pump with 2 µm switches showed why: the sink
+  mirror delivers about 0.5 µA more than the source mirror, the dummy nodes
+  sit at ground, and each pulse charges the pairs' common sources from the
+  filter, about 60 fC per comparison. With the follower the same probe reads
+  charge linear in the phase offset at about 3 fC/ns, crossing zero within
+  0.4 ns at all but ss / 125 °C / VDD − 0.2 V (about 1.5 ns). These probes
+  are design aids, not evidence.
 
 The pump drives the control node itself. That node carries C2 to ground and,
 in parallel, the series branch of R and C1, so that
@@ -71,7 +84,7 @@ C2 = C1/10 keeps the pole a decade above the zero. That places the crossover at
 204 kHz (ζ 0.71) at the slow extreme (ss, 125 °C, 3.63 V) and 581 kHz (ζ 1.33)
 at the fast one (ff, −40 °C, 3.63 V): inside the 200 kHz to 1 MHz of DR-0002
 M6 in the linear model, with little margin at the slow end. The closed-loop
-run of this sizing is below: it does not reach lock. The capacitor plates as drawn are about
+run of this sizing is below. The capacitor plates as drawn are about
 0.0374 mm² of MIM before spacing (`cap_mim_2f0_m3m4_noshield`), 31 % of
 DR-0001 D11's 0.12 mm²; the resistor is 8.3 squares of `ppolyf_u_3k`.
 
@@ -79,41 +92,43 @@ The filter brings the first resistor and MIM capacitor into the block, so the
 loop corners include `res_ff`, `res_ss`, `mimcap_ff` and `mimcap_ss` (spec
 §2.1); the bench measures R, C1 and C2 on copies inside every deck.
 
-The acquisition is slew-limited while the detector slips cycles. **The loop
-does not lock.** The lock record
-[`20261228-144205-cf6f1d0`](../../sim/clk-mult-lock/records/20261228-144205-cf6f1d0.md)
-(three fleet jobs, `klt-sim-35e100a1f5e4`, `klt-sim-3ad3964bfa6f` and
-`klt-sim-4c9f1f2fb563`, ngspice-47, 18 decks) fails L4 at all eight near-lock
-starts: the divided feedback runs 6.4 to 9.4 ns ahead of the divided
-reference in every one of the 64 slots before the step, the DN pulse is 6.8 to
-9.6 ns wide and the UP pulse is at the detector's reset width (0.19 to
-0.37 ns), while the clock frequency is right (within 103 ppm) and the control
-voltage steady (ripple 8 to 12 mV). At tt, ff / −40 °C / 3.63 V, ss / 125 °C /
-3.63 V and ss / −40 °C / 2.97 V the phase error is −8.1, −9.4, −7.4 and
-−6.4 ns and the control voltage 1.775, 1.333, 2.443 and 1.872 V; the four
-passive corners at tt read −8.1 ns like tt. No unit sustains L4 for a
-microsecond, let alone the 5 µs the bench requires, so no lock time can be
-stated. The R = 0 twins never approach lock (frequency 0.9 to 2 % off, phase
-excursions of 19 to 20 ns, slips in the baseline): the control shows the
-effect of the resistor, on units that did not complete either. The two 0.9 V
-starts at ss / −40 °C / 2.97 V stopped in the simulator at 31 to 32 µs, in
-the pull-in and before their 42 µs step, and hold no reading.
+**Headroom.** In the headroom record
+[`20261228-194603-671acc1`](../../sim/clk-mult-lock/records/20261228-194603-671acc1-headroom.md)
+(held-on copies, DC, at the four MOS points) **the DR-0002 M4 upper control
+limit holds at all four**: at VDD − 0.2 V the source mirror is in saturation
+(|VDS| / |VDSAT| 1.45 tt, 1.66 ff, 1.22 ss / 125 °C, 1.65 ss / −40 °C) and
+both halves deliver within 10 % of their 1.5 V current. The source half gives
+2.86 to 3.45 µA and the sink half 3.39 to 3.93 µA from 0.9 V to the limit. The
+idle follower holds `dm` within 15 mV of the control voltage.
 
-The steady offset is where the pump's two halves deliver equal charge per
-comparison: a 6.8 to 9.6 ns sink pulse against a source pulse at the reset
-width. The source half's charge does not follow its pulse width. Its switch
-sits between the mirror's drain and the control node, so between UP pulses the
-drain node rises to VDD, and each UP pulse pours that node's charge into the
-filter before the mirror's own current arrives; the sink half, switched at
-its source, has no such step. About 28 fC per UP pulse (what the measured DN
-pulses remove) is some 20 fF charged to the 1.5 V between VDD and the control
-voltage. That is the likely mechanism, not a measurement: a pump with the
-source switch at the mirror's source, or a current-steering pump, is the
-correction to test. Every transient also stopped after the step (22 to 33 µs,
-timestep too small at a pump node), so the step response, the buffered gain
-and the filter capacitances were not read; the readings taken before the step
-are kept and the rest are absent. Nothing in the spec bounds the
-multiplier's lock time.
+**Lock.** The acquisition is slew-limited while the detector slips cycles.
+In the lock record
+[`20261228-195347-671acc1`](../../sim/clk-mult-lock/records/20261228-195347-671acc1.md)
+**all eight near-lock starts meet L4**:
+
+| point | lock time (µs) | mean phase error (ns) | largest (ns) | VCTL (V) | ripple (mV) |
+|---|---|---|---|---|---|
+| tt | 6.9 | 0.055 | 0.068 | 1.776 | 0.3 |
+| ff / −40 °C / 3.63 V | 5.5 | −0.001 | 0.196 | 1.335 | 1.2 |
+| ss / 125 °C / 3.63 V | 6.7 | −0.115 | 0.257 | 2.442 | 1.3 |
+| ss / −40 °C / 2.97 V | 8.1 | −0.119 | 0.132 | 1.867 | 0.4 |
+| res_ff, res_ss, mimcap_ff, mimcap_ss (tt) | 6.6 to 10.1 | 0.03 to 0.08 | at most 0.09 | 1.776 | 0.3 to 0.4 |
+
+The R = 0 twin of every unit fails L4 on the same bench. Nothing in the spec
+bounds the lock time.
+
+**The 0.9 V start** at ss / −40 °C / 2.97 V reaches L4 40.7 µs after reset,
+but that record's bench stepped the reference at 42 µs, which left 1.3 µs of
+the 5 µs hold: **recorded as a miss** there. The step was moved to 52 µs and
+the group run again (see below); the criterion is unchanged.
+
+With the 52 µs step, record
+[`20261228-203044-284724b`](../../sim/clk-mult-lock/records/20261228-203044-284724b.md)
+passes as a whole: every near-lock start and the 0.9 V start meet L4 (the
+latter after 40.7 µs, held 11.3 µs, mean phase error −0.12 ns, VCTL 1.867 V,
+ripple 0.3 mV) and every R = 0 twin fails on the same bench and criterion. The
+near-lock figures in the table above are unchanged in it. The netlist is the
+same in both records.
 
 ### L2 — Dividers and buffers
 
@@ -125,17 +140,14 @@ the PCS and keep the ring's loading symmetric. They load the ring: at the
 record's control voltage the buffered ring runs 24 % slower than the bare one
 (95 MHz against 125 MHz at tt, 1.52 V), putting the estimated TT lock point
 about 0.2 V higher than the bare-ring value. The lock bench measures the
-buffered gain and control voltage (`kvco`, `vctl_avg`). In the lock record the
-loop settles at the right frequency with the control voltage 0.26 V above the
-bare-ring 125 MHz point at tt (1.775 V), 0.15 V at ff / −40 °C / 3.63 V
-(1.333 V), 0.41 V at ss / 125 °C / 3.63 V (2.443 V) and 0.23 V at ss / −40 °C
-/ 2.97 V (1.872 V). By DR-0002 M4's reckoning, the span from 0.9 V to
-VDD − 0.2 V, those leave 60 %, 83 %, 39 % and 48 % of the span above them
-(the bare ring: 72 %, 89 %, 55 % and 60 %) and 40 %, 17 %, 61 % and 52 %
-below, every margin still over M4's 10 %, the tightest being the low one at
-ff / −40 °C / 3.63 V. But M4's upper limit is the pump's headroom, and it
-does not hold (L1). The buffered
-gain was not read: the transients stopped before the gain windows.
+buffered gain and control voltage (`kvco`, `vctl_avg`). In lock record
+`20261228-203044-284724b` the control voltage is 1.776 V at tt, 1.335 V at
+ff / −40 °C / 3.63 V, 2.442 V at ss / 125 °C / 3.63 V and 1.867 V at ss /
+−40 °C / 2.97 V. By DR-0002 M4's reckoning, the span from 0.9 V to VDD − 0.2 V,
+those leave 60 %, 83 %, 39 % and 48 % of the span above them and 40 %, 17 %,
+61 % and 52 % below, every margin over M4's 10 %. The buffered gain is 99.9,
+206.7, 76.7 and 117.7 MHz/V at those points, 30 to 40 % under the bare ring's
+except at ss / 125 °C (8 % under).
 
 ### L3 — Bandwidth and damping
 
@@ -152,24 +164,28 @@ the first trailing sample in the 5% band (±75 ps about the pre-step phase
 mean). If the final sample lies outside the band, the settling time is
 censored at the end of the window.
 
-**Measured.** The lock record gives the pump plateaus and the filter resistor
-at each point. With DR-0002's bare-ring gain and the drawn capacitances they
-place the model at 339 to 388 kHz and ζ 0.96 to 1.04 at tt (2.94 / 3.45 µA,
-24.9 kΩ), 523 to 601 kHz and ζ 1.12 to 1.22 at the fast extreme ff / −40 °C /
-3.63 V (3.13 / 3.70 µA, 21.1 kΩ, 291 MHz/V), 199 to 223 kHz and ζ 0.74 to
-0.79 at the slow extreme ss / 125 °C / 3.63 V (2.83 / 3.25 µA, 27.2 kΩ,
-84 MHz/V) and 435 to 514 kHz and ζ 1.37 to 1.53 at ss / −40 °C / 2.97 V
-(2.93 / 3.64 µA, 35.2 kΩ, 168 MHz/V). The lower figure goes with the source
-current and the upper with the sink current, since the two bound the model for
-an asymmetric pump. The fast extreme sits inside DR-0002 M6; at the slow
-extreme the source current places the model at 199 kHz, 0.6 kHz under M6's
-200 kHz floor, where the sizing estimate with the drawn current had 204 kHz
-and little margin. All of this is on the bare-ring gain and the drawn
-capacitances, because the buffered gain and C1 and C2 lie after the step
-where every transient stopped. The step response was not
-measured for the same reason, so no measured bandwidth or damping is claimed:
-the loop did not lock, and a model of an unlocked loop describes nothing it
-does.
+**Measured.** Lock record `20261228-203044-284724b` gives, at each locked
+point, the pump plateaus, the buffered gain, and R, C1 and C2 measured on
+copies in the deck. The linear model on those values (lower figure with the
+source current, upper with the sink current) gives:
+
+| point | Kvco (MHz/V) | R (kΩ) / C1 / C2 (pF) | crossover (kHz) | ζ | step overshoot (ns) | 5 % settling (µs) |
+|---|---|---|---|---|---|---|
+| tt | 99.9 | 24.9 / 67.9 / 6.83 | 236 to 268 | 0.77 to 0.83 | 0.11 | 2.8 |
+| fast gain, ff / −40 °C / 3.63 V | 206.7 | 21.1 / 61.0 / 6.14 | 432 to 477 | 0.94 to 1.00 | 0.48 | not settled in 5.12 µs |
+| slow gain, ss / 125 °C / 3.63 V | 76.7 | 27.2 / 74.7 / 7.52 | 187 to 213 | 0.75 to 0.81 | 0.27 | not settled in 5.12 µs |
+| ss / −40 °C / 2.97 V | 117.7 | 35.2 / 74.6 / 7.50 | 340 to 399 | 1.25 to 1.38 | 0.42 | 2.6 |
+| res_ff (tt) | 99.3 | 18.7 / 67.9 / 6.83 | 197 to 221 | 0.58 to 0.62 | 0.10 | 4.4 |
+
+The crossover is lower than the sizing estimate because the buffered gain is
+lower. **At the slow gain extreme the source-current figure, 187 kHz, is under
+DR-0002 M6's 200 kHz floor** (sink-current figure 213 kHz), and so is res_ff's
+(197 kHz): a miss of M6 in the model on measured values. The fast extreme is
+inside M6. The step response shows no unit ringing, which is consistent with
+these damping values; no crossover or damping was fitted to it, and the ±75 ps
+settling band is below the comparison-to-comparison scatter at some points
+(largest pre-step error up to 0.26 ns), so "not settled" there does not
+establish a slow loop.
 
 Shorting the filter resistor removes the zero. The linear model predicts a
 double integrator with ζ = 0 and a crossover of 185 kHz. The R = 0 twin
@@ -185,15 +201,16 @@ commanded step. That pulse alone earns no control credit.
 
 A pump pulse is the phase error plus the detector's reset delay (0.27 ns
 measured on the cells). The bench discriminates on pulse width: a pulse still
-high 3.5 ns after it began is a wide pulse. **Lock time.** The lock time is
+high 3.5 ns after it began is a wide pulse (each pulse charges a capacitor to a
+threshold; the ideal delay lines used before are gone, and no transient of the
+fleet campaigns since stopped in the simulator). **Lock time.** The lock time is
 the time from the reset release to the start of the final interval before the
 reference step in which every comparison slot pairs one REF-DIV and one
 feedback edge within 2 ns with no slip, every complete 256-period CLK0 mean
 bounded by crossings in the interval lies within 500 ppm and no pump pulse is
 wide; a discriminator still high at the step leaves no lock. The loop counts
 as locked when that interval is at least 5 µs long (`lock_hold`); the near-
-lock benches step at 20 µs and the 0.9 V starts at 42 µs. In the lock record
-no unit holds the interval at all. The lock bench scores the final 64
+lock benches step at 20 µs and the 0.9 V starts at 52 µs. The lock bench scores the final 64
 comparison slots before the reference step. The discriminator must stay low
 throughout this interval. Each 40 ns slot must contain one REF-DIV and one
 feedback rising edge, and their absolute separation must be within 2 ns (a
@@ -243,15 +260,24 @@ Gaussian current source across its complementary outputs (PH0–PH4 through
 PH3–PH7). This is the same two-terminal port as the 1 A AC probe used in
 `.noise`. For differential transimpedance Z, injecting the input-referred
 current density Sᵢ produces a differential voltage density |Z|² Sᵢ.
-The initial 10 MHz current-density estimates at TT, fast-cold, slow-hot and
-slow-cold are 3.9, 6.3, 2.6 and 3.7 × 10⁻²⁴ A²/Hz. The lock deck measures
-the density at the observed common-mode and control voltage for comparison.
+The lock deck measures the density at the locked common-mode and control
+voltage; the jitter decks inject its 10 MHz value: 3.67, 2.78, 4.47 and
+3.90 × 10⁻²⁴ A²/Hz at TT, fast-cold, slow-hot and slow-cold. (A standalone
+probe used earlier gave 3.9, 6.3, 2.6 and 3.7.)
 
 The source holds an independent normal draw for NT = 100 ps with standard
 deviation `sqrt(Sᵢ/(2 NT))`. Its one-sided spectrum is
-`Sᵢ sinc²(π f NT)`, where sinc(x) = sin(x)/x. This models the white
-component at the calibration frequency. Flicker noise and jitter from the
-driver, PCS and reference are outside this measurement.
+`Sᵢ sinc²(π f NT)`, where sinc(x) = sin(x)/x.
+
+**Approximation.** Sᵢ is the total density at 10 MHz, not its thermal part.
+At TT a `.noise` probe at VCTL = 1.776226 V and input common mode 2.40270 V
+attributes 29.8 % of it to the seven cell MOSFETs' flicker terms (PR #164
+review), and the source injects that share as white noise. The results are
+therefore a white-noise approximation: neither a thermal-only measurement nor
+one that includes flicker noise's spectrum, and no bound on either. Extracting
+the thermal component at each lock point and rerunning the jitter units is
+open on #131. Jitter from the driver, PCS and reference is outside this
+measurement.
 
 The adaptive step, not the maximum timestep, sets the simulator's step count:
 a 100 ps and a 200 ps bound give the same count at `reltol` 1e-4, about
@@ -278,61 +304,54 @@ about 115 MHz at that bias and supplies context for the locked-loop result.
 The window opens at 12 µs.
 
 **Measured.** The jitter record
-[`20261228-152622-cf6f1d0`](../../sim/clk-mult-jitter/records/20261228-152622-cf6f1d0.md)
-(three fleet jobs, `klt-sim-638c32da796a`, `klt-sim-4ec39cb9b403` and
-`klt-sim-b43b73b03a19`, ngspice-47, 20 decks) returned 6 of its 20 units. The
-other 14 stopped in the simulator 7.8 to 18.2 µs into the pull-in, timestep
-too small at the pump's sense branch, at the reference source's branch or at
-the reset source's branch, and hold no reading. Every noise-off deck
-returned; the stops are all on noise-on decks, six at `reltol` 1e-3 and eight
-at 1e-4 (the TT `fine` unit and seven ss decks, 7.9 to 12.1 µs in), so the
-tolerance is not what cures them. At ff / −40 °C / 3.63 V three of four realizations returned, 353.8,
-389.3 and 353.4 ps peak-to-peak: mean 365.5 ps, 95 % interval ± 51.2 ps, rms
-59.0 ± 13.5 ps. That is **above the DR-0002 M7 0.30 ns allocation**, since
-its lower bound is 314 ps, and about a quarter of row 13's 1.4 ns. At ss /
-−40 °C / 2.97 V one realization returned, 214.3 ps peak-to-peak, inside the
-allocation and without an interval. At TT and at ss / 125 °C / 3.63 V no
-realization returned. Every returned unit holds its frequency within 11 ppm
-at the unlocked phase the lock record describes (6.4 to 9.6 ns), so these are
-residuals of a loop that L4 rejects. The noise-off floor is 50.2 ps
-peak-to-peak at `reltol` 1e-3 and 85.6 ps at 1e-4 (rms 11.3 and 20.4 ps): not
-thermal, so the unlocked loop's pump ripple at the comparison rate is its
-likely source, which the control does not separate. The floor is 14 to 40 %
-of the returned figures, which are therefore upper bounds on the thermal part
-and not values of it. The free-running control and the `fine` unit did not
-return, so the noise-on reading has no tolerance control.
+[`20261228-205751-c2b27dd`](../../sim/clk-mult-jitter/records/20261228-205751-c2b27dd.md)
+returned all 20 units; every closed-loop one is in lock over its 2047-period
+window. Schematic, white-noise approximation, multiplier-only evidence:
+
+| point | realizations | mean p-p (ps) | 95 % interval (ps) | share of row 13's 1.4 ns | against the M7 0.30 ns |
+|---|---|---|---|---|---|
+| tt | 4 | 203.5 | ± 46.1 | 15 % | inside (upper bound 250) |
+| ff / −40 °C / 3.63 V | 4 | 273.9 | ± 53.3 | 20 % | **not shown to hold** (upper bound 327; one realization 302.4) |
+| ss / 125 °C / 3.63 V | 4 | 153.3 | ± 26.0 | 11 % | inside (upper bound 179) |
+| ss / −40 °C / 2.97 V | 4 | 157.0 | ± 27.9 | 11 % | inside (upper bound 185) |
+
+**Method error, at TT.** The noise-off floor is 42.6 ps peak-to-peak at
+`reltol` 1e-3 (the nominal units) and 14.4 ps at 1e-4. The nominal
+realization reads 244.7 ps at 1e-3 and 245.3 ps at 1e-4 (`fine`). The floor
+was not measured at the other points. The free-running oscillator reads
+298.9 ps at its start bias, where it runs near 115 MHz.
+
+The earlier record of the same day,
+[`20261228-200850-671acc1`](../../sim/clk-mult-jitter/records/20261228-200850-671acc1.md),
+ran the same netlist with the standalone probe's densities. It read 209.3,
+406.9, 122.1 and 154.2 ps in the same order, the ff excess coming from a
+density 2.3 times the one measured at the lock point.
 
 ## Evidence
 
-The fleet records dated 2026-12-28 at `41588ec` describe the netlist and benches
-before review corrections (filter wiring, pump current, several measurements;
-see `sim/clk-mult-lock/records/20261228-042000-5e8ded8.md`) and are not
-evidence for the design as described here. The records of the corrected
-benches at `cf6f1d0` (2026-12-28) are:
+Records of the current design (follower pump), all from the batch fleet:
 
-- `sim/clk-mult-lock/records/20261228-144205-cf6f1d0` — the lock campaign:
-  the lock time and hold, phase error, ripple, pump currents, supply current,
-  phase spacing and the noise density at the four MOS points and the four
-  passive corners, with their R = 0 twins and the two 0.9 V starts. Every unit
-  fails L4 (L1); the step response, the buffered gain and the capacitances
-  were not read.
-- `sim/clk-mult-lock/records/20261228-141450-cf6f1d0-headroom` — the pump
-  halves' saturation margins from 0.9 V to VDD − 0.2 V at the four MOS points
-  (L1).
-- `sim/clk-mult-jitter/records/20261228-152622-cf6f1d0` — the jitter campaign:
-  the 2047-period fitted-grid residual at the four MOS points, four
-  realizations each, with the noise-off floor at both tolerances, the `fine`
-  tolerance control and the free-running context (L5). Six of twenty decks
-  returned; ff / −40 °C / 3.63 V reads 365.5 ± 51.2 ps peak-to-peak, above
-  the 0.30 ns allocation, on a loop that is not locked.
-- `sim/clk-mult-jitter/records/20261228-142714-cf6f1d0-launch` — the first
-  launch of the corrected jitter bench, whose six ss decks stopped in the
-  simulator at `reltol` 1e-3; superseded by the record above and kept for the
-  deck digests.
+- `sim/clk-mult-lock/records/20261228-194603-671acc1-headroom` — pump halves
+  and follower from 0.9 V to VDD − 0.2 V at the four MOS points (L1).
+- `sim/clk-mult-lock/records/20261228-195347-671acc1` — lock at the four MOS
+  and four passive points with R = 0 twins, and the 0.9 V start with the 42 µs
+  step (L1, L3).
+- `sim/clk-mult-lock/records/20261228-203044-284724b` — the same group with
+  the 0.9 V start's step at 52 µs: the lock record of this design (L1, L3).
+- `sim/clk-mult-jitter/records/20261228-205751-c2b27dd` — all 20 jitter units
+  with the measured noise densities (L5).
+- `sim/clk-mult-jitter/records/20261228-200850-671acc1` — all 20 jitter units,
+  with the noise densities of the standalone probe; superseded by the record
+  with the measured densities for the figures, kept (L5).
+
+Records of earlier designs, not evidence for this one: the `41588ec` launches
+(see `sim/clk-mult-lock/records/20261228-042000-5e8ded8.md`), the `cf6f1d0`
+lock, headroom and jitter records and the `26a3ad9` headroom record.
+
 - `design/clock_multiplier/pll.spice` — the hand-netlisted loop blocks:
-  logic cells, `pll_pfd`, `pll_cp`, `pll_bias`, `pll_lf`, `pll_div2`,
-  `pll_div5`, `pll_phbuf` and the top `clock_multiplier` (ports `ref iref
-  rst_n vdd vss vctl vz ph0..7 clk0..7`). `vco.spice` is DR-0002's.
+  logic cells, `pll_pfd`, `pll_cp`, `pll_follow`, `pll_bias`, `pll_lf`,
+  `pll_div2`, `pll_div5`, `pll_phbuf` and the top `clock_multiplier` (ports
+  `ref iref rst_n vdd vss vctl vz ph0..7 clk0..7`). `vco.spice` is DR-0002's.
 - `sim/clk-mult/` — `gen_tb.py` (both benches from one definition, the step
   time per unit), `loopmath.py` (the linear loop maths), `campaign.py` (stage,
   submit, attach and collect on the batch fleet, six or seven decks per job so
@@ -341,35 +360,27 @@ benches at `cf6f1d0` (2026-12-28) are:
 
 ## Consequences
 
-- Row 13 is not claimed. The jitter figure is the multiplier's part on the
-  schematic netlist with thermal noise only, and it is read on a loop that
-  holds its frequency at a phase the L4 criterion rejects. At the one point
-  with an interval, ff / −40 °C / 3.63 V, it is 365.5 ± 51.2 ps peak-to-peak
-  over 2047 periods, above the 0.30 ns that DR-0002 M7 allots to the
-  oscillator inside the loop bandwidth; ss / −40 °C / 2.97 V has one
-  realization, 214.3 ps, and TT and ss / 125 °C / 3.63 V have none. The
-  noise-off floor of the same bench is 50 to 86 ps, so each figure is an upper
-  bound on the thermal part. The allocation is not shown to hold, and the
-  measurement is made again on the corrected pump.
-- The pump must be corrected before the loop can lock: the source half's
-  switch in the mirror's drain path gives every UP pulse a charge that does
-  not follow its width, and the M4 upper control limit does not hold. The
-  loop's lock time, step response, buffered gain and the filter capacitances
-  are measured again on the corrected pump.
-- The simulator stops are recorded as misses, not as results. Every lock
-  transient stopped after its reference step at a pump node, and 14 of the 20
-  noise-on jitter decks stopped in the pull-in at both tolerances while both
-  noise-off decks finished. Whether the cause is the bench (the sampled noise
-  against the adaptive step, or the 0 V sense branch in the pump's switching
-  path) or the design is not established; a corrected pump that locks is
-  measured with that resolved, and until then no jitter point at TT or
-  ss / 125 °C / 3.63 V and no tolerance control of the noise-on reading
-  exists.
+- The loop locks on the schematic netlist at every point measured, the 0.9 V
+  start included, and the DR-0002 M4 upper control limit holds at the four MOS
+  points.
+- Row 13 is not claimed. The multiplier's part, in the white-noise
+  approximation of L5, is inside
+  the 0.30 ns that DR-0002 M7 allots at TT and both ss points. At ff / −40 °C /
+  3.63 V the mean is inside and the 95 % interval reaches 327 ps, so the
+  allocation is not shown to hold there. More realizations would settle it.
+- **Missed in the linear model: DR-0002 M6's 200 kHz floor**, with the source
+  current, at the slow gain extreme (187 kHz) and at res_ff (197 kHz). The
+  sink current gives 213 and 221 kHz. The buffered gain is lower than the
+  bare-ring gain the filter was sized with; resizing the pump or filter is
+  follow-up work.
 - The multiplier should be held in reset until the reference is stable; a
   fast-lock path is a follow-up if the system needs a shorter one.
 - The phase buffers load the ring by about a quarter of its frequency; the
   control voltage at lock is the buffered ring's and the DR-0002 M4 numbers
   describe the bare one.
-- Open: layout, mismatch Monte Carlo for the phase spacing and the pump,
-  xschem capture and `klt netlist` export, flicker noise, and the jitter the
-  driver, the PCS and the reference clock add.
+- The follower adds two tails of about 10 µA each; the loop's measured supply
+  current is 0.8 to 1.6 mA.
+- Open: layout, mismatch Monte Carlo for the phase spacing, the pump and the
+  follower's offset, xschem capture and `klt netlist` export, the thermal-only
+  noise calibration and rerun, flicker noise,
+  and the jitter the driver, the PCS and the reference clock add.

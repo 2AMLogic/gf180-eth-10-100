@@ -1,6 +1,6 @@
 {
   "name": "clk-mult-jitter",
-  "description": "Jitter of the locked 125 MHz clock (DR-0005): output-referred thermal noise of each delay cell injected across its differential output; 2047 periods of CLK0 scored against the fitted timing grid.",
+  "description": "Jitter of the locked 125 MHz clock (DR-0005): each delay cell's output-referred noise density at 10 MHz (flicker included) injected as white noise across its differential output; 2047 periods of CLK0 scored against the fitted timing grid.",
   "claim": "None -- closed-loop schematic evidence for DR-0005, the multiplier's contribution to row 13's jitter only. Interim per spec 2.3; it scores no row and does not claim row 13.",
   "netlist": "clk_mult_jitter.spice",
   "subckts": [

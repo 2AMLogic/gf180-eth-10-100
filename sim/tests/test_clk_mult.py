@@ -120,10 +120,14 @@ def test_the_r_zero_control_shorts_the_filter_resistor_and_nothing_else():
 
 
 def test_the_noise_amplitude_is_the_density_over_twice_the_sample_interval():
+    # the committed deck drives what the staged TT nominal unit drives
+    staged = dict((u[0], u[2]) for u in campaign.jitter_units())["jit_tt_27c_3.30v_r1"]
+    committed = (SIM_DIR / "clk-mult-jitter" / "testbench" / "clk_mult_jitter.spice").read_text()
+    assert committed == gen_tb.jitter_fragment(staged["vc0"], staged["na"])
     s1 = 3.8866e-24
     na = campaign.math.sqrt(s1 / (2 * gen_tb.JIT_NT))
     assert na == pytest.approx(1.394e-7, rel=1e-3)
-    assert set(campaign.S_IN_ESTIMATE) == {p[3] for p in gen_tb.JIT_POINTS}
+    assert set(campaign.S_IN_LOCK) == {p[3] for p in gen_tb.JIT_POINTS}
     units = campaign.jitter_units()
     # per point: the realizations; at tt also one floor, one fine, one floor at the fine tolerance and one free-running
     assert len(units) == 4 * campaign.REALIZATIONS + 4 and campaign.REALIZATIONS >= 2
@@ -548,7 +552,7 @@ def test_tolerance_pair_replays_the_calibrated_differential_noise(tmp_path):
         for i in range(0, n, length):
             coefficient = sum(v*w for v, w in zip(channel[i:i+length], twiddles))
             spectra.append(2 * gen_tb.JIT_NT / length * abs(coefficient)**2)
-    assert sum(spectra)/len(spectra) == pytest.approx(campaign.S_IN_ESTIMATE[tag], rel=0.25)
+    assert sum(spectra)/len(spectra) == pytest.approx(campaign.S_IN_LOCK[tag], rel=0.25)
 
 
 def test_pump_plateaus_and_source_compliance_at_tt(tmp_path):
@@ -565,11 +569,31 @@ def test_pump_plateaus_and_source_compliance_at_tt(tmp_path):
         "Mbn nbcal nbcal 0 0 nfet_03v3 w=20u l=1u", "XB nbcal pbcal calvdd 0 pll_bias",
         "Vc ctlc 0 1.7", *replicas],
         ["op", *plateau, "alter vc dc=3.1", "op", "let vds = abs(@m.xpup.mpl[vds])",
-         "let vdsat = abs(@m.xpup.mpl[vdsat])", "let i_up = op1.i_up", "let i_dn = op1.i_dn"],
-        ["i_up", "i_dn", "vds", "vdsat"])
-    assert got["i_up"] == pytest.approx(2.94e-6, rel=0.03)
-    assert got["i_dn"] == pytest.approx(3.45e-6, rel=0.03)
-    assert 0 < got["vds"] < got["vdsat"]
+         "let vdsat = abs(@m.xpup.mpl[vdsat])", "let i_up = op1.i_up", "let i_dn = op1.i_dn",
+         "let i_up_limit = i(Vcup)"],
+        ["i_up", "i_dn", "vds", "vdsat", "i_up_limit"])
+    # the current-steering pump delivers its drawn 1:16 copy (3.125 uA) at both halves
+    assert got["i_up"] == pytest.approx(3.125e-6, rel=0.03)
+    assert got["i_dn"] == pytest.approx(3.125e-6, rel=0.20)
+    # and at VDD - 0.2 V the source mirror is still saturated: the M4 upper control limit holds
+    assert got["vds"] > got["vdsat"]
+    assert got["i_up_limit"] == pytest.approx(got["i_up"], rel=0.05)
+
+
+@pytest.mark.parametrize("control", [1.2, 1.8, 3.0])
+def test_the_idle_pump_dummy_node_sits_at_the_control_voltage(tmp_path, control):
+    """Between pulses both pairs feed the dummy node, where the two mirrors
+    differ by about 0.5 uA. Left to itself it runs to a rail, and every pulse
+    then charges a pair's common source from the filter."""
+    require_tools()
+    kit = pdk.find_pdk(SIM_DIR)
+    header = [f'.include "{kit.design_include}"', *[
+        f'.lib "{kit.model_lib}" {s}' for s in corners.CORNERS["tt"].sections], f'.include "{PLL}"', ".temp 27"]
+    got = measure(tmp_path, [*header, "Vdd vdd 0 3.3", "Iunit 0 nb 50u",
+        "MBN nb nb 0 0 nfet_03v3 w=20u l=1u", "XB nb pb vdd 0 pll_bias",
+        f"Vc out 0 {control}", "Xidle 0 0 nb pb out vdd 0 pll_cp"],
+        ["op", "let dm = v(xidle.dm)"], ["dm"])
+    assert got["dm"] == pytest.approx(control, abs=0.03)
 
 
 def test_report_separates_censored_missing_and_errored_measurements():
@@ -631,7 +655,7 @@ def test_staging_refuses_uncommitted_dut_bytes(tmp_path, monkeypatch):
     subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
                     "commit", "--no-gpg-sign", "-qm", "Pin the DUT"], cwd=repo, check=True)
     modified = design / PLL.name
-    modified.write_text(modified.read_text().replace("w=25u", "w=50u", 1))
+    modified.write_text(modified.read_text().replace("w=80u", "w=50u", 1))
     assert modified.read_bytes() != PLL.read_bytes()
     monkeypatch.setattr(campaign, "REPO", repo)
     monkeypatch.setattr(campaign, "SIM", sim)
@@ -1004,7 +1028,7 @@ def test_early_pulse_narrowing_is_not_reported_as_acquisition(tmp_path):
     width, so it goes quiet at reset release, long before L4 is met."""
     lock = testbench.load(SIM_DIR / "clk-mult-lock")
     discriminator = [line for line in gen_tb.circuit()
-                     if line.split()[0] in ("Eup", "Edn", "Tup", "Tdn", "Rdup", "Rddn", "Bgl")]
+                     if line.split()[0] in ("Eup", "Edn", "Bup", "Bdn", "Cup", "Cdn", "Bgl")]
     analyses = [*gen_tb.sample_intervals(), *gen_tb.last_wide_pulse_lines(),
                 next(line for line in lock.analyses if line.startswith("let t_wide_last_rel ="))]
     got = measure(tmp_path, [
@@ -1110,21 +1134,27 @@ def test_a_split_submit_attaches_through_its_shard_map(tmp_path, monkeypatch, ca
 
 
 def test_the_headroom_bench_bids_the_pump_copies_from_the_design_bias_up_to_the_m4_limit():
-    """The copies are wired as the lock deck's replicas, stepped from the
-    control range's floor to VDD - 0.2 V, and every export is a plateau or a
-    saturation margin."""
-    lines = headroom.fragment().splitlines()
+    """One held-on pair, wired as the lock deck's replicas and fed by the design's
+    own bias entry, steps up the control range from its floor to VDD - 0.2 V, each
+    operating point solved from the one before, and every export is a plateau or
+    a saturation margin."""
+    lines = headroom.fragment(3.3).splitlines()
     assert [line for line in gen_tb.circuit() if line.startswith(("Xpup ", "Xpdn "))] == [
         "Xpup calvdd 0 nbcal pbcal cup calvdd 0 pll_cp", "Xpdn 0 calvdd nbcal pbcal cdn calvdd 0 pll_cp"]
-    for k, vctl in enumerate(headroom.STEPS):
-        assert f"Xpup{k} vdd 0 nb pb cup{k} vdd 0 pll_cp" in lines and f"Xpdn{k} 0 vdd nb pb cdn{k} vdd 0 pll_cp" in lines
-        assert f"Vctl{k} ctl{k} 0 {'{vdd_val-0.2}' if vctl is None else repr(vctl)}" in lines
+    assert "Xpup vdd 0 nb pb cup vdd 0 pll_cp" in lines and "Xpdn 0 vdd nb pb cdn vdd 0 pll_cp" in lines
+    assert "Vctl ctl 0 0.9" in lines and "Vdd vdd 0 {vdd_val}" in lines
+    assert "{vdd_val" not in "\n".join(line for line in lines if not line.startswith("Vdd "))
     assert "MBN nb nb 0 0 nfet_03v3 w=20u l=1u" in lines and "XB nb pb vdd 0 pll_bias" in lines
-    spec = headroom.manifest()
-    assert spec["analyses"][0] == "op" and len(spec["measure"]) == len(headroom.STEPS) * 10
-    assert "let src_vds0 = abs(@m.xpup0.mpl[vds])" in spec["analyses"] and "let i_dn5 = -i(Vcdn5)" in spec["analyses"]
+    spec = headroom.manifest(3.63)
+    assert spec["analyses"][0] == "op" and len(spec["measure"]) == len(headroom.STEPS) * 11
+    assert spec["analyses"].count("op") == len(headroom.STEPS) and "alter vctl dc = 3.43" in spec["analyses"]
+    assert "let src_vds = abs(@m.xpup.mpl[vds])" in spec["analyses"] and "let i_dn5 = op6.i_dn" in spec["analyses"]
+    assert [spec["analyses"].index(f"let {name}0 = op1.{name}") < spec["analyses"].index("let i_dn5 = op6.i_dn")
+            for name in ("src_vds", "i_up")] == [True, True]
+    assert headroom.controls(3.3) == [0.9, 1.2, 1.5, 1.8, 2.1, 3.1] and headroom.controls(3.63)[-1] == 3.43
     assert [p[3] for p in headroom.POINTS] == [p[3] for p in gen_tb.JIT_POINTS] and headroom.STEPS[-1] is None
     assert gen_tb.VC_LO == headroom.STEPS[0]
+    assert headroom.PLATEAU_TOL == 0.10 and headroom.STEPS[headroom.REFERENCE_STEP] == 1.5
 
 
 def test_a_transient_that_stops_after_the_step_keeps_the_readings_before_it(tmp_path, monkeypatch):
@@ -1216,9 +1246,77 @@ def test_the_jitter_record_names_each_reading_under_its_own_heading(tmp_path, mo
     assert len(heading) == 14 and heading[4:7] == ["noise σ (A)", "window p-p (ps)", "rms (ps)"]
     assert all(len(cells) == 14 for uid, cells in rows.items() if uid.startswith(("jit_", "floor_")))
     nominal, floor = rows["jit_ff_-40c_3.63v_r1"], rows["floor_tt_27c_3.30v"]
-    assert nominal[1:8] == ["131001", "0.001", "50", "1.777e-07", "353.8", "53.6", "0"]
+    assert nominal[1:8] == ["131001", "0.001", "50", "1.178e-07", "353.8", "53.6", "0"]
     assert nominal[10:13] == ["9.551", "0", "0"]
     assert nominal[13] == "locked min=1 (got 0); jit8_pp max=3.000000e-10 (got 3.538185e-10)"
     assert floor[13] == "locked min=1 (got 0)"
     assert floor[4:7] == ["0", "11.32", "13.13"]
     assert rows["jit_ss_125c_3.63v_r1"][:13] == ["jit_ss_125c_3.63v_r1", *(["—"] * 12)]
+
+
+def headroom_run(tmp_path, monkeypatch, *, exit_code=0, drop=(), scale_dn=1.0, sign=1.0, report=True):
+    """``headroom.run`` against a stand-in ``klt`` that returns flat plateaus."""
+    kit, pins = pdk.find_pdk(SIM_DIR), toolchain.load_pins(SIM_DIR)
+    monkeypatch.setattr(headroom.pdk_mod, "find_pdk", lambda sim: kit)
+    monkeypatch.setattr(headroom.toolchain, "load_pins", lambda sim: pins)
+    monkeypatch.setattr(headroom, "BUILD", tmp_path / "build")
+    monkeypatch.setattr(headroom, "SIM", tmp_path / "sim")
+    real_run = subprocess.run
+
+    def klt(cmd, **kwargs):
+        if cmd[0] != "klt":
+            return real_run(cmd, **kwargs)
+        out, report_path = Path(cmd[cmd.index("-o") + 1]), Path(cmd[cmd.index("--report-out") + 1])
+        request = json.loads(Path(cmd[2]).read_text())
+        stamp = request["models"]["pdk_expect"]["stamp_sha256"]
+        if report:
+            for deck in request["decks"]:
+                if deck["id"] in drop:
+                    continue
+                values = {}
+                for k in range(len(headroom.STEPS)):
+                    values.update({f"{name}{k}": 0.5 for name, _ in headroom.READINGS})
+                    values.update({f"src_vdsat{k}": 0.1, f"i_up{k}": sign * 3e-6, f"i_dn{k}": sign * 3e-6})
+                if deck["id"].startswith("tt_"):
+                    values[f"i_dn{len(headroom.STEPS) - 1}"] *= scale_dn
+                (out / deck["id"]).mkdir(parents=True)
+                (out / deck["id"] / "stdout.bin").write_text("".join(f"m_{n} = {v}\n" for n, v in values.items()))
+                (out / deck["id"] / "stderr.bin").write_text("")
+            report_path.write_text(json.dumps({
+                "environment": {"remote": {"job_id": "klt-sim-0a", "worker_environment": {"pdk": {"stamp_sha256": stamp}}}},
+                "units": [{"id": d["id"], "status": "pass", "exit_code": 0} for d in request["decks"]]}))
+        return subprocess.CompletedProcess(cmd, exit_code, "", "")
+
+    monkeypatch.setattr(headroom.subprocess, "run", klt)
+    monkeypatch.setattr(headroom.campaign, "shard_drifts", lambda fleet, pins: [])
+    monkeypatch.setattr(headroom.toolchain, "check", lambda *args: [])
+    code = headroom.run()
+    records = sorted((tmp_path / "sim").rglob("*-headroom.md"))
+    return code, records[-1].read_text() if records else None
+
+
+@pytest.mark.parametrize("fault,reason", [
+    ({}, None),
+    ({"drop": ("tt_27c_3.30v",)}, "tt_27c_3.30v: no valid result"),
+    ({"scale_dn": 0.5}, "M4 limit does not hold"),
+    ({"sign": -1.0}, "wrong delivery polarity"),
+    ({"exit_code": 3}, "klt sim exit 3"),
+])
+def test_headroom_status_and_exit_follow_the_readings(tmp_path, monkeypatch, fault, reason):
+    require_tools()
+    code, record = headroom_run(tmp_path, monkeypatch, **fault)
+    if reason is None:
+        assert code == 0 and "**Status**: pass" in record
+    else:
+        assert code == 1 and "**Status**: fail" in record and reason in record
+        if "sign" in fault or "scale_dn" in fault:
+            assert "**M4 limit does not hold**" in record
+
+
+def test_a_headroom_run_without_a_report_records_nothing_from_an_earlier_one(tmp_path, monkeypatch):
+    require_tools()
+    assert headroom_run(tmp_path, monkeypatch)[0] == 0
+    before = sorted((tmp_path / "sim").rglob("*"))
+    assert headroom_run(tmp_path, monkeypatch, exit_code=1, report=False)[0] == 1
+    assert headroom.collect() == 1
+    assert sorted((tmp_path / "sim").rglob("*")) == before

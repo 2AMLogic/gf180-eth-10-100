@@ -11,9 +11,7 @@
 * the block's output; the raw differential phases PH0..PH7 are brought out
 * for the CDR and for the benches, and so are the two filter nodes, VCTL
 * (pump output and oscillator control) and VZ (between R and C1), for a test
-* pad or a clamp. VSENSE is
-* a 0 V source in series with the pump output so a bench can read the pump
-* current; it has no electrical effect.
+* pad or a clamp.
 
 * ---------------------------------------------------------------- logic cells
 
@@ -84,27 +82,60 @@ XNB na rst_n clr vdd vss pll_nand2
 
 * --------------------------------------------------------------- charge pump
 
-* Current mirrors keyed to the bias entry: NB is the NMOS mirror gate, PB the
-* PMOS one. UP switches the source mirror at its drain; DN switches the sink
-* mirror at its source. The drawn ratio to the 50 uA reference is 1:16.
-* The delivered currents depend on VCTL and bias. At TT and VCTL = VDD - 0.2 V
-* the source mirror leaves saturation (DR-0005 L1).
+* Current-steering pump keyed to the bias entry: NB is the NMOS mirror gate,
+* PB the PMOS one. Each half is a 1:16 copy of the 50 uA reference (drawn
+* 3.125 uA) feeding a differential pair that sends its current to the output
+* or to the dummy node DM. UP turns the source pair to OUT, DN the sink pair;
+* each gate drive passes through one inverter of its own, so the halves
+* switch alike (DR-0005 L1).
+*
+* DM is shared by both halves and held at OUT by a unity-gain follower, so a
+* pair's common source does not move when its current changes sides. Without
+* the follower the two mirrors' mismatch drives a dummy node to a rail and
+* every pulse then charges that pair's common source from the filter. The
+* follower is two five-transistor amplifiers in parallel, one with an NMOS
+* input pair and one with a PMOS pair, to cover the control range; the MIM
+* capacitor on DM (about 2 pF) supplies the switching charge. The source half
+* needs VDD - VCTL above its mirror's saturation voltage, the sink half VCTL
+* above the sink mirror's.
 .subckt pll_cp up dn nb pb out vdd vss
-XIUP up upb vdd vss pll_inv
-MNL out nb ns vss nfet_03v3 w=12.5u l=10u
-MNS ns dn vss vss nfet_03v3 w=2u l=0.5u
-MPL ps pb vdd vdd pfet_03v3 w=25u l=10u
-MPS out upb ps vdd pfet_03v3 w=4u l=0.5u
+XIUP up upb vdd vss pll_inv p_wn=2u p_wp=5u
+XIDN dn dnb vdd vss pll_inv p_wn=2u p_wp=5u
+MPL ps pb vdd vdd pfet_03v3 w=80u l=10u
+MPU out upb ps vdd pfet_03v3 w=2u l=0.3u
+MPD dm up ps vdd pfet_03v3 w=2u l=0.3u
+MNS ns nb vss vss nfet_03v3 w=12.5u l=10u
+MNU out dn ns vss nfet_03v3 w=1u l=0.3u
+MNL dm dnb ns vss nfet_03v3 w=1u l=0.3u
+XF out dm nb pb vdd vss pll_follow
+XCD dm vss cap_mim_2f0_m3m4_noshield c_width=32u c_length=32u m=1
 .ends pll_cp
+
+* Unity-gain follower of the pump's dummy node, about 10 uA in each tail.
+.subckt pll_follow in out nb pb vdd vss
+MNT tn nb vss vss nfet_03v3 w=4u l=1u
+MN1 a in tn vss nfet_03v3 w=8u l=1u
+MN2 out out tn vss nfet_03v3 w=8u l=1u
+MP3 a a vdd vdd pfet_03v3 w=10u l=1u
+MP4 out a vdd vdd pfet_03v3 w=10u l=1u
+MPT tp pb vdd vdd pfet_03v3 w=25.6u l=1u
+MP1 b in tp vdd pfet_03v3 w=20u l=1u
+MP2 out out tp vdd pfet_03v3 w=20u l=1u
+MN3 b b vss vss nfet_03v3 w=4u l=1u
+MN4 out b vss vss nfet_03v3 w=4u l=1u
+.ends pll_follow
 
 * ------------------------------------------------------------------ bias entry
 
 * The PMOS side of the bias: a 1:1 copy of the NMOS mirror node NB feeds a PMOS
 * diode for the pump's source mirror. The NMOS diode itself is the top level's
-* bias entry (MBN on IREF).
+* bias entry (MBN on IREF). The diode is drawn wide (two 64 um fingers, 128
+* squares) so that the
+* pump's source mirror, 1:16 at 8 squares, saturates within 0.15 V of VDD and
+* the upper control limit of DR-0002 M4 (VDD - 0.2 V) stays inside its range.
 .subckt pll_bias nb pb vdd vss
 MNB pb nb vss vss nfet_03v3 w=20u l=1u
-MBP pb pb vdd vdd pfet_03v3 w=40u l=1u
+MBP pb pb vdd vdd pfet_03v3 w=64u l=1u m=2
 .ends pll_bias
 
 * --------------------------------------------------------------- loop filter
@@ -179,7 +210,6 @@ XB6 ph6 ph2 iref clk6 vdd vss pll_phbuf
 XB7 ph7 ph3 iref clk7 vdd vss pll_phbuf
 XD5 clk0 rst fb vdd vss pll_div5
 XP refd fb rst_n up dn vdd vss pll_pfd
-XC up dn iref pb cpo vdd vss pll_cp
-VSENSE cpo vctl 0
+XC up dn iref pb vctl vdd vss pll_cp
 XLF vctl vz vss pll_lf
 .ends clock_multiplier

@@ -17,10 +17,10 @@ Xdut ref iref rst_n avdd 0 vctl vz ph0 ph1 ph2 ph3 ph4 ph5 ph6 ph7 clk0 clk1 clk
 * DC path the design has no need for in the bench: the bleed a pad or a test
 * buffer would give the node; at 1 Gohm it draws 2 pA at the lock point.
 Rbleed vctl 0 1g
-In0 ph0 ph4 trrandom(2 1e-10 0 1.3940229553346675e-07 0)
-In1 ph1 ph5 trrandom(2 1e-10 0 1.3940229553346675e-07 0)
-In2 ph2 ph6 trrandom(2 1e-10 0 1.3940229553346675e-07 0)
-In3 ph3 ph7 trrandom(2 1e-10 0 1.3940229553346675e-07 0)
+In0 ph0 ph4 trrandom(2 1e-10 0 1.3553597308463906e-07 0)
+In1 ph1 ph5 trrandom(2 1e-10 0 1.3553597308463906e-07 0)
+In2 ph2 ph6 trrandom(2 1e-10 0 1.3553597308463906e-07 0)
+In3 ph3 ph7 trrandom(2 1e-10 0 1.3553597308463906e-07 0)
 * acquisition start: both filter nodes are clamped to the selected bias
 * and released with the reset.
 Vclamp clamp 0 PWL(0.0 0 2e-08 1.6843269291610625 2.9684000000000002e-05 1.6843269291610625)
@@ -29,11 +29,13 @@ Vcl ctl 0 PWL(0.0 5 5e-08 5 5.0499999999999996e-08 0 2.9684000000000002e-05 0)
 Sclamp vctl clamp ctl 0 swclamp
 Sclamp2 vz clamp ctl 0 swclamp
 .model swclamp sw vt=2.5 vh=0.1 ron=10 roff=1e12
-* pulse-width discriminator: g is high in reset and while UP or DN has lasted lock_tol
+* pulse-width discriminator: g is high in reset and while UP or DN has lasted lock_tol.
+* Each pulse charges 1 pF at 1 mA (1 V per ns) and a 10 ps discharge follows its end.
+* No delay line: its breakpoints are kept out of the adaptive step.
 Eup upc 0 xdut.up 0 1
 Edn dnc 0 xdut.dn 0 1
-Tup upc 0 dup 0 z0=1k td=3.5e-09
-Tdn dnc 0 ddn 0 z0=1k td=3.5e-09
-Rdup dup 0 1k
-Rddn ddn 0 1k
-Bgl g 0 V = ((v(upc)>{vdd_val/2}) && (v(dup)>{vdd_val/2})) || ((v(dnc)>{vdd_val/2}) && (v(ddn)>{vdd_val/2})) || (v(rst_n)<0.8) ? 1 : 0
+Bup 0 rup I = v(upc)>{vdd_val/2} ? 1m : -0.1*v(rup)
+Bdn 0 rdn I = v(dnc)>{vdd_val/2} ? 1m : -0.1*v(rdn)
+Cup rup 0 1p
+Cdn rdn 0 1p
+Bgl g 0 V = (v(rup)>3.5) || (v(rdn)>3.5) || (v(rst_n)<0.8) ? 1 : 0

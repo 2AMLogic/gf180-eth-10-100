@@ -15,8 +15,8 @@ in 20 ns, no ``.ic``, no ``uic``).
 filter capacitors at the specified start voltage:
 
 * a pulse-width discriminator (``Bgl``): ``g`` is high while ``RST_N`` is low
-  or while an UP or DN pulse has lasted ``lock_tol`` (an ideal delay line
-  holds the pulse back by ``lock_tol``); ``t_wide_last``, the last falling
+  or while an UP or DN pulse has lasted ``lock_tol`` (the pulse
+  charges a capacitor whose voltage passes a threshold after ``lock_tol``); ``t_wide_last``, the last falling
   edge of ``g``, is one of the three inputs of the lock time below;
 * the lock time: over every comparison slot from the reset release to the
   reference step, each slot's paired phase error, every 256-period CLK0 mean
@@ -78,7 +78,8 @@ PERIOD_TOL_PPM = 500.0
 LOCK_TOL = 3.5e-9      # pump pulse width that still counts as unlocked
 T_STEP = 20e-6         # reference phase step of the near-lock bench (the TT loop locks in about 7 us
                        # from its clamp, which sits 0.1 V under the lock point)
-T_STEP_SLOW = 42e-6    # ... of the 0.9 V start: about 1 V of pump slew, then the pull-in
+T_STEP_SLOW = 52e-6    # ... of the 0.9 V start: about 1 V of pump slew, then the pull-in (it locked
+                       # at 41 us, record 20261228-195347-671acc1, so the step leaves the hold)
 LOCK_HOLD = 5e-6       # a sustained L4 interval of this length before the step defines lock
 STEP = 1.5e-9
 N_PRE = 64             # comparison cycles read before the step
@@ -101,8 +102,13 @@ JIT_CAPTURE_MARGIN = 0.3e-6
 # conditional quantity with no sample. The campaign omits it from measurements.
 UNAVAILABLE = -1e30
 FREE_MIN_HZ = 100e6    # the TT control runs at about 115 MHz at the start bias
-#: Delay cell's output-referred noise current at 10 MHz at tt (standalone `.noise` probe).
-S_IN_TT = 3.8866e-24
+#: Delay cell's output-referred noise current at 10 MHz, A^2/Hz, as the lock
+#: bench measures it at each point's locked operating point (column s_in_10m of
+#: record 20261228-195347-671acc1). This is the total density, flicker included;
+#: the jitter decks inject it as white noise (an approximation, see the record
+#: sim/clk-mult-jitter/records/20261228-215000-e542b74-correction.md).
+S_IN_LOCK = {"tt_27c_3.30v": 3.674e-24, "ff_-40c_3.63v": 2.777e-24,
+             "ss_125c_3.63v": 4.466e-24, "ss_-40c_2.97v": 3.901e-24}
 
 
 class Times(NamedTuple):
@@ -247,14 +253,16 @@ def circuit(freeze_vctl: float | None = None, with_step: bool = True, t_stop: fl
         ]
     half = "{vdd_val/2}"
     lines += [
-        "* pulse-width discriminator: g is high in reset and while UP or DN has lasted lock_tol",
+        "* pulse-width discriminator: g is high in reset and while UP or DN has lasted lock_tol.",
+        "* Each pulse charges 1 pF at 1 mA (1 V per ns) and a 10 ps discharge follows its end.",
+        "* No delay line: its breakpoints are kept out of the adaptive step.",
         "Eup upc 0 xdut.up 0 1",
         "Edn dnc 0 xdut.dn 0 1",
-        f"Tup upc 0 dup 0 z0=1k td={_e(LOCK_TOL)}",
-        f"Tdn dnc 0 ddn 0 z0=1k td={_e(LOCK_TOL)}",
-        "Rdup dup 0 1k",
-        "Rddn ddn 0 1k",
-        f"Bgl g 0 V = ((v(upc)>{half}) && (v(dup)>{half})) || ((v(dnc)>{half}) && (v(ddn)>{half})) "
+        f"Bup 0 rup I = v(upc)>{half} ? 1m : -0.1*v(rup)",
+        f"Bdn 0 rdn I = v(dnc)>{half} ? 1m : -0.1*v(rdn)",
+        "Cup rup 0 1p",
+        "Cdn rdn 0 1p",
+        f"Bgl g 0 V = (v(rup)>{_e(round(LOCK_TOL * 1e9, 6))}) || (v(rdn)>{_e(round(LOCK_TOL * 1e9, 6))}) "
         "|| (v(rst_n)<0.8) ? 1 : 0",
     ]
     if with_step:
@@ -278,7 +286,9 @@ def circuit(freeze_vctl: float | None = None, with_step: bool = True, t_stop: fl
             "Xcal calp calp oc_p oc_n calvdd 0 ctlc vco_delay_cell",
             "Ical oc_p oc_n dc 0 ac 1",
             "* Held-on pump replicas for the DC plateau at the measured pre-step bias.",
-            "Vnbcal nbcal 0 0", "Vpbcal pbcal 0 0",
+            "* off during the transient (NMOS gate low, PMOS gate at the rail); the",
+            "* operating point alters both to the measured bias",
+            "Vnbcal nbcal 0 0", "Vpbcal pbcal 0 {vdd_val}",
             "Xpup calvdd 0 nbcal pbcal cup calvdd 0 pll_cp",
             "Xpdn 0 calvdd nbcal pbcal cdn calvdd 0 pll_cp",
             "Vcup cup ctlc 0", "Vcdn cdn ctlc 0",
@@ -769,8 +779,8 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
     return {
         "name": "clk-mult-jitter",
         "description": (
-            "Jitter of the locked 125 MHz clock (DR-0005): output-referred thermal noise "
-            "of each delay cell injected across its differential output; "
+            "Jitter of the locked 125 MHz clock (DR-0005): each delay cell's output-referred "
+            "noise density at 10 MHz (flicker included) injected as white noise across its differential output; "
             "2047 periods of CLK0 scored against the fitted timing grid."),
         "claim": (
             "None -- closed-loop schematic evidence for DR-0005, the multiplier's "
@@ -857,7 +867,7 @@ def generate(sim: Path = SIM, vc0: float = None, na: float = None) -> None:
     write(sim / "clk-mult-lock" / "testbench",
           lock_manifest(), lock_fragment(clamp_voltage(1.51924, KVCO["tt_27c_3.30v"])))
     vc0 = clamp_voltage(1.51924, KVCO["tt_27c_3.30v"]) if vc0 is None else vc0
-    na = math.sqrt(S_IN_TT / (2 * JIT_NT)) if na is None else na
+    na = math.sqrt(S_IN_LOCK["tt_27c_3.30v"] / (2 * JIT_NT)) if na is None else na
     write(sim / "clk-mult-jitter" / "testbench",
           jitter_manifest(), jitter_fragment(vc0, na))
 
