@@ -225,8 +225,10 @@ Verilog sources.
   directions are idle, including the receive drain interval. The start
   of a transmit frame latches the selected speed through `tx_en` falling.
   To time `line_clk` (issue #166) the 100 Mb/s receive entry is registered
-  before its buffer and the transmit side acts on a registered copy of the
-  buffer's head and status.
+  before its buffer, the transmit side acts on a registered copy of the
+  buffer's head and status, and its pop is registered. The line sees the same
+  entries on the same cycles; the buffer's writer sees the freed space one
+  `line_clk` later.
   Its buffer depths are parameters, so a cut copy is the negative control
   of the rate-offset tests. Bench `verification/test_rmii.py` through
   `verification/rmii_tb.v` (`request-rmii.json`) against
