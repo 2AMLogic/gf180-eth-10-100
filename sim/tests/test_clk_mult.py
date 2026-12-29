@@ -40,6 +40,7 @@ gen_tb = _module("clk_mult_gen_tb", SIM_DIR / "clk-mult" / "gen_tb.py")
 loopmath = _module("clk_mult_loopmath", SIM_DIR / "clk-mult" / "loopmath.py")
 campaign = _module("clk_mult_campaign", SIM_DIR / "clk-mult" / "campaign.py")
 headroom = _module("clk_mult_headroom", SIM_DIR / "clk-mult" / "headroom.py")
+noise_check = _module("clk_mult_noise_check", SIM_DIR / "clk-mult" / "noise_check.py")
 
 from harness import cli, corners, pdk, runner, toolchain, testbench  # noqa: E402
 from harness.pdk import PdkConfigError, PdkNotFound  # noqa: E402
@@ -123,20 +124,26 @@ def test_the_noise_amplitude_is_the_density_over_twice_the_sample_interval():
     # the committed deck drives what the staged TT nominal unit drives
     staged = dict((u[0], u[2]) for u in campaign.jitter_units())["jit_tt_27c_3.30v_r1"]
     committed = (SIM_DIR / "clk-mult-jitter" / "testbench" / "clk_mult_jitter.spice").read_text()
-    assert committed == gen_tb.jitter_fragment(staged["vc0"], staged["na"])
-    s1 = 3.8866e-24
-    na = campaign.math.sqrt(s1 / (2 * gen_tb.JIT_NT))
-    assert na == pytest.approx(1.394e-7, rel=1e-3)
-    assert set(campaign.S_IN_LOCK) == {p[3] for p in gen_tb.JIT_POINTS}
+    assert committed == gen_tb.jitter_fragment(staged["vc0"], staged["na"], flicker=staged["flicker"])
+    assert gen_tb.white_sigma(3.8866e-24) == pytest.approx(1.394e-7, rel=1e-3)
+    points = {p[3] for p in gen_tb.JIT_POINTS}
+    assert set(gen_tb.S_TH_LOCK) == set(gen_tb.S_FL_LOCK) == points
     units = campaign.jitter_units()
     # per point: the realizations; at tt also one floor, one fine, one floor at the fine tolerance and one free-running
-    assert len(units) == 4 * campaign.REALIZATIONS + 4 and campaign.REALIZATIONS >= 2
-    assert all(u[2]["na"] > 0 for u in units if u[0].startswith("jit_"))
-    assert all(u[2]["na"] == 0 for u in units if u[0].startswith(("floor_", "floorfine_")))
+    assert len(units) == sum(campaign.realizations(p) for p in points) + 4
+    assert campaign.realizations("ff_-40c_3.63v") == 16 and campaign.realizations("tt_27c_3.30v") == 4
+    for uid, point, opt in units:
+        ref = point.corner_id
+        if uid.startswith(("floor_", "floorfine_")):
+            assert opt["na"] == 0 and opt["flicker"] == ()
+        else:
+            assert opt["na"] == gen_tb.white_sigma(gen_tb.S_TH_LOCK[ref])
+            assert opt["flicker"] == gen_tb.flicker_weights(*gen_tb.S_FL_LOCK[ref])
     by_id = {uid: opt for uid, _, opt in units}
     tag = "tt_27c_3.30v"
     # the tolerance controls change one thing each against the nominal realization
-    changed = {f"floor_{tag}": {"na"}, f"fine_{tag}": {"reltol"}, f"floorfine_{tag}": {"na", "reltol"}}
+    changed = {f"floor_{tag}": {"na", "flicker"}, f"fine_{tag}": {"reltol"},
+               f"floorfine_{tag}": {"na", "flicker", "reltol"}}
     for control, expected in changed.items():
         differing = {k for k in by_id[f"jit_{tag}_r1"] if by_id[control][k] != by_id[f"jit_{tag}_r1"][k]}
         assert differing == expected
@@ -160,6 +167,40 @@ def test_the_confidence_interval_is_student_t_over_the_realizations():
     assert mean == 100 and half == pytest.approx(3.182 * math.sqrt(200 / 3) / 2)
     assert campaign.t_interval([5.0]) == (5.0, None)
     assert campaign.T975[campaign.REALIZATIONS - 2] == 3.182
+    # sixteen realizations: fifteen degrees of freedom
+    assert campaign.T975[campaign.realizations("ff_-40c_3.63v") - 2] == 2.131
+    assert campaign.allocation_verdict([250, 260], 255, 20) == "wholly below"
+    assert campaign.allocation_verdict([350, 360], 355, 20) == "wholly above"
+    assert campaign.allocation_verdict([260, 320, 270, 310], 290, 50).startswith("straddles; about ")
+
+
+def test_the_injected_densities_are_those_of_the_committed_noise_record():
+    record = json.loads((SIM_DIR / "clk-mult-lock" / "records" / f"{gen_tb.NOISE_RECORD}.json").read_text())
+    for _, _, _, ref, _ in gen_tb.JIT_POINTS:
+        unit = record["units"][f"noise_{ref}"]
+        m = unit["measurements"]
+        assert unit["status"] == "ok" and m["locked"] == 1 and m["closure"] <= 1e-6
+        assert gen_tb.S_TH_LOCK[ref] == pytest.approx(m["s_th_10m"], rel=5e-4, abs=0)
+        assert gen_tb.S_FL_LOCK[ref] == pytest.approx((m["s_fl_1m"], m["s_fl_100m"]), rel=5e-4, abs=0)
+        # the split is a split, the thermal part is flat and the flicker part a power law
+        assert m["s_th_10m"] + m["s_fl_10m"] == pytest.approx(m["s_in_10m"], rel=1e-6, abs=0)
+        assert m["s_th_1m"] == pytest.approx(m["s_th_10m"], rel=0.02, abs=0)
+        assert m["s_th_100m"] == pytest.approx(m["s_th_10m"], rel=0.02, abs=0)
+        alpha = gen_tb.flicker_alpha(*gen_tb.S_FL_LOCK[ref])
+        assert gen_tb.S_FL_LOCK[ref][0] * 10 ** -alpha == pytest.approx(m["s_fl_10m"], rel=0.02, abs=0)
+        # one filter per decade: the ripple of that spacing, largest at the band edges
+        assert gen_tb.flicker_error(*gen_tb.S_FL_LOCK[ref]) < 0.11
+
+
+def test_the_noise_group_stops_at_the_step_with_the_lock_benchs_stimulus():
+    units = campaign.noise_units()
+    assert [u[0] for u in units] == [f"noise_{p[3]}" for p in gen_tb.JIT_POINTS]
+    lock = {uid: opt for uid, _, opt in campaign.lock_units()}
+    for uid, _, opt in units:
+        assert opt["vc_start"] == lock[uid.replace("noise_", "lock_")]["vc_start"]
+    manifest = gen_tb.noise_cal_manifest()
+    assert manifest["analyses"][0].startswith(f"tran 200p {gen_tb.T_STEP + 100e-9!r} 0 1e-10")
+    assert set(manifest["measure"]) >= set(gen_tb.NOISE_CAL_NAMES) | {"locked", "vctl_avg", "vin_op"}
 
 
 def require_tools():
@@ -514,21 +555,18 @@ def test_jitter_qualifies_the_actual_scored_crossings(tmp_path, monkeypatch, off
     assert got["vctl_avg"] == pytest.approx(1.7)
 
 
-def test_tolerance_pair_replays_the_calibrated_differential_noise(tmp_path):
-    """Measure the injected spectrum near 10 MHz and compare the nominal and the
-    tighter-tolerance streams: the seed, not the tolerance, sets the noise."""
+def test_tolerance_pair_replays_the_calibrated_noise_streams(tmp_path):
+    """The nominal and the tighter-tolerance TT units draw the same streams: the
+    seed, not the tolerance, sets the noise."""
     if shutil.which(runner.NGSPICE) is None:
         pytest.skip("ngspice is not on PATH")
     tag = "tt_27c_3.30v"
     units = {uid: options for uid, _, options in campaign.jitter_units()}
-    n = 32768
+    n = 2048
     streams = []
     for uid in (f"jit_{tag}_r1", f"fine_{tag}"):
         opt = units[uid]
-        # Each side has 1 ohm to ground. A differential drive sees 2 ohms.
-        spice = gen_tb.jitter_fragment(opt["vc0"], opt["na"])
-        sources = [line for line in spice.splitlines() if re.match(r"^In\d+ ", line)]
-        assert len(sources) == 4
+        sources = gen_tb.noise_sources(opt["na"], opt["flicker"])
         options = gen_tb.jitter_manifest(opt["tmax"], opt["seed"], reltol=opt["reltol"])["options"]
         deck = tmp_path / "noise.spice"
         deck.write_text("\n".join(["* four loaded differential ports",
@@ -537,22 +575,19 @@ def test_tolerance_pair_replays_the_calibrated_differential_noise(tmp_path):
             "set wr_singlescale", "wrdata samples " + " ".join(f"v(ph{k},ph{k+4})" for k in range(4)),
             ".endc", ".end"]))
         subprocess_run(runner.NGSPICE, "-b", str(deck), cwd=tmp_path)
-        # Take the middle of each 100 ps hold, clear of the step discontinuity.
         lines = (tmp_path / "samples").read_text().splitlines()
         streams.append([[float(x)/2 for x in line.split()[1:]] for line in lines[3:3+2*n:2]])
     assert len(streams[0]) == len(streams[1]) == n
-    assert max(abs(x-y) for a, b in zip(*streams) for x, y in zip(a, b)) < 1e-5 * opt["na"]
+    assert max(abs(x-y) for a, b in zip(*streams) for x, y in zip(a, b)) < 1e-4 * units[f"fine_{tag}"]["na"]
 
-    # Non-overlapping 1024-sample periodograms at 9.766 MHz: 32 segments for
-    # each of 4 independent cells. The target is the one-sided A^2/Hz estimate.
-    length = 1024
-    twiddles = [cmath.exp(-2j*math.pi*k/length) for k in range(length)]
-    spectra = []
-    for channel in zip(*streams[0]):
-        for i in range(0, n, length):
-            coefficient = sum(v*w for v, w in zip(channel[i:i+length], twiddles))
-            spectra.append(2 * gen_tb.JIT_NT / length * abs(coefficient)**2)
-    assert sum(spectra)/len(spectra) == pytest.approx(campaign.S_IN_LOCK[tag], rel=0.25)
+
+def test_the_jitter_sources_inject_the_requested_density():
+    """The deck's own source lines at TT: the spectrum at a flicker-dominated, a
+    mixed and a thermal-dominated frequency (noise_check.py, all four points)."""
+    if shutil.which(runner.NGSPICE) is None:
+        pytest.skip("ngspice is not on PATH")
+    for _, want, got in noise_check.check("tt_27c_3.30v"):
+        assert got == pytest.approx(want, rel=0.2, abs=0)
 
 
 def test_pump_plateaus_and_source_compliance_at_tt(tmp_path):
@@ -744,7 +779,7 @@ def test_collection_uses_submitted_inputs_and_checks_the_worker_toolchain(tmp_pa
     assert record.stem in md.splitlines()[0] and head in md and stamp in md and str(gen_tb.JIT_SEED) in md
     assert "free-running" in md
     result = json.loads(record.with_suffix(".json").read_text())
-    assert result["head"] == head and result["models"] == models and len(result["units"]) == 4 * campaign.REALIZATIONS + 4
+    assert result["head"] == head and result["models"] == models and len(result["units"]) == len(campaign.jitter_units())
     assert result["toolchain_pins"] == frozen["toolchain_pins"]
     assert result["dut_sha256"] == frozen["dut_sha256"]["jitter"]
     assert all(digest in md for digest in result["dut_sha256"].values())
@@ -1243,10 +1278,10 @@ def test_the_jitter_record_names_each_reading_under_its_own_heading(tmp_path, mo
             cells = [c.strip() for c in line.strip("|").split("|")]
             rows[cells[0]] = cells
     heading = rows["unit"]
-    assert len(heading) == 14 and heading[4:7] == ["noise σ (A)", "window p-p (ps)", "rms (ps)"]
+    assert len(heading) == 14 and heading[4:7] == ["thermal σ (A)", "window p-p (ps)", "rms (ps)"]
     assert all(len(cells) == 14 for uid, cells in rows.items() if uid.startswith(("jit_", "floor_")))
     nominal, floor = rows["jit_ff_-40c_3.63v_r1"], rows["floor_tt_27c_3.30v"]
-    assert nominal[1:8] == ["131001", "0.001", "50", "1.178e-07", "353.8", "53.6", "0"]
+    assert nominal[1:8] == ["131001", "0.001", "50", "9.953e-08", "353.8", "53.6", "0"]
     assert nominal[10:13] == ["9.551", "0", "0"]
     assert nominal[13] == "locked min=1 (got 0); jit8_pp max=3.000000e-10 (got 3.538185e-10)"
     assert floor[13] == "locked min=1 (got 0)"
@@ -1320,3 +1355,121 @@ def test_a_headroom_run_without_a_report_records_nothing_from_an_earlier_one(tmp
     assert headroom_run(tmp_path, monkeypatch, exit_code=1, report=False)[0] == 1
     assert headroom.collect() == 1
     assert sorted((tmp_path / "sim").rglob("*")) == before
+
+
+def test_a_zero_density_does_not_pass_a_density_comparison():
+    """Densities are near 1e-24 A^2/Hz, far under pytest's default absolute
+    tolerance, so every density comparison sets abs=0."""
+    assert 0.0 != pytest.approx(gen_tb.S_TH_LOCK["tt_27c_3.30v"], rel=0.2, abs=0)
+
+
+def test_the_noise_off_deck_has_no_live_noise_source(tmp_path):
+    gen_tb.generate(tmp_path, na=0)
+    deck = (tmp_path / "clk-mult-jitter" / "testbench" / "clk_mult_jitter.spice").read_text()
+    assert "trrandom" not in deck
+
+
+def test_the_generic_jitter_bench_runs_only_the_calibrated_point():
+    tb = testbench.load(SIM_DIR / "clk-mult-jitter")
+    points = corners.build_grid(corners.resolve_corners(tb.corners), tb.temperatures_c,
+                                corners.supply_points(tb.nominal_supply_v, tb.supply_tolerance))
+    assert [p.corner_id for p in points] == ["tt_27c_3.30v"]
+
+
+def _record_json(experiment: str, identifier: str) -> dict:
+    return json.loads((SIM_DIR / experiment / "records" / f"{identifier}.json").read_text())
+
+
+def test_the_jitter_record_describes_the_submitted_calibration_not_the_current_one(monkeypatch):
+    old = _record_json("clk-mult-jitter", "20261228-205751-c2b27dd")
+    record = campaign.jitter_record(old, "old")
+    assert "no separate flicker source" in record and gen_tb.NOISE_RECORD not in record
+    assert "| tt_27c_3.30v | 3.674e-24 | no source | no source | 1.355e-07 |" in record
+    new = _record_json("clk-mult-jitter", "20261229-045632-21a9cce")
+    before = campaign.injected_table(new)
+    monkeypatch.setattr(campaign.gen_tb, "S_TH_LOCK", {k: 1.0 for k in gen_tb.S_TH_LOCK})
+    assert campaign.injected_table(new) == before
+
+
+def test_an_unlocked_window_does_not_enter_the_allocation_statistics():
+    # all three fitted ff windows of this record failed lock
+    record = campaign.jitter_record(_record_json("clk-mult-jitter", "20261228-152622-cf6f1d0"), "old")
+    assert "| ff_-40c_3.63v | 0 | — | — | — | — | — | no locked realization |" in record
+    assert "wholly above" not in record
+    unit = {"status": "ok", "measurements": {"locked": 1, "jit8_pp": 4e-10}}
+    assert campaign.qualified(unit)  # locked and over budget stays in
+    assert not campaign.qualified({**unit, "measurements": {"locked": 0, "jit8_pp": 1e-10}})
+
+
+@pytest.mark.parametrize("fault", ["missing_export", "abort_after_step"])
+def test_an_incomplete_noise_run_is_still_recorded_as_a_failure(tmp_path, monkeypatch, fault):
+    kit = campaign_stage_paths(tmp_path, monkeypatch)
+    attempt, fleet = submit_to_test_worker(tmp_path, monkeypatch, kit, group="noise")
+    index = json.loads((attempt / "units.json").read_text())
+    monkeypatch.setattr(campaign, "SIM", tmp_path / "sim")
+    uid = "noise_tt_27c_3.30v"
+    streams = Path(fleet["outdir"]) / uid
+    streams.mkdir(parents=True)
+    names = [n for n in index[uid]["grading"]["measure"] if n != "s_fl_1m"]
+    (streams / "stdout.bin").write_text("".join(f"m_{n} = 1\n" for n in names))
+    stopped = f"doAnalyses: TRAN:  Timestep too small; time = {gen_tb.T_STEP + 1e-8!r}, timestep = 1e-22\n"
+    (streams / "stderr.bin").write_text(stopped if fault == "abort_after_step" else "")
+    fleet["units"].append({"id": uid, "status": "pass", "exit_code": 0})
+    (attempt / "report.json").write_text(json.dumps(fleet))
+    assert campaign.collect("noise") == 1
+    [record] = (campaign.SIM / "clk-mult-lock" / "records").glob("*-noise.md")
+    md = record.read_text()
+    row = next(line for line in md.splitlines() if line.startswith(f"| {uid} |"))
+    assert "**Status**: fail" in md and "n/a" in row and "simulation error" in row
+    assert row.count("|") == 17 and record.with_suffix(".json").is_file()
+
+
+@pytest.mark.parametrize("extra", [["--corners", "ff"], ["--corners", "tt,ss"], ["--sabotage"]])
+def test_the_cli_refuses_an_uncalibrated_jitter_selection_before_launch(monkeypatch, capsys, extra):
+    def launched(*args, **kwargs):
+        raise AssertionError("reached PDK resolution")
+    monkeypatch.setattr(cli, "_resolve_pdk", launched)
+    assert cli.main(["run", str(SIM_DIR / "clk-mult-jitter"), "--no-write", *extra]) == 2
+    assert "calibrated only for corners tt" in capsys.readouterr().err
+
+
+def test_the_cli_admits_the_calibrated_jitter_corner(monkeypatch):
+    monkeypatch.setattr(cli, "_resolve_pdk", lambda: None)
+    assert cli.main(["run", str(SIM_DIR / "clk-mult-jitter"), "--corners", "tt", "--no-write"]) == 1
+
+
+def test_the_jitter_manifest_describes_the_sources_of_its_fragment(tmp_path):
+    def text(na):
+        gen_tb.generate(tmp_path, na=na)
+        manifest = json.loads((tmp_path / "clk-mult-jitter" / "testbench" / "tb.json").read_text())
+        return manifest["description"], manifest["evidence"]["extra"]["Noise"]
+
+    description, noise = text(0)
+    assert "no live noise source" in description and "no live noise source" in noise
+    assert "thermal" not in description + noise and gen_tb.NOISE_RECORD not in noise
+    description, noise = text(2e-7)
+    assert "custom, uncalibrated amplitude (2e-07 A)" in description and "2e-07 A" in noise
+    assert f"flicker densities from noise record {gen_tb.NOISE_RECORD}" in noise
+    assert "white and flicker densities" in text(None)[1]
+
+
+def test_the_density_report_does_not_follow_the_collectors_synthesis(monkeypatch):
+    old = _record_json("clk-mult-jitter", "20261228-205751-c2b27dd")
+    new = _record_json("clk-mult-jitter", "20261229-045632-21a9cce")
+    before = campaign.injected_table(old), campaign.injected_table(new)
+    monkeypatch.setattr(campaign.gen_tb, "JIT_NT", 2 * gen_tb.JIT_NT)
+    monkeypatch.setattr(campaign.gen_tb, "FL_CORNERS", tuple(2 * f for f in gen_tb.FL_CORNERS))
+    assert (campaign.injected_table(old), campaign.injected_table(new)) == before
+    unknown = "\n".join(campaign.injected_table({**new, "head": "0" * 40}))
+    assert "| tt_27c_3.30v | not recorded | not recorded | not recorded |" in unknown
+    legacy = campaign.jitter_record(old, "old")
+    assert "thermal (white)" not in legacy and "thermal σ" not in legacy and "thermal sigma" not in legacy
+    assert "white (total 10 MHz density, flicker included)" in legacy and "white σ (A)" in legacy
+
+
+def test_the_intervals_use_the_submitted_realizations_not_the_collectors_plan(monkeypatch):
+    new = _record_json("clk-mult-jitter", "20261229-045632-21a9cce")
+    before = campaign.jitter_record(new, "new")
+    monkeypatch.setattr(campaign, "POINT_REALIZATIONS", {})
+    assert campaign.jitter_record(new, "new") == before
+    assert len(campaign.locked_values(new, "ff_-40c_3.63v", "jit8_pp")) == 16

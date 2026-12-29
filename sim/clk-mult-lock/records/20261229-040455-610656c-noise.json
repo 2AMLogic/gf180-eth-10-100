@@ -1,0 +1,210 @@
+{
+ "job_id": "klt-sim-af08fe54dcc5",
+ "job_ids": [
+  "klt-sim-af08fe54dcc5"
+ ],
+ "head": "610656cd1700fc1c866a1bc82275444ea753f75c",
+ "models": {
+  "pdk": "gf180mcuD",
+  "pdk_expect": {
+   "stamp_sha256": "4ca10280ae9f293aa1ff69f0060a52e0026929111bda881503717469b429ce67"
+  }
+ },
+ "dut_sha256": {
+  "vco.spice": "c665739964c152a766514f1f0fa1d471cd8c4bb1c0b1f2d9cfa68b164695797e",
+  "pll.spice": "ced8bdc2fe98aca64079a3ee328f61f5dbb077fc3677e148f2a583384809e6a4"
+ },
+ "request_sha256": "f58fcc9612690d8b9711ef8447c715b49d8dd3b1085a26d113cd1a20e9c9246d",
+ "toolchain_pins": {
+  "pdk_version": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+  "ngspice_min_major": 46,
+  "python_min": "3.11"
+ },
+ "pdk_revision": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+ "expected": [
+  "noise_tt_27c_3.30v",
+  "noise_ff_-40c_3.63v",
+  "noise_ss_125c_3.63v",
+  "noise_ss_-40c_2.97v"
+ ],
+ "fleet": {
+  "status": "pass",
+  "submitted": 4,
+  "passed": 4,
+  "errored": 0,
+  "timed_out": 0,
+  "mode": "decks",
+  "shards": [
+   {
+    "job_id": "klt-sim-af08fe54dcc5",
+    "state": "done",
+    "error": null,
+    "instance_type": "c7i.4xlarge"
+   }
+  ]
+ },
+ "environment": {
+  "capture": "ok",
+  "simulator": {
+   "requested_binary": "ngspice",
+   "binary_source": "PATH",
+   "selected_path": "/usr/local/bin/ngspice",
+   "version_banner": "******\n** ngspice-47 : Circuit level simulation program\n** Compiled with KLU Direct Linear Solver\n** The U. C. Berkeley CAD Group\n** Copyright 1985-1994, Regents of the University of California.\n** Copyright 2001-2026, The ngspice team.\n** Please get your ngspice manual from https://ngspice.sourceforge.io/docs.html\n** Please file your bug-reports at http://ngspice.sourceforge.net/bugrep.html\n** Creation Date: Mon Dec  7 11:16:27 UTC 2026\n******\n",
+   "version_probe": "ok",
+   "binary_sha256": "b53a1e335ff21d2f323fcc433dc74e6d3f28f8e1004ed3525c8511c3cf784c9e"
+  },
+  "pdk": {
+   "variant": "gf180mcuD",
+   "root": "/opt/pdk",
+   "stamp_scheme": "sources-sha256",
+   "stamp_sha256": "4ca10280ae9f293aa1ff69f0060a52e0026929111bda881503717469b429ce67",
+   "stamp_text": "open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+   "models_staged": false,
+   "stamp_scope": "executed",
+   "install": null,
+   "store_layout": "flat"
+  },
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8488C",
+  "omp_num_threads": null,
+  "image_manifest": null,
+  "model_inputs": null,
+  "model_inputs_closure": null,
+  "diagnostics": [],
+  "pdk_stamp_comparison": {
+   "status": "match",
+   "expected": {
+    "stamp_sha256": "4ca10280ae9f293aa1ff69f0060a52e0026929111bda881503717469b429ce67"
+   },
+   "required": true
+  },
+  "ngspice_init": null,
+  "threads_per_worker": null
+ },
+ "engine": "47",
+ "units": {
+  "noise_tt_27c_3.30v": {
+   "status": "ok",
+   "message": "",
+   "measurements": {
+    "locked": 1.0,
+    "vctl_avg": 1.776226,
+    "vin_op": 2.401518,
+    "closure": 4.4408920985e-16,
+    "s_in_1m": 1.2524535156e-23,
+    "s_fl_1m": 9.9444242468e-24,
+    "s_th_1m": 2.5801109096e-24,
+    "s_in_10m": 3.6743621501e-24,
+    "s_fl_10m": 1.0942512405e-24,
+    "s_th_10m": 2.5801109096e-24,
+    "s_in_100m": 2.7012545859e-24,
+    "s_fl_100m": 1.2114367635e-25,
+    "s_th_100m": 2.5801109096e-24
+   },
+   "missing": [],
+   "failures": [],
+   "seconds": 512.11,
+   "options": {
+    "vc_start": 1.6843269291610625,
+    "r_zero": false,
+    "t_step": 2e-05,
+    "noise_cal": true
+   },
+   "corner": "tt",
+   "temp_c": 27.0,
+   "vdd": 3.3
+  },
+  "noise_ff_-40c_3.63v": {
+   "status": "ok",
+   "message": "",
+   "measurements": {
+    "locked": 1.0,
+    "vctl_avg": 1.334766,
+    "vin_op": 2.90363,
+    "closure": 3.3306690739e-16,
+    "s_in_1m": 9.2078152571e-24,
+    "s_fl_1m": 7.226697455e-24,
+    "s_th_1m": 1.9811178021e-24,
+    "s_in_10m": 2.7766990598e-24,
+    "s_fl_10m": 7.955812577e-25,
+    "s_th_10m": 1.9811178021e-24,
+    "s_in_100m": 2.0692253266e-24,
+    "s_fl_100m": 8.810752448e-26,
+    "s_th_100m": 1.9811178021e-24
+   },
+   "missing": [],
+   "failures": [],
+   "seconds": 546.354,
+   "options": {
+    "vc_start": 1.2641697937114431,
+    "r_zero": false,
+    "t_step": 2e-05,
+    "noise_cal": true
+   },
+   "corner": "ff",
+   "temp_c": -40.0,
+   "vdd": 3.63
+  },
+  "noise_ss_125c_3.63v": {
+   "status": "ok",
+   "message": "",
+   "measurements": {
+    "locked": 1.0,
+    "vctl_avg": 2.441517,
+    "vin_op": 2.514596,
+    "closure": 5.5511151231e-16,
+    "s_in_1m": 1.4834989461e-23,
+    "s_fl_1m": 1.1648898067e-23,
+    "s_th_1m": 3.1860913946e-24,
+    "s_in_10m": 4.4657896451e-24,
+    "s_fl_10m": 1.2796982505e-24,
+    "s_th_10m": 3.1860913946e-24,
+    "s_in_100m": 3.327602737e-24,
+    "s_fl_100m": 1.4151134238e-25,
+    "s_th_100m": 3.1860913946e-24
+   },
+   "missing": [],
+   "failures": [],
+   "seconds": 433.231,
+   "options": {
+    "vc_start": 2.37542067283753,
+    "r_zero": false,
+    "t_step": 2e-05,
+    "noise_cal": true
+   },
+   "corner": "ss",
+   "temp_c": 125.0,
+   "vdd": 3.63
+  },
+  "noise_ss_-40c_2.97v": {
+   "status": "ok",
+   "message": "",
+   "measurements": {
+    "locked": 1.0,
+    "vctl_avg": 1.867343,
+    "vin_op": 1.962538,
+    "closure": 4.4408920985e-16,
+    "s_in_1m": 1.5659736189e-23,
+    "s_fl_1m": 1.3212406622e-23,
+    "s_th_1m": 2.4473295662e-24,
+    "s_in_10m": 3.9008449248e-24,
+    "s_fl_10m": 1.4535153586e-24,
+    "s_th_10m": 2.4473295662e-24,
+    "s_in_100m": 2.6082212689e-24,
+    "s_fl_100m": 1.6089170267e-25,
+    "s_th_100m": 2.4473295662e-24
+   },
+   "missing": [],
+   "failures": [],
+   "seconds": 565.118,
+   "options": {
+    "vc_start": 1.8004387380027251,
+    "r_zero": false,
+    "t_step": 2e-05,
+    "noise_cal": true
+   },
+   "corner": "ss",
+   "temp_c": -40.0,
+   "vdd": 2.97
+  }
+ }
+}

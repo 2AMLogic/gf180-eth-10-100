@@ -158,6 +158,10 @@ with `design.ngspice` ahead of it, `sim/toolchain.json` pins the PDK's
   block (`evidence.from_manifest`); a block that deliberately reads extra
   top-level keys passes `testbench.load(dir, extra_keys=("my_key",))`.
 
+  `calibrated_corners_only` (optional, default `false`) marks a fragment whose
+  calibration holds only at the manifest's `corners`: the CLI then refuses any
+  other `--corners` selection, and `--sabotage`, before launch.
+
   `subckts` (optional) is a non-empty array of shared subcircuit files the
   fragment instantiates but cannot `.include` itself, each path relative to
   the testbench directory: `"subckts": ["../../common/channel_100basetx.spice"]`.
