@@ -390,6 +390,7 @@ module eth_100basetx_rx (
   reg [4:0]  run_q;
   reg        locked_q;
   reg        a_v0, a_v1, a_p0, a_p1, a_al0, a_al1, a_ll0, a_ll1;
+  reg        group_ok0, group_ok1;
   reg        a_lock;    // lock state after the word
   // Stage B's framing state, one register per state, read back here.
   reg        hunt_q, ssd_q, false_q;
@@ -428,7 +429,7 @@ module eth_100basetx_rx (
     end
   end
 
-  wire relock_ok = hunt_q || false_q || (data_q && damaged_q);
+  reg relock_ok;   // HUNT, FALSE, or a damaged DATA frame
 
   // First symbol. The independent IDLE test works even while the LFSR
   // free-runs; inverting both taps of the received history preserves their
@@ -453,16 +454,22 @@ module eth_100basetx_rx (
   wire al1    = lock0 && !lose1;
   wire lock1  = !lose1 && (lock0 || (idle1 && idle0 && !lose0 && near_q));
   wire [10:0] hist1 = {hist_q[8:0], d_c0, d_c1};
-  wire [10:0] lfsr1 = al1 ? {lfsr0[9:0], scr1} : ~hist1;
+  // If symbol one is aligned, symbol zero could not have lost lock.
+  // In those terms its alignment is simply the incoming lock state.
+  // Select the two-symbol history or LFSR shift in one mux.
+  wire scr1_when_aligned = locked_q ? (lfsr_q[9] ^ lfsr_q[7]) : (hist_q[9] ^ hist_q[7]);
+  wire keep_phase = locked_q && !(lose0 || lose1);
+  wire [10:0] lfsr1 = {keep_phase ? {lfsr_q[8:0], scr0} : ~hist1[10:1],
+                       al1 ? scr1_when_aligned : ~d_c1};
 
   wire keep0 = idle0 && !lose0;
   wire [4:0] run_inc1 = (run_q >= LOCK_RUN) ? run_q : run_q + 5'd1;
   wire [4:0] run_inc2 = ready_q ? LOCK_RUN : run_q + 5'd2;
   // Whether the descrambler and the history differ after this word.
   wire differ0 = al0 && diff1;
-  wire differ1 = al1 && ((diff[8:0] != 0) || (d_c0 == scr0) || (d_c1 == scr1));
+  wire differ1 = al1 && ((diff[8:0] != 0) || (d_c0 == scr0) || (d_c1 == scr1_when_aligned));
   wire low_differ0 = al0 && ((diff[8:0] != 0) || (d_c0 == scr0));
-  wire low_differ1 = al1 && ((diff[7:0] != 0) || (d_c0 == scr0) || (d_c1 == scr1));
+  wire low_differ1 = al1 && ((diff[7:0] != 0) || (d_c0 == scr0) || (d_c1 == scr1_when_aligned));
 
   always @(posedge clk) begin
     if (!rst_n) begin
@@ -478,6 +485,8 @@ module eth_100basetx_rx (
       a_v0 <= 1'b0; a_v1 <= 1'b0; a_p0 <= 1'b0; a_p1 <= 1'b0;
       a_al0 <= 1'b0; a_al1 <= 1'b0; a_ll0 <= 1'b0; a_ll1 <= 1'b0;
       a_lock <= 1'b0;
+      group_ok0 <= 1'b0;
+      group_ok1 <= 1'b0;
     end else begin
       if (d_v1) begin
         hist_q    <= hist1;
@@ -500,6 +509,8 @@ module eth_100basetx_rx (
         low_differ_q <= low_differ0;
         locked_q  <= lock0;
       end
+      group_ok0 <= d_v0 && !lose0;
+      group_ok1 <= d_v1 && !lose0 && !lose1;
       a_v0  <= d_v0;
       a_v1  <= d_v1;
       a_p0  <= d_c0 ^ scr0;
@@ -533,8 +544,8 @@ module eth_100basetx_rx (
   // At most one group completes in a word: on the first symbol when four
   // bits are held, on the second when three are. a_ll0 and a_ll1 are only
   // ever set with their symbol present.
-  wire comp0 = a_v0 && index_q[4] && !a_ll0 && in_group;
-  wire comp1 = a_v1 && index_q[3] && !a_ll0 && !a_ll1 && in_group;
+  wire comp0 = group_ok0 && index_q[4];
+  wire comp1 = group_ok1 && index_q[3];
   wire [4:0] code0 = {group_q[3:0], a_p0};
   wire [4:0] code1 = {group_q[2:0], a_p0, a_p1};
   wire is_i = (comp0 && (code0 == CODE_I)) || (comp1 && (code1 == CODE_I));
@@ -542,9 +553,10 @@ module eth_100basetx_rx (
   wire is_t = (comp0 && (code0 == CODE_T)) || (comp1 && (code1 == CODE_T));
   wire is_r = (comp0 && (code0 == CODE_R)) || (comp1 && (code1 == CODE_R));
   wire [4:0] decoded = ({5{comp0}} & decode_4b5b(code0)) | ({5{comp1}} & decode_4b5b(code1));
-  wire complete = comp0 || comp1;
-  wire in_data = complete && data_q;
-  wire in_ssd  = complete && ssd_q;
+  wire at_boundary = comp0 || comp1;
+  wire in_data = at_boundary && data_q;
+  wire in_ssd  = at_boundary && ssd_q;
+  wire complete = at_boundary && in_group;
 
   // /R/ and /I/ differ, so neither end needs to exclude the other.
   wire end_good = data_q && recent_t_q[0] && is_r;
@@ -586,7 +598,7 @@ module eth_100basetx_rx (
   // the second symbol followed it), else advanced by the symbols taken. In
   // HUNT it is set for the group that carrier may open.
   wire restart = hunt_q || complete;
-  wire one_over = (hunt_q && enter0 && a_v1) || (comp0 && a_v1);
+  wire one_over = (hunt_q && enter0 && a_v1) || (in_group && comp0 && a_v1);
   wire [4:0] index_next = restart ? {3'd0, one_over, !one_over}
                         : a_v1 ? {index_q[2:0], index_q[4:3]}
                         : a_v0 ? {index_q[3:0], index_q[4]}
@@ -610,6 +622,7 @@ module eth_100basetx_rx (
       recent_t_q   <= 3'd0;
       previous_i_q <= 1'b0;
       damaged_q    <= 1'b0;
+      relock_ok    <= 1'b1;
       hunt_q       <= 1'b1;
       ssd_q        <= 1'b0;
       data_n       <= 1'b1;
@@ -631,19 +644,22 @@ module eth_100basetx_rx (
       if (a_v1) group_q <= {group_q[2:0], a_p0, a_p1};
       else if (a_v0) group_q <= {group_q[3:0], a_p0};
       index_q    <= index_next;
+      // Form the lock-recovery permission along with the state it describes.
+      // Entering DATA through /K/ clears damage; only continuing DATA can
+      // carry damage into the next word.
+      relock_ok <= !ssd_next && (!data_next || (data_q && (damaged_q || code_error)));
       hunt_q     <= !busy_next;
       ssd_q      <= ssd_next;
       data_n     <= !data_next;
       false_q    <= false_next;
-      if (in_ssd) begin
-        recent_t_q   <= 3'd0;
-        previous_i_q <= 1'b0;
-        damaged_q    <= 1'b0;
-      end else if (in_data) begin
-        recent_t_q   <= {recent_t_q[1:0], is_t};
-        previous_i_q <= is_i;
-        damaged_q    <= damaged_q || code_error;
-      end
+      // On a completed data group remember its delimiter bits. An SSD
+      // completion clears them, and a word without a completion holds them.
+      recent_t_q[0] <= (data_q && is_t) || (!complete && recent_t_q[0]);
+      previous_i_q <= (data_q && is_i) || (!complete && previous_i_q);
+      if (complete)
+        recent_t_q[2:1] <= data_q ? recent_t_q[1:0] : 2'b00;
+      if (in_ssd) damaged_q <= 1'b0;
+      else if (code_error) damaged_q <= 1'b1;
       rx_group_valid <= in_data;
       rx_end_skip[0] <= end_good || (end_idle && (recent_t_q[2] || !recent_t_q[1]));
       rx_end_skip[1] <= end_idle && (recent_t_q[2] || recent_t_q[1]);

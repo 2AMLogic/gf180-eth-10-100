@@ -4,7 +4,7 @@
 
 [DR-0001 D7](DR-0001-target-spec.md#d7--cdr-a-phase-picking-digital-loop)
 calls for a free-running slicer and digital phase selection. This record
-chooses eight phases, a transition detector and a first-order phase filter
+chooses eight phases, a transition detector and a phase accumulator with registered feedback
 for [row 20](../target-spec.md#3-target-table). It confirms the phase count
 assumed by [DR-0002 M2](DR-0002-clock-multiplier-oscillator.md) and changes
 no target. The [RTL results](../../verification/records/20261226-001602-e8f047b.md)
@@ -41,33 +41,36 @@ remain physical integration work. The 125 MHz logic has no derived clock.
    in MLT-3. If the first new level is at tap k, the crossing lies in
    (k − 1, k] ns, so use the midpoint k − 0.5 ns. Two changes can straddle
    a short UI in one word. Take the latest to use the freshest observation
-   with at most one update per word. Hold on no transition.
+   with at most one observation per word.
 2. Aim 4 ns later. Store phase in 64ths of a nanosecond modulo 512, biased
    by half a tap so that the upper three bits choose the nearest tap. The
    biased target is (k − 0.5 + 4 + 0.5) × 64 modulo 512. Reset to tap 4
    (state 288) without any transmitter phase or rate information.
 3. Subtract the current state from the target in nine bits. Signed
    interpretation gives the shortest error e in [−256, 255], resolving
-   the antipodal tie toward earlier time. On a transition add
-   `floor((e + 4) / 8)` modulo 512. Sign-extend before adding 4. The
-   correction is bounded by 32 counts (0.5 ns), so no update skips a tap.
-   Rounding contributes at most half a count per update, or 4 counts
-   (62.5 ps) at equilibrium with gain 1/8. Tie `freeze` low in service.
+   the antipodal tie toward earlier time. Register bits [8:2] of e, or
+   zero for a word without a transition. On the following clock add
+   `floor((e + 4) / 8)` modulo 512 to the current phase. This signed
+   shift and round bounds the step at 32 counts (0.5 ns), so no update
+   skips a tap. Rounding contributes at most half a count per update,
+   or 4 counts (62.5 ps) at equilibrium. Asserting `freeze` holds the
+   phase immediately and clears the pending step. Reset clears it too.
+   Tie `freeze` low in service.
 
-The gain trades initial settling against following isolated displaced edges.
-For a fixed observation, ignoring rounding, 16 updates reduce even 4 ns
-of initial error to 4 × (7/8)¹⁶ = 0.472 ns. With about one transition per
-two UI that takes about 256 ns. At 100 ppm the grid moves about 0.8 ps/UI,
-or 1 ns every 1,250 UI. The linearized mean update coefficient a = ½ × ⅛
-gives about 0.8/a = 12.8 ps of ramp lag before quantization. Long runs of
-unchanged levels simply coast. The bench checks actual acquisition through
-the descrambler and frame decoder.
+The registered error separates edge measurement from phase accumulation.
+At 100 ppm the grid moves about 0.8 ps/UI, or 1 ns every 1,250 UI.
+With nominal transition density ½ and gain ⅛ per observation the mean
+coefficient is a = 1/16. The steady ramp lag is 0.8/a = 12.8 ps before
+quantization. Following the last pending update, unchanged levels coast.
+The bench times acquisition through the descrambler and frame decoder.
 
-For that mean density the unquantized phase transfer is
-`H(z) = a z⁻¹ / (1 − (1 − a) z⁻¹)`. Its squared magnitude is
-`a² / (a² + 2(1 − a)(1 − cos ω))`. The nominal half-power bandwidth is
-`125 MHz × acos(1 − a²/(2(1 − a))) / (2π)` = **1,284,399 Hz** rounded.
-This single pole has no linear peaking. The actual selected tap is
+With input target x and phase p, the unquantized mean-density model is
+`p[n+1] = p[n] + a (x[n−1] − p[n−1])`. The transfer function is
+`H(z) = a z⁻² / (1 − z⁻¹ + a z⁻²)`. Both poles are inside the unit
+circle (0.9330 and 0.0670). Writing u = 1 − cos ω, the half-power point
+satisfies `4a u² + (2 − 6a) u = a²`. At 125 MHz the nominal bandwidth
+is **1,379,448 Hz**, up from 1,284,399 Hz with same-word correction.
+The actual selected tap is
 quantized and data dependent. With a 0.7 ns peak tone, both the detector
 and the output quantizer have 1 ns steps. Their measured fundamental
 response can differ substantially from the linear model.
@@ -75,7 +78,9 @@ response can differ substantially from the linear model.
 ## Crossing a word boundary
 
 The [CDR](../../rtl/eth_100basetx_cdr.v) uses the old pick to select this
-word and registers the result for the next clock. An earlier pick of 7
+word and registers the result for the next clock. The new pick in the table
+includes the correction actually applied on this edge, measured one word
+earlier. A frozen word uses its old pick and produces one symbol. An earlier pick of 7
 after 0 means that the next symbol center is already at the far end of
 this word. A later pick of 0 after 7 puts this symbol center in the next
 word. At 100 ppm a clean stream gains or loses one UI per 10,000 local
@@ -106,7 +111,7 @@ during transition starvation or after a wrong edge decision.
 
 The bench measures the smaller distance to the two displaced UI boundaries
 for every picked sample during tracking, including boundaries without a
-transition. Its [record](../../verification/records/20261226-001602-e8f047b.md)
+transition. The [original same-word loop measurement](../../verification/records/20261226-001602-e8f047b.md)
 reports a minimum of **2.6193 ns** at 5 MHz and +100 ppm. The measured
 fundamental of the picks peaked at 1.0895 times the input at 20 kHz and
 +100 ppm and fell to about 0.7 around 53–55 kHz. The reserve must cover

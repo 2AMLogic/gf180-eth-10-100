@@ -40,79 +40,34 @@ module eth_100basetx_cdr (
     end
   end
 
-  // Unsigned modulo-8 phase, 1/64 ns units. Include a +1/2 ns rounding
-  // bias in the state so its integer part selects the nearest tap. The
-  // biased eye center is (k - 1/2) + 4 + 1/2 = k + 4. Subtraction modulo
-  // 512 interpreted as signed takes the short way around the phase circle.
-  //
-  // The error e is the signed nine-bit {crossing ^ 4, 6'b0} - estimate, and
-  // the correction is floor((e + 4) / 8) = floor(e / 8) + e[2]. To close
-  // 125 MHz (issue #166) the state is not held as a plain nine-bit number:
-  //
-  //   - The negated estimate is held beside the estimate. The target's low
-  //     six bits are zero, so e's low six bits are then register bits and
-  //     only its top three need an adder.
-  //   - Each of the two is held as low six bits, high three bits and a
-  //     pending +1 or -1 to the high bits (never both). An update adds into
-  //     the low bits only and records what it carries into the high bits; the
-  //     next edge folds that in. So no carry chain exceeds six bits.
-  //
-  // The value {high + up - down, low} is, after every edge, exactly what a
-  // single nine-bit register updated in one addition would hold.
-  reg [5:0] est_low, neg_low;     // estimate, -estimate mod 512
-  reg [2:0] est_high, neg_high;
-  reg       est_up, est_down, neg_up, neg_down;
-  wire [2:0] pick = est_high + {est_down, est_down, est_down | est_up}; // estimate[8:6]
-  wire [2:0] neg_top = neg_high + {neg_down, neg_down, neg_down | neg_up};
-  wire [2:0] error_high = (crossing ^ 3'd4) + neg_top;                  // e[8:6]
-  wire [5:0] step = {error_high, neg_low[5:3]};  // floor(e/8), sign error_high[2]
-  wire negative = error_high[2];
-  // Each carry in is the carry out of an extra bit 0 (1 + carry_in), so each
-  // sum is one adder.
-  wire [7:0] est_sum = {1'b0, est_low, 1'b1} + {1'b0, step, neg_low[2]};
-  // -(estimate + floor(e/8) + e[2]) = -estimate + ~floor(e/8) + !e[2].
-  wire [7:0] neg_sum = {1'b0, neg_low, 1'b1} + {1'b0, ~step, !neg_low[2]};
-  wire update = changed && !freeze;
+  // The biased phase and target are in 1/64 ns units modulo eight taps.
+  // Register the signed error of each observation. The accumulator applies
+  // that observation one clock later, independently of the next word.
+  reg [8:0] phase;
+  wire [2:0] pick = phase[8:6];
+  wire [8:0] target = {crossing ^ 3'd4, 6'd0};
+  wire [8:0] error = target - phase;
+  reg [6:0] error_q;  // signed error[8:2]; lower bits do not affect rounding
+  wire [8:0] step = {{3{error_q[6]}}, error_q[6:1]};
+  wire [8:0] next_phase = phase + step + error_q[0];
+  wire two = (pick == 0) && (next_phase[8:6] == 7);
+  wire skip = (pick == 7) && (next_phase[8:6] == 0);
 
-  // One update moves at most half a tap. Moving earlier from 0 to 7
-  // recovers both ends of THIS word. Moving later from 7 to 0 defers the
-  // sample to the next word. No phase mux on a clock net.
-  // How many symbols the word just registered holds follows from the pick it
-  // was taken with (est_high) and the pick that followed (pick). The two
-  // differ by the pending step, so a wrap between 0 and 7 reads straight off
-  // registers, without forming the pick first (issue #166).
-  reg       live;   // a word has been registered since reset
-  wire take_two = est_down && (est_high == 0);   // pick went 0 -> 7
-  wire skip_word = est_up && (est_high == 7);    // pick went 7 -> 0
-  wire [1:0] count = !live ? 2'd0 : take_two ? 2'd2 : skip_word ? 2'd0 : 2'd1;
+  reg [1:0] count;
   reg [3:0] levels;
   always @(posedge clk) begin
     if (!rst_n) begin
-      previous  <= 2'b00;
-      est_high  <= 3'd4;          // tap 4, half way: 288
-      est_low   <= 6'd32;
-      neg_high  <= 3'd3;          // 512 - 288 = 224
-      neg_low   <= 6'd32;
-      est_up    <= 1'b0;
-      est_down  <= 1'b0;
-      neg_up    <= 1'b0;
-      neg_down  <= 1'b0;
-      live      <= 1'b0;
-      levels    <= 4'd0;
+      previous <= 2'b00;
+      phase <= 9'd288;
+      error_q <= 0;
+      count <= 2'd0;
+      levels <= 4'd0;
     end else begin
-      previous  <= samples[15:14];
-      est_high  <= pick;
-      neg_high  <= neg_top;
-      if (update) begin
-        est_low <= est_sum[6:1];
-        neg_low <= neg_sum[6:1];
-      end
-      est_up    <= update && est_sum[7] && !negative;
-      est_down  <= update && !est_sum[7] && negative;
-      neg_up    <= update && neg_sum[7] && negative;
-      neg_down  <= update && !neg_sum[7] && !negative;
-      live      <= 1'b1;
-      levels    <= {samples[15:14], samples[2*pick +: 2]};
+      previous <= samples[15:14];
+      error_q <= (changed && !freeze) ? error[8:2] : 7'd0;
+      if (!freeze) phase <= next_phase;
+      count <= !freeze && two ? 2'd2 : !freeze && skip ? 2'd0 : 2'd1;
+      levels <= {samples[15:14], samples[2*pick +: 2]};
     end
   end
 
