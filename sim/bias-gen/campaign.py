@@ -86,6 +86,8 @@ GROUPS = {"bias": (380, 54), "trim": (380, 27), "traffic": (300, 27), "typ": (15
 M81_TRAFFIC = {"mlt3": "bias-tx-mlt3", "10baset": "bias-tx-10baset"}
 TRAFFIC_MODE = {"mlt3": "100", "10baset": "10"}
 DEFAULT_AMPLITUDE_CODE = 32
+#: When the start-up bench applies the reference code (sim/bias-gen/gen_benches.py).
+COMMIT_S = 200e-6
 #: The reference trim (issue #155): the unit current's target through iref100
 #: (48 units).
 I_REF100_NOM = 2.4e-3
@@ -125,7 +127,7 @@ def plan(codes: dict | None, rcodes: dict | None = None) -> list[tuple[str, str,
         for bench, exp in M81_TRAFFIC.items():
             mode = TRAFFIC_MODE[bench]
             amplitude = amplitude_code(codes, "real", point.corner.name, mode, default=DEFAULT_AMPLITUDE_CODE)
-            over = {} if amplitude is None else {"code100": 0, "code10": 0, f"code{mode}": amplitude}
+            over = {} if amplitude is None else amplitude_words(codes, "real", point.corner.name, mode, amplitude)
             out.append(("traffic", f"{exp}_{point.corner_id}", exp, point, {**over, "rtrim": code}))
     point = typ_point()
     code = RTRIM_RESET if rcodes is None else rtrim_of(rcodes, TYP[0])
@@ -134,8 +136,7 @@ def plan(codes: dict | None, rcodes: dict | None = None) -> list[tuple[str, str,
         # A mode whose sweep selected no code still runs, at midscale; the
         # record labels it "default amplitude, calibration unverified".
         amplitude = amplitude_code(codes, "ideal", TYP[0], mode, default=DEFAULT_AMPLITUDE_CODE)
-        over = {"code100": 0, "code10": 0,
-                f"code{mode}": DEFAULT_AMPLITUDE_CODE if amplitude is None else amplitude}
+        over = amplitude_words(codes, "ideal", TYP[0], mode, DEFAULT_AMPLITUDE_CODE if amplitude is None else amplitude)
         out.append(("typ", f"{exp}_{point.corner_id}", exp, point, over))
     for suffix in ("", "-ideal"):
         real = suffix == ""
@@ -161,6 +162,18 @@ def amplitude_code(codes: dict | None, bias: str, corner: str, mode: str, *, def
     pair = table[corner]
     code = pair.get(mode) if isinstance(pair, dict) else None
     return code if type(code) is int and 0 <= code <= 63 else None
+
+
+def calibrated_pair(codes: dict | None, bias: str, corner: str) -> dict[str, int] | None:
+    """Both amplitude words the host commits (spec section 6.3), or None unless both qualified."""
+    pair = {f"code{mode}": amplitude_code(codes, bias, corner, mode) for mode in ("100", "10")}
+    return None if None in pair.values() else pair
+
+
+def amplitude_words(codes: dict | None, bias: str, corner: str, mode: str, active: int) -> dict[str, int]:
+    """A traffic bench's two words: the committed pair when it exists, else a
+    single-mode diagnostic of ``active`` with the parked word at 0."""
+    return calibrated_pair(codes, bias, corner) or {"code100": 0, "code10": 0, f"code{mode}": active}
 
 
 def stage(codes: dict | None, rcodes: dict | None = None) -> None:
@@ -393,7 +406,9 @@ def load_units() -> dict[str, dict]:
         if m and exp in TRIM_BENCHES.values():
             if why_not := incomplete(m, [f"c{mode}_{c}_{s}" for mode in ("100", "10") for c in range(64) for s in ("pos", "neg")]):
                 res["trim_error"] = why_not
-            elif exp != TRIM_BENCHES["real"] or not (not_ready(m, "100") or not_ready(m, "10")):
+            elif exp == TRIM_BENCHES["real"] and (late := not_ready(m, "100") + not_ready(m, "10")):
+                res["trim_error"] = "reference not ready at TX enable: " + ", ".join(late)
+            else:
                 res["trim"] = {k: v.as_dict() for k, v in grade_trim(m).items()}
         for bench, pair in TRAFFIC.items():
             bias = next((b for b, e in pair.items() if e == exp), None)
@@ -687,7 +702,7 @@ def rtrim_lines(op: list[dict], units: dict[str, dict]) -> list[str]:
          "|---|---|---|---|---|---|---|---|---|"]
     corners = [c.name for c in resolve_corners(["m81"])]
     codes = rtrim_codes(units)
-    held_currents = []
+    held_currents, held_bad = [], []
     for corner in corners:
         u = selected.get(corner)
         if u is None:
@@ -695,8 +710,13 @@ def rtrim_lines(op: list[dict], units: dict[str, dict]) -> list[str]:
             continue
         sw = u["rtrim_sweep"]
         code = codes.get(corner)
-        held = sorted(x["measurements"]["i100_m100"] for x in op if x["point"]["corner"] == corner and "i100_m100" in x["measurements"]
-                      and code is not None and x.get("params", {}).get("rtrim") == code)
+        at_held = [x for x in op if x["point"]["corner"] == corner and "i100_m100" in x["measurements"]
+                   and code is not None and x.get("params", {}).get("rtrim") == code]
+        for x in at_held:
+            value = x["measurements"]["i100_m100"]
+            if not (math.isfinite(value) and value > 0):
+                held_bad.append(f"{cid(x)} ({value:.4g} A)")
+        held = sorted(v for x in at_held if math.isfinite(v := x["measurements"]["i100_m100"]))
         held_currents.extend(held)
         held_s = f"{1e3 * held[0]:.4g} / {1e3 * held[-1]:.4g}" if held else "n/a"
         at_code = ["n/a"] * 4 if code is None else [
@@ -709,7 +729,9 @@ def rtrim_lines(op: list[dict], units: dict[str, dict]) -> list[str]:
     L.append(f"\nSweeps: {len(cal)} of {len(corners)} process cases ran; {'all monotonic' if mono else 'NOT all monotonic'}; {spans}.")
     if local:
         L.append(f"- **Sweeps taken from local debug units** ({', '.join(local)}): single-unit runs on the dispatch host, not the fleet; they are not fleet evidence.")
-    if held_currents:
+    if held_bad:
+        L += ["", f"Held-code iref100 is not a positive finite current at {', '.join(held_bad)}: no spread is computed and no removal of the row 10 misses is claimed."]
+    elif held_currents:
         ratio = max(held_currents) / min(held_currents)
         L += ["", f"With the code held, iref100 spans {1e3 * min(held_currents):.4g} to {1e3 * max(held_currents):.4g} mA over {len(held_currents)} M81 points ({ratio:.3g}x; the untrimmed generator of record 20261228-121401-f816ac9 spanned 1.53x). "
               + removal_claim(units, ratio, mono)]
@@ -746,7 +768,7 @@ def row10_lines(by, units: dict[str, dict]) -> list[str]:
     if diagnostic:
         L += ["", "Row 10 sweeps outside the counts (diagnostic only; they neither count as coverage nor support a removal claim):", "",
               "| bias | point | source | 100 mode | 10 mode |", "|---|---|---|---|---|", *diagnostic]
-    bad = [f"- Incomplete amplitude sweep, {cid(u)} ({bias}): {u['trim_error']}."
+    bad = [f"- Amplitude sweep not graded, {cid(u)} ({bias}): {u['trim_error']}."
            for bias, exp in TRIM_BENCHES.items() for u in by(exp) if "trim_error" in u]
     return L + (["", *bad] if bad else [])
 
@@ -761,31 +783,50 @@ EXTREME_CODES = (0, 32, 63)
 
 
 def terminal_lines(units: dict[str, dict]) -> list[str]:
-    """The output sinks' VGD at the trim sweep's extremes, real against ideal (row 26; issue #149)."""
-    rows = [u for u in units.values() if u["experiment"] in TRIM_BENCHES.values() and "trim" in u]
+    """The output sinks' VGD at the trim sweep's extremes, real against ideal (row 26; issue #149).
+
+    Read from the sweep's own VGD scalars, so a unit whose amplitude is not
+    graded, or whose codes are not the calibrated ones, still shows excursions.
+    """
+    rows = [u for u in units.values() if u["experiment"] in TRIM_BENCHES.values() and u.get("measurements")]
     if not rows:
         return []
+    names = [f"vgd{mode}_{tag}_c{c}" for mode in ("100", "10") for tag in SINK_TAGS for c in range(64)]
     L = ["", "## Output sink VGD at the trim extremes (row 26 screen, DR-0001 D10; issue #149)", "",
-         f"Per corner, the point with the lowest sink VGD over the sweep: that minimum, the code that first takes a sink beyond the {GATE_CEILING_V:g} V gate ceiling (`none` when no code does), and VGD at codes "
-         + ", ".join(str(c) for c in EXTREME_CODES) + " of each mode's sweep. Each value is the lowest of all four output sinks, the parked bank included. Real bias at its process case's reference code; ideal beside it.", "",
-         "| corner | bias | worst point | VGD min over the sweep, V | first code beyond | 100 mode: VGD at codes 0 / 32 / 63, V | 10 mode: VGD at codes 0 / 32 / 63, V |", "|---|---|---|---|---|---|---|"]
+         f"Per corner and setup, the point with the lowest sink VGD over the sweep: that minimum, the code that first takes a sink beyond the {GATE_CEILING_V:g} V gate ceiling (`none` when no code does), and VGD at codes "
+         + ", ".join(str(c) for c in EXTREME_CODES) + " of each mode's sweep. Each value is the lowest of all four output sinks, the parked bank included. `setup` names the source of the units and, for real bias, their reference code.", "",
+         "| corner | bias | setup | worst point | VGD min over the sweep, V | first code beyond | 100 mode: VGD at codes 0 / 32 / 63, V | 10 mode: VGD at codes 0 / 32 / 63, V |", "|---|---|---|---|---|---|---|---|"]
+    references = rtrim_codes(units)
+
+    def setup(u: dict) -> str:
+        source = "local debug" if u.get("status") == "local" else "fleet"
+        if u["experiment"] != TRIM_BENCHES["real"]:
+            return source
+        code = u.get("params", {}).get("rtrim")
+        held = code is not None and references.get(u["point"]["corner"]) == code
+        return f"{source}, rtrim {'unavailable' if code is None else code} ({'selected code' if held else 'not the selected code'})"
+
+    def worst(u: dict, mode: str) -> list[float]:
+        return [min(u["measurements"][f"vgd{mode}_{tag}_c{c}"] for tag in SINK_TAGS) for c in range(64)]
+
     for corner in [c.name for c in resolve_corners(["m81"])]:
         for bias, exp in TRIM_BENCHES.items():
-            us = [u for u in rows if u["experiment"] == exp and u["point"]["corner"] == corner
-                  and all(f"vgd{mode}_{tag}_c{c}" in u["measurements"] for mode in ("100", "10") for tag in SINK_TAGS for c in range(64))]
-            if not us:
-                L.append(f"| {corner} | {bias} | not run | | | | |")
-                continue
-            def worst(u, mode):
-                return [min(u["measurements"][f"vgd{mode}_{tag}_c{c}"] for tag in SINK_TAGS) for c in range(64)]
-            u = min(us, key=lambda u: min(min(worst(u, "100")), min(worst(u, "10"))))
-            low = {mode: worst(u, mode) for mode in ("100", "10")}
-            first = {mode: next((c for c, v in enumerate(low[mode]) if v <= -GATE_CEILING_V), None) for mode in low}
-            pnt = f"{u['point']['temp_c']:g} C / {u['point']['vdd']:g} V"
-            at = " | ".join(" / ".join(f"{low[mode][c]:.3f}" for c in EXTREME_CODES) for mode in ("100", "10"))
-            L.append(f"| {corner} | {bias} | {pnt} | {min(min(v) for v in low.values()):.4f} | "
-                     f"{', '.join(f'{m}: ' + ('none' if first[m] is None else str(first[m])) for m in first)} | {at} |")
-    return L
+            groups: dict[str, list] = {}
+            for u in rows:
+                if u["experiment"] == exp and u["point"]["corner"] == corner and not incomplete(u["measurements"], names):
+                    groups.setdefault(setup(u), []).append(u)
+            if not groups:
+                L.append(f"| {corner} | {bias} | not run | | | | | |")
+            for label, us in sorted(groups.items()):
+                u = min(us, key=lambda u: min(min(worst(u, "100")), min(worst(u, "10"))))
+                low = {mode: worst(u, mode) for mode in ("100", "10")}
+                first = {mode: next((c for c, v in enumerate(low[mode]) if v <= -GATE_CEILING_V), None) for mode in low}
+                pnt = f"{u['point']['temp_c']:g} C / {u['point']['vdd']:g} V"
+                at = " | ".join(" / ".join(f"{low[mode][c]:.3f}" for c in EXTREME_CODES) for mode in ("100", "10"))
+                L.append(f"| {corner} | {bias} | {label} | {pnt} | {min(min(v) for v in low.values()):.4f} | "
+                         f"{', '.join(f'{m}: ' + ('none' if first[m] is None else str(first[m])) for m in first)} | {at} |")
+    bad = [f"- Sink VGD not read, {cid(u)}: {why}." for u in rows if (why := incomplete(u["measurements"], names))]
+    return L + (["", *bad] if bad else [])
 
 
 def traffic_reference_codes(units: dict[str, dict]) -> dict[str, int]:
@@ -800,11 +841,11 @@ def traffic_reference_codes(units: dict[str, dict]) -> dict[str, int]:
 
 
 def traffic_codes_match(unit: dict, mode: str, bias: str, codes: dict, references: dict) -> bool:
-    """The active amplitude code and, for real bias, reference code match calibration."""
+    """Both committed amplitude codes and, for real bias, the reference code match calibration."""
     corner = unit["point"]["corner"]
-    amplitude = amplitude_code(codes, bias, corner, mode)
+    pair = calibrated_pair(codes, bias, corner)
     params = unit.get("params", {})
-    return (amplitude is not None and params.get(f"code{mode}") == amplitude
+    return (pair is not None and all(params.get(k) == v for k, v in pair.items())
             and (bias == "ideal" or (corner in references and params.get("rtrim") == references[corner])))
 
 
@@ -814,6 +855,8 @@ def traffic_setup(unit: dict, mode: str, bias: str, codes: dict, references: dic
     params = unit.get("params", {})
     amplitude = params.get(f"code{mode}")
     settings = f"amplitude code {amplitude}" if amplitude is not None else "amplitude code unavailable"
+    other = "10" if mode == "100" else "100"
+    settings += f", parked code{other} {params.get(f'code{other}', 'unavailable')}"
     if bias == "real":
         reference = params.get("rtrim")
         settings += f", rtrim {reference}" if reference is not None else ", rtrim unavailable"
@@ -833,7 +876,7 @@ def traffic_lines(units: dict[str, dict], codes: dict, references: dict) -> list
     if not rows:
         return ["", "## Rows 9, 11, 12 and 14 with the real bias generator on the held codes over M81", "", "No traffic unit returned measurements."]
     L = ["", "## Rows 9, 11, 12 and 14 with the real bias generator on the held codes over M81", "",
-         "Pass counts cover fleet units whose active TX amplitude code and reference code match the process case's 27 C / 3.30 V calibration. Each miss lists its failures.", "",
+         "Pass counts cover fleet units whose two TX amplitude codes (active and parked) and reference code match the process case's 27 C / 3.30 V calibration. Each miss lists its failures.", "",
          "| bench | corner | row | pass / run | misses |", "|---|---|---|---|---|"]
     diagnostic = []
     for bench, exp in M81_TRAFFIC.items():
@@ -911,12 +954,17 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     L += resistor_lines(op)
     L += rtrim_lines(op, units)
     L += ["", "## Start-up (10 us supply ramp, mode 100; switch to mode 10 at 400 us)", "",
-          "Times are the last crossing of the +/-1 % band around the current at 399 us (499 us for mode 10), from the start of the ramp (from 400 us for the switch). Peaks are over the whole run.", "",
+          "The reference code is 0 through the supply ramp and the unit's code is applied at 200 us (the host's commit). Times are the last exit from the +/-1 % band: around the reset-code current at 199 us, from the start of the ramp; around the current at 399 us, from the commit; around the current at 499 us, from the mode switch at 400 us. Peaks are over the whole run.", "",
           "| quantity | min (corner) | tt / 27 C / 3.30 V | max (corner) |", "|---|---|---|---|"]
     for u in st:
         if "t10" in u["measurements"]:
             u["measurements"]["t10_after"] = u["measurements"]["t10"] - 400e-6
-    for label, key, scale in (("iref100 settle, us", "t100", 1e6), ("irx settle, us", "trx", 1e6), ("iref10 settle after switch, us", "t10_after", 1e6),
+        for name in ("tc100", "tcrx"):  # 0 when the current never left the band after the commit
+            if name in u["measurements"]:
+                u["measurements"][f"{name}_after"] = max(0.0, u["measurements"][name] - COMMIT_S)
+    for label, key, scale in (("iref100 settle at reset code, us", "t100", 1e6), ("irx settle at reset code, us", "trx", 1e6),
+                              ("iref100 settle after commit, us", "tc100_after", 1e6), ("irx settle after commit, us", "tcrx_after", 1e6),
+                              ("sum of the five bit gates before commit, max V", "rtpre", 1), ("iref10 settle after switch, us", "t10_after", 1e6),
                               ("iref100 peak, mA", "pk100", 1e3), ("iref10 peak, mA", "pk10", 1e3), ("irx peak, uA", "pkrx", 1e6), ("vfb peak, V", "pkfb", 1)):
         L.append(f"| {label} | {spread(st, key, scale)} |")
     opm = {cid(u): u["measurements"] for u in op}
@@ -925,7 +973,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
         m, ref = u["measurements"], opm.get(cid(u), {})
         if {"f100", "frx", "f10"} <= m.keys() and all(ref.get(k) for k in ("i100_m100", "irx_m100", "i10_m10")):
             reach.append(max(abs(m["f100"] / ref["i100_m100"] - 1), abs(m["frx"] / ref["irx_m100"] - 1), abs(m["f10"] / ref["i10_m10"] - 1)))
-    unsettled = [cid(u) for u in st if u["measurements"] and not {"t100", "trx", "t10"} <= u["measurements"].keys()]
+    unsettled = [cid(u) for u in st if u["measurements"] and not {"t100", "trx", "tc100", "tcrx", "t10"} <= u["measurements"].keys()]
     L += ["", f"- Currents at the end of the ramp run against the DC operating point of the same corner: worst difference {100 * max(reach):.3g} % over {len(reach)} points." if reach else "- Final currents: not compared.",
           f"- Points without a settle time: {', '.join(unsettled) or 'none'} ({len(st) - sum(not u['measurements'] for u in st)} of {len(st)} points ran).",
           "", "## Zero-current state", ""]

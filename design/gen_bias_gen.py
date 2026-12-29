@@ -5,7 +5,8 @@ DR-0001 D12 adopts the sibling bandgap as the voltage reference and leaves the
 buffer and the current generators to this block (issue #65). One loop does
 both: an OTA drives a PMOS source until the voltage across an on-chip poly
 resistor equals ``vref``, so the bandgap sees one MOS gate and the current is
-``vref / R``. Every output is a unit-ratio copy of that PMOS.
+``vref / R``. The outputs are copies of that unit PMOS in the ratios 48:120:1
+(iref100 : iref10 : irx).
 
 The current inherits the absolute spread of R (issue #132): the library's
 resistor sections set ``rsh_ppolyf_u`` to 280 / 350 / 420 ohm/sq at ``res_ff``
@@ -13,14 +14,18 @@ resistor sections set ``rsh_ppolyf_u`` to 280 / 350 / 420 ohm/sq at ``res_ff``
 the MOS families alone move it about 1 % (sim/bias-gen/records). Row 10's
 64-code ladder admits about 1.15x of unit-current spread, so R is trimmed
 (issue #155): RREF is an 18.4 kohm base in series with five binary-weighted
-ppolyf_u segments (437.5 ohm x 1 / 2 / 4 / 8 / 16, 7 kohm at the top) and an
+ppolyf_u segments (437.5 ohm x 1 / 2 / 4 / 8 / 16: 7 kohm the largest,
+13.5625 kohm in total) and an
 NMOS shunt across each. A high ``rtrim<k>`` shorts segment k, so the current
-rises monotonically with the code from 0.75x nominal (code 0, every segment in)
-to 1.31x (code 31) at typical sheet; over the resistor corners the nominal
-current sits at codes 4 (ff) to 28 (ss). One code per process case, chosen at
-27 C / 3.30 V, brings the unit current within a half step (0.9 %) of 50 uA
-everywhere and holds it over temperature and supply (the poly tracks itself).
-The loop is unchanged: vfb sits within 0.3 mV of vref at all 81 points.
+rises monotonically with the code. Ideal-switch sizing puts code 0 at 0.75x
+and code 31 at 1.31x of nominal at typical sheet; the measured endpoints are
+0.753x and 1.294x (the conducting shunts have finite resistance). One code per
+process case, chosen at 27 C / 3.30 V, is held over temperature and supply
+(sim/bias-gen/records/20261229-084701-0b8c5d8.md): the nine calibration
+residuals are -0.836 % to +0.862 % of 2.4 mA, and with the codes held iref100
+is 2.358 to 2.421 mA over 81 points (down to -1.75 %). The loop is unchanged:
+the largest |vfb - vref| of the trimmed generator is 0.37235 mV (ss, 125 C,
+2.97 V).
 
     python3 design/gen_bias_gen.py
     cd design && klt netlist bias_gen.sch -o netlist/bias_gen.spice --block \\
@@ -62,8 +67,8 @@ M100, M10, MRX = 48, 120, 1
 #: (issue #155): a base in series with RT_BITS binary-weighted segments, each
 #: shorted by an NMOS on its rtrim bit. Nominal ohm at the typical sheet; the
 #: 64-code TX ladder admits 1.15x of unit-current spread and the sheet alone
-#: spans 1.5x, so the 7 kohm of trim (codes 4 to 28 over the resistor corners,
-#: 0.9 % a step) leaves 0.75x to 1.31x of nominal at code 0 and 31.
+#: spans 1.5x. The five segments total 13.5625 kohm (the largest is 7 kohm); with
+#: ideal switches that is 0.75x to 1.31x of nominal at code 0 and 31.
 R_W, R_BASE = "2u", 18.4e3
 RT_BITS, RT_LSB = 5, 437.5
 #: The segment shunts: nfet_03v3 at the avdd-level bit, about 20 ohm against

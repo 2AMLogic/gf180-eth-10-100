@@ -20,8 +20,8 @@
 
 The bias generator (`design/bias_gen.sch`) closes one loop: an OTA drives a
 PMOS source until the voltage across an on-chip poly resistor `RREF` equals
-the bandgap's `vref`, so the unit current is `vref / RREF` and every output is
-a unit-ratio copy of it. The loop is not the problem: `vfb` sits within
+the bandgap's `vref`, so the unit current is `vref / RREF` and the outputs are
+copies of it in the ratios 48:120:1 (`iref100` : `iref10` : `irx`). The loop is not the problem: `vfb` sits within
 0.3 mV of `vref` at all 81 M81 points with at least 64 dB of gain (record
 [`20261228-121401-f816ac9`](../../sim/bias-gen/records/20261228-121401-f816ac9.md)).
 The resistor is. The library's resistor sections set `rsh_ppolyf_u` to 280 /

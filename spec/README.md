@@ -24,8 +24,11 @@
   multiplier's part of row 13's jitter.
   [`DR-0006-tx-current-reference-trim.md`](decision-records/DR-0006-tx-current-reference-trim.md)
   trims the bias generator's reference resistor on chip with a 5-bit code
-  per process case, so the TX amplitude ladder of row 10 meets its limits
-  with the block's own reference; provisioning, reset behaviour and what
+  per process case to bring the TX amplitude ladder of row 10 within its
+  limits with the block's own reference. Measured so far: 56 of 162 required
+  real-bias point-modes ran and all passed (ideal bias: 52 ran, all passed).
+  Neither `ff` nor `ss` contributed a TX sweep, and the rest of the grid and
+  mismatch qualification are pending. Provisioning, reset behaviour and what
   is still open are recorded there (proposed).
 
 A decision record is required whenever a value or approach in the target

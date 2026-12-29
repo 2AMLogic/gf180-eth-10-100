@@ -146,7 +146,7 @@ def test_record_labels_typical_local_traffic_and_reads_reset_current_from_the_op
     traffic = campaign.traffic_lines(units, codes, references)
     typical = campaign.typical_lines(units, codes, references)
     reset = campaign.reset_lines(units)
-    description = "amplitude code 32, rtrim 18 (local debug, default amplitude, calibration unverified)"
+    description = "amplitude code 32, parked code10 0, rtrim 18 (local debug, default amplitude, calibration unverified)"
     assert "| mlt3 | tt | row9 | 0 / 0 | none |" in traffic
     assert f"| mlt3 | tt_27c_3.30v | {description} |" in traffic
     assert f"| 100: measured setup | {description} | not run |" in typical
@@ -162,7 +162,7 @@ def test_held_traffic_requires_a_measured_amplitude_pair_and_the_selected_refere
     trim = {"point": point, "experiment": "bias-tx-trim", "params": {"rtrim": 18},
             "trim": {"100": {"code": 32}, "10": {"code": 29}}}
     traffic = {"point": point, "experiment": "bias-tx-mlt3", "status": "pass",
-               "params": {"code100": 32, "rtrim": 18}, "measurements": {"ready": 1},
+               "params": {"code100": 32, "code10": 29, "rtrim": 18}, "measurements": {"ready": 1},
                "row9": {"passed": True, "failures": []}}
     units = {"op": op, f"bias-tx-trim_{point['corner_id']}": trim, "traffic": traffic}
 
@@ -174,11 +174,15 @@ def test_held_traffic_requires_a_measured_amplitude_pair_and_the_selected_refere
     traffic["status"] = "local"
     assert counts() == "| mlt3 | tt | row9 | 0 / 0 | none |"
     traffic["status"] = "pass"
-    for key, wrong in (("code100", 31), ("rtrim", 0)):
+    for key, wrong in (("code100", 31), ("code10", 0), ("rtrim", 0)):
         actual = traffic["params"][key]
         traffic["params"][key] = wrong
         assert counts() == "| mlt3 | tt | row9 | 0 / 0 | none |"
         traffic["params"][key] = actual
+
+    # a board with no qualified code for the parked speed stays disabled: nothing counts
+    codes = {"real": {"tt": {"100": 32, "10": None}}}
+    assert not campaign.traffic_codes_match(traffic, "100", "real", codes, {"tt": 18})
 
     trim["params"]["rtrim"] = 0
     assert counts() == "| mlt3 | tt | row9 | 0 / 0 | none |"
@@ -274,7 +278,7 @@ def test_the_grid_is_m81_and_every_unit_is_planned_once():
     plan = campaign.plan({"real": {"tt": {"100": 29, "10": 30}}}, rcodes)
     real = {(exp, point.corner.name): over for g, uid, exp, point, over in plan if g in ("bias", "trim", "traffic")}
     assert real[("bias-gen-op", "tt")]["rtrim"] == 18 and real[("bias-tx-trim", "ff")]["rtrim"] == 5
-    assert real[("bias-tx-mlt3", "tt")] == {"code100": 29, "code10": 0, "rtrim": 18} and real[("tx-driver-trim", "tt")] == {}
+    assert real[("bias-tx-mlt3", "tt")] == {"code100": 29, "code10": 30, "rtrim": 18} and real[("tx-driver-trim", "tt")] == {}
     assert real[("bias-tx-mlt3", "ff")] == {"code100": 32, "code10": 0, "rtrim": 5}, "unprovisioned corners run the nominal TX code"
     reset = [over for g, uid, exp, point, over in plan if uid.endswith(("-reset_tt_27c_3.30v", "-reset-m0_tt_27c_3.30v", "-reset-m1_tt_27c_3.30v")) and g == "typ"]
     assert len(reset) == 3 and all(over["rtrim"] == 0 for over in reset)
@@ -623,3 +627,52 @@ def test_every_bench_that_reads_rtrim_declares_it():
             assert "rtrim" in json.loads((spice.parent / "tb.json").read_text())["params"], spice.name
     op = json.loads((SIM / "bias-gen-op/testbench/tb.json").read_text())
     assert not any("{rtrim}" in a for a in op["analyses"]), "a control-language vector, not the deck parameter"
+
+
+@pytest.mark.parametrize("bias", ["real", "ideal"])
+def test_both_traffic_benches_stage_the_committed_amplitude_pair(bias):
+    codes = {bias: {"tt": {"100": 30, "10": 31}}}
+    words = {exp: (p["code100"], p["code10"]) for _, _, exp, point, p in campaign.plan(codes)
+             if exp == campaign.TRAFFIC["mlt3"][bias] or exp == campaign.TRAFFIC["10baset"][bias]
+             if point.corner.name == "tt" and "code100" in p and (point.temp_c, point.vdd) == campaign.TYP[1:]}
+    assert set(words.values()) == {(30, 31)} and len(words) == 2
+
+
+def test_the_row_26_screen_and_the_reason_survive_an_ungraded_sweep(tmp_path, monkeypatch):
+    record = json.loads((SIM / "bias-gen/records/20261229-084701-0b8c5d8.json").read_text())["units"]
+    uid, unit = next((k, u) for k, u in record.items()
+                     if u["experiment"] == "bias-tx-trim" and u["point"]["corner"] == "fs" and u["measurements"])
+    meta = {k: unit[k] for k in ("group", "experiment", "point", "params")}
+    (tmp_path / "units.json").write_text(json.dumps({uid: {**meta, "inputs": {}, "includes": {}}}))
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign, "current_launch", lambda group: ({"units": [{"id": uid}]}, tmp_path))
+    monkeypatch.setattr(campaign, "verified_scalars", lambda *_: "")
+    monkeypatch.setattr(campaign.runner, "parse_measurements",
+                        lambda _: {**unit["measurements"], "ready100_max_error": 0.02})
+    units = campaign.load_units()
+    assert "trim" not in units[uid] and "ready100_max_error=0.02" in units[uid]["trim_error"]
+    lines = campaign.row10_lines(lambda exp: [u for u in units.values() if u["experiment"] == exp], units)
+    assert any("not graded" in x and "not ready" in x for x in lines)
+    row = next(x for x in campaign.terminal_lines(units) if x.startswith("| fs | real |"))
+    assert "not the selected code" in row and "not run" not in row
+
+
+@pytest.mark.parametrize("value", [0.0, -1e-15, float("nan")])
+def test_a_failed_held_current_is_named_and_no_spread_is_drawn(value):
+    point = {"corner": "tt", "corner_id": "tt_x", "temp_c": campaign.TYP[1], "vdd": campaign.TYP[2]}
+    sweep = [2.0e-3 + 2.5e-5 * c for c in range(32)]
+    cal = {"experiment": "bias-gen-op", "status": "pass", "point": point, "measurements": {"i100_m100": sweep[16]},
+           "params": {"rtrim": 16},
+           "rtrim_sweep": {"i100": sweep, "irx": [x / 48 for x in sweep], "monotonic": True, "code": 16, "i100_at_code": sweep[16]}}
+    bad = {**cal, "point": {**point, "corner_id": "tt_bad", "temp_c": -40.0}, "measurements": {"i100_m100": value}}
+    bad.pop("rtrim_sweep")
+    text = "\n".join(campaign.rtrim_lines([cal, bad], {"op": cal}))
+    assert "not a positive finite current at tt_bad" in text
+    assert "iref100 spans" not in text and "1.15x" not in text
+
+
+def test_the_start_up_bench_holds_reset_through_the_ramp_then_commits():
+    deck = (SIM / "bias-gen-startup/testbench/bias_gen_startup.spice").read_text()
+    bits = [x for x in deck.splitlines() if x.startswith("Vrt")]
+    assert len(bits) == 5 and all("PWL(0 0 200u 0 200.01u {vdd_val*(floor(rtrim" in x for x in bits)
+    assert campaign.COMMIT_S == 200e-6

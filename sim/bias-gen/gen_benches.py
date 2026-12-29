@@ -171,17 +171,28 @@ def generator_benches(sim: Path) -> None:
                            *(f"Brt{k} rt{k} 0 V='vdd_val*(floor(v(rc)/{2 ** k})-2*floor(v(rc)/{2 ** (k + 1)}))'" for k in range(RT_BITS))]),
           subckts, analyses, measure, params={"rtrim": 0})
 
+    # Reset to provisioned (DR-0006 R4): every bit low through the ramp, the code at 200 us.
+    commit = ["* the reference code is 0 through the supply ramp; the host commits rtrim at 200 us"]
+    for k, line in enumerate(rtrim_sources()[0]):
+        name, node, gnd, value = line.split(" ", 3)
+        commit.append(f"{name} {node} {gnd} PWL(0 0 200u 0 200.01u {value})")
     analyses = ["tran 0.1u 500u",
+                "let rts = " + "+".join(f"v({n})" for n in rtrim_sources()[1]),
+                "meas tran rtpre max rts from=0 to=199.9u",
+                "meas tran f0 find i(vi100) at=199u", "meas tran f0rx find i(virx) at=199u",
                 "meas tran f100 find i(vi100) at=399u", "meas tran frx find i(virx) at=399u", "meas tran f10 find i(vi10) at=499u",
                 "let a = i(vi100)", "let b = i(virx)", "let c = i(vi10)",
                 "meas tran pk100 max a", "meas tran pkrx max b", "meas tran pk10 max c", "meas tran pkfb max v(xb.vfb)",
-                "let e100 = abs(a-f100)-0.01*f100", "let erx = abs(b-frx)-0.01*frx", "let e10 = abs(c-f10)-0.01*f10",
-                "meas tran t100 when e100=0 cross=last from=0 to=399u", "meas tran trx when erx=0 cross=last from=0 to=399u",
+                "let e0 = abs(a-f0)-0.01*f0", "let e0rx = abs(b-f0rx)-0.01*f0rx", "let e10 = abs(c-f10)-0.01*f10",
+                "meas tran t100 when e0=0 cross=last from=0 to=199u", "meas tran trx when e0rx=0 cross=last from=0 to=199u",
+                # time while outside the band, so a code that moves nothing reads 0 instead of failing
+                "let oc = ((abs(a-f100)-0.01*f100) gt 0)*time", "let ocrx = ((abs(b-frx)-0.01*frx) gt 0)*time",
+                "meas tran tc100 max oc from=200u to=399u", "meas tran tcrx max ocrx from=200u to=399u",
                 "meas tran t10 when e10=0 cross=last from=400u to=500u"]
-    names = ("f100", "frx", "f10", "pk100", "pkrx", "pk10", "pkfb", "t100", "trx", "t10")
-    write(sim, "bias-gen-startup", "Bias generator start-up from a 10 us supply ramp, then 100 to 10 mode at 400 us (issue #65).",
+    names = ("rtpre", "f0", "f0rx", "f100", "frx", "f10", "pk100", "pkrx", "pk10", "pkfb", "t100", "trx", "tc100", "tcrx", "t10")
+    write(sim, "bias-gen-startup", "Bias generator start-up from a 10 us supply ramp at reference code 0, the code committed at 200 us, then 100 to 10 mode at 400 us (issues #65, #155).",
           bias_bench("bias_gen_startup -- supply ramp, then the mode switch", "Vbvdd bvdd 0 PWL(0 0 10u {vdd_val})",
-                     "Vm mode10 0 PWL(0 0 400u 0 400.01u {vdd_val})"),
+                     "Vm mode10 0 PWL(0 0 400u 0 400.01u {vdd_val})", bits=commit),
           subckts, analyses, {n: f"tran1.{n}" for n in names}, params={"rtrim": 0})
 
     dead = [".ic v(xb.pbias)={vdd_val} v(xb.vcas)={vdd_val} v(xb.nbias)=0 v(xb.vfb)=0 v(vref)=0 v(xbg.fb)={vdd_val}",

@@ -110,7 +110,7 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   (`squelch_tb.v`) at ten clock phases, and `record.py` writes the record.
 - `bias-gen/` — the bias generator (issue #65): `gen_benches.py` authors the
   generator benches `bias-gen-{op,startup,dead,eq}/` (currents and loop gain,
-  supply ramp and mode switch, release from the zero-current state, forced-vfb
+  supply ramp at reference code 0, the code committed at 200 us, then the mode switch, release from the zero-current state, forced-vfb
   equilibrium sweep), the TX benches with the real generator
   (`bias-tx-{trim,mlt3,10baset}/`) and the RX dc/ac and terminal benches with it
   and against the frozen ideal-source netlist (`bias-rx-*/`). `campaign.py`
