@@ -7,7 +7,9 @@
 *
 * The loop starts from the estimated lock voltage (clamped until RST_N releases).
 * The window opens at 10 us. Each delay cell's differential
-* output has one sampled Gaussian current source. NA = 0 selects the noise-off control.
+* output has one sampled Gaussian current source for the thermal noise (In*) and one
+* low-pass filtered source per decade for the flicker noise (Ifl*, Gfl*). NA = 0 with
+* no flicker sources selects the noise-off control.
 
 Vavdd avdd 0 PWL(0.0 0 2e-08 {vdd_val} 2.9684000000000002e-05 {vdd_val})
 Iref 0 iref DC 5e-05
@@ -17,10 +19,106 @@ Xdut ref iref rst_n avdd 0 vctl vz ph0 ph1 ph2 ph3 ph4 ph5 ph6 ph7 clk0 clk1 clk
 * DC path the design has no need for in the bench: the bleed a pad or a test
 * buffer would give the node; at 1 Gohm it draws 2 pA at the lock point.
 Rbleed vctl 0 1g
-In0 ph0 ph4 trrandom(2 1e-10 0 1.3553597308463906e-07 0)
-In1 ph1 ph5 trrandom(2 1e-10 0 1.3553597308463906e-07 0)
-In2 ph2 ph6 trrandom(2 1e-10 0 1.3553597308463906e-07 0)
-In3 ph3 ph7 trrandom(2 1e-10 0 1.3553597308463906e-07 0)
+In0 ph0 ph4 trrandom(2 1e-10 0 1.1357816691600547e-07 0)
+In1 ph1 ph5 trrandom(2 1e-10 0 1.1357816691600547e-07 0)
+In2 ph2 ph6 trrandom(2 1e-10 0 1.1357816691600547e-07 0)
+In3 ph3 ph7 trrandom(2 1e-10 0 1.1357816691600547e-07 0)
+Ifl0_0 0 nf0_0 trrandom(2 1e-10 0 2.459355574876548e-06 0)
+Rfl0_0 nf0_0 0 1000000.0
+Cfl0_0 nf0_0 0 1.5915494309189536e-11
+Gfl0_0 ph0 ph4 nf0_0 0 1e-06
+Ifl0_1 0 nf0_1 trrandom(2 1e-10 0 8.16904089668902e-07 0)
+Rfl0_1 nf0_1 0 1000000.0
+Cfl0_1 nf0_1 0 1.5915494309189534e-12
+Gfl0_1 ph0 ph4 nf0_1 0 1e-06
+Ifl0_2 0 nf0_2 trrandom(2 1e-10 0 2.713443710762627e-07 0)
+Rfl0_2 nf0_2 0 1000000.0
+Cfl0_2 nf0_2 0 1.5915494309189536e-13
+Gfl0_2 ph0 ph4 nf0_2 0 1e-06
+Ifl0_3 0 nf0_3 trrandom(2 1e-10 0 9.013024741327284e-08 0)
+Rfl0_3 nf0_3 0 1000000.0
+Cfl0_3 nf0_3 0 1.5915494309189532e-14
+Gfl0_3 ph0 ph4 nf0_3 0 1e-06
+Ifl0_4 0 nf0_4 trrandom(2 1e-10 0 2.993782943260184e-08 0)
+Rfl0_4 nf0_4 0 1000000.0
+Cfl0_4 nf0_4 0 1.5915494309189534e-15
+Gfl0_4 ph0 ph4 nf0_4 0 1e-06
+Ifl0_5 0 nf0_5 trrandom(2 1e-10 0 9.944204713273356e-09 0)
+Rfl0_5 nf0_5 0 1000000.0
+Cfl0_5 nf0_5 0 1.5915494309189536e-16
+Gfl0_5 ph0 ph4 nf0_5 0 1e-06
+Ifl1_0 0 nf1_0 trrandom(2 1e-10 0 2.459355574876548e-06 0)
+Rfl1_0 nf1_0 0 1000000.0
+Cfl1_0 nf1_0 0 1.5915494309189536e-11
+Gfl1_0 ph1 ph5 nf1_0 0 1e-06
+Ifl1_1 0 nf1_1 trrandom(2 1e-10 0 8.16904089668902e-07 0)
+Rfl1_1 nf1_1 0 1000000.0
+Cfl1_1 nf1_1 0 1.5915494309189534e-12
+Gfl1_1 ph1 ph5 nf1_1 0 1e-06
+Ifl1_2 0 nf1_2 trrandom(2 1e-10 0 2.713443710762627e-07 0)
+Rfl1_2 nf1_2 0 1000000.0
+Cfl1_2 nf1_2 0 1.5915494309189536e-13
+Gfl1_2 ph1 ph5 nf1_2 0 1e-06
+Ifl1_3 0 nf1_3 trrandom(2 1e-10 0 9.013024741327284e-08 0)
+Rfl1_3 nf1_3 0 1000000.0
+Cfl1_3 nf1_3 0 1.5915494309189532e-14
+Gfl1_3 ph1 ph5 nf1_3 0 1e-06
+Ifl1_4 0 nf1_4 trrandom(2 1e-10 0 2.993782943260184e-08 0)
+Rfl1_4 nf1_4 0 1000000.0
+Cfl1_4 nf1_4 0 1.5915494309189534e-15
+Gfl1_4 ph1 ph5 nf1_4 0 1e-06
+Ifl1_5 0 nf1_5 trrandom(2 1e-10 0 9.944204713273356e-09 0)
+Rfl1_5 nf1_5 0 1000000.0
+Cfl1_5 nf1_5 0 1.5915494309189536e-16
+Gfl1_5 ph1 ph5 nf1_5 0 1e-06
+Ifl2_0 0 nf2_0 trrandom(2 1e-10 0 2.459355574876548e-06 0)
+Rfl2_0 nf2_0 0 1000000.0
+Cfl2_0 nf2_0 0 1.5915494309189536e-11
+Gfl2_0 ph2 ph6 nf2_0 0 1e-06
+Ifl2_1 0 nf2_1 trrandom(2 1e-10 0 8.16904089668902e-07 0)
+Rfl2_1 nf2_1 0 1000000.0
+Cfl2_1 nf2_1 0 1.5915494309189534e-12
+Gfl2_1 ph2 ph6 nf2_1 0 1e-06
+Ifl2_2 0 nf2_2 trrandom(2 1e-10 0 2.713443710762627e-07 0)
+Rfl2_2 nf2_2 0 1000000.0
+Cfl2_2 nf2_2 0 1.5915494309189536e-13
+Gfl2_2 ph2 ph6 nf2_2 0 1e-06
+Ifl2_3 0 nf2_3 trrandom(2 1e-10 0 9.013024741327284e-08 0)
+Rfl2_3 nf2_3 0 1000000.0
+Cfl2_3 nf2_3 0 1.5915494309189532e-14
+Gfl2_3 ph2 ph6 nf2_3 0 1e-06
+Ifl2_4 0 nf2_4 trrandom(2 1e-10 0 2.993782943260184e-08 0)
+Rfl2_4 nf2_4 0 1000000.0
+Cfl2_4 nf2_4 0 1.5915494309189534e-15
+Gfl2_4 ph2 ph6 nf2_4 0 1e-06
+Ifl2_5 0 nf2_5 trrandom(2 1e-10 0 9.944204713273356e-09 0)
+Rfl2_5 nf2_5 0 1000000.0
+Cfl2_5 nf2_5 0 1.5915494309189536e-16
+Gfl2_5 ph2 ph6 nf2_5 0 1e-06
+Ifl3_0 0 nf3_0 trrandom(2 1e-10 0 2.459355574876548e-06 0)
+Rfl3_0 nf3_0 0 1000000.0
+Cfl3_0 nf3_0 0 1.5915494309189536e-11
+Gfl3_0 ph3 ph7 nf3_0 0 1e-06
+Ifl3_1 0 nf3_1 trrandom(2 1e-10 0 8.16904089668902e-07 0)
+Rfl3_1 nf3_1 0 1000000.0
+Cfl3_1 nf3_1 0 1.5915494309189534e-12
+Gfl3_1 ph3 ph7 nf3_1 0 1e-06
+Ifl3_2 0 nf3_2 trrandom(2 1e-10 0 2.713443710762627e-07 0)
+Rfl3_2 nf3_2 0 1000000.0
+Cfl3_2 nf3_2 0 1.5915494309189536e-13
+Gfl3_2 ph3 ph7 nf3_2 0 1e-06
+Ifl3_3 0 nf3_3 trrandom(2 1e-10 0 9.013024741327284e-08 0)
+Rfl3_3 nf3_3 0 1000000.0
+Cfl3_3 nf3_3 0 1.5915494309189532e-14
+Gfl3_3 ph3 ph7 nf3_3 0 1e-06
+Ifl3_4 0 nf3_4 trrandom(2 1e-10 0 2.993782943260184e-08 0)
+Rfl3_4 nf3_4 0 1000000.0
+Cfl3_4 nf3_4 0 1.5915494309189534e-15
+Gfl3_4 ph3 ph7 nf3_4 0 1e-06
+Ifl3_5 0 nf3_5 trrandom(2 1e-10 0 9.944204713273356e-09 0)
+Rfl3_5 nf3_5 0 1000000.0
+Cfl3_5 nf3_5 0 1.5915494309189536e-16
+Gfl3_5 ph3 ph7 nf3_5 0 1e-06
 * acquisition start: both filter nodes are clamped to the selected bias
 * and released with the reset.
 Vclamp clamp 0 PWL(0.0 0 2e-08 1.6843269291610625 2.9684000000000002e-05 1.6843269291610625)

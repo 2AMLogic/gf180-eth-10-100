@@ -1,6 +1,6 @@
 {
   "name": "clk-mult-jitter",
-  "description": "Jitter of the locked 125 MHz clock (DR-0005): each delay cell's output-referred noise density at 10 MHz (flicker included) injected as white noise across its differential output; 2047 periods of CLK0 scored against the fitted timing grid.",
+  "description": "Jitter of the locked 125 MHz clock (DR-0005): each delay cell's output-referred thermal noise density injected as white noise, and its flicker noise separately with its own spectrum, across its differential output; 2047 periods of CLK0 scored against the fitted timing grid.",
   "claim": "None -- closed-loop schematic evidence for DR-0005, the multiplier's contribution to row 13's jitter only. Interim per spec 2.3; it scores no row and does not claim row 13.",
   "netlist": "clk_mult_jitter.spice",
   "subckts": [
@@ -191,7 +191,7 @@
   "evidence": {
     "record_kind": "corner-matrix",
     "extra": {
-      "Noise": "Seed 131001, independent Gaussian samples every 100 ps across each phase pair, NA = sqrt(S1/(2 NT)); S1 is the estimated differential current density at the lock point",
+      "Noise": "Seed 131001, independent Gaussian samples every 100 ps across each phase pair; thermal NA = sqrt(S_th/(2 NT)), flicker as 6 one-pole-filtered sources per pair; densities from noise record pending",
       "Window": "2047 periods of CLK0 from 10 us, residuals against the fitted grid (phase and period)",
       "Per-point table columns": "jit8_pp,jit8_rms,per_fit_ps,per_rms,per_pp,vctl_avg,vctl_pp"
     }

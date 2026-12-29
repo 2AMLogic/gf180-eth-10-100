@@ -102,13 +102,59 @@ JIT_CAPTURE_MARGIN = 0.3e-6
 # conditional quantity with no sample. The campaign omits it from measurements.
 UNAVAILABLE = -1e30
 FREE_MIN_HZ = 100e6    # the TT control runs at about 115 MHz at the start bias
-#: Delay cell's output-referred noise current at 10 MHz, A^2/Hz, as the lock
-#: bench measures it at each point's locked operating point (column s_in_10m of
-#: record 20261228-195347-671acc1). This is the total density, flicker included;
-#: the jitter decks inject it as white noise (an approximation, see the record
-#: sim/clk-mult-jitter/records/20261228-215000-e542b74-correction.md).
-S_IN_LOCK = {"tt_27c_3.30v": 3.674e-24, "ff_-40c_3.63v": 2.777e-24,
-             "ss_125c_3.63v": 4.466e-24, "ss_-40c_2.97v": 3.901e-24}
+#: Delay cell's noise calibration at each point's locked operating point, A^2/Hz
+#: across the differential port, from noise record NOISE_RECORD (the ``noise``
+#: group of campaign.py): the thermal (all but flicker) density at 10 MHz, and
+#: the flicker density at 1 MHz and 100 MHz that fixes its power law.
+#: sim/tests/test_clk_mult.py holds these to the record.
+NOISE_RECORD = "pending"
+S_TH_LOCK = {"tt_27c_3.30v": 2.580e-24, "ff_-40c_3.63v": 2.0e-24,
+             "ss_125c_3.63v": 3.2e-24, "ss_-40c_2.97v": 2.6e-24}
+S_FL_LOCK = {"tt_27c_3.30v": (9.94e-24, 1.21e-25), "ff_-40c_3.63v": (7.0e-24, 9e-26),
+             "ss_125c_3.63v": (1.1e-23, 1.4e-25), "ss_-40c_2.97v": (1.2e-23, 1.5e-25)}
+#: Flicker synthesis: seeded white currents through one-pole low-passes, one per
+#: decade, summed into the port. The corner frequencies and the band over which
+#: the sum is fitted to the power law (below it the 16 us window and the loop
+#: remove the noise; above it flicker is under 5 % of the thermal density).
+FL_CORNERS = (1e4, 1e5, 1e6, 1e7, 1e8, 1e9)
+FL_BAND = (3e4, 3e8)
+FL_R = 1e6             # the filter's resistor: keeps the node voltages well above vntol
+
+
+def flicker_alpha(s_1m: float, s_100m: float) -> float:
+    """Exponent of ``S(f) = S(1 MHz) (f / 1 MHz)^-alpha``."""
+    return math.log10(s_1m / s_100m) / 2
+
+
+def band_frequencies() -> list[float]:
+    lo, hi = (math.log10(f) for f in FL_BAND)
+    return [10 ** (lo + (hi - lo) * k / 200) for k in range(201)]
+
+
+def lorentzians(weights: tuple, f: float) -> float:
+    return sum(w / (1 + (f / fc) ** 2) for w, fc in zip(weights, FL_CORNERS))
+
+
+def flicker_weights(s_1m: float, s_100m: float) -> tuple[float, ...]:
+    """Low-frequency density of each filtered source, A^2/Hz: proportional to
+    ``fc^-alpha``, scaled so the sum's geometric mean over FL_BAND is the target's."""
+    alpha = flicker_alpha(s_1m, s_100m)
+    shape = tuple((fc / 1e6) ** -alpha for fc in FL_CORNERS)
+    logs = [math.log(s_1m * (f / 1e6) ** -alpha / lorentzians(shape, f)) for f in band_frequencies()]
+    scale = math.exp(sum(logs) / len(logs))
+    return tuple(scale * w for w in shape)
+
+
+def flicker_error(s_1m: float, s_100m: float) -> float:
+    """Largest relative departure of the synthesized flicker density from the
+    power law over FL_BAND (sample-and-hold droop apart)."""
+    alpha, weights = flicker_alpha(s_1m, s_100m), flicker_weights(s_1m, s_100m)
+    return max(abs(lorentzians(weights, f) / (s_1m * (f / 1e6) ** -alpha) - 1) for f in band_frequencies())
+
+
+def white_sigma(density: float) -> float:
+    """Standard deviation of an NT sample-and-hold current of one-sided density ``density``."""
+    return math.sqrt(density / (2 * JIT_NT))
 
 
 class Times(NamedTuple):
@@ -201,14 +247,25 @@ def pwl(points: list[tuple[float, float]]) -> str:
     return "PWL(" + " ".join(f"{_e(t)} {v}" for t, v in points) + ")"
 
 
-def noise_sources(na: float) -> list[str]:
-    """One independent Gaussian current per differential calibration port."""
+def noise_sources(na: float, flicker: tuple = ()) -> list[str]:
+    """Per differential calibration port: one white (thermal) Gaussian current
+    of standard deviation ``na`` and, with ``flicker`` weights, one filtered
+    Gaussian current per FL_CORNERS entry, all independent."""
     drive = f"trrandom(2 {_e(JIT_NT)} 0 {_e(na)} 0)" if na else "dc 0"
-    return [f"In{k} ph{k} ph{k + PHASES // 2} {drive}" for k in range(PHASES // 2)]
+    lines = [f"In{k} ph{k} ph{k + PHASES // 2} {drive}" for k in range(PHASES // 2)]
+    for k in range(PHASES // 2):
+        for j, (weight, fc) in enumerate(zip(flicker, FL_CORNERS)):
+            node = f"nf{k}_{j}"
+            lines += [f"Ifl{k}_{j} 0 {node} trrandom(2 {_e(JIT_NT)} 0 {_e(white_sigma(weight))} 0)",
+                      f"Rfl{k}_{j} {node} 0 {_e(FL_R)}",
+                      f"Cfl{k}_{j} {node} 0 {_e(1 / (2 * math.pi * fc * FL_R))}",
+                      f"Gfl{k}_{j} ph{k} ph{k + PHASES // 2} {node} 0 {_e(1 / FL_R)}"]
+    return lines
 
 
 def circuit(freeze_vctl: float | None = None, with_step: bool = True, t_stop: float | None = None,
-            na: float = 0.0, noise: bool = False, release: bool = True, tm: Times | None = None) -> list[str]:
+            na: float = 0.0, noise: bool = False, release: bool = True, tm: Times | None = None,
+            flicker: tuple = ()) -> list[str]:
     tm = tm or TIMES
     """The shared circuit: supplies, reference, the multiplier and the
     discriminator. ``freeze_vctl`` clamps both filter nodes to that voltage
@@ -230,7 +287,7 @@ def circuit(freeze_vctl: float | None = None, with_step: bool = True, t_stop: fl
         "Rbleed vctl 0 1g",
     ]
     if noise:
-        lines += noise_sources(na)
+        lines += noise_sources(na, flicker)
     if freeze_vctl is not None:
         clamp_control = "5"
         if release:
@@ -658,6 +715,50 @@ def lock_manifest(tm: Times | None = None, r_zero: bool = False) -> dict:
     }
 
 
+def noise_cal_lines() -> list[str]:
+    """``.noise`` of the delay cell at the locked operating point, split by
+    ngspice's per-device flicker contributions: ``s_fl`` is the sum of the seven
+    MOSFETs' ``.1overf`` powers, ``s_th`` the rest, both referred to the port by
+    the total's own gain. ``closure`` is the largest departure, over the whole
+    spectrum, of the per-device sum from the reported total."""
+    devices = [f"onoise.m.xcal.{d}" for d in ("xtail.m0", "mnp", "mnn", "mdp", "mdn", "mlp", "mln")]
+    lines = [
+        "alter vcctl dc = $&vctl_avg", "alter vcal dc = $&vin_op",
+        "noise v(oc_p,oc_n) ical dec 10 1meg 1g 1",
+        "setplot noise1",
+        "let dev_sum = " + " + ".join(f"{d}^2" for d in devices),
+        "let fl_sum = " + " + ".join(f"{d}.1overf^2" for d in devices),
+        "let closure = vecmax(abs(dev_sum/onoise_spectrum^2 - 1))",
+    ]
+    names = ["closure"]
+    for tag, k in (("1m", 0), ("10m", 10), ("100m", 20)):
+        lines += [f"let s_in_{tag} = inoise_spectrum[{k}]^2",
+                  f"let s_fl_{tag} = s_in_{tag}*fl_sum[{k}]/onoise_spectrum[{k}]^2",
+                  f"let s_th_{tag} = s_in_{tag} - s_fl_{tag}"]
+        names += [f"s_in_{tag}", f"s_fl_{tag}", f"s_th_{tag}"]
+    return lines + ["setplot tran1", *[f"let {n} = noise1.{n}" for n in names]]
+
+
+NOISE_CAL_NAMES = ("closure", *[f"s_{kind}_{tag}" for tag in ("1m", "10m", "100m") for kind in ("in", "fl", "th")])
+
+
+def noise_cal_manifest(tm: Times | None = None) -> dict:
+    """The lock bench up to the reference step (same stimulus, so the same
+    locked bias), then the split noise analysis. Used with ``lock_fragment``."""
+    tm = tm or TIMES
+    start = tm.t_step - N_PRE * T_CMP
+    interval = f"FROM={_e(start)} TO={_e(tm.t_step)}"
+    analyses = [f"tran 200p {_e(tm.t_step + 100e-9)} 0 {_e(LOCK_TMAX)}", *half_supply(), *sample_intervals(),
+                *pre_step_lock_lines(start, tm),
+                f"meas tran vctl_avg AVG v(vctl) {interval}",
+                f"meas tran vin_op AVG v(ph0) {interval}",
+                *noise_cal_lines()]
+    names = ("locked", "vctl_avg", "vin_op", *NOISE_CAL_NAMES)
+    checks = {"locked": {"min": 1, "description": "L4 over the 64 comparison cycles the bias is averaged over"},
+              "closure": {"max": 1e-6, "description": "the per-device powers sum to the reported output noise"}}
+    return {**lock_manifest(tm), "analyses": analyses, "measure": {n: n for n in names}, "checks": checks}
+
+
 def lock_fragment(vc_start: float, r_zero: bool = False, tm: Times | None = None) -> str:
     tm = tm or TIMES
     lines = [
@@ -780,7 +881,8 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
         "name": "clk-mult-jitter",
         "description": (
             "Jitter of the locked 125 MHz clock (DR-0005): each delay cell's output-referred "
-            "noise density at 10 MHz (flicker included) injected as white noise across its differential output; "
+            "thermal noise density injected as white noise, and its flicker noise separately with "
+            "its own spectrum, across its differential output; "
             "2047 periods of CLK0 scored against the fitted timing grid."),
         "claim": (
             "None -- closed-loop schematic evidence for DR-0005, the multiplier's "
@@ -799,15 +901,16 @@ def jitter_manifest(tmax: float = JIT_TMAX, seed: int = JIT_SEED, *, free: bool 
         "measure": measure,
         "checks": {"n_tj": checks["n_tj"]} if free else checks,
         "evidence": {"record_kind": "corner-matrix", "extra": {
-            "Noise": f"Seed {seed}, independent Gaussian samples every {JIT_NT * 1e12:g} ps across each phase pair, NA = sqrt(S1/(2 NT)); "
-                     "S1 is the estimated differential current density at the lock point",
+            "Noise": f"Seed {seed}, independent Gaussian samples every {JIT_NT * 1e12:g} ps across each phase pair; thermal "
+                     f"NA = sqrt(S_th/(2 NT)), flicker as {len(FL_CORNERS)} one-pole-filtered sources per pair; densities from "
+                     f"noise record {NOISE_RECORD}",
             "Window": "2047 periods of CLK0 from 10 us, residuals against the fitted grid (phase and period)",
             "Per-point table columns": "jit8_pp,jit8_rms,per_fit_ps,per_rms,per_pp,vctl_avg,vctl_pp",
         }},
     }
 
 
-def jitter_fragment(freeze_vctl: float, na: float, *, free: bool = False) -> str:
+def jitter_fragment(freeze_vctl: float, na: float, *, free: bool = False, flicker: tuple = ()) -> str:
     lines = [
         "* clk-mult-jitter -- locked-clock jitter bench (DR-0005, issue #131)",
         "*",
@@ -818,9 +921,11 @@ def jitter_fragment(freeze_vctl: float, na: float, *, free: bool = False) -> str
         "*",
         "* The loop starts from the estimated lock voltage (clamped until RST_N releases).",
         "* The window opens at 10 us. Each delay cell's differential",
-        "* output has one sampled Gaussian current source. NA = 0 selects the noise-off control.",
+        "* output has one sampled Gaussian current source for the thermal noise (In*) and one",
+        "* low-pass filtered source per decade for the flicker noise (Ifl*, Gfl*). NA = 0 with",
+        "* no flicker sources selects the noise-off control.",
         "",
-    ] + circuit(freeze_vctl=freeze_vctl, with_step=False, t_stop=jitter_stop(free), na=na, noise=True, release=not free)
+    ] + circuit(freeze_vctl=freeze_vctl, with_step=False, t_stop=jitter_stop(free), na=na, noise=True, release=not free, flicker=flicker)
     if free:
         lines.append("* FREE-RUNNING CONTROL: RST_N stays low and both filter nodes stay clamped.")
     return "\n".join(lines) + "\n"
@@ -867,9 +972,9 @@ def generate(sim: Path = SIM, vc0: float = None, na: float = None) -> None:
     write(sim / "clk-mult-lock" / "testbench",
           lock_manifest(), lock_fragment(clamp_voltage(1.51924, KVCO["tt_27c_3.30v"])))
     vc0 = clamp_voltage(1.51924, KVCO["tt_27c_3.30v"]) if vc0 is None else vc0
-    na = math.sqrt(S_IN_LOCK["tt_27c_3.30v"] / (2 * JIT_NT)) if na is None else na
+    na = white_sigma(S_TH_LOCK["tt_27c_3.30v"]) if na is None else na
     write(sim / "clk-mult-jitter" / "testbench",
-          jitter_manifest(), jitter_fragment(vc0, na))
+          jitter_manifest(), jitter_fragment(vc0, na, flicker=flicker_weights(*S_FL_LOCK["tt_27c_3.30v"])))
 
 
 def main(argv=None) -> int:
