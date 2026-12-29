@@ -159,7 +159,7 @@ def test_held_traffic_requires_a_measured_amplitude_pair_and_the_selected_refere
     point = campaign.typ_point().as_dict()
     op = {"point": point, "experiment": "bias-gen-op", "status": "pass",
           "rtrim_sweep": {"monotonic": True, "code": 18}}
-    trim = {"point": point, "experiment": "bias-tx-trim", "params": {"rtrim": 18},
+    trim = {"point": point, "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 18},
             "trim": {"100": {"code": 32}, "10": {"code": 29}}}
     traffic = {"point": point, "experiment": "bias-tx-mlt3", "status": "pass",
                "params": {"code100": 32, "code10": 29, "rtrim": 18}, "measurements": {"ready": 1},
@@ -676,3 +676,51 @@ def test_the_start_up_bench_holds_reset_through_the_ramp_then_commits():
     bits = [x for x in deck.splitlines() if x.startswith("Vrt")]
     assert len(bits) == 5 and all("PWL(0 0 200u 0 200.01u {vdd_val*(floor(rtrim" in x for x in bits)
     assert campaign.COMMIT_S == 200e-6
+
+
+def test_a_sweep_off_the_selected_reference_supplies_no_code_and_no_count():
+    point = campaign.typ_point()
+    op = {"point": point.as_dict(), "experiment": "bias-gen-op", "status": "pass",
+          "rtrim_sweep": {"monotonic": True, "code": 18}}
+    meas = {f"c{m}_30_{s}": v for m, v in (("100", 1.0), ("10", 2.5)) for s in ("pos", "neg")}
+    trim = {"point": point.as_dict(), "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 18},
+            "trim": {m: {"code": 30} for m in ("100", "10")}, "measurements": meas}
+    units = {"op": op, f"bias-tx-trim_{point.corner_id}": trim}
+
+    def results():
+        rows = campaign.calibrated(units, campaign.codes_of(units))
+        return [r["real"]["result"] for r in rows if (r["corner"], r["temp_c"], r["vdd"]) == campaign.TYP]
+
+    assert results() == ["pass", "pass"]
+    trim["params"]["rtrim"] = 0  # staged at reset while the selected reference is 18
+    assert not campaign.codes_of(units).get("real") and results() == ["not run", "not run"]
+    codes = {"real": {"tt": {"100": 30, "10": 30}}}
+    rows = campaign.calibrated(units, codes)
+    assert {r["real"]["result"] for r in rows} == {"diagnostic", "not run"}
+    del units["op"]  # no reference calibration at all
+    assert not campaign.codes_of(units).get("real")
+
+
+def test_an_excursion_in_an_incomplete_sweep_stays_visible_and_the_ceiling_is_inclusive():
+    point = {"corner": "ff", "corner_id": "ff_x", "temp_c": 27.0, "vdd": 3.63}
+    meas = {f"vgd{m}_{tag}_c{c}": -5.0 for m in ("100", "10") for tag in campaign.SINK_TAGS for c in range(64)}
+    meas["vgd10_100p_c63"] = -6.019402
+    del meas["vgd100_100p_c0"]
+    unit = {"point": point, "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 5}, "measurements": meas}
+    lines = campaign.terminal_lines({"u": unit})
+    assert any(x.startswith("| ff | real | incomplete |") for x in lines)
+    assert any("Beyond the 6 V gate ceiling" in x and "-6.019402 V at code 63" in x and "sink 100p" in x for x in lines)
+    meas.update({"vgd100_100p_c0": -5.0, "vgd10_100p_c63": -6.0})
+    row = next(x for x in campaign.terminal_lines({"u": unit}) if x.startswith("| ff | real |"))
+    assert "100: none, 10: none" in row
+
+
+def test_ideal_bias_row10_misses_are_listed():
+    point = campaign.typ_point().as_dict()
+    verdict = {"passed": False, "failures": ["largest step 2.00 % > 1.6 %"], "monotonic": True,
+               "range_low_frac": 0.44, "range_high_frac": 0.44, "largest_step_frac": 0.02}
+    unit = {"point": point, "experiment": campaign.TRIM_BENCHES["ideal"], "status": "pass",
+            "trim": {m: verdict for m in ("100", "10")}}
+    lines = campaign.row10_lines(lambda exp: [unit] if exp == unit["experiment"] else [], {"u": unit})
+    row = next(x for x in lines if x.startswith("| tt | 100 |"))
+    assert "27 C / 3.3 V (largest step 2.00 % > 1.6 %)" in row and "| not run |" in row

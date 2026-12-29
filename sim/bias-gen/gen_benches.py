@@ -185,9 +185,11 @@ def generator_benches(sim: Path) -> None:
                 "meas tran pk100 max a", "meas tran pkrx max b", "meas tran pk10 max c", "meas tran pkfb max v(xb.vfb)",
                 "let e0 = abs(a-f0)-0.01*f0", "let e0rx = abs(b-f0rx)-0.01*f0rx", "let e10 = abs(c-f10)-0.01*f10",
                 "meas tran t100 when e0=0 cross=last from=0 to=199u", "meas tran trx when e0rx=0 cross=last from=0 to=199u",
-                # time while outside the band, so a code that moves nothing reads 0 instead of failing
-                "let oc = ((abs(a-f100)-0.01*f100) gt 0)*time", "let ocrx = ((abs(b-frx)-0.01*frx) gt 0)*time",
-                "meas tran tc100 max oc from=200u to=399u", "meas tran tcrx max ocrx from=200u to=399u",
+                # last entry into the band (not the last outside sample), interpolated; held outside before the commit, so a
+                # code that moves nothing crosses at the commit (reads 0) instead of failing
+                "let oc = (time lt 200u) + (time ge 200u)*(abs(a-f100)-0.01*f100)",
+                "let ocrx = (time lt 200u) + (time ge 200u)*(abs(b-frx)-0.01*frx)",
+                "meas tran tc100 when oc=0 cross=last from=0 to=399u", "meas tran tcrx when ocrx=0 cross=last from=0 to=399u",
                 "meas tran t10 when e10=0 cross=last from=400u to=500u"]
     names = ("rtpre", "f0", "f0rx", "f100", "frx", "f10", "pk100", "pkrx", "pk10", "pkfb", "t100", "trx", "tc100", "tcrx", "t10")
     write(sim, "bias-gen-startup", "Bias generator start-up from a 10 us supply ramp at reference code 0, the code committed at 200 us, then 100 to 10 mode at 400 us (issues #65, #155).",

@@ -455,12 +455,15 @@ def rtrim_codes(units: dict[str, dict]) -> dict:
 
 
 def codes_of(units: dict[str, dict]) -> dict:
-    """{"real"|"ideal": {corner: {"100": code, "10": code}}} from the 27 C / 3.30 V sweeps."""
+    """{"real"|"ideal": {corner: {"100": code, "10": code}}} from the 27 C / 3.30 V
+    fleet sweeps; a real-bias sweep must be at the selected reference code."""
     codes: dict = {}
+    references = rtrim_codes(units)
     for bias, exp in TRIM_BENCHES.items():
         for u in units.values():
             p = u["point"]
-            if u["experiment"] == exp and "trim" in u and p["temp_c"] == 27 and abs(p["vdd"] - 3.3) < 1e-9:
+            if (u["experiment"] == exp and "trim" in u and p["temp_c"] == 27 and abs(p["vdd"] - 3.3) < 1e-9
+                    and counts_for_row10(u, references)):
                 codes.setdefault(bias, {})[p["corner"]] = {mode: v["code"] for mode, v in u["trim"].items()}
     return codes
 
@@ -471,8 +474,13 @@ def windows() -> dict[str, tuple[float, float]]:
 
 
 def calibrated(units: dict[str, dict], codes: dict) -> list[dict]:
-    """Every M81 point and mode: the peaks at the process corner's 27 C / 3.30 V code."""
+    """Every M81 point and mode: the peaks at the process corner's 27 C / 3.30 V code.
+
+    A sweep that does not count (local, or real bias off the selected reference)
+    keeps its peaks as ``diagnostic``, with no pass or fail.
+    """
     out = []
+    references = rtrim_codes(units)
     win = windows()
     for point in points():
         for mode in ("100", "10"):
@@ -487,7 +495,8 @@ def calibrated(units: dict[str, dict], codes: dict) -> list[dict]:
                 else:
                     pos, neg = (abs(u["measurements"][f"c{mode}_{code}_{s}"]) for s in ("pos", "neg"))
                     ok = all(win[mode][0] <= x <= win[mode][1] for x in (pos, neg))
-                    row[bias] = {"result": "pass" if ok else "FAIL", "code": code, "pos": pos, "neg": neg}
+                    result = ("pass" if ok else "FAIL") if counts_for_row10(u, references) else "diagnostic"
+                    row[bias] = {"result": result, "code": code, "pos": pos, "neg": neg}
             out.append(row)
     return out
 
@@ -741,24 +750,23 @@ def rtrim_lines(op: list[dict], units: dict[str, dict]) -> list[str]:
 def row10_lines(by, units: dict[str, dict]) -> list[str]:
     """Row 10 verdicts, real against ideal: per corner the points that pass and every miss with its size."""
     L = ["", "### Row 10 verdicts (monotonic, range >= 40 % each way, step <= 1.6 %)", "",
-         "| corner | mode | real: pass / run | ideal: pass / run | real: worst range below / above, % | real: largest step, % | real misses |", "|---|---|---|---|---|---|---|"]
+         "| corner | mode | real: pass / run | ideal: pass / run | real: worst range below / above, % | real: largest step, % | real misses | ideal misses |", "|---|---|---|---|---|---|---|---|"]
     references = rtrim_codes(units)
     graded = lambda exp: [u for u in by(exp) if "trim" in u]  # noqa: E731
     counted = lambda exp: [u for u in graded(exp) if counts_for_row10(u, references)]  # noqa: E731
     for corner in [c.name for c in resolve_corners(["m81"])]:
         for mode in ("100", "10"):
-            cells, miss = [], []
+            cells, miss = [], {bias: [] for bias in TRIM_BENCHES}
             for bias, exp in TRIM_BENCHES.items():
                 vs = [(u["point"], u["trim"][mode]) for u in counted(exp) if u["point"]["corner"] == corner]
                 cells.append(f"{sum(v['passed'] for _, v in vs)} / {len(vs)}")
-                if bias == "real":
-                    for pnt, v in vs:
-                        if not v["passed"]:
-                            miss.append(f"{pnt['temp_c']:g} C / {pnt['vdd']:g} V ({'; '.join(v['failures'])})")
+                miss[bias] = [f"{pnt['temp_c']:g} C / {pnt['vdd']:g} V ({'; '.join(v['failures'])})"
+                              for pnt, v in vs if not v["passed"]]
             worst = [u["trim"][mode] for u in counted(TRIM_BENCHES["real"]) if u["point"]["corner"] == corner]
             L.append(f"| {corner} | {mode} | {cells[0]} | {cells[1]} | "
                      + (f"{100 * min(v['range_low_frac'] for v in worst):.1f} / {100 * min(v['range_high_frac'] for v in worst):.1f} | {100 * max(v['largest_step_frac'] for v in worst):.2f} | " if worst else "n/a | n/a | ")
-                     + ("; ".join(miss) if miss else "none") + " |")
+                     + " | ".join("; ".join(miss[b]) or ("none" if counted_n else "not run")
+                                  for b, counted_n in zip(TRIM_BENCHES, (int(c.split(" / ")[1]) for c in cells))) + " |")
     total = {b: (sum(u["trim"][m]["passed"] for u in counted(e) for m in ("100", "10")),
                  sum(len(u["trim"]) for u in counted(e))) for b, e in TRIM_BENCHES.items()}
     L += ["", f"Point-modes: real {total['real'][0]} of {total['real'][1]} pass, ideal {total['ideal'][0]} of {total['ideal'][1]} pass. The baseline misses stay in record 20261228-084333-d2f2dca: real 54 of 90, ideal 90 of 90, on TX DUT 49bcee59 with the untrimmed generator 0ebe47e0."]
@@ -793,7 +801,7 @@ def terminal_lines(units: dict[str, dict]) -> list[str]:
         return []
     names = [f"vgd{mode}_{tag}_c{c}" for mode in ("100", "10") for tag in SINK_TAGS for c in range(64)]
     L = ["", "## Output sink VGD at the trim extremes (row 26 screen, DR-0001 D10; issue #149)", "",
-         f"Per corner and setup, the point with the lowest sink VGD over the sweep: that minimum, the code that first takes a sink beyond the {GATE_CEILING_V:g} V gate ceiling (`none` when no code does), and VGD at codes "
+         f"Per corner and setup, the point with the lowest sink VGD over the sweep: that minimum, the code that first takes a sink beyond the {GATE_CEILING_V:g} V gate ceiling (`none` when no code does; the ceiling itself is allowed; `incomplete` when no sweep has every scalar, so nothing is cleared), and VGD at codes "
          + ", ".join(str(c) for c in EXTREME_CODES) + " of each mode's sweep. Each value is the lowest of all four output sinks, the parked bank included. `setup` names the source of the units and, for real bias, their reference code.", "",
          "| corner | bias | setup | worst point | VGD min over the sweep, V | first code beyond | 100 mode: VGD at codes 0 / 32 / 63, V | 10 mode: VGD at codes 0 / 32 / 63, V |", "|---|---|---|---|---|---|---|---|"]
     references = rtrim_codes(units)
@@ -816,16 +824,29 @@ def terminal_lines(units: dict[str, dict]) -> list[str]:
                 if u["experiment"] == exp and u["point"]["corner"] == corner and not incomplete(u["measurements"], names):
                     groups.setdefault(setup(u), []).append(u)
             if not groups:
-                L.append(f"| {corner} | {bias} | not run | | | | | |")
+                ran = any(u["experiment"] == exp and u["point"]["corner"] == corner for u in rows)
+                L.append(f"| {corner} | {bias} | {'incomplete' if ran else 'not run'} | | | | | |")
             for label, us in sorted(groups.items()):
                 u = min(us, key=lambda u: min(min(worst(u, "100")), min(worst(u, "10"))))
                 low = {mode: worst(u, mode) for mode in ("100", "10")}
-                first = {mode: next((c for c, v in enumerate(low[mode]) if v <= -GATE_CEILING_V), None) for mode in low}
+                first = {mode: next((c for c, v in enumerate(low[mode]) if v < -GATE_CEILING_V), None) for mode in low}
                 pnt = f"{u['point']['temp_c']:g} C / {u['point']['vdd']:g} V"
                 at = " | ".join(" / ".join(f"{low[mode][c]:.3f}" for c in EXTREME_CODES) for mode in ("100", "10"))
                 L.append(f"| {corner} | {bias} | {label} | {pnt} | {min(min(v) for v in low.values()):.4f} | "
                          f"{', '.join(f'{m}: ' + ('none' if first[m] is None else str(first[m])) for m in first)} | {at} |")
-    bad = [f"- Sink VGD not read, {cid(u)}: {why}." for u in rows if (why := incomplete(u["measurements"], names))]
+    bad = []
+    for u in rows:
+        if not (why := incomplete(u["measurements"], names)):
+            continue
+        bad.append(f"- Sink VGD incomplete, {cid(u)}: {why}.")
+        for mode in ("100", "10"):
+            for tag in SINK_TAGS:
+                over = [(v, c) for c in range(64)
+                        if isinstance(v := u["measurements"].get(f"vgd{mode}_{tag}_c{c}"), (int, float)) and v < -GATE_CEILING_V]
+                if over:
+                    v, c = min(over)
+                    bad.append(f"- **Beyond the {GATE_CEILING_V:g} V gate ceiling**, {cid(u)} ({setup(u)}): {mode} mode sweep, sink {tag}, "
+                               f"{len(over)} codes, lowest {v:.6f} V at code {c}.")
     return L + (["", *bad] if bad else [])
 
 
@@ -954,12 +975,12 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     L += resistor_lines(op)
     L += rtrim_lines(op, units)
     L += ["", "## Start-up (10 us supply ramp, mode 100; switch to mode 10 at 400 us)", "",
-          "The reference code is 0 through the supply ramp and the unit's code is applied at 200 us (the host's commit). Times are the last exit from the +/-1 % band: around the reset-code current at 199 us, from the start of the ramp; around the current at 399 us, from the commit; around the current at 499 us, from the mode switch at 400 us. Peaks are over the whole run.", "",
+          "The reference code is 0 through the supply ramp and the unit's code is applied at 200 us (the host's commit). Times are the last crossing into the +/-1 % band: around the reset-code current at 199 us, from the start of the ramp; around the current at 399 us, from the commit; around the current at 499 us, from the mode switch at 400 us. Peaks are over the whole run.", "",
           "| quantity | min (corner) | tt / 27 C / 3.30 V | max (corner) |", "|---|---|---|---|"]
     for u in st:
         if "t10" in u["measurements"]:
             u["measurements"]["t10_after"] = u["measurements"]["t10"] - 400e-6
-        for name in ("tc100", "tcrx"):  # 0 when the current never left the band after the commit
+        for name in ("tc100", "tcrx"):  # the commit itself when the current never left the band
             if name in u["measurements"]:
                 u["measurements"][f"{name}_after"] = max(0.0, u["measurements"][name] - COMMIT_S)
     for label, key, scale in (("iref100 settle at reset code, us", "t100", 1e6), ("irx settle at reset code, us", "trx", 1e6),
@@ -991,9 +1012,9 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
           + (f" Ungraded (no settled current or no operating-point reference): {len(ran_dead) - len(graded)} of {len(ran_dead)} points run."
              if len(graded) < len(ran_dead) else ""),
           "", "## TX peak with the code calibrated at 27 C / 3.30 V per process corner (spec section 6.3)", "",
-          f"Derived from 64-code trim sweeps, with real and ideal bias, simulated at {covered[TRIM_BENCHES['real']]} and {covered[TRIM_BENCHES['ideal']]} of {n_points} points (no point is interpolated): the code each corner's 27 C / 3.30 V sweep selects (closest to 1.00 / 2.50 V inside the guard-banded window) is held and the two polarities are read at it. The sweep drives 100 ns halves, not traffic. Windows: 0.95-1.05 V (100), 2.2-2.8 V (10). The staged reference codes appear under Reference trim above (issue #155). The bandgap stays at code 32. In the real-bias sweep the mode-10 phase starts 2 us later than in the issue #48 bench: the generator takes about 0.5 us to settle after the mode switch, and that bench reads the first 10BASE-TX code 100 ns after it.", "",
+          f"Derived from 64-code trim sweeps, with real and ideal bias, simulated at {covered[TRIM_BENCHES['real']]} and {covered[TRIM_BENCHES['ideal']]} of {n_points} points (no point is interpolated): the code each corner's 27 C / 3.30 V sweep selects (closest to 1.00 / 2.50 V inside the guard-banded window) is held and the two polarities are read at it. Only fleet sweeps at the selected reference code supply a code or count; other peaks read at a code are marked `diagnostic`. The sweep drives 100 ns halves, not traffic. Windows: 0.95-1.05 V (100), 2.2-2.8 V (10). The staged reference codes appear under Reference trim above (issue #155). The bandgap stays at code 32. In the real-bias sweep the mode-10 phase starts 2 us later than in the issue #48 bench: the generator takes about 0.5 us to settle after the mode switch, and that bench reads the first 10BASE-TX code 100 ns after it.", "",
           "| corner | mode | code real | code ideal | real: inside / run | ideal: inside / run |", "|---|---|---|---|---|---|"]
-    inside = lambda rows, b: f"{sum(r[b]['result'] == 'pass' for r in rows)} / {sum(r[b]['result'] != 'not run' for r in rows)}"  # noqa: E731
+    inside = lambda rows, b: f"{sum(r[b]['result'] == 'pass' for r in rows)} / {sum(r[b]['result'] in ('pass', 'FAIL') for r in rows)}"  # noqa: E731
     for corner in [c.name for c in resolve_corners(["m81"])]:
         for mode in ("100", "10"):
             rows = [r for r in cal if r["corner"] == corner and r["mode"] == mode]
@@ -1127,7 +1148,7 @@ def collect(note: str | None) -> int:
                            "worker_pdk": worker_pdk(rep), "shards": [
                 {"job_id": s.get("job_id"), "state": s.get("state")}
                 for s in remote.get("shards", [])]}
-    slim = {uid: {k: v for k, v in u.items() if k != "trim"} for uid, u in units.items()}
+    slim = {uid: dict(u) for uid, u in units.items()}
     for u in slim.values():
         if u["experiment"] in TRIM_BENCHES.values():
             u["measurements"] = {k: float(f"{v:.5g}") for k, v in u["measurements"].items()}

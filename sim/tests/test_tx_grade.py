@@ -282,7 +282,10 @@ def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absen
     for experiment, trace in traffic.items():
         run = "run-traffic" if experiment.startswith("bias-") else "run-typ"
         write_unit(bias.BUILD / run / "out" / f"{experiment}_{point.corner_id}", {"mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3, **ready}, trace)
-    for group in ("trim", "typ", "traffic"):
+    # the reference calibration: the sweep selects the staged code (0), without which no real-bias sweep counts
+    op = {f"{name}_{c}": 2.4e-3 + 1e-5 * c for name in ("r100", "rrx") for c in range(32)}
+    write_unit(bias.BUILD / "run-bias" / "out" / f"bias-gen-op_{point.corner_id}", op)
+    for group in ("bias", "trim", "typ", "traffic"):
         record_fleet_run(bias, group)
     graded = bias.load_units()
     limits = tw.LimitsTrim.load()
@@ -293,7 +296,7 @@ def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absen
     assert {v["code"] for v in graded[f"tx-driver-trim_{point.corner_id}"]["trim"].values()} == {29}
     assert [graded[f"{e}_{point.corner_id}"]["row11"]["passed"] for e in ("bias-tx-mlt3", "tx-driver-mlt3")] == [False, True]
     assert [graded[f"{e}_{point.corner_id}"]["row14"]["passed"] for e in ("bias-tx-10baset", "tx-driver-10baset")] == [False, True]
-    assert graded[f"bias-gen-op_{point.corner_id}"]["status"] == "missing"
+    assert graded[f"bias-gen-op_{point.corner_id}"]["rtrim_sweep"]["code"] == 0
     assert bias.collect("graded with the TX campaign script absent") == 0
     (record,) = bias.RECORDS.glob("*.json")
     assert json.loads(record.read_text())["codes"] == {"real": {point.corner.name: {"100": 31, "10": 31}},

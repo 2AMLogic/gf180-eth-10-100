@@ -44,10 +44,10 @@
     "let e10 = abs(c-f10)-0.01*f10",
     "meas tran t100 when e0=0 cross=last from=0 to=199u",
     "meas tran trx when e0rx=0 cross=last from=0 to=199u",
-    "let oc = ((abs(a-f100)-0.01*f100) gt 0)*time",
-    "let ocrx = ((abs(b-frx)-0.01*frx) gt 0)*time",
-    "meas tran tc100 max oc from=200u to=399u",
-    "meas tran tcrx max ocrx from=200u to=399u",
+    "let oc = (time lt 200u) + (time ge 200u)*(abs(a-f100)-0.01*f100)",
+    "let ocrx = (time lt 200u) + (time ge 200u)*(abs(b-frx)-0.01*frx)",
+    "meas tran tc100 when oc=0 cross=last from=0 to=399u",
+    "meas tran tcrx when ocrx=0 cross=last from=0 to=399u",
     "meas tran t10 when e10=0 cross=last from=400u to=500u"
   ],
   "options": [

@@ -63,10 +63,14 @@ spec change.
 
 The loop sets current from the ratio of the bandgap voltage to the effective
 reference resistance. The untrimmed spread here is dominated by the resistor.
-DR-0001 rules out an external bias resistor. The PDK's corner set offers
-no resistor type with a tighter absolute spread, and resizing or reweighting
-the specified six-bit driver ladder cannot cross the 1.149× bound derived
-above. The switched resistor
+DR-0001 rules out an external bias resistor. Changing resistor type does not
+remove the need to trim. In the pinned gf180mcuD corner model the sheet
+resistance of `ppolyf_u` spans 280–420 Ω/□ (1.500×), of `npolyf_u` 250–370
+(1.480×) and of `rm1` 0.078–0.102 (1.308×). The last two are tighter than
+`ppolyf_u`, but all three exceed the 1.149× ladder bound derived above, and
+resizing or reweighting the specified six-bit driver ladder cannot cross it.
+DR-0001 D10 selects `ppolyf_u` and its 1 kΩ, 2 kΩ and 3 kΩ sheet variants for
+resistors; this trim uses `ppolyf_u`. The switched resistor
 adds six resistors and five NMOS shunts around the existing loop.
 
 The trim needs two properties.
@@ -123,7 +127,16 @@ The reference code joins the pair of amplitude codes in the same host-side
 record and the same commit sequence: written to a vendor MDIO shadow field,
 read back, committed together. Nothing changes in the reset handling of
 section 6.3 except that the commit now carries three codes. Hardware enables
-TX only after the commit and reference start-up complete, as before.
+TX only after the commit and reference start-up complete, and then only after
+a post-commit settling wait, as below.
+
+A commit moves the reference current after power-up is long over: at `ss` /
+27 °C / 3.30 V, code 0 to 27 steps `iref100` from 1.513 to 2.380 mA, and a
+local single-point startup transient (debug, not evidence) enters the final
+±1 % band 0.318 µs after the commit. The hardware therefore waits at least
+10 µs after every commit, the first and each recommit, before the first NLP,
+FLP or data emission. The 10 µs figure is a proposed design margin. It is to
+be confirmed by the startup bench over M81, which has returned no points.
 
 The schematic bench reads `iref100` through the internal zero-volt probe
 `Vi100`. Fixture qualification must demonstrate how the isolated board

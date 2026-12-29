@@ -376,7 +376,10 @@ On reset, Clause 22 MDIO is accessible while the line driver and link
 pulse sequencer are disabled. Host firmware validates the calibration
 record, writes both codes to vendor MDIO shadow fields, reads them back,
 then commits them together. Hardware enables TX only after that commit
-and reference startup are complete. Reset clears the valid state.
+and reference startup are complete, and no sooner than 10 µs after the
+commit (proposed; DR-0006) so the reference current has settled at the
+committed code. The wait applies before the first NLP, FLP or data
+emission, after every commit including a recommit. Reset clears the valid state.
 Changing any code, the reference code below included, requires disabling
 TX and recommitting the complete calibrated set: the amplitude pair and,
 under DR-0006 (proposed), `rtrim`. Test
