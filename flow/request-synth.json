@@ -18,5 +18,6 @@
   "parameters": { "PHY_ADDR": 3, "PHY_ID": 195936478 },
   "pdk": { "cell_library": "gf180mcu_fd_sc_mcu9t5v0", "corner": "tt_025C_3v30" },
   "constraints": { "clock_period_ns": 8.0 },
+  "synthesis": { "abc_script": "abc-delay.abc" },
   "outputs": { "dir": ".klt/synthesize/eth_10_100_top" }
 }

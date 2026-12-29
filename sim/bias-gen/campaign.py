@@ -612,6 +612,29 @@ def resistor_lines(op: list[dict]) -> list[str]:
     return L
 
 
+def removal_claim(units: dict[str, dict], ratio: float, mono: bool) -> str:
+    """What a held-code reference spread says about the baseline row 10 misses. Removal is claimed only when the real-bias sweeps that missed ran, at the held code, and passed."""
+    if ratio > 1.15:
+        return "That is still outside the 1.15x the 64-code ladder admits."
+    inside = "That is inside the 1.15x the 64-code ladder admits"
+    if not mono:
+        return f"{inside}, but not every process case selects a code, so no removal of the row 10 misses is claimed."
+    codes, pending, failed = rtrim_codes(units), [], []
+    for corner in ("ff", "ss"):
+        ran = [u for u in units.values() if u["experiment"] == TRIM_BENCHES["real"] and u["point"]["corner"] == corner
+               and "trim" in u and corner in codes and u.get("params", {}).get("rtrim") == codes[corner]]
+        verdicts = [u["trim"][mode]["passed"] for u in ran for mode in ("100", "10") if mode in u["trim"]]
+        if not all(verdicts):
+            failed.append(corner)
+        elif len(verdicts) < 2 * len({(p.temp_c, p.vdd) for p in points()}):
+            pending.append(corner)
+    if failed:
+        return f"{inside}, but the real-bias row 10 sweeps still miss at {' and '.join(failed)}, so the misses are not removed."
+    if pending:
+        return f"{inside}, so the reference spread no longer precludes row 10 at ff and ss; the real-bias sweeps at {' and '.join(pending)} are pending and no removal of the misses is claimed."
+    return f"{inside}, and the real-bias row 10 sweeps at ff and ss pass at every point, so the misses are removed by the reference, not by a ladder change."
+
+
 def rtrim_lines(op: list[dict], units: dict[str, dict]) -> list[str]:
     """The reference trim (issue #155): each process case's 32-code sweep at
     27 C / 3.30 V, the code it selects, and the current held at that code."""
@@ -649,8 +672,7 @@ def rtrim_lines(op: list[dict], units: dict[str, dict]) -> list[str]:
     if spread_now:
         ratio = max(spread_now) / min(spread_now)
         L += ["", f"With the code held, iref100 spans {1e3 * min(spread_now):.4g} to {1e3 * max(spread_now):.4g} mA over {len(spread_now)} M81 points ({ratio:.3g}x; the untrimmed generator of record 20261228-121401-f816ac9 spanned 1.53x). "
-              + ("That is inside the 1.15x the 64-code ladder admits, so the real-bias row 10 misses at ff and ss are removed by the reference, not by a ladder change." if ratio <= 1.15 and mono else "That is inside the 1.15x the 64-code ladder admits, but not every process case selects a code, so no removal of the row 10 misses is claimed."
-              if ratio <= 1.15 else "That is still outside the 1.15x the 64-code ladder admits.")]
+              + removal_claim(units, ratio, mono)]
     return L
 
 

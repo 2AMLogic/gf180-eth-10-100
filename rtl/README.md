@@ -116,6 +116,28 @@ Verilog sources.
   lock. Tie `freeze` low for normal operation. The sampler interface is
   provisional. [DR-0003](../spec/decision-records/DR-0003-100basetx-cdr.md)
   describes the filter, wrap handling and timing reserve.
+
+  **Receive latency (issue #166).** The shared receiver is a three-stage
+  pipeline (MLT-3 decode; descrambler and lock; framing), so every `rx_`
+  output leaves 2 `line_clk` cycles (16 ns) later than it did from the
+  single-cycle receiver, on the CDR path and on the fixed-rate line path
+  alike. `verification/test_cdr.py` and `verification/test_pcs_line.py`
+  compare every output at exactly that offset. The 100 Mb/s RMII writer
+  adds 1 more cycle (8 ns) before its receive buffer
+  (`verification/test_rmii.py`), 3 cycles (24 ns) in all. The receiver's
+  relock rule also reads the framing state one word later than the symbol
+  order would give, so in a stream that is losing symbols lock can drop one
+  word later than before. On the transmit side the RMII adapter registers
+  the buffer status it acts on, so a nibble is seen one `line_clk` later.
+
+  No row of `spec/target-spec.md` limits receive or transmit data latency
+  directly. Row 20 bounds CDR lock time (10 us), which the CDR bench times
+  at the outputs, latency included; row 21 bounds slips and drops, not
+  delay; row 22 cites the 88-bit descrambler window, and the lock indication
+  still asserts inside it; row 5 bounds RMII pin timing against REF_CLK.
+
+  `line_clk` does not yet close at `ss_125C_3v00`; the latest STA record
+  under `flow/records/` lists the remaining paths.
 - `eth_100basetx_line.v` -- the 100BASE-TX line-coding chain of the IEEE 802.3
   Clause 24 PCS: 4B/5B framing with the /J/ /K/, /T/ /R/ and /I/ code groups,
   the 11-bit side-stream scrambler, NRZI and MLT-3 on the transmit side, and
@@ -198,6 +220,9 @@ Verilog sources.
   Supply `speed_100` synchronously to `ref_clk` and change it while both
   directions are idle, including the receive drain interval. The start
   of a transmit frame latches the selected speed through `tx_en` falling.
+  To time `line_clk` (issue #166) the 100 Mb/s receive entry is registered
+  before its buffer and the transmit side acts on a registered copy of the
+  buffer's head and status.
   Its buffer depths are parameters, so a cut copy is the negative control
   of the rate-offset tests. Bench `verification/test_rmii.py` through
   `verification/rmii_tb.v` (`request-rmii.json`) against

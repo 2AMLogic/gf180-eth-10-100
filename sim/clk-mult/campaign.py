@@ -8,12 +8,13 @@
   python3 sim/clk-mult/campaign.py local <uid>    # one debug unit on this host
   python3 sim/clk-mult/campaign.py collect lock   # grade and write the record
 
-Groups: ``lock`` (the eight near-lock starts, a 0.9 V slow-cold start and their R = 0 twins) and
-``jitter`` (four noise realizations at each of the four MOS lock points, the noise-off
+Groups: ``noise`` (the delay cell's noise at the four MOS lock points, split into thermal
+and flicker; its record fixes the densities in ``gen_tb.py``), ``lock`` (the eight near-lock starts, a 0.9 V slow-cold start and their R = 0 twins) and
+``jitter`` (noise realizations at each of the four MOS lock points, the noise-off
 numerical floor at TT, the nominal realization and the floor again at the tighter
 tolerance, and a free-running oscillator at TT for context). The jitter decks take
 the clamp voltage from ``gen_tb.py``'s estimate of the buffered ring's lock point
-and the noise density the lock bench measured there.
+and the noise densities the noise record measured there.
 
 Each group is one request split into jobs of ``UNITS_PER_JOB`` decks, each deck
 on its own worker, so no job outlasts the fleet's whole-job ceiling: a deck
@@ -69,16 +70,32 @@ CAPACITY_WAIT_S = "1800"
 UNIT_TIMEOUT_S = 3400
 JOB_TIMEOUT_S = 3500
 REALIZATIONS = 4
+#: More at the fast cold point, whose interval of four straddled the allocation.
+POINT_REALIZATIONS = {"ff_-40c_3.63v": 16}
 #: Decks per job: one worker per deck on an 8-core instance, so a job is one wave.
-UNITS_PER_JOB = {"lock": 6, "jitter": 7}
+UNITS_PER_JOB = {"noise": 4, "lock": 6, "jitter": 7}
 PDKT = {"tt": "typical", "ff": "ff", "ss": "ss", "res_ff": "typical", "res_ss": "typical",
         "mimcap_ff": "typical", "mimcap_ss": "typical"}
-#: One noise calibration for the staged decks and the committed one (gen_tb.py).
-S_IN_LOCK = gen_tb.S_IN_LOCK
+#: The committed check of the injected spectrum (noise_check.py).
+INJECTION_RECORD = "20261229-040524-21a9cce-injection"
+#: The jitter record the comparison section reads (the total density, injected as white).
+PREVIOUS_JITTER_RECORD = "20261228-205751-c2b27dd"
+#: Source synthesis of the submissions whose receipts predate ``synthesis``, by
+#: submitted commit, as that commit's gen_tb.py had it. Fixed history: never
+#: update these from the current generator.
+_NT_ONLY = {"nt_s": 100e-12}
+LEGACY_SYNTHESIS = {
+    "cf6f1d0138536cf930a9ef032c5e658a4810ad3c": _NT_ONLY,
+    "671acc132056eaf9b9798539d051745809896586": _NT_ONLY,
+    "c2b27dd5a33dbded68431c22e23a94abefa5eb6b": _NT_ONLY,
+    "21a9cce4134388866bc91d7457c87ba4d314dfdc": {**_NT_ONLY, "fl_corners_hz": [1e4, 1e5, 1e6, 1e7, 1e8, 1e9]},
+}
 #: reltol of the jitter decks by MOS family; the others take the nominal one.
 JITTER_RELTOL = {"ss": gen_tb.RELTOL_FINE}
-#: Two-sided 95 % Student-t quantiles by degrees of freedom (1..10).
-T975 = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228)
+#: Two-sided 95 % Student-t quantiles by degrees of freedom (1..30).
+T975 = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
+        2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086,
+        2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042)
 
 
 def lock_point_uid(point: tuple) -> str:
@@ -100,30 +117,45 @@ def lock_units() -> list[tuple[str, PvtPoint, dict]]:
     return units
 
 
+def realizations(tag: str) -> int:
+    return POINT_REALIZATIONS.get(tag, REALIZATIONS)
+
+
+def noise_units() -> list[tuple[str, PvtPoint, dict]]:
+    """The noise calibration at the four MOS points: the near-lock start of the lock bench."""
+    units = []
+    for corner, temp, vdd, ref, vc_target in gen_tb.JIT_POINTS:
+        point = PvtPoint(CORNERS[corner], float(temp), float(vdd))
+        vc = gen_tb.clamp_voltage(vc_target, gen_tb.KVCO[ref])
+        units.append((f"noise_{point.corner_id}", point,
+                      {"vc_start": vc, "r_zero": False, "t_step": gen_tb.T_STEP, "noise_cal": True}))
+    return units
+
+
 def jitter_units() -> list[tuple[str, PvtPoint, dict]]:
     units = []
     for corner, temp, vdd, ref, vc_target in gen_tb.JIT_POINTS:
         point = PvtPoint(CORNERS[corner], float(temp), float(vdd))
         vc = gen_tb.clamp_voltage(vc_target, gen_tb.KVCO[ref])
-        s1 = S_IN_LOCK[ref]
-        na = math.sqrt(s1 / (2 * gen_tb.JIT_NT))
+        na = gen_tb.white_sigma(gen_tb.S_TH_LOCK[ref])
+        flicker = gen_tb.flicker_weights(*gen_tb.S_FL_LOCK[ref])
         # The ss decks did not converge at the default tolerance on the fleet
         # (jobs klt-sim-6520c702a502: timestep too small at the pump output node
         # 8 to 11 us in, as the loop pulls in); they run at the tighter one.
-        nominal = {"vc0": vc, "na": na, "tmax": gen_tb.JIT_TMAX, "seed": gen_tb.JIT_SEED,
+        nominal = {"vc0": vc, "na": na, "flicker": flicker, "tmax": gen_tb.JIT_TMAX, "seed": gen_tb.JIT_SEED,
                    "reltol": JITTER_RELTOL.get(corner, gen_tb.RELTOL)}
-        for r in range(REALIZATIONS):
+        for r in range(realizations(point.corner_id)):
             units.append((f"jit_{point.corner_id}_r{r + 1}", point, {**nominal, "seed": gen_tb.JIT_SEED + r}))
         if ref == "tt_27c_3.30v":
-            units.append((f"floor_{point.corner_id}", point, {**nominal, "na": 0.0}))
+            units.append((f"floor_{point.corner_id}", point, {**nominal, "na": 0.0, "flicker": ()}))
             units.append((f"fine_{point.corner_id}", point, {**nominal, "reltol": gen_tb.RELTOL_FINE}))
             units.append((f"floorfine_{point.corner_id}", point,
-                          {**nominal, "na": 0.0, "reltol": gen_tb.RELTOL_FINE}))
+                          {**nominal, "na": 0.0, "flicker": (), "reltol": gen_tb.RELTOL_FINE}))
             units.append((f"free_{point.corner_id}", point, {**nominal, "free": True}))
     return units
 
 
-GROUPS = {"lock": ("clk-mult-lock", lock_units), "jitter": ("clk-mult-jitter", jitter_units)}
+GROUPS = {"noise": ("clk-mult-lock", noise_units), "lock": ("clk-mult-lock", lock_units), "jitter": ("clk-mult-jitter", jitter_units)}
 
 
 def rzero_design(pll: bytes) -> bytes:
@@ -154,16 +186,19 @@ def compose(pdk: pdk_mod.Pdk, tb: tb_mod.Testbench, point: PvtPoint, options: di
     if tb.experiment == "clk-mult-lock":
         tm = gen_tb.Times(options["t_step"])
         fragment = gen_tb.lock_fragment(options["vc_start"], options["r_zero"], tm)
-        manifest = gen_tb.lock_manifest(tm, options["r_zero"])
+        manifest = (gen_tb.noise_cal_manifest(tm) if options.get("noise_cal")
+                    else gen_tb.lock_manifest(tm, options["r_zero"]))
         if options["r_zero"]:
             pll = next(i for i, path in enumerate(subckts) if path.name == "pll.spice")
             subckts[pll] = subckts[pll].with_name("pll_rzero.spice")
             subbytes[pll] = rzero_design(subbytes[pll])
     else:
         free = options.get("free", False)
-        fragment = gen_tb.jitter_fragment(options["vc0"], options["na"], free=free)
+        fragment = gen_tb.jitter_fragment(options["vc0"], options["na"], free=free,
+                                          flicker=tuple(options.get("flicker", ())))
         manifest = gen_tb.jitter_manifest(tmax=options["tmax"], seed=options["seed"], free=free,
-                                          reltol=options.get("reltol", gen_tb.RELTOL))
+                                          reltol=options.get("reltol", gen_tb.RELTOL), na=options["na"],
+                                          flicker=tuple(options.get("flicker", ())))
     tb = replace(tb, analyses=tuple(manifest["analyses"]), options=tuple(manifest["options"]),
                  measure=manifest["measure"], checks=manifest["checks"])
     unique = f"{uid}.spice"
@@ -221,7 +256,9 @@ def stage() -> None:
     (STAGE / "units.json").write_bytes(index_bytes)
     frozen = {"head": head, "dut_sha256": dut_sha256, "request_sha256": request_sha256,
               "units_sha256": hashlib.sha256(index_bytes).hexdigest(),
-              "models": models, "pdk_revision": pdk.version, "toolchain_pins": pins}
+              "models": models, "pdk_revision": pdk.version, "toolchain_pins": pins,
+              "calibration": {"noise_record": gen_tb.NOISE_RECORD, "injection_record": INJECTION_RECORD},
+              "synthesis": {"nt_s": gen_tb.JIT_NT, "fl_corners_hz": list(gen_tb.FL_CORNERS)}}
     (STAGE / "frozen.json").write_text(json.dumps(frozen) + "\n")
 
 
@@ -525,7 +562,9 @@ def unit_results(group: str) -> dict[str, dict]:
     return {"job_id": jobs[0] if len(jobs) == 1 else None, "job_ids": jobs, "head": frozen["head"],
             "models": models, "dut_sha256": dut_sha256,
             "request_sha256": frozen.get("request_sha256", {}).get(group), "toolchain_pins": pins,
-            "pdk_revision": frozen.get("pdk_revision"), "expected": [u for u, m in index.items() if m["group"] == group],
+            "pdk_revision": frozen.get("pdk_revision"), "calibration": frozen.get("calibration", {}),
+            "synthesis": frozen.get("synthesis", {}),
+            "expected": [u for u, m in index.items() if m["group"] == group],
             "fleet": batch.fleet_summary(fleet), "environment": (workers[0] if workers else {}),
             "engine": (fleet.get("environment") or {}).get("engine_version"), "units": results}
 
@@ -594,7 +633,7 @@ def record_header(group, title, results, identifier):
     worker = results.get("environment", {}).get("pdk") or {}
     return [f"# {identifier} -- {title}", "",
             "**Status**: " + ("pass" if campaign_passes(group, results) else "fail"),
-            f"**Experiment**: clk-mult-{group}",
+            f"**Experiment**: {GROUPS[group][0]}",
             "**Claim**: None. Schematic clock-multiplier bench for DR-0005.", "",
             *dut_provenance(results),
             f"- Submitted request SHA-256: {results.get('request_sha256') or 'not recorded'}.",
@@ -699,6 +738,54 @@ def lock_record(results: dict, identifier: str | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
+def noise_record(results: dict, identifier: str | None = None) -> str:
+    lines = record_header("noise", "noise calibration of the delay cell at the lock points (DR-0005)", results,
+                          identifier or record_id(results.get("head", "unknown")))
+    lines += [
+        "Method: the lock bench up to the reference step, then `.noise` of one delay cell at the "
+        "locked VCTL and input common mode (means over the last 64 comparison cycles), across its "
+        "differential port. Flicker is the sum of the seven MOSFETs' `.1overf` output powers, "
+        "referred to the port by the gain of the total; thermal is the total less that. Nothing is "
+        "fitted in the split. Errors reported: closure (largest departure of the per-device sum from "
+        "the total, 1 MHz to 1 GHz); thermal flatness (S_th at 1 and 100 MHz against 10 MHz); and, "
+        "for the power law `S_fl(f) = S_fl(1 MHz) (f/1 MHz)^-alpha` the jitter bench synthesizes, "
+        "its departure from the simulated flicker density at 10 MHz and the synthesis ripple over "
+        f"{gen_tb.FL_BAND[0]:g} to {gen_tb.FL_BAND[1]:g} Hz. The split is as good as the PDK's noise "
+        "model; it is not checked against silicon. It is the cell at one balanced DC bias, not over "
+        "the switching cycle, and the differential port rejects the tail transistor's noise.", "",
+        "Densities in A^2/Hz across the port.", "",
+        "| unit | VCTL (V) | input CM (V) | S total 10 MHz | S_th 1 MHz | S_th 10 MHz | S_th 100 MHz | "
+        "S_fl 1 MHz | S_fl 10 MHz | S_fl 100 MHz | flicker share 10 MHz | alpha | law error 10 MHz | "
+        "synthesis ripple | closure | verdict |", "|" + "---|" * 16]
+    for uid in expected_units("noise", results):
+        unit = results["units"].get(uid)
+        verdict = unit_verdict(unit)
+        if not unit or not unit["measurements"]:
+            lines.append("| " + " | ".join([uid, *(["-"] * 14), verdict]) + " |")
+            continue
+        # A run that failed or aborted may hold only some readings.
+        m = unit["measurements"]
+        if unit["status"] != "ok":
+            verdict = f"simulation error: {unit['message']}"
+        have = m.keys().__ge__
+        share = alpha = law = ripple = "n/a"
+        if have({"s_fl_10m", "s_in_10m"}) and m["s_in_10m"] > 0:
+            share = f"{100 * m['s_fl_10m'] / m['s_in_10m']:.1f} %"
+        if have({"s_fl_1m", "s_fl_100m"}) and min(m["s_fl_1m"], m["s_fl_100m"]) > 0:
+            exponent = gen_tb.flicker_alpha(m["s_fl_1m"], m["s_fl_100m"])
+            alpha = f"{exponent:.3f}"
+            ripple = f"{100 * gen_tb.flicker_error(m['s_fl_1m'], m['s_fl_100m']):.1f} %"
+            if m.get("s_fl_10m", 0) > 0:
+                law = f"{100 * (m['s_fl_1m'] * 10 ** -exponent / m['s_fl_10m'] - 1):+.2f} %"
+        cols = [uid, reading(m, "vctl_avg", digits=7), reading(m, "vin_op", digits=6),
+                *[reading(m, name) for name in ("s_in_10m", "s_th_1m", "s_th_10m", "s_th_100m",
+                                                "s_fl_1m", "s_fl_10m", "s_fl_100m")],
+                share, alpha, law, ripple,
+                reading(m, "closure", digits=2), "locked" if verdict == "in lock" else verdict]
+        lines.append("| " + " | ".join(cols) + " |")
+    return "\n".join(lines) + "\n"
+
+
 def t_interval(values: list[float]) -> tuple[float, float | None]:
     """The mean and the half-width of its two-sided 95 % Student-t interval."""
     n = len(values)
@@ -709,20 +796,45 @@ def t_interval(values: list[float]) -> tuple[float, float | None]:
     return mean, T975[n - 2] * s / math.sqrt(n)
 
 
+def qualified(unit: dict) -> bool:
+    """Whether a realization enters the allocation statistics: a clean run whose
+    scored window met L4. A locked window over budget stays in."""
+    return unit.get("status") == "ok" and unit.get("measurements", {}).get("locked") == 1
+
+
+def split_noise(results: dict) -> bool:
+    """Whether the submitted jitter units carry separate flicker sources."""
+    return any(unit.get("options", {}).get("flicker") for unit in results.get("units", {}).values())
+
+
+def noise_model(results: dict) -> str:
+    """The injection model of the submitted decks, from their frozen options."""
+    if not split_noise(results):
+        return ("Across each delay cell's differential port the submitted decks inject one white "
+                "current of the listed density and no separate flicker source (the earlier "
+                "submissions took the total 10 MHz density, flicker included, for it).")
+    calibration = results.get("calibration") or {}
+    source = (f"noise record `{calibration['noise_record']}`" if calibration.get("noise_record")
+              else "a noise record the submission did not name")
+    return ("Across each delay cell's differential port the submitted decks inject a white current "
+            "at the thermal density and, separately, filtered flicker currents (one per decade), "
+            f"calibrated from {source}.")
+
+
+def locked_values(source: dict, tag: str, name: str) -> list[float]:
+    """``name`` in ps of every qualified realization at ``tag`` that ``source``
+    itself holds, in realization order: the collector's plan plays no part."""
+    pattern = re.compile(rf"jit_{re.escape(tag)}_r(\d+)")
+    found = sorted((int(m.group(1)), unit) for uid, unit in source.get("units", {}).items()
+                   if (m := pattern.fullmatch(uid)))
+    return [unit["measurements"][name] * 1e12 for _, unit in found
+            if qualified(unit) and unit["measurements"].get(name) is not None]
+
+
 def point_interval(results: dict, tag: str, name: str) -> tuple[list[float], float, float | None, list[float], float, float | None]:
     """Per-realization values of ``name`` (ps) at ``tag``, their mean and
     interval, and the same for ``jit8_rms``."""
-    def values(measurement):
-        """A returned realization's value in ps; an incomplete window has none."""
-        found = []
-        for r in range(1, REALIZATIONS + 1):
-            unit = results["units"].get(f"jit_{tag}_r{r}") or {}
-            value = unit.get("measurements", {}).get(measurement) if unit.get("status") == "ok" else None
-            if value is not None:
-                found.append(value * 1e12)
-        return found
-
-    pp, rms = values(name), values("jit8_rms")
+    pp, rms = locked_values(results, tag, name), locked_values(results, tag, "jit8_rms")
     pp_mean, pp_half = t_interval(pp) if pp else (float("nan"), None)
     rms_mean, rms_half = t_interval(rms) if rms else (float("nan"), None)
     return pp, pp_mean, pp_half, rms, rms_mean, rms_half
@@ -731,15 +843,17 @@ def point_interval(results: dict, tag: str, name: str) -> tuple[list[float], flo
 def jitter_record(results: dict, identifier: str | None = None) -> str:
     lines = record_header("jitter", "jitter of the 125 MHz clock (DR-0005)", results,
                           identifier or record_id(results.get("head", "unknown")))
+    white_sigma_heading = "thermal σ (A)" if split_noise(results) else "white σ (A)"
     lines += ["CLK0 residuals use a fitted grid over 2047 periods. Only an L4-qualified "
-              "window measures locked jitter. The oscillator allocation is 0.30 ns p-p "
-              "of the 1.4 ns MDI limit. Schematic, white-noise approximation (total density "
-              "at 10 MHz, flicker included, injected as white), multiplier-only "
-              f"evidence: each point has {REALIZATIONS} independent noise realizations "
-              "(seeds JIT_SEED + 0..), and the interval is the two-sided 95 % Student-t "
-              "interval of the mean over the realizations, with REALIZATIONS - 1 degrees of "
-              "freedom; the peak-to-peak residual of one 2047-period window is itself a "
-              "random variable, so the per-realization values are listed beside it.", "",
+              "window measures locked jitter and enters the statistics. The oscillator allocation "
+              "is 0.30 ns p-p of the 1.4 ns MDI limit. Schematic, multiplier-only evidence. "
+              + noise_model(results) + " The tail transistor's noise does not appear at the "
+              "differential port and is not included, so these figures do not decide the full "
+              "oscillator allocation. Each point has "
+              "independent noise realizations (seeds JIT_SEED + 0..), and the interval is the "
+              "two-sided 95 % Student-t interval of the mean over them, with n - 1 degrees of "
+              "freedom; the peak-to-peak residual of one 2047-period window is itself a random "
+              "variable, so the per-realization values are listed beside it.", "",
               "At TT, floor is the zero-current control, fine repeats the nominal realization "
               "at reltol 1e-4 against the nominal 1e-3 (the adaptive step, not the maximum "
               "timestep, sets the step count), floorfine is the floor at that tolerance, and "
@@ -747,7 +861,7 @@ def jitter_record(results: dict, identifier: str | None = None) -> str:
               "The ss decks run at reltol 1e-4: at 1e-3 the simulator stopped 8 to 11 us "
               "into the pull-in with a timestep too small at the pump output node (jobs "
               "klt-sim-6520c702a502, the first launch).", "",
-              "| unit | seed | reltol | max step (ps) | noise σ (A) | window p-p (ps) | rms (ps) | "
+              f"| unit | seed | reltol | max step (ps) | {white_sigma_heading} | window p-p (ps) | rms (ps) | "
               "cycle rms (ps) | fitted period offset (ps) | L4 period error (ppm) | "
               "max phase error (ns) | slip violations | VCTL (V) | verdict |", "|" + "---|" * 14]
     for uid in expected_units("jitter", results):
@@ -771,15 +885,89 @@ def jitter_record(results: dict, identifier: str | None = None) -> str:
         tag = PvtPoint(CORNERS[corner], float(temp), float(vdd)).corner_id
         pp, pp_mean, pp_half, rms, rms_mean, rms_half = point_interval(results, tag, "jit8_pp")
         if not pp:
-            lines.append(f"| {tag} | 0 | — | — | — | — | — | no returned realization |")
+            lines.append(f"| {tag} | 0 | — | — | — | — | — | no locked realization |")
             continue
-        verdict = ("upper bound inside" if pp_half is not None and (pp_mean + pp_half) * 1e-12 < 300e-12
-                   else "upper bound above" if pp_half is not None else "no interval")
+        verdict = allocation_verdict(pp, pp_mean, pp_half)
         lines.append(f"| {tag} | {len(pp)} | {', '.join(f'{v:.1f}' for v in pp)} | {pp_mean:.1f} | "
                      f"{'±' + format(pp_half, '.1f') if pp_half is not None else 'n/a'} | "
                      f"{rms_mean:.2f} | {'±' + format(rms_half, '.2f') if rms_half is not None else 'n/a'} | "
                      f"{verdict} |")
+    lines += injected_table(results) + comparison_table(results)
     return "\n".join(lines) + "\n"
+
+
+def allocation_verdict(values: list[float], mean: float, half: float | None) -> str:
+    """Where the interval of the mean p-p (ps) lies against the 300 ps
+    allocation; when it straddles, the realizations needed at this scatter."""
+    if half is None:
+        return "no interval"
+    if mean + half < 300:
+        return "wholly below"
+    if mean - half > 300:
+        return "wholly above"
+    s = math.sqrt(sum((v - mean) ** 2 for v in values) / (len(values) - 1))
+    needed = next((n for n in range(len(values) + 1, 10000)
+                   if T975[min(n - 2, len(T975) - 1)] * s / math.sqrt(n) < abs(mean - 300)), None)
+    return "straddles; " + (f"about {needed - len(values)} more realizations needed" if needed
+                            else "over 10000 realizations needed")
+
+
+def injected_table(results: dict) -> list[str]:
+    """What the submitted decks inject at each point, computed from the frozen
+    unit options, never from the collector's current calibration constants."""
+    calibration = results.get("calibration") or {}
+    check = calibration.get("injection_record")
+    synthesis = results.get("synthesis") or LEGACY_SYNTHESIS.get(results.get("head"), {})
+    nt, poles = synthesis.get("nt_s"), synthesis.get("fl_corners_hz")
+    split = split_noise(results)
+    white = "thermal (white)" if split else "white (total 10 MHz density, flicker included)"
+    sigma = "thermal sigma (A)" if split else "white sigma (A)"
+    lines = ["", "## Injected densities (A^2/Hz across each port)", "",
+             "Computed from the submitted units' options and source synthesis: white is `2 NT sigma^2`; "
+             "flicker is the synthesized sum of the submitted filtered sources (sample-and-hold droop "
+             "apart). " + (f"NT = {nt * 1e12:g} ps. " if nt else "The submission did not record NT. ") +
+             (f"The injected spectrum against the requested one: record `{check}`." if check else
+              "The submission did not name an injection check."), "",
+             f"| point | {white} | flicker at 1 MHz | flicker at 100 MHz | {sigma} |",
+             "|" + "---|" * 5]
+    for _, _, _, ref, _ in gen_tb.JIT_POINTS:
+        options = next((unit["options"] for uid, unit in results.get("units", {}).items()
+                        if uid.startswith(f"jit_{ref}_r") and "na" in unit.get("options", {})), None)
+        if options is None:
+            lines.append(f"| {ref} | not recorded | not recorded | not recorded | not recorded |")
+            continue
+        weights = options.get("flicker") or ()
+        flicker = ["no source" if not weights else "not recorded" if not poles else
+                   f"{gen_tb.lorentzians(weights, f, tuple(poles)):.4g}" for f in (1e6, 1e8)]
+        density = f"{2 * nt * options['na'] ** 2:.4g}" if nt else "not recorded"
+        lines.append(f"| {ref} | {density} | {flicker[0]} | {flicker[1]} | "
+                     f"{options['na']:.4g} |")
+    return lines
+
+
+def comparison_table(results: dict) -> list[str]:
+    """This run against the previous record, which injected the total 10 MHz density as white noise."""
+    path = SIM / "clk-mult-jitter" / "records" / f"{PREVIOUS_JITTER_RECORD}.json"
+    if not path.is_file() or not split_noise(results):
+        return []
+    old = json.loads(path.read_text())
+    lines = ["", f"## Against record `{PREVIOUS_JITTER_RECORD}`", "",
+             "Old: the total 10 MHz density (flicker included) injected as white noise, four "
+             "realizations per point. New: this record. Both count only L4-locked windows. The old "
+             "record is unchanged.", "",
+             "| point | old n | old mean p-p (ps) | old interval (ps) | new n | new mean p-p (ps) | "
+             "new interval (ps) | old mean rms (ps) | new mean rms (ps) |", "|" + "---|" * 9]
+    for corner, temp, vdd, ref, _ in gen_tb.JIT_POINTS:
+        def summary(source):
+            pp, rms = locked_values(source, ref, "jit8_pp"), locked_values(source, ref, "jit8_rms")
+            if not pp:
+                return ["0", "-", "-"], "-"
+            mean, half = t_interval(pp)
+            return ([str(len(pp)), f"{mean:.1f}", "n/a" if half is None else f"±{half:.1f}"],
+                    f"{sum(rms) / len(rms):.2f}" if rms else "-")
+        (a, a_rms), (b, b_rms) = summary(old), summary(results)
+        lines.append("| " + " | ".join([ref, *a, *b, a_rms, b_rms]) + " |")
+    return lines
 
 
 def collect(group: str) -> int:
@@ -788,7 +976,10 @@ def collect(group: str) -> int:
     records = SIM / experiment / "records"
     records.mkdir(parents=True, exist_ok=True)
     identifier = record_id(results["head"])
-    text = (lock_record if group == "lock" else jitter_record)(results, identifier)
+    if group == "noise":
+        identifier += "-noise"
+    writer = {"noise": noise_record, "lock": lock_record, "jitter": jitter_record}[group]
+    text = writer(results, identifier)
     # exclusive creation: a record is append-only evidence, never overwritten
     with (records / f"{identifier}.md").open("x") as out:
         out.write(text)

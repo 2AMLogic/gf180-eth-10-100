@@ -2,10 +2,10 @@
 
 - **Status**: proposed — closed-loop schematic measurements of the corrected
   pump recorded on #131 (2026-12-28): the loop locks at every measured point
-  and the M4 upper control limit holds. Missed or not shown: M6's 200 kHz
-  floor in the model at two points, and the M7 jitter allocation at ff /
-  −40 °C (see "Consequences"). The jitter figures are a white-noise
-  approximation; a thermal-only density is not yet measured (L5).
+  and the M4 upper control limit holds. Missed: M6's 200 kHz floor in the model
+  at two points. The full M7 jitter allocation is **not shown**: the
+  differential-port noise the bench injects stays under it at the four MOS
+  points, and the tail transistor's share is unbounded (#167, 2026-12-29; L5).
 - **Date**: 2026-12-28
 - **Proposed in**: issue #131. Numbered DR-0004 while proposed; renumbered
   because `main` took that number first. Run records written before then cite
@@ -33,7 +33,7 @@ closes is what decides whether that allocation holds.
 | L2 | Reference ÷2 and feedback ÷5 as transmission-gate flip-flops in 3.3 V CMOS; eight differential-to-CMOS phase buffers | 13, 20 |
 | L3 | Loop crossover 358 kHz and damping 0.99 at the nominal oscillator gain; 204 kHz / 0.71 at the slow extreme and 581 kHz / 1.33 at the fast one, inside DR-0002 M6 (linear model, sizing values; the measured values under L3 are lower) | 13 |
 | L4 | "Locked" means every pump pulse under 3.5 ns throughout the scoring window with no cycle slip inside it, with the mean clock period within 500 ppm of 8 ns and every comparison phase error within 2 ns | — |
-| L5 | The multiplier's part of row 13 is measured by injecting each delay cell's output-referred noise (white-noise approximation) across its differential port and scoring 2047 periods of the 125 MHz clock against the fitted timing grid, frequency offset reported separately | 13 |
+| L5 | The multiplier's part of row 13 is measured by injecting each delay cell's output-referred thermal noise and, separately, its flicker noise across its differential port and scoring 2047 periods of the 125 MHz clock against the fitted timing grid, frequency offset reported separately | 13 |
 
 ### L1 — Detector, pump and filter
 
@@ -260,23 +260,46 @@ Gaussian current source across its complementary outputs (PH0–PH4 through
 PH3–PH7). This is the same two-terminal port as the 1 A AC probe used in
 `.noise`. For differential transimpedance Z, injecting the input-referred
 current density Sᵢ produces a differential voltage density |Z|² Sᵢ.
-The lock deck measures the density at the locked common-mode and control
-voltage; the jitter decks inject its 10 MHz value: 3.67, 2.78, 4.47 and
-3.90 × 10⁻²⁴ A²/Hz at TT, fast-cold, slow-hot and slow-cold. (A standalone
-probe used earlier gave 3.9, 6.3, 2.6 and 3.7.)
+A noise bench (the lock bench up to its reference step, then `.noise`)
+measures the density at each point's locked common-mode and control voltage and
+splits it: flicker is the sum of the seven cell MOSFETs' `.1overf` powers,
+thermal the total less that. In noise record
+[`20261229-040455-610656c-noise`](../../sim/clk-mult-lock/records/20261229-040455-610656c-noise.md):
 
-The source holds an independent normal draw for NT = 100 ps with standard
-deviation `sqrt(Sᵢ/(2 NT))`. Its one-sided spectrum is
-`Sᵢ sinc²(π f NT)`, where sinc(x) = sin(x)/x.
+| point | total at 10 MHz (A²/Hz) | thermal (A²/Hz) | flicker at 1 MHz (A²/Hz) | flicker share at 10 MHz |
+|---|---|---|---|---|
+| tt | 3.67e-24 | 2.58e-24 | 9.94e-24 | 29.8 % |
+| ff / −40 °C / 3.63 V | 2.78e-24 | 1.98e-24 | 7.23e-24 | 28.7 % |
+| ss / 125 °C / 3.63 V | 4.47e-24 | 3.19e-24 | 1.16e-23 | 28.7 % |
+| ss / −40 °C / 2.97 V | 3.90e-24 | 2.45e-24 | 1.32e-23 | 37.3 % |
 
-**Approximation.** Sᵢ is the total density at 10 MHz, not its thermal part.
-At TT a `.noise` probe at VCTL = 1.776226 V and input common mode 2.40270 V
-attributes 29.8 % of it to the seven cell MOSFETs' flicker terms (PR #164
-review), and the source injects that share as white noise. The results are
-therefore a white-noise approximation: neither a thermal-only measurement nor
-one that includes flicker noise's spectrum, and no bound on either. Extracting
-the thermal component at each lock point and rerunning the jitter units is
-open on #131. Jitter from the driver, PCS and reference is outside this
+The split needs no fit. The per-device sum matches the reported total to
+6e-16, the thermal part is the same at 1, 10 and 100 MHz to four digits, and
+the flicker part follows `f^-0.957` to 0.33 % at 10 MHz.
+
+**Injection.** The thermal source holds an independent normal draw for
+NT = 100 ps with standard deviation `sqrt(S_th/(2 NT))`; its one-sided
+spectrum is `S_th sinc²(π f NT)`, where sinc(x) = sin(x)/x. Flicker is added
+as separate sources: per port, one seeded white current per decade through a
+one-pole low-pass (corners 10 kHz to 1 GHz), whose sum follows the measured
+power law within 10 % over 30 kHz to 300 MHz (ripple of the one-per-decade
+spacing). The check record
+[`20261229-040524-21a9cce-injection`](../../sim/clk-mult-jitter/records/20261229-040524-21a9cce-injection.md)
+compares the spectrum of the deck's own source lines with the requested one:
+measured over requested is 0.97 to 1.07 near 0.9, 10 and 98 MHz at all four
+points.
+
+**What the method leaves out.** The density is that of one cell at a balanced
+DC bias, not over the switching cycle, so upconversion through the periodic
+waveform is represented only as far as a current at the output port produces
+it. The differential port rejects the tail transistor's noise, thermal and
+flicker, which modulates the delay as control-voltage noise does; it is not
+injected. A local single-point estimate at TT (not a record) puts its effect at
+a few ps rms after the loop. No record bounds its contribution to the
+closed-loop peak-to-peak residual, and M7 allots the 0.30 ns to the whole
+oscillator, tail devices included, so the allocation is **not shown**. The
+figures below are the differential-port part only. The densities are the PDK model's, not checked
+against silicon. Jitter from the driver, PCS and reference is outside this
 measurement.
 
 The adaptive step, not the maximum timestep, sets the simulator's step count:
@@ -292,8 +315,10 @@ and so holds the bench's noise-off residual, and `floorfine` repeats it at
 131001 to 131004); the record states the mean peak-to-peak residual with the
 two-sided 95 % Student-t interval of that mean over the realizations, and
 lists the per-realization values, because the peak-to-peak residual of one
-2047-period window is itself a random variable. The noise amplitude at each
-point is the lock record's density at 10 MHz over twice the sample interval.
+2047-period window is itself a random variable. The fast-cold point has
+16 realizations (seeds 131001 to 131016), because four left its interval
+straddling the allocation. The thermal amplitude at each point is the noise
+record's thermal density over twice the sample interval.
 The ss decks run at 1e-4: at 1e-3 the six of the first launch stopped 8 to
 11 µs into the pull-in with a timestep too small at the pump output node
 ([launch record](../../sim/clk-mult-jitter/records/20261228-142714-cf6f1d0-launch.md)).
@@ -304,28 +329,33 @@ about 115 MHz at that bias and supplies context for the locked-loop result.
 The window opens at 12 µs.
 
 **Measured.** The jitter record
-[`20261228-205751-c2b27dd`](../../sim/clk-mult-jitter/records/20261228-205751-c2b27dd.md)
-returned all 20 units; every closed-loop one is in lock over its 2047-period
-window. Schematic, white-noise approximation, multiplier-only evidence:
+[`20261229-045632-21a9cce`](../../sim/clk-mult-jitter/records/20261229-045632-21a9cce.md)
+returned all 32 units; every closed-loop one is in lock over its 2047-period
+window. Schematic, multiplier-only evidence:
 
-| point | realizations | mean p-p (ps) | 95 % interval (ps) | share of row 13's 1.4 ns | against the M7 0.30 ns |
+| point | realizations | mean p-p (ps) | 95 % interval (ps) | share of row 13's 1.4 ns | differential-port part against 0.30 ns |
 |---|---|---|---|---|---|
-| tt | 4 | 203.5 | ± 46.1 | 15 % | inside (upper bound 250) |
-| ff / −40 °C / 3.63 V | 4 | 273.9 | ± 53.3 | 20 % | **not shown to hold** (upper bound 327; one realization 302.4) |
-| ss / 125 °C / 3.63 V | 4 | 153.3 | ± 26.0 | 11 % | inside (upper bound 179) |
-| ss / −40 °C / 2.97 V | 4 | 157.0 | ± 27.9 | 11 % | inside (upper bound 185) |
+| tt | 4 | 142.8 | ± 26.2 | 10 % | inside (upper bound 169) |
+| ff / −40 °C / 3.63 V | 16 | 233.2 | ± 14.7 | 17 % | inside (upper bound 248; largest realization 277.8) |
+| ss / 125 °C / 3.63 V | 4 | 136.6 | ± 15.9 | 10 % | inside (upper bound 153) |
+| ss / −40 °C / 2.97 V | 4 | 151.8 | ± 35.5 | 11 % | inside (upper bound 187) |
 
 **Method error, at TT.** The noise-off floor is 42.6 ps peak-to-peak at
 `reltol` 1e-3 (the nominal units) and 14.4 ps at 1e-4. The nominal
-realization reads 244.7 ps at 1e-3 and 245.3 ps at 1e-4 (`fine`). The floor
+realization reads 134.6 ps at 1e-3 and 137.7 ps at 1e-4 (`fine`). The floor
 was not measured at the other points. The free-running oscillator reads
-298.9 ps at its start bias, where it runs near 115 MHz.
+320.8 ps at its start bias, where it runs near 115 MHz.
 
-The earlier record of the same day,
+**Against the earlier records.** Record
+[`20261228-205751-c2b27dd`](../../sim/clk-mult-jitter/records/20261228-205751-c2b27dd.md)
+injected the total 10 MHz density, flicker included, as white noise, and read
+203.5 ± 46.1, 273.9 ± 53.3, 153.3 ± 26.0 and 157.0 ± 27.9 ps in the same
+order. The new means are lower at every point; white noise at the thermal
+density is about 30 % less power above the flicker corner, and four
+realizations leave the point-by-point differences poorly resolved. Flicker's
+own share of the new figures was not isolated. The record before that,
 [`20261228-200850-671acc1`](../../sim/clk-mult-jitter/records/20261228-200850-671acc1.md),
-ran the same netlist with the standalone probe's densities. It read 209.3,
-406.9, 122.1 and 154.2 ps in the same order, the ff excess coming from a
-density 2.3 times the one measured at the lock point.
+used a standalone probe's densities.
 
 ## Evidence
 
@@ -338,11 +368,18 @@ Records of the current design (follower pump), all from the batch fleet:
   step (L1, L3).
 - `sim/clk-mult-lock/records/20261228-203044-284724b` — the same group with
   the 0.9 V start's step at 52 µs: the lock record of this design (L1, L3).
-- `sim/clk-mult-jitter/records/20261228-205751-c2b27dd` — all 20 jitter units
-  with the measured noise densities (L5).
+- `sim/clk-mult-lock/records/20261229-040455-610656c-noise` — thermal and flicker densities at the
+  four MOS lock points (L5).
+- `sim/clk-mult-jitter/records/20261229-040524-21a9cce-injection` — injected spectrum against the requested
+  one (L5).
+- `sim/clk-mult-jitter/records/20261229-045632-21a9cce` — all 32 jitter units with thermal and
+  flicker noise injected separately: the jitter record of this design (L5).
+- `sim/clk-mult-jitter/records/20261228-205751-c2b27dd` — 20 jitter units with
+  the total 10 MHz density as white noise; superseded for the figures, kept
+  (L5).
 - `sim/clk-mult-jitter/records/20261228-200850-671acc1` — all 20 jitter units,
-  with the noise densities of the standalone probe; superseded by the record
-  with the measured densities for the figures, kept (L5).
+  with the noise densities of the standalone probe; superseded for the figures,
+  kept (L5).
 
 Records of earlier designs, not evidence for this one: the `41588ec` launches
 (see `sim/clk-mult-lock/records/20261228-042000-5e8ded8.md`), the `cf6f1d0`
@@ -363,11 +400,10 @@ lock, headroom and jitter records and the `26a3ad9` headroom record.
 - The loop locks on the schematic netlist at every point measured, the 0.9 V
   start included, and the DR-0002 M4 upper control limit holds at the four MOS
   points.
-- Row 13 is not claimed. The multiplier's part, in the white-noise
-  approximation of L5, is inside
-  the 0.30 ns that DR-0002 M7 allots at TT and both ss points. At ff / −40 °C /
-  3.63 V the mean is inside and the 95 % interval reaches 327 ps, so the
-  allocation is not shown to hold there. More realizations would settle it.
+- Row 13 is not claimed. DR-0002 M7's 0.30 ns oscillator allocation is **not
+  shown**. The differential-port noise L5 injects passes it at all four MOS
+  points (schematic); the tail transistor's noise is not injected and no record
+  bounds it.
 - **Missed in the linear model: DR-0002 M6's 200 kHz floor**, with the source
   current, at the slow gain extreme (187 kHz) and at res_ff (197 kHz). The
   sink current gives 213 and 221 kHz. The buffered gain is lower than the
@@ -381,6 +417,6 @@ lock, headroom and jitter records and the `26a3ad9` headroom record.
 - The follower adds two tails of about 10 µA each; the loop's measured supply
   current is 0.8 to 1.6 mA.
 - Open: layout, mismatch Monte Carlo for the phase spacing, the pump and the
-  follower's offset, xschem capture and `klt netlist` export, the thermal-only
-  noise calibration and rerun, flicker noise,
-  and the jitter the driver, the PCS and the reference clock add.
+  follower's offset, xschem capture and `klt netlist` export, the tail
+  transistor's noise in the jitter bench, and the jitter the driver, the PCS and the
+  reference clock add.

@@ -307,15 +307,27 @@ module eth_rmii #(
       .dout(tx100_head), .empty(tx100_empty), .tail(tx100_tail), .count(tx100_count)
   );
 
-  wire [1:0] tx100_kind = tx100_head[5:4];
   reg        t100_in_frame;
   reg        tx100_uf;
 
   // The first nibble waits for TX100_START nibbles, or for the whole frame.
   wire t100_start_ok = (tx100_count >= TX100_START) || (tx100_tail[5:4] == K_END);
-  wire t100_take = !tx100_empty && (t100_in_frame
-                                    ? ((tx100_kind == K_DATA) || (tx100_kind == K_END))
-                                    : ((tx100_kind != K_DATA) || t100_start_ok));
+
+  // The buffer's status is registered before it is acted on, to close
+  // 125 MHz (issue #166). Entries leave only at tx_ready, one line clock in
+  // five, so the registered head is the present head there; an entry that
+  // arrives is seen one line clock later.
+  reg       t100_empty_q, t100_start_q;
+  reg [5:0] t100_head_q;
+  always @(posedge line_clk) begin
+    t100_empty_q <= !rst_n || tx100_empty;
+    t100_start_q <= t100_start_ok;
+    t100_head_q  <= tx100_head;
+  end
+  wire [1:0] t100_kind = t100_head_q[5:4];
+  wire t100_take = !t100_empty_q && (t100_in_frame
+                                     ? ((t100_kind == K_DATA) || (t100_kind == K_END))
+                                     : ((t100_kind != K_DATA) || t100_start_q));
 
   always @(posedge line_clk) begin
     if (!rst_n) begin
@@ -328,17 +340,17 @@ module eth_rmii #(
       // tx_nibble; the next nibble is loaded here for the interval after.
       if (tx_ready) begin
         if (t100_in_frame) begin
-          if (!tx100_empty && (tx100_kind == K_DATA)) begin
-            tx_nibble <= tx100_head[3:0];
+          if (!t100_empty_q && (t100_kind == K_DATA)) begin
+            tx_nibble <= t100_head_q[3:0];
             tx_valid  <= 1'b1;
           end else begin
             tx_valid <= 1'b0;
-            if (tx100_empty) tx100_uf <= 1'b1;
+            if (t100_empty_q) tx100_uf <= 1'b1;
             t100_in_frame <= 1'b0;
           end
         end else begin
-          if (!tx100_empty && (tx100_kind == K_DATA) && t100_start_ok) begin
-            tx_nibble     <= tx100_head[3:0];
+          if (!t100_empty_q && (t100_kind == K_DATA) && t100_start_q) begin
+            tx_nibble     <= t100_head_q[3:0];
             tx_valid      <= 1'b1;
             t100_in_frame <= 1'b1;
           end else begin
@@ -359,13 +371,13 @@ module eth_rmii #(
   reg [2:0] rx100_count_held;
   reg       rx100_bad, rx100_draining, rx100_bad_end;
   reg [1:0] rx100_skip;
-  wire      rx100_full;
+  wire      rx100_crowded;
   wire      rx100_close = rx_eop || (rx_error && !rx_in_frame);
   wire      rx100_no_payload = (rx100_count_held <= {1'b0, rx_end_skip});
   wire      rx100_empty_error = rx100_close && rx_error && rx100_no_payload;
   wire      rx100_invalid = rx100_bad || !rx_valid;
   wire      rx100_shift = rx_group_valid && !rx100_close;
-  wire      rx100_drain = rx100_draining && !rx100_full;
+  wire      rx100_drain = rx100_draining && !rx100_crowded;
   wire      rx100_last = rx100_draining && (rx100_count_held == {1'b0, rx100_skip} + 3'd1);
   wire [1:0] rx100_oldest_index = rx100_count_held[1:0] - 2'd1;
   wire [4:0] rx100_oldest = rx100_history[rx100_oldest_index];
@@ -375,6 +387,16 @@ module eth_rmii #(
   wire [5:0] rx100_din = rx100_empty_error ? {2'b11, 4'h5} :
                           {rx100_last, rx100_oldest[4] || rx100_flip,
                           rx100_oldest[3:0] ^ {3'b0, rx100_flip}};
+
+  // The entry is registered on its way into the buffer, to close 125 MHz
+  // (issue #166). The buffer sees it one line clock later, so the drain
+  // waits on `crowded`, which leaves room for the entry in flight.
+  reg       rx100_push_q;
+  reg [5:0] rx100_din_q;
+  always @(posedge line_clk) begin
+    rx100_push_q <= rst_n && rx100_push;
+    rx100_din_q  <= rx100_din;
+  end
 
   integer h;
   always @(posedge line_clk) begin
@@ -408,8 +430,8 @@ module eth_rmii #(
   wire       rx100_empty, rx100_overflow, rx100_pop;
 
   eth_rmii_fifo #(.WIDTH(6), .DEPTH(RX100_DEPTH)) u_rx100 (
-      .wclk(line_clk), .wrst_n(rst_n), .push(rx100_push), .din(rx100_din),
-      .full(rx100_full), .overflow(rx100_overflow),
+      .wclk(line_clk), .wrst_n(rst_n), .push(rx100_push_q), .din(rx100_din_q),
+      .full(), .crowded(rx100_crowded), .overflow(rx100_overflow),
       .rclk(ref_clk), .rrst_n(rst_n), .pop(rx100_pop),
       .dout(rx100_head), .empty(rx100_empty), .tail(rx100_tail), .count(rx100_count)
   );
@@ -439,7 +461,7 @@ module eth_rmii #(
   reg rx100_pending;
   reg [1:0] rx100_pending_s;
   always @(posedge line_clk)
-    rx100_pending <= rst_n && (rx100_count_held != 0);
+    rx100_pending <= rst_n && ((rx100_count_held != 0) || rx100_push_q);
   always @(posedge ref_clk)
     rx100_pending_s <= rst_n ? {rx100_pending_s[0], rx100_pending} : 2'b00;
 
@@ -805,6 +827,7 @@ module eth_rmii_fifo #(
     input  wire                   push,
     input  wire [WIDTH-1:0]       din,
     output wire                   full,
+    output reg                    crowded,   // at the last wclk edge, under three free
     output reg                    overflow,
     input  wire                   rclk,
     input  wire                   rrst_n,
@@ -839,16 +862,21 @@ module eth_rmii_fifo #(
     end
   endfunction
 
-  wire [AW:0] rbin_sync = bin_of(rgray_s2);   // the read pointer, as the write side sees it
   wire [AW:0] wbin_sync = bin_of(wgray_s2);   // the write pointer, as the read side sees it
-  // Pointer distances are modulo twice the capacity, including after wrap.
-  wire [AW:0] wr_count  = wbin - rbin_sync;
   wire [AW:0] wr_en     = push && !full;
   wire [AW:0] wbin_next = wbin + wr_en;
   wire [AW:0] rbin_next = rbin + pop;
 
-  assign full  = (wr_count == CAPACITY);
-  assign empty = (wbin_sync == rbin);
+  // Full and empty compare the Gray pointers directly, without decoding them
+  // first (issue #166): full is a distance of DEPTH, which in Gray code is
+  // the other pointer with its top two bits inverted.
+  localparam [AW:0] FULL_GRAY = CAPACITY | (CAPACITY >> 1);
+  assign full  = ((wgray ^ rgray_s2) == FULL_GRAY);
+  // Sized to the pointers, so the distance wraps with them.
+  localparam [AW:0] CROWDED_ABOVE = DEPTH - 3;
+  wire [AW:0] wr_count = wbin - bin_of(rgray_s2);
+  assign empty = (wgray_s2 == rgray);
+  // Pointer distances are modulo twice the capacity, including after wrap.
   assign count = wbin_sync - rbin;
   assign dout  = mem[rbin[AW-1:0]];
   assign tail  = mem[wbin_sync[AW-1:0] - 1'b1];
@@ -860,7 +888,9 @@ module eth_rmii_fifo #(
       rgray_s1  <= 0;
       rgray_s2  <= 0;
       overflow  <= 1'b0;
+      crowded   <= 1'b0;
     end else begin
+      crowded <= (wr_count > CROWDED_ABOVE);
       wbin  <= wbin_next;
       wgray <= gray_of(wbin_next);
       rgray_s1 <= rgray;

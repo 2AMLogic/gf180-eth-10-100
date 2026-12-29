@@ -4,7 +4,7 @@ import cmath
 import itertools
 import math
 from bisect import bisect_right
-from collections import Counter
+from collections import Counter, deque
 
 import cocotb
 import pcs_line_model as pcs
@@ -26,6 +26,11 @@ A = 1 / 16
 BANDWIDTH = round(125e6 * math.acos(1 - A**2 / (2 * (1 - A))) / math.tau)
 GRID = sorted([scale * 10**d for d in range(3, 7) for scale in (1, 2, 5)] + [10**7, BANDWIDTH])
 RATES = (-100, 100)
+#: line_clk cycles the receive pipeline adds (issue #166): outputs for the
+#: symbols registered at one edge appear this many edges later than they did
+#: with the single-cycle receiver. Every output is compared cycle for cycle
+#: at this offset, so a different latency fails the bench.
+RX_LATENCY = 2
 
 
 def idle_states():
@@ -40,7 +45,9 @@ IDLE_STATES = list(idle_states())
 
 
 async def clock_words(dut, tx, freeze):
-    """Yield the local clock number and the CDR outputs just consumed by RX."""
+    """Yield, for each local clock, the number of the word the receiver's
+    outputs now answer, the CDR outputs it took for it, the descrambler state
+    after it and the number of the clock now ending."""
     dut.clk.value = 0
     dut.freeze.value = int(freeze)
     dut.rst_n.value = 0
@@ -54,8 +61,11 @@ async def clock_words(dut, tx, freeze):
     dut.rst_n.value = 1
 
     pick = None
-    # At the end of word w the receiver consumes the CDR register for w-1.
-    for w, word in enumerate(itertools.chain(tx.words(), [0])):
+    pending = deque()
+    # At the end of word w the receiver takes the CDR register for w-1. Its
+    # descrambler has advanced over it one edge later, and its outputs answer
+    # it RX_LATENCY edges later.
+    for w, word in enumerate(itertools.chain(tx.words(), [0] * (1 + RX_LATENCY))):
         dut.samples.value = word
         await half
         count = int(dut.count.value)
@@ -71,7 +81,12 @@ async def clock_words(dut, tx, freeze):
         assert count == {(0, 7): 2, (7, 0): 0}.get((phase, pick), 1)
         if freeze:
             assert phase == 4 and count == 1
-        yield w, count, phase, levels
+        pending.append([w, count, phase, levels])
+        if len(pending) > 1:
+            pending[-2].append(int(dut.receiver.lfsr_q.value))
+        if len(pending) > RX_LATENCY:
+            word_number, count, phase, levels, lfsr = pending.popleft()
+            yield word_number, count, phase, levels, lfsr, w
 
 
 async def exercise(
@@ -90,13 +105,13 @@ async def exercise(
     omega = math.tau * hz * 1e-9
     periods = math.floor((len(tx.levels) - JITTER_START) * tx.period * hz * 1e-9)
 
-    async for w, count, phase, levels in clock_words(dut, tx, freeze):
+    async for w, count, phase, levels, lfsr, now in clock_words(dut, tx, freeze):
         locked = int(dut.rx_locked.value)
         if locked_at is None:
             if not locked:
                 assert not (dut.rx_valid.value or dut.rx_eop.value or dut.rx_error.value)
                 continue
-            locked_at = (w + 1) * 8 - offset
+            locked_at = (now + 1) * 8 - offset
             assert locked_at <= 10_000
             assert count
         lost += not locked
@@ -118,7 +133,7 @@ async def exercise(
             in_frame = event & IN_FRAME
             expected |= event & ~IN_FRAME
             if i == PROBE_END - 1:
-                probe_at = (w + 1) * 8 - offset
+                probe_at = (now + 1) * 8 - offset
             if i >= JITTER_START:
                 margin = min(margin, t - tx.times[i], tx.times[i + 1] - t)
                 angle = omega * (i - JITTER_START) * tx.period
@@ -128,7 +143,7 @@ async def exercise(
                     samples += 1
 
         if last_ui < IDLE_UI:
-            assert int(dut.receiver.lfsr_q.value) == IDLE_STATES[last_ui]
+            assert lfsr == IDLE_STATES[last_ui]
         valid = int(dut.rx_valid.value)
         eop = int(dut.rx_eop.value)
         data = VALID | int(dut.rx_nibble.value) if valid else 0

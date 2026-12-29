@@ -125,6 +125,27 @@ def test_a_non_monotonic_sweep_is_reported_and_selects_no_code():
     assert row(lines, "irx from the op bench's sweep, uA")[2] == "n/a"
 
 
+def test_row10_removal_is_claimed_only_when_the_real_bias_ff_and_ss_sweeps_ran_and_passed():
+    at = sorted({(p.temp_c, p.vdd) for p in campaign.points()})
+    sweep = {"monotonic": True, "code": 5, "i100_at_code": 2.4e-3}
+    cal = {c: {"experiment": "bias-gen-op", "status": "ok", "point": {"corner": c, "temp_c": campaign.TYP[1], "vdd": campaign.TYP[2]},
+               "rtrim_sweep": sweep} for c in ("ff", "ss")}
+
+    def trim(corner, temp, vdd, ok=True, code=5):
+        return {"experiment": campaign.TRIM_BENCHES["real"], "point": {"corner": corner, "temp_c": temp, "vdd": vdd},
+                "params": {"rtrim": code}, "trim": {m: {"passed": ok} for m in ("100", "10")}}
+
+    def claim(rows):
+        return campaign.removal_claim({**cal, **{str(i): r for i, r in enumerate(rows)}}, 1.03, True)
+
+    whole = [trim(c, *p) for c in ("ff", "ss") for p in at]
+    assert "misses are removed" in claim(whole)
+    for short in ([], whole[:-1], whole[:-1] + [trim("ss", *at[-1], code=0)]):
+        assert "pending" in claim(short) and "are removed" not in claim(short)
+    assert "still miss at ss" in claim(whole[:-1] + [trim("ss", *at[-1], ok=False)])
+    assert "outside" in campaign.removal_claim({}, 1.2, True)
+
+
 def test_the_outputs_are_unit_ratios_of_the_master():
     top = instances()
     units = {name: int(next(w for w in words if w.startswith("m="))[2:]) for name, words in top.items()
