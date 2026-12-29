@@ -54,7 +54,7 @@ import rmii_model as model
 import cocotb
 from cocotb.clock import Clock
 from cocotb.handle import Logic
-from cocotb.triggers import FallingEdge, RisingEdge, Timer
+from cocotb.triggers import FallingEdge, ReadOnly, RisingEdge, Timer
 from cocotb.utils import get_sim_time
 
 #: REF_CLK 50 MHz; the line clock 125 MHz and the 10BASE-T clock 100 MHz.
@@ -633,6 +633,23 @@ async def test_interrupted_provisioning_and_reset_clear_the_committed_state(dut)
     assert await a.read(TRIM) == ST_REF_READY and codes(b, "a") == (0, 0), "register 0's reset did not clear the committed state"
     assert await a.read(0) == BMCR_AN, "register 0 did not return to its reset value"
     driver_off(b, "a", "register 0's reset")
+
+
+@cocotb.test()
+async def test_a_one_edge_reset_reaches_the_cdr_with_the_rmii_writer(dut):
+    """rst_n held across a single line_clk edge: the CDR, and the receiver
+    it holds, are in reset for that edge, the one that resets the RMII
+    receive writer. A later reset would leave a pre-reset group on the
+    receiver's outputs for the released writer to queue."""
+    b = Phy(dut)
+    await b.start()
+    await FallingEdge(dut.line_clk)
+    for level in (0, 1):
+        dut.rst_n.value = level
+        await ReadOnly()
+        for side in (dut.u_a, dut.u_b):
+            assert int(side.u_cdr.rst_n.value) == level, f"the CDR reset is not {level} with rst_n"
+        await FallingEdge(dut.line_clk)
 
 
 @cocotb.test()
