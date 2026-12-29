@@ -298,6 +298,7 @@ module eth_rmii #(
   // ---------------------------------------------------------------- TX 100 Mb/s (line_clk)
   wire [5:0] tx100_head, tx100_tail;
   wire       tx100_full, tx100_empty;
+  wire       t100_short;       // under TX100_START entries
   reg        tx100_pop;
 
   eth_rmii_fifo #(.WIDTH(6), .DEPTH(TX100_DEPTH), .MARK(TX100_START)) u_tx100 (
@@ -311,7 +312,6 @@ module eth_rmii #(
   reg        tx100_uf;
 
   // The first nibble waits for TX100_START nibbles, or for the whole frame.
-  wire t100_short;                       // under TX100_START entries
   wire t100_filled = !t100_short;
   wire t100_whole  = (tx100_tail[5:4] == K_END);
 
