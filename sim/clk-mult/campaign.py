@@ -76,6 +76,8 @@ POINT_REALIZATIONS = {"ff_-40c_3.63v": 16}
 UNITS_PER_JOB = {"noise": 4, "lock": 6, "jitter": 7}
 PDKT = {"tt": "typical", "ff": "ff", "ss": "ss", "res_ff": "typical", "res_ss": "typical",
         "mimcap_ff": "typical", "mimcap_ss": "typical"}
+#: The committed check of the injected spectrum (noise_check.py).
+INJECTION_RECORD = "20261229-040524-21a9cce-injection"
 #: The jitter record the comparison section reads (the total density, injected as white).
 PREVIOUS_JITTER_RECORD = "20261228-205751-c2b27dd"
 #: reltol of the jitter decks by MOS family; the others take the nominal one.
@@ -862,6 +864,16 @@ def allocation_verdict(values: list[float], mean: float, half: float | None) -> 
 
 def injected_table() -> list[str]:
     lines = ["", "## Injected densities (A^2/Hz across each port)", "",
+             "Split: `.noise` of the delay cell at each lock point's VCTL and input common mode; "
+             "flicker is the sum of the seven MOSFETs' `.1overf` powers referred to the port, thermal "
+             "the total less that (no fit). Flicker is not dropped: it is injected as its own sources, "
+             "with the power law `S_fl(1 MHz) (f/1 MHz)^-alpha`. Errors, from noise record "
+             f"`{gen_tb.NOISE_RECORD}`: the per-device sum matches the total to 6e-16; thermal is the "
+             "same at 1, 10 and 100 MHz to the four digits shown; the power law is within 0.33 % of "
+             "the simulated flicker at 10 MHz; the one-filter-per-decade synthesis departs from the "
+             f"law by up to 10 % over {gen_tb.FL_BAND[0]:g} to {gen_tb.FL_BAND[1]:g} Hz. The injected "
+             f"spectrum against the requested one: record `{INJECTION_RECORD}`. The PDK's noise model "
+             "itself has no stated error and is not checked against silicon.", "",
              "| point | thermal (white) | flicker at 1 MHz | alpha | thermal sigma (A) |", "|" + "---|" * 5]
     for corner, temp, vdd, ref, _ in gen_tb.JIT_POINTS:
         s_1m, s_100m = gen_tb.S_FL_LOCK[ref]
