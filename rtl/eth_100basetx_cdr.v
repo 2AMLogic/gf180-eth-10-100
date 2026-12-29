@@ -63,24 +63,32 @@ module eth_100basetx_cdr (
   wire [2:0] pick = estimate[8:6];
   // How many symbols the word just registered holds follows from the pick it
   // was taken with and the pick that followed, both registers, so the count
-  // is decoded here and not behind the phase adder.
-  reg [2:0] last_pick;
+  // is decoded here and not behind the phase adder. The decode has its own
+  // copy of the pick, and flags for the two previous picks that matter: the
+  // estimate's own bits also drive the sample multiplexer, too much load for
+  // the path into the receiver (issue #166).
+  (* keep *) reg [2:0] count_pick;
+  reg       last_was_0, last_was_7;
   reg       live;   // a word has been registered since reset
-  wire take_two = (last_pick == 0 && pick == 7);
-  wire skip_word = (last_pick == 7 && pick == 0);
+  wire take_two = last_was_0 && (count_pick == 7);
+  wire skip_word = last_was_7 && (count_pick == 0);
   wire [1:0] count = !live ? 2'd0 : take_two ? 2'd2 : skip_word ? 2'd0 : 2'd1;
   reg [3:0] levels;
   always @(posedge clk) begin
     if (!rst_n) begin
       previous  <= 2'b00;
       estimate  <= {3'd4, 6'd32};
-      last_pick <= 3'd4;
+      count_pick <= 3'd4;
+      last_was_0 <= 1'b0;
+      last_was_7 <= 1'b0;
       live      <= 1'b0;
       levels    <= 4'd0;
     end else begin
       previous  <= samples[15:14];
       estimate  <= next_estimate;
-      last_pick <= pick;
+      count_pick <= next_estimate[8:6];
+      last_was_0 <= (count_pick == 0);
+      last_was_7 <= (count_pick == 7);
       live      <= 1'b1;
       levels    <= {samples[15:14], samples[2*pick +: 2]};
     end

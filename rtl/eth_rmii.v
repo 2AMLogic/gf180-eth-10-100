@@ -311,20 +311,23 @@ module eth_rmii #(
   reg        tx100_uf;
 
   // The first nibble waits for TX100_START nibbles, or for the whole frame.
-  wire t100_start_ok = (tx100_count >= TX100_START) || (tx100_tail[5:4] == K_END);
+  wire t100_filled = (tx100_count >= TX100_START);
+  wire t100_whole  = (tx100_tail[5:4] == K_END);
 
   // The buffer's status is registered before it is acted on, to close
   // 125 MHz (issue #166). Entries leave only at tx_ready, one line clock in
   // five, so the registered head is the present head there; an entry that
   // arrives is seen one line clock later.
-  reg       t100_empty_q, t100_start_q;
+  reg       t100_empty_q, t100_filled_q, t100_whole_q;
   reg [5:0] t100_head_q;
   always @(posedge line_clk) begin
     t100_empty_q <= !rst_n || tx100_empty;
-    t100_start_q <= t100_start_ok;
+    t100_filled_q <= t100_filled;
+    t100_whole_q <= t100_whole;
     t100_head_q  <= tx100_head;
   end
   wire [1:0] t100_kind = t100_head_q[5:4];
+  wire       t100_start_q = t100_filled_q || t100_whole_q;
   wire t100_take = !t100_empty_q && (t100_in_frame
                                      ? ((t100_kind == K_DATA) || (t100_kind == K_END))
                                      : ((t100_kind != K_DATA) || t100_start_q));
@@ -863,9 +866,11 @@ module eth_rmii_fifo #(
   endfunction
 
   wire [AW:0] wbin_sync = bin_of(wgray_s2);   // the write pointer, as the read side sees it
-  wire [AW:0] wr_en     = push && !full;
-  wire [AW:0] wbin_next = wbin + wr_en;
-  wire [AW:0] rbin_next = rbin + pop;
+  wire        wr_en     = push && !full;
+  // Both pointers' next values are formed ahead, so push and pop, which
+  // arrive late, only select between them (issue #166).
+  wire [AW:0] wbin_up = wbin + 1'b1;
+  wire [AW:0] rbin_up = rbin + 1'b1;
 
   // Full and empty compare the Gray pointers directly, without decoding them
   // first (issue #166): full is a distance of DEPTH, which in Gray code is
@@ -891,8 +896,10 @@ module eth_rmii_fifo #(
       crowded   <= 1'b0;
     end else begin
       crowded <= (wr_count > CROWDED_ABOVE);
-      wbin  <= wbin_next;
-      wgray <= gray_of(wbin_next);
+      if (wr_en) begin
+        wbin  <= wbin_up;
+        wgray <= gray_of(wbin_up);
+      end
       rgray_s1 <= rgray;
       rgray_s2 <= rgray_s1;
       if (wr_en) mem[wbin[AW-1:0]] <= din;
@@ -907,8 +914,10 @@ module eth_rmii_fifo #(
       wgray_s1  <= 0;
       wgray_s2  <= 0;
     end else begin
-      rbin  <= rbin_next;
-      rgray <= gray_of(rbin_next);
+      if (pop) begin
+        rbin  <= rbin_up;
+        rgray <= gray_of(rbin_up);
+      end
       wgray_s1 <= wgray;
       wgray_s2 <= wgray_s1;
     end

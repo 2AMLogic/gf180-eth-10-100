@@ -136,6 +136,10 @@ Verilog sources.
   delay; row 22 cites the 88-bit descrambler window, and the lock indication
   still asserts inside it; row 5 bounds RMII pin timing against REF_CLK.
 
+  The later restructuring of the framing stage, the descrambler's IDLE
+  tests, the CDR's symbol count and the FIFO pointers adds no latency:
+  every output keeps the cycle described above.
+
   `line_clk` does not yet close at `ss_125C_3v00`; the latest STA record
   under `flow/records/` lists the remaining paths.
 - `eth_100basetx_line.v` -- the 100BASE-TX line-coding chain of the IEEE 802.3
