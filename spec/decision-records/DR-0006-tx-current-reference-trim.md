@@ -75,8 +75,8 @@ The trim needs two properties.
   ratio is 0.8 to 1.2; reserving ±2 % for the bandgap's untrimmed spread and a
   few per cent for geometry gives 19 kΩ to 32 kΩ. The string covers 18.4 kΩ
   (code 31) to 31.96 kΩ (code 0). On the grid the typical case sits at code
-  18, `ff` at 5 and `ss` at 26 or 27, so four codes are spare at the low end
-  and four at the high end beyond the corner extremes.
+  18, `ff` and `res_ff` at 5 and 4, `ss` and `res_ss` at 27 and 28, so four
+  or five codes are spare at each end beyond the corner extremes.
 - **Resolution.** Around nominal the step is 1.6 to 1.8 % of current, so the
   residual after choosing the code is within ±0.9 %. The driver's largest step
   at nominal is 1.53 to 1.55 % against the 1.6 % limit (3 % of headroom), so
