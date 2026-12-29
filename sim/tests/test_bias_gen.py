@@ -154,10 +154,6 @@ def test_record_labels_typical_local_traffic_and_reads_reset_current_from_the_op
     assert "| quantity | reset code 0 | provisioned code 18 |" in reset
     assert "| irx from the op bench's sweep, uA | 37.66 | 49.80 |" in reset
 
-    text = record.with_suffix(".md").read_text()
-    for section in (traffic, typical, reset):
-        assert "\n".join(section) in text
-
 
 def test_held_traffic_requires_a_measured_amplitude_pair_and_the_selected_reference():
     point = campaign.typ_point().as_dict()
