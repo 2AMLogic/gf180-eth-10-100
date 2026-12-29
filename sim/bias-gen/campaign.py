@@ -716,14 +716,15 @@ def traffic_lines(units: dict[str, dict]) -> list[str]:
     if not rows:
         return ["", "## Rows 9, 11, 12 and 14 with the real bias generator on the held codes over M81", "", "No traffic unit returned measurements."]
     L = ["", "## Rows 9, 11, 12 and 14 with the real bias generator on the held codes over M81", "",
-         "Each unit at its process case's TX code (27 C / 3.30 V, from the trim sweep) and reference code. Pass counts over the nine temperature-supply points; every miss is listed with its failures.", "",
+         "Each unit at its process case's TX code (27 C / 3.30 V, from the trim sweep) and reference code. Pass counts over the nine temperature-supply points; every miss is listed with its failures. A unit marked `local` is a single-unit debug run on the dispatch host, not fleet evidence.", "",
          "| bench | corner | row | pass / run | misses |", "|---|---|---|---|---|"]
     for bench, exp in M81_TRAFFIC.items():
         for row in (("row9", "row11", "row12") if bench == "mlt3" else ("row14",)):
             for corner in [c.name for c in resolve_corners(["m81"])]:
                 us = [u for u in rows if u["experiment"] == exp and u["point"]["corner"] == corner and row in u]
                 miss = [f"{u['point']['temp_c']:g} C / {u['point']['vdd']:g} V ({'; '.join(u[row]['failures'])})" for u in us if not u[row]["passed"]]
-                L.append(f"| {bench} | {corner} | {row} | {sum(u[row]['passed'] for u in us)} / {len(us)} | {'; '.join(miss) if miss else 'none'} |")
+                local = sum(u["status"] == "local" for u in us)
+                L.append(f"| {bench} | {corner} | {row} | {sum(u[row]['passed'] for u in us)} / {len(us)}{f' ({local} local)' if local else ''} | {'; '.join(miss) if miss else 'none'} |")
     return L
 
 
