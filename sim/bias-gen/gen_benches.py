@@ -258,11 +258,10 @@ def rx_benches(sim: Path) -> None:
         real += [f"Xbias_{t} bvdd 0 vref mode10bias i100_{t} i10_{t} ibias_{t} " + " ".join(rtrim_sources(f"_{t}")[1]) + " bias_gen" for t in tags]
         real += [line for t in tags for line in rtrim_sources(f"_{t}")[0]]
         real += [f"Vl100_{t} i100_{t} 0 1.4" for t in tags]
-        params = {**params, "rtrim": 0}
         write(sim, f"bias-rx-{kind}", f"RX {kind} bench with the real bias generator on every instance's ibias (issue #65).",
               real, [BANDGAP, BIAS, RXDUT] if kind == "ac" else
               ["../../models/transformer_ct.spice", "../../models/ref_network.spice", "../../models/thevenin_launch.spice", BANDGAP, BIAS, RXDUT],
-              analyses, measure, params)
+              analyses, measure, {**params, "rtrim": 0})
         ideal = [re.sub(r" ibias_\w+ eth_rx_fe$", " eth_rx_fe", x) for x in lines if not x.startswith("Iib_")]
         ideal_measure = {k: v for k, v in measure.items() if not k.startswith("i_tail")}
         write(sim, f"bias-rx-{kind}-ideal", f"RX {kind} bench against the frozen netlist with ideal tail sources (issue #65 comparison).",
