@@ -263,13 +263,13 @@ each length, and every code fails at 100 m (their eyes differ).
 
 ## Bias generator (issue #65)
 
-- `bias_gen.sch` -- ports `avdd vss vref mode10 iref100 iref10 irx`. An OTA
-  drives a cascoded `pfet_03v3` master until the voltage across `RREF`
-  (`ppolyf_u`, 2 um x 133.5 um) equals `vref`, so the unit current is
-  `vref / R` = 50 uA and the reference sees one MOS gate. Outputs are unit
-  ratios: 48 (`iref100`, 2.4 mA), 120 (`iref10`, 6.0 mA), 1 (`irx`, 50 uA).
-  `mode10` puts the unused output's cascode gate at `avdd`. The OTA tail has its
-  own resistor, so the loop has no self-biased zero-current state.
+- `bias_gen.sch` -- ports `avdd vss vref mode10 iref100 iref10 irx
+  rtrim0..rtrim4`. An OTA drives a cascoded `pfet_03v3` master until the
+  voltage across `RREF` equals `vref`, so the unit current is `vref / R` =
+  50 uA and the reference sees one MOS gate. Outputs are unit ratios: 48
+  (`iref100`, 2.4 mA), 120 (`iref10`, 6.0 mA), 1 (`irx`, 50 uA). `mode10`
+  puts the unused output's cascode gate at `avdd`. The OTA tail has its own
+  resistor, so the loop has no self-biased zero-current state.
 - The reference is the sibling `gf180-bandgap`, pinned in `reuse.lock.json`
   (DR-0001 D12). The upstream netlist is committed verbatim under
   `third_party/`; `gen_bandgap_include.py` derives the includable
@@ -283,8 +283,19 @@ each length, and every code fails at 100 m (their eyes differ).
   issue #132). DR-0001 D8 lets a resistor set an absolute value only behind
   the TX trim; row 10's 64-code ladder graded around nominal admits about
   1.15x of unit-current spread, so the TX line driver's row 10 at its ff and
-  ss points with this generator is a decision on the reference (a trim of
-  RREF, or row 10 read as D8 sizes it), not a sizing of this loop.
+  ss points with the untrimmed generator is a decision on the reference, not
+  a sizing of this loop.
+- `RREF` is therefore trimmed on chip (issue #155, DR-0006): an 18.4 kohm
+  `ppolyf_u` base (2 um x 102 um) in series with five binary-weighted
+  segments (437.5 ohm x 1 / 2 / 4 / 8 / 16, 2 um wide, 2.09 to 38.6 um
+  long), each shorted by a `nfet_03v3` shunt (40 um / 0.3 um) on its bit of
+  the 5-bit code `rtrim`. A high bit shorts its segment, so the current rises
+  monotonically with the code from 0.75x nominal (code 0, every segment in)
+  to 1.31x (code 31) at the typical sheet; one code per process case, chosen
+  at 27 C / 3.30 V as the one nearest 2.4 mA and held (18 at tt, 5 at ff, 27
+  at ss in the op bench), brings `iref100` within a half step of nominal
+  everywhere. `rtrim` resets to 0, the lowest current. Every bench drives the
+  bits from one harness parameter, `rtrim`; the loop itself is unchanged.
 - Regenerate with `python3 gen_bias_gen.py`, then the `klt netlist` commands
   above on `bias_gen.sch`, output `netlist/bias_gen.spice`.
 - Evidence: `sim/bias-gen/records/` (benches `sim/bias-*/`, run with

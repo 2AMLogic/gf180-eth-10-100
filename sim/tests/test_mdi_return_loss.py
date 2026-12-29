@@ -57,7 +57,8 @@ def test_the_bias_comes_from_the_generator_and_the_bandgap():
     for net in "ab":
         assert f"X{net}bg {net}_bvdd vss {net}_vref bandgap_top" in fragment
         assert (f"X{net}bias {net}_bvdd vss {net}_vref mode10 {net}_iref100 {net}_iref10 "
-                f"{net}_ibias bias_gen") in fragment
+                f"{net}_ibias {net}_rt0 {net}_rt1 {net}_rt2 {net}_rt3 {net}_rt4 bias_gen") in fragment
+        assert f"V{net}rt4 {net}_rt4 0 {{vdd_val}}" in fragment and f"V{net}rt0 {net}_rt0 0 0" in fragment, "the tt reference code 18"
         assert f"+0.225'" in fragment and f"-0.225'" in fragment
     assert "0.06" not in fragment
     assert "vrefp/vrefn = equalizer CM +/- 0.225 V" in tb.evidence.extra["ideal_elements"]

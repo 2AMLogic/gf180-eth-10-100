@@ -20,7 +20,9 @@
   "corners": [
     "m81"
   ],
-  "params": {},
+  "params": {
+    "rtrim": 0
+  },
   "analyses": [
     "tran 0.1u 500u",
     "meas tran f100 find i(vi100) at=399u",

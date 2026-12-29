@@ -19,7 +19,9 @@
   "corners": [
     "m81"
   ],
-  "params": {},
+  "params": {
+    "rtrim": 0
+  },
   "analyses": [
     "op",
     "ac lin 4000 50k 200meg",

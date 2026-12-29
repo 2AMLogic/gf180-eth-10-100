@@ -11,7 +11,12 @@
   sim/bias-rx-{ac,term}-ideal/  the same against the frozen ideal-source netlist
 
 The loads are the real consumers: the TX driver's reference diodes and the
-RX front end's ``ibias`` diode. Generated, never edited by hand:
+RX front end's ``ibias`` diode.
+
+The generator's reference trim (issue #155): every real-bias bench drives the
+five ``rtrim`` bits from one harness parameter ``rtrim`` (a code, 0 until a
+campaign provisions it), and the op bench additionally runs all 32 codes so one unit per process case calibrates the code (one operating point
+per code). Generated, never edited by hand:
 
     python3 sim/bias-gen/gen_benches.py
 """
@@ -41,6 +46,19 @@ GENERATOR = [
     "* are design/bias_gen.sch's. Vbvdd supplies those two alone.",
     "Xbg bvdd 0 vref bandgap_top",
 ]
+#: The reference trim (issue #155, design/gen_bias_gen.py): the five bit
+#: inputs of bias_gen, decoded from the harness parameter ``rtrim`` by voltage
+#: sources at vdd_val, in the subcircuit's port order rtrim0 .. rtrim4.
+RT_BITS = 5
+
+
+def rtrim_sources(tag: str = "") -> tuple[list[str], list[str]]:
+    """``(lines, nodes)``: one voltage source per bit decoding ``rtrim``, and
+    the bit nodes in bias_gen's port order (rtrim0 first)."""
+    nodes = [f"rt{k}{tag}" for k in range(RT_BITS)]
+    lines = [f"Vrt{k}{tag} {n} 0 {{vdd_val*(floor(rtrim/{2 ** k})-2*floor(rtrim/{2 ** (k + 1)}))}}"
+             for k, n in enumerate(nodes)]
+    return lines, nodes
 
 
 def load(name: str, path: Path):
@@ -86,15 +104,18 @@ def write(sim: Path, exp: str, what: str, lines: list[str], subckts: list[str], 
 # the generator alone, loaded by its consumers
 # ---------------------------------------------------------------------------
 
-def bias_bench(title: str, supply: str, mode: str, extra: list[str] | None = None) -> list[str]:
+def bias_bench(title: str, supply: str, mode: str, extra: list[str] | None = None, bits: list[str] | None = None) -> list[str]:
+    """One generator bench: ``bits`` drives the trim inputs (the ``rtrim``
+    voltage sources unless the bench sweeps them itself)."""
     return [
         f"* {title}",
         "* Netlist FRAGMENT: the harness supplies models, corners, .temp, the .control",
         "* block and .end. Harness parameters: vdd_val, vdd_nom, temp_c.",
         *GENERATOR,
-        "Xb bvdd 0 vref mode10 i100 i10 irx bias_gen",
+        "Xb bvdd 0 vref mode10 i100 i10 irx " + " ".join(rtrim_sources()[1]) + " bias_gen",
         supply,
         mode,
+        *(bits if bits is not None else rtrim_sources()[0]),
         "* 0 V probes: the current delivered into each consumer.",
         "Vi100 i100 p100 0",
         "Vi10 i10 p10 0",
@@ -117,7 +138,10 @@ def generator_benches(sim: Path) -> None:
     subckts = [BANDGAP, BIAS, TXDUT, RXDUT]
     supply = "Vbvdd bvdd 0 {vdd_val}"
 
-    analyses, measure = ["alter @v.xb.vprb[acmag]=1"], {}
+    # The reference-trim sweep (issue #155): the bits follow v(rc) so one `dc`
+    # sweep of Vcode runs every code; the two `op` runs hold the provisioned one.
+    analyses = ["alter @v.xb.vprb[acmag]=1"]
+    measure = {}
     for k, (mode, level) in enumerate((("100", 0), ("10", 1)), start=1):
         analyses += [f"alter vmsel dc = {level}", "op"]
         for name, expr in (("i100", "i(vi100)"), ("i10", "i(vi10)"), ("irx", "i(virx)"), ("ibias", "-i(vbvdd)"),
@@ -132,10 +156,21 @@ def generator_benches(sim: Path) -> None:
                      "let dcg = mg[0]", "let pm = 180+phu"]
         for name in ("fu", "pm", "dcg"):
             measure[f"{name}_m{mode}"] = f"ac{k}.{name}"
-    write(sim, "bias-gen-op", "Bias generator: output currents, supply current and loop gain in both modes (issue #65).",
-          bias_bench("bias_gen_op -- currents, supply current, loop gain", supply,
-                     "Vmsel msel 0 0\nBmode mode10 0 V='v(msel)*{vdd_val}'"),
-          subckts, analyses, measure)
+    # The reference trim, one operating point per code in mode 100 (op3 is code
+    # 0, op34 code 31), the two mode points above holding the provisioned code.
+    analyses.append("alter vmsel dc = 0")
+    for code in range(2 ** RT_BITS):
+        analyses += [f"alter Vcode dc = {code}", "op", "let v_r100 = i(vi100)", "let v_rrx = i(virx)", "let v_vfb = v(xb.vfb)"]
+        for name, expr in (("r100", "v_r100"), ("rrx", "v_rrx"), ("rvfb", "v_vfb")):
+            measure[f"{name}_{code}"] = f"op{3 + code}.{expr}"
+    analyses.append("alter Vcode dc = {rtrim}")
+    write(sim, "bias-gen-op", "Bias generator: output currents, supply current and loop gain in both modes, and the reference trim swept over its 32 codes (issues #65, #155).",
+          bias_bench("bias_gen_op -- currents, supply current, loop gain, reference trim sweep", supply,
+                     "Vmsel msel 0 0\nBmode mode10 0 V='v(msel)*{vdd_val}'",
+                     bits=["* the reference trim's bits follow v(rc), so Vcode selects the code (swept in the analyses)",
+                           "Vcode rc 0 {rtrim}",
+                           *(f"Brt{k} rt{k} 0 V='vdd_val*(floor(v(rc)/{2 ** k})-2*floor(v(rc)/{2 ** (k + 1)}))'" for k in range(RT_BITS))]),
+          subckts, analyses, measure, params={"rtrim": 0})
 
     analyses = ["tran 0.1u 500u",
                 "meas tran f100 find i(vi100) at=399u", "meas tran frx find i(virx) at=399u", "meas tran f10 find i(vi10) at=499u",
@@ -148,7 +183,7 @@ def generator_benches(sim: Path) -> None:
     write(sim, "bias-gen-startup", "Bias generator start-up from a 10 us supply ramp, then 100 to 10 mode at 400 us (issue #65).",
           bias_bench("bias_gen_startup -- supply ramp, then the mode switch", "Vbvdd bvdd 0 PWL(0 0 10u {vdd_val})",
                      "Vm mode10 0 PWL(0 0 400u 0 400.01u {vdd_val})"),
-          subckts, analyses, {n: f"tran1.{n}" for n in names})
+          subckts, analyses, {n: f"tran1.{n}" for n in names}, params={"rtrim": 0})
 
     dead = [".ic v(xb.pbias)={vdd_val} v(xb.vcas)={vdd_val} v(xb.nbias)=0 v(xb.vfb)=0 v(vref)=0 v(xbg.fb)={vdd_val}",
             "+ v(xbg.casc)={vdd_val} v(xbg.ibias)=0 v(p100)=0 v(p10)=0 v(prx)=0 v(i100)=0 v(irx)=0"]
@@ -176,14 +211,17 @@ def tx_benches(sim: Path) -> None:
         lines = [x for x in ideal_header(name, what) if not x.startswith(("Biref", "* The reference currents are IDEAL", "* scope (issue #48)",
                                                                            "* mode10 is a logic", "* its level", "* 3.3x"))]
         at = lines.index("Vvss vss 0 0") + 1
-        return lines[:at] + [*GENERATOR, "Vbvdd bvdd 0 {vdd_val}", "Xbias bvdd 0 vref mode10 bias100 bias10 irx bias_gen", "Vi100 bias100 iref100 0", "Vi10 bias10 iref10 0",
+        return lines[:at] + [*GENERATOR, "Vbvdd bvdd 0 {vdd_val}",
+                             "Xbias bvdd 0 vref mode10 bias100 bias10 irx " + " ".join(rtrim_sources()[1]) + " bias_gen",
+                             "Vi100 bias100 iref100 0", "Vi10 bias10 iref10 0",
                              "* the generator's receive output into a diode-like load (no RX in this bench)",
-                             "Vrx irx 0 0.75"] + lines[at:]
+                             "Vrx irx 0 0.75", "* the reference trim's bits from the harness parameter rtrim (issue #155)",
+                             *rtrim_sources()[0]] + lines[at:]
 
     captured = []
 
     def capture(exp, name, what, lines, analyses, measure, checks, params):
-        captured.append((exp, what, [x for x in lines if x != "let_mdi_placeholder"], analyses, measure, checks, params))
+        captured.append((exp, what, [x for x in lines if x != "let_mdi_placeholder"], analyses, measure, checks, {**(params or {}), "rtrim": 0}))
 
     tx.header, tx.write = header, capture
     tx.main(real_bias=True)
@@ -217,8 +255,10 @@ def rx_benches(sim: Path) -> None:
         real = [x for x in lines if not x.startswith("Iib_")]
         tags = [x.split()[0][4:] for x in lines if x.startswith("Iib_")]
         real += [*GENERATOR, "Vbvdd bvdd 0 {vdd_val}", "Vm mode10bias 0 0"]
-        real += [f"Xbias_{t} bvdd 0 vref mode10bias i100_{t} i10_{t} ibias_{t} bias_gen" for t in tags]
+        real += [f"Xbias_{t} bvdd 0 vref mode10bias i100_{t} i10_{t} ibias_{t} " + " ".join(rtrim_sources(f"_{t}")[1]) + " bias_gen" for t in tags]
+        real += [line for t in tags for line in rtrim_sources(f"_{t}")[0]]
         real += [f"Vl100_{t} i100_{t} 0 1.4" for t in tags]
+        params = {**params, "rtrim": 0}
         write(sim, f"bias-rx-{kind}", f"RX {kind} bench with the real bias generator on every instance's ibias (issue #65).",
               real, [BANDGAP, BIAS, RXDUT] if kind == "ac" else
               ["../../models/transformer_ct.spice", "../../models/ref_network.spice", "../../models/thevenin_launch.spice", BANDGAP, BIAS, RXDUT],

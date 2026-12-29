@@ -111,10 +111,17 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   equilibrium sweep), the TX benches with the real generator
   (`bias-tx-{trim,mlt3,10baset}/`) and the RX dc/ac and terminal benches with it
   and against the frozen ideal-source netlist (`bias-rx-*/`). `campaign.py`
-  (`stage`, `submit bias|trim|typ [--only bench,...]`, `collect`, `local`)
-  runs them over M81 (the `m81` corner set) on the batch fleet and writes the
-  record under `bias-gen/records/`; `--only` launches the named benches of a
-  group alone and the record counts the rest as not run. Each launch writes its
+  (`stage [--codes] [--rcodes]`, `submit bias|trim|traffic|typ [--only
+  bench,...]`, `rcodes`, `codes`, `collect`, `local`) runs them over M81 (the
+  `m81` corner set) on the batch fleet and writes the record under
+  `bias-gen/records/`; `--only` launches the named benches of a group alone
+  and the record counts the rest as not run. The generator's reference trim
+  (issue #155, DR-0006) is provisioned per process case: the op bench runs all
+  32 reference codes as operating points beside its two mode points, `rcodes`
+  reads the 27 C / 3.30 V one of each case into `_build/rcodes.json`, and
+  every real-bias unit then carries that code, held over the grid; the
+  `traffic` group is the real-bias TX traffic over M81 on the held codes. Each
+  launch writes its
   own output directory, and `collect` reads a unit only from the group's latest
   one, with a passing report and receipt that match the staged deck and the
   netlists captured at `stage`, values from the hashed `scalars.txt` output, and
@@ -124,7 +131,9 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   campaign's grader, imported as a module; the bias campaign does not load that
   campaign's script. The record's resistor table (`RREF = ratio x vfb / I_out`
   per corner) attributes the generator's current spread to the library's
-  resistor sections (issue #132).
+  resistor sections (issue #132), and its reference-trim table the sweep,
+  code and held current of each process case beside the row 10 verdicts with
+  the real and the ideal bias (issue #155).
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the

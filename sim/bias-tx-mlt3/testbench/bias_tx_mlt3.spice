@@ -7,11 +7,17 @@ Vvss vss 0 0
 * are design/bias_gen.sch's. Vbvdd supplies those two alone.
 Xbg bvdd 0 vref bandgap_top
 Vbvdd bvdd 0 {vdd_val}
-Xbias bvdd 0 vref mode10 bias100 bias10 irx bias_gen
+Xbias bvdd 0 vref mode10 bias100 bias10 irx rt0 rt1 rt2 rt3 rt4 bias_gen
 Vi100 bias100 iref100 0
 Vi10 bias10 iref10 0
 * the generator's receive output into a diode-like load (no RX in this bench)
 Vrx irx 0 0.75
+* the reference trim's bits from the harness parameter rtrim (issue #155)
+Vrt0 rt0 0 {vdd_val*(floor(rtrim/1)-2*floor(rtrim/2))}
+Vrt1 rt1 0 {vdd_val*(floor(rtrim/2)-2*floor(rtrim/4))}
+Vrt2 rt2 0 {vdd_val*(floor(rtrim/4)-2*floor(rtrim/8))}
+Vrt3 rt3 0 {vdd_val*(floor(rtrim/8)-2*floor(rtrim/16))}
+Vrt4 rt4 0 {vdd_val*(floor(rtrim/16)-2*floor(rtrim/32))}
 Xload txp txn avdd mdi_p mdi_m eth_tx_testload
 Xdut txp txn avdd vss en mode10 pon non t100_0 t100_1 t100_2 t100_3 t100_4 t100_5 t10_0 t10_1 t10_2 t10_3 t10_4 t10_5 iref100 iref10 tx_line_driver
 * TX disabled for the first 5200 ns (en low, both trim words committed), then an

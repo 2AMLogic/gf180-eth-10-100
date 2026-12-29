@@ -30,6 +30,8 @@ def load(name: str, path: Path):
 
 gen_benches = load("bias_gen_benches", SIM / "bias-gen" / "gen_benches.py")
 campaign = load("bias_campaign", SIM / "bias-gen" / "campaign.py")
+sys.path.insert(0, str(REPO / "design"))
+gen = load("gen_bias_gen", REPO / "design" / "gen_bias_gen.py")
 
 
 def instances() -> dict[str, list[str]]:
@@ -44,8 +46,52 @@ def test_the_reference_sees_only_a_mos_gate():
 
 
 def test_the_current_is_set_by_an_on_chip_poly_resistor():
-    r = instances()["XRREF"]
-    assert set(r[:2]) == {"vfb", "vss"} and "ppolyf_u" in r
+    """The reference resistor is the base and five trim segments in series from vfb to vss (issue #155)."""
+    top = instances()
+    chain = ["vfb"]
+    while chain[-1] != "vss":
+        name = next(n for n, w in top.items() if n.startswith("XR") and "ppolyf_u" in w and w[1] == chain[-1])
+        chain.append(top[name][0])
+    assert chain == ["vfb", "rt4", "rt3", "rt2", "rt1", "rt0", "vss"]
+    assert all(top[n][2] == "vss" for n in ("XRREF", "XRRT4", "XRRT3", "XRRT2", "XRRT1", "XRRT0")), "bulk at vss"
+    assert instances()["XRREF"][3:] == ["ppolyf_u", "r_width=2u", "r_length=102u", "m=1"]
+
+
+def test_the_reference_trim_shorts_each_segment_on_its_bit():
+    """MNrt<k> shunts RRT<k>; a high rtrim<k> removes that segment, so the
+    current rises with the code (design/gen_bias_gen.py, issue #155)."""
+    text = NETLIST.read_text().replace("\n+", " ")
+    top = instances()
+    ports = re.search(r"^\.subckt bias_gen (.*)$", text, re.M)[1].split()
+    assert ports == [*gen.PORTS] and ports[7:] == [f"rtrim{k}" for k in range(5)]
+    assert set(gen.PORTS[:7]) == {"avdd", "vss", "vref", "mode10", "iref100", "iref10", "irx"}
+    for k in range(5):
+        r, m = top[f"XRRT{k}"], top[f"XMNrt{k}"]
+        assert {r[0], r[1]} == {m[0], m[2]} and m[1] == f"rtrim{k}" and m[3] == "vss" and m[4] == "nfet_03v3"
+    lengths = {k: float(next(w for w in top[f"XRRT{k}"] if w.startswith("r_length="))[len("r_length="):-1]) for k in range(5)}
+    assert all(lengths[k] < lengths[k + 1] for k in range(4)) and lengths[0] < 3 < 30 < lengths[4] < 40
+
+
+def test_the_reference_code_is_the_nearest_current_with_the_lower_code_on_a_tie():
+    assert campaign.best_rtrim([2.3e-3, 2.39e-3, 2.41e-3, 2.5e-3]) == 1
+    assert campaign.best_rtrim([2.3e-3, 2.38e-3, 2.42e-3]) == 1
+    assert campaign.best_rtrim([]) == campaign.RTRIM_RESET == 0
+    assert gen_benches.RT_BITS == campaign.RT_BITS == gen.RT_BITS == 5
+
+
+def test_the_calibration_sweep_is_graded_from_the_27_c_3_30_v_op_unit():
+    def unit(corner, sweep, temp=27.0, vdd=3.3, mono=True):
+        return {"experiment": "bias-gen-op", "point": {"corner": corner, "temp_c": temp, "vdd": vdd},
+                "rtrim_sweep": {"i100": sweep, "irx": [x / 48 for x in sweep], "monotonic": mono,
+                                "code": campaign.best_rtrim(sweep), "i100_at_code": sweep[campaign.best_rtrim(sweep)]}}
+    ff = [2.3e-3 + 0.05e-3 * c for c in range(32)]
+    units = {"a": unit("ff", ff), "b": unit("ss", [1.5e-3 + 0.035e-3 * c for c in range(32)]),
+             "c": unit("tt", ff, temp=-40.0), "d": unit("tt", ff[:16] + [ff[15]] * 16, mono=False)}
+    assert campaign.rtrim_codes(units) == {"ff": 2, "ss": 26}
+    units["e"] = {**unit("ff", ff, temp=-40.0), "status": "local"}  # a local unit of another point does not qualify either
+    assert campaign.rtrim_codes(units) == {"ff": 2, "ss": 26}
+    units["f"] = {**unit("ff", ff[1:]), "status": "local"}  # a local unit at 27 C / 3.30 V loses to the fleet's
+    assert campaign.rtrim_codes(units)["ff"] == 2 and campaign.rtrim_codes({k: v for k, v in units.items() if k != "a"})["ff"] == 1
 
 
 def test_the_outputs_are_unit_ratios_of_the_master():
@@ -89,7 +135,16 @@ def test_each_bench_loads_over_m81_with_the_real_generator(bench):
 def test_the_grid_is_m81_and_every_unit_is_planned_once():
     plan = campaign.plan(None)
     assert len(campaign.points()) == 81
-    assert len({uid for _, uid, *_ in plan}) == len(plan) == 81 * 4 + 81 * 2 + 10
+    assert len({uid for _, uid, *_ in plan}) == len(plan) == 81 * 4 + 81 * 2 + 81 * 2 + 8
+    assert all(over["rtrim"] == 0 for g, uid, exp, point, over in plan if exp in (*campaign.BIAS_BENCHES, "bias-tx-trim", "bias-tx-mlt3", "bias-tx-10baset"))
+    plan = campaign.plan({"real": {"tt": {"100": 29, "10": 30}}}, {"tt": 18, "ff": 5, "ss": 26})
+    real = {(exp, point.corner.name): over for g, uid, exp, point, over in plan if g in ("bias", "trim", "traffic")}
+    assert real[("bias-gen-op", "tt")]["rtrim"] == 18 and real[("bias-tx-trim", "ff")]["rtrim"] == 5
+    assert real[("bias-tx-mlt3", "tt")] == {"code100": 29, "code10": 0, "rtrim": 18} and real[("tx-driver-trim", "tt")] == {}
+    assert real[("bias-tx-mlt3", "ff")] == {"code100": 32, "code10": 0, "rtrim": 5}, "unprovisioned corners run the nominal TX code"
+    reset = [over for g, uid, exp, point, over in plan if uid.endswith(("-reset_tt_27c_3.30v", "-reset-m0_tt_27c_3.30v", "-reset-m1_tt_27c_3.30v")) and g == "typ"]
+    assert len(reset) == 3 and all(over["rtrim"] == 0 for over in reset)
+    assert len({uid for _, uid, *_ in plan}) == len(plan) == 81 * 4 + 81 * 2 + 81 * 2 + 11
 
 
 def test_equilibria_counts_every_sign_change(tmp_path):

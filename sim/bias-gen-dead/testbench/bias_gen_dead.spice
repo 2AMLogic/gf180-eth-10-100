@@ -4,9 +4,14 @@
 * The voltage reference is the pinned gf180-bandgap (reuse.lock.json), the currents
 * are design/bias_gen.sch's. Vbvdd supplies those two alone.
 Xbg bvdd 0 vref bandgap_top
-Xb bvdd 0 vref mode10 i100 i10 irx bias_gen
+Xb bvdd 0 vref mode10 i100 i10 irx rt0 rt1 rt2 rt3 rt4 bias_gen
 Vbvdd bvdd 0 {vdd_val}
 Vm mode10 0 0
+Vrt0 rt0 0 {vdd_val*(floor(rtrim/1)-2*floor(rtrim/2))}
+Vrt1 rt1 0 {vdd_val*(floor(rtrim/2)-2*floor(rtrim/4))}
+Vrt2 rt2 0 {vdd_val*(floor(rtrim/4)-2*floor(rtrim/8))}
+Vrt3 rt3 0 {vdd_val*(floor(rtrim/8)-2*floor(rtrim/16))}
+Vrt4 rt4 0 {vdd_val*(floor(rtrim/16)-2*floor(rtrim/32))}
 * 0 V probes: the current delivered into each consumer.
 Vi100 i100 p100 0
 Vi10 i10 p10 0

@@ -23,7 +23,8 @@
   ],
   "params": {
     "code100": 0,
-    "code10": 32
+    "code10": 32,
+    "rtrim": 0
   },
   "analyses": [
     "save all",

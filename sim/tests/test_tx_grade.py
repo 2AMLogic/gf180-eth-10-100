@@ -268,7 +268,7 @@ def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absen
     bias = campaign(scratch / "sim", "bias-gen")
     bias.stage(None)
     units = json.loads((bias.BUILD / "units.json").read_text())
-    assert len(units) == 81 * 4 + 81 * 2 + 10
+    assert len(units) == 81 * 4 + 81 * 2 + 81 * 2 + 8
     point = bias.typ_point()
     trims = {"bias-tx-trim": sweep(), "tx-driver-trim": sweep(0.6, 0.0140)}
     ready = {f"ready{mode}_{name}": value for mode in ("100", "10")
@@ -280,8 +280,9 @@ def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absen
     traffic = {"bias-tx-mlt3": real["mlt3"], "tx-driver-mlt3": ideal["mlt3"],
                "bias-tx-10baset": real["10baset"], "tx-driver-10baset": ideal["10baset"]}
     for experiment, trace in traffic.items():
-        write_unit(bias.BUILD / "run-typ" / "out" / f"{experiment}_{point.corner_id}", {"mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3, **ready}, trace)
-    for group in ("trim", "typ"):
+        run = "run-traffic" if experiment.startswith("bias-") else "run-typ"
+        write_unit(bias.BUILD / run / "out" / f"{experiment}_{point.corner_id}", {"mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3, **ready}, trace)
+    for group in ("trim", "typ", "traffic"):
         record_fleet_run(bias, group)
     graded = bias.load_units()
     limits = tw.LimitsTrim.load()

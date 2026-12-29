@@ -23,7 +23,8 @@
   "params": {
     "mode10": "0",
     "code_b1": "1",
-    "code_b0": "1"
+    "code_b0": "1",
+    "rtrim": 0
   },
   "analyses": [
     "tran 0.5n 16608n",

@@ -22,6 +22,11 @@
   buffers), states its bandwidth and damping at both oscillator gain
   extremes, its lock criterion and the method that measures the
   multiplier's part of row 13's jitter.
+  [`DR-0006-tx-current-reference-trim.md`](decision-records/DR-0006-tx-current-reference-trim.md)
+  trims the bias generator's reference resistor on chip with a 5-bit code
+  per process case, so the TX amplitude ladder of row 10 meets its limits
+  with the block's own reference; provisioning, reset behaviour and what
+  is still open are recorded there (proposed).
 
 A decision record is required whenever a value or approach in the target
 table is set, changed or scoped. A ratified record is never rewritten or
