@@ -42,7 +42,7 @@ Vat10_5 a_t10_5 0 0
 Xabg a_bvdd vss a_vref bandgap_top
 Vabvdd a_bvdd vss {vdd_val}
 Xabias a_bvdd vss a_vref mode10 a_iref100 a_iref10 a_ibias a_rt0 a_rt1 a_rt2 a_rt3 a_rt4 bias_gen
-* the generator's reference trim (issue #155) at the typical process case's code 18, so the front ends are biased at nominal
+* the generator's reference trim (issue #155) at the typical process case's code 18, nominal at tt only; other process corners run at this same code, not their own
 Vart0 a_rt0 0 0
 Vart1 a_rt1 0 {vdd_val}
 Vart2 a_rt2 0 0
@@ -86,7 +86,7 @@ Vbt10_5 b_t10_5 0 0
 Xbbg b_bvdd vss b_vref bandgap_top
 Vbbvdd b_bvdd vss {vdd_val}
 Xbbias b_bvdd vss b_vref mode10 b_iref100 b_iref10 b_ibias b_rt0 b_rt1 b_rt2 b_rt3 b_rt4 bias_gen
-* the generator's reference trim (issue #155) at the typical process case's code 18, so the front ends are biased at nominal
+* the generator's reference trim (issue #155) at the typical process case's code 18, nominal at tt only; other process corners run at this same code, not their own
 Vbrt0 b_rt0 0 0
 Vbrt1 b_rt1 0 {vdd_val}
 Vbrt2 b_rt2 0 0

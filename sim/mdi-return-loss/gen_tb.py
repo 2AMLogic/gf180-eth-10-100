@@ -16,7 +16,7 @@ LIMIT_DB = 12.0
 C_TOP_PF = 150  # pin-capacitance sweep: 0 .. C_TOP_PF in 1 pF steps
 TRIM100 = 32
 #: The bias generator's reference trim code of the typical process case at
-#: 27 C / 3.30 V (design/gen_bias_gen.py, issue #155): nominal currents.
+#: 27 C / 3.30 V (design/gen_bias_gen.py, issue #155): nominal currents at tt only.
 RTRIM_TT = 18
 VREF_V = 0.225  # the front end's 450 mV threshold, as vrefp / vrefn about the equalizer common mode
 
@@ -45,7 +45,7 @@ def network(net: str) -> list[str]:
         f"X{net}bg {n}bvdd vss {n}vref bandgap_top",
         f"V{net}bvdd {n}bvdd vss {{vdd_val}}",
         f"X{net}bias {n}bvdd vss {n}vref mode10 {n}iref100 {n}iref10 {n}ibias " + " ".join(f"{n}rt{k}" for k in range(5)) + " bias_gen",
-        f"* the generator's reference trim (issue #155) at the typical process case's code {RTRIM_TT}, so the front ends are biased at nominal",
+        f"* the generator's reference trim (issue #155) at the typical process case's code {RTRIM_TT}, nominal at tt only; other process corners run at this same code, not their own",
         *[f"V{net}rt{k} {n}rt{k} 0 {'{vdd_val}' if (RTRIM_TT >> k) & 1 else '0'}" for k in range(5)],
         f"* RX: active, ibias from the generator, vrefp / vrefn tracking the equalizer common mode at +/- {VREF_V} V",
         f"B{net}refp {n}vrefp 0 V='0.5*(v({n}eqp)+v({n}eqn))+{VREF_V}'",

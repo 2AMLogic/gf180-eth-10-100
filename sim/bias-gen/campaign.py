@@ -112,7 +112,7 @@ def rtrim_of(rcodes: dict | None, corner: str) -> int:
     """The reference code provisioned for ``corner`` at 27 C / 3.30 V (the
     reset code when none is)."""
     code = (rcodes or {}).get(corner, RTRIM_RESET)
-    return code if isinstance(code, int) and 0 <= code < 2 ** RT_BITS else RTRIM_RESET
+    return code if type(code) is int and 0 <= code < 2 ** RT_BITS else RTRIM_RESET
 
 
 def plan(codes: dict | None, rcodes: dict | None = None) -> list[tuple[str, str, str, PvtPoint, dict]]:
@@ -631,24 +631,26 @@ def rtrim_lines(op: list[dict], units: dict[str, dict]) -> list[str]:
             L.append(f"| {corner} | not run | | | | | | | |")
             continue
         sw = u["rtrim_sweep"]
-        code = rtrim_codes({corner: u})[corner]
+        code = rtrim_codes({corner: u}).get(corner)  # None: a non-monotonic sweep selects no code
         held = sorted(x["measurements"]["i100_m100"] for x in op if x["point"]["corner"] == corner and "i100_m100" in x["measurements"]
-                      and x.get("params", {}).get("rtrim") == code)
+                      and code is not None and x.get("params", {}).get("rtrim") == code)
         held_s = f"{1e3 * held[0]:.4g} / {1e3 * held[-1]:.4g}" if held else "n/a"
-        L.append(f"| {corner} | {1e3 * sw['i100'][0]:.4g} / {1e3 * sw['i100'][-1]:.4g} | {'yes' if sw['monotonic'] else 'NO'} | {code} | "
-                 f"{1e3 * sw['i100_at_code']:.4g} | {100 * (sw['i100_at_code'] / I_REF100_NOM - 1):+.2g} | {1e6 * sw['irx'][code]:.4g} | "
+        at_code = ["n/a"] * 4 if code is None else [
+            str(code), f"{1e3 * sw['i100'][code]:.4g}", f"{100 * (sw['i100'][code] / I_REF100_NOM - 1):+.2g}", f"{1e6 * sw['irx'][code]:.4g}"]
+        L.append(f"| {corner} | {1e3 * sw['i100'][0]:.4g} / {1e3 * sw['i100'][-1]:.4g} | {'yes' if sw['monotonic'] else 'NO'} | {' | '.join(at_code)} | "
                  f"{1e3 * sw['i100'][RTRIM_RESET]:.4g} | {held_s} |")
     mono = all(u["rtrim_sweep"]["monotonic"] for u in cal)
-    resid = [100 * (u["rtrim_sweep"]["i100_at_code"] / I_REF100_NOM - 1) for u in cal if u["point"]["corner"] in corners]
-    L.append(f"\nSweeps: {len(cal)} of {len(corners)} process cases ran; {'all monotonic' if mono else 'NOT all monotonic'}; the residual after the code spans "
-             f"{min(resid):+.3g} % to {max(resid):+.3g} %." if resid else "\nNo sweep graded.")
+    resid = [100 * (u["rtrim_sweep"]["i100_at_code"] / I_REF100_NOM - 1) for u in cal if u["point"]["corner"] in corners and u["rtrim_sweep"]["monotonic"]]
+    spans = f"the residual after the code spans {min(resid):+.3g} % to {max(resid):+.3g} %" if resid else "no case selects a code"
+    L.append(f"\nSweeps: {len(cal)} of {len(corners)} process cases ran; {'all monotonic' if mono else 'NOT all monotonic'}; {spans}.")
     if local:
         L.append(f"- **Sweeps taken from local debug units** ({', '.join(local)}): single-unit runs on the dispatch host, not the fleet; they are not fleet evidence.")
     spread_now = [u["measurements"]["i100_m100"] for u in op if "i100_m100" in u["measurements"] and u.get("params", {}).get("rtrim", RTRIM_RESET) != RTRIM_RESET]
     if spread_now:
         ratio = max(spread_now) / min(spread_now)
         L += ["", f"With the code held, iref100 spans {1e3 * min(spread_now):.4g} to {1e3 * max(spread_now):.4g} mA over {len(spread_now)} M81 points ({ratio:.3g}x; the untrimmed generator of record 20261228-121401-f816ac9 spanned 1.53x). "
-              + ("That is inside the 1.15x the 64-code ladder admits, so the real-bias row 10 misses at ff and ss are removed by the reference, not by a ladder change." if ratio <= 1.15 else "That is still outside the 1.15x the 64-code ladder admits.")]
+              + ("That is inside the 1.15x the 64-code ladder admits, so the real-bias row 10 misses at ff and ss are removed by the reference, not by a ladder change." if ratio <= 1.15 and mono else "That is inside the 1.15x the 64-code ladder admits, but not every process case selects a code, so no removal of the row 10 misses is claimed."
+              if ratio <= 1.15 else "That is still outside the 1.15x the 64-code ladder admits.")]
     return L
 
 
@@ -688,7 +690,7 @@ def terminal_lines(units: dict[str, dict]) -> list[str]:
     if not rows:
         return []
     L = ["", "## Output sink VGD at the trim extremes (row 26 screen, DR-0001 D10; issue #149)", "",
-         f"Per corner, the point with the lowest sink VGD over the sweep: that minimum, the code that first takes a sink beyond the {GATE_CEILING_V:g} V gate ceiling (none within it), and VGD at codes "
+         f"Per corner, the point with the lowest sink VGD over the sweep: that minimum, the code that first takes a sink beyond the {GATE_CEILING_V:g} V gate ceiling (`none` when no code does), and VGD at codes "
          + ", ".join(str(c) for c in EXTREME_CODES) + " of each mode's own two sinks. Real bias at its process case's reference code; ideal beside it.", "",
          "| corner | bias | worst point | VGD min over the sweep, V | first code beyond | 100 mode: VGD at codes 0 / 32 / 63, V | 10 mode: VGD at codes 0 / 32 / 63, V |", "|---|---|---|---|---|---|---|"]
     for corner in [c.name for c in resolve_corners(["m81"])]:
@@ -862,15 +864,22 @@ def reset_lines(units: dict[str, dict]) -> list[str]:
     prov, reset = get("bias-rx-ac"), get("bias-rx-ac-reset")
     if not prov.get("measurements") and not reset.get("measurements"):
         return []
+    sweep = prov.get("rtrim_sweep")
+    code = sweep["code"] if sweep and sweep["monotonic"] else None
+    # plan() gives the "provisioned" units the reset code when tt selects none
+    ran_at_reset = lambda u: u.get("params", {}).get("rtrim") == RTRIM_RESET  # noqa: E731
+    split = lambda r, p: (p, {}) if ran_at_reset(p) else (r, p)  # noqa: E731
+    irx = lambda c: "n/a" if sweep is None or c is None else g(1e6 * sweep["irx"][c])  # noqa: E731
+    reset, shown = split(reset, prov)
     L = ["", "## RX benches at the reset reference code (tt / 27 C / 3.30 V)", "",
          "The same RX dc/ac and terminal benches with the reference code at its reset value 0 (every segment in: the lowest current) against the provisioned tt code. `irx` is the generator's receive output at each.", "",
          "| quantity | reset code 0 | provisioned |", "|---|---|---|"]
     keys = ("v_st", "v_fp", "v_slicer_ns", "eq_out_cm_v", "eq_gain_dc", "th_sp_in_v", "th_sn_in_v", "i_tail_fol", "i_tail_eq", "i_tail_slicer")
-    L.append(f"| irx from the op bench's sweep, uA | {g(1e6 * prov['rtrim_sweep']['irx'][RTRIM_RESET]) if 'rtrim_sweep' in prov else 'n/a'} | {g(1e6 * prov['rtrim_sweep']['irx'][prov['rtrim_sweep']['code']]) if 'rtrim_sweep' in prov else 'n/a'} |")
+    L.append(f"| irx from the op bench's sweep, uA | {irx(RTRIM_RESET)} | {irx(code)} |")
     for key in keys:
-        L.append(f"| {key} | {g(reset.get('measurements', {}).get(key))} | {g(prov.get('measurements', {}).get(key))} |")
+        L.append(f"| {key} | {g(reset.get('measurements', {}).get(key))} | {g(shown.get('measurements', {}).get(key))} |")
     for mode, what in (("0", "100BASE-TX, 1.05 V peak"), ("1", "10BASE-T, 2.80 V peak")):
-        r, p = get(f"bias-rx-term-reset-m{mode}"), get(f"bias-rx-term-m{mode}")
+        r, p = split(get(f"bias-rx-term-reset-m{mode}"), get(f"bias-rx-term-m{mode}"))
         for key, label in (("rxp_min", "lowest RXP pin, V"), ("st_min", "equalizer tail minimum, V"), ("st_max", "equalizer tail maximum, V")):
             L.append(f"| {what}: {label} | {g(r.get('measurements', {}).get(key))} | {g(p.get('measurements', {}).get(key))} |")
     return L

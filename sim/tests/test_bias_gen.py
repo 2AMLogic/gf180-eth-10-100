@@ -94,6 +94,37 @@ def test_the_calibration_sweep_is_graded_from_the_27_c_3_30_v_op_unit():
     assert campaign.rtrim_codes(units)["ff"] == 2 and campaign.rtrim_codes({k: v for k, v in units.items() if k != "a"})["ff"] == 1
 
 
+def test_a_non_monotonic_sweep_is_reported_and_selects_no_code():
+    """The record must still be written for the run that finds the problem."""
+    point = campaign.typ_point()
+    good = [2.0e-3 + 0.025e-3 * c for c in range(32)]
+    bad = good[:16] + [good[0]] + good[17:]
+
+    def unit(corner, sweep, **extra):
+        code = campaign.best_rtrim(sweep)
+        return {"experiment": "bias-gen-op", "status": "ok", "measurements": {},
+                "point": {"corner": corner, "corner_id": corner, "temp_c": point.temp_c, "vdd": point.vdd},
+                "rtrim_sweep": {"i100": sweep, "irx": [x / 48 for x in sweep], "code": code, "i100_at_code": sweep[code],
+                                "monotonic": all(a < b for a, b in zip(sweep, sweep[1:]))}, **extra}
+
+    def row(lines, corner):
+        return [c.strip() for c in next(x for x in lines if x.startswith(f"| {corner} |")).split("|")[1:-1]]
+
+    lines = campaign.rtrim_lines([], {"a": unit("tt", bad), "b": unit("ff", good)})
+    assert row(lines, "tt")[2:7] == ["NO", "n/a", "n/a", "n/a", "n/a"] and row(lines, "tt")[8] == "n/a"
+    assert row(lines, "ff")[2:4] == ["yes", "16"]
+    assert any("NOT all monotonic" in x for x in lines)
+    alone = campaign.rtrim_lines([], {"a": unit("tt", bad)})
+    assert any("NOT all monotonic; no case selects a code" in x for x in alone)
+
+    # with no tt code the RX unit ran at the reset code: nothing is "provisioned"
+    units = {f"bias-gen-op_{point.corner_id}": unit("tt", bad),
+             f"bias-rx-ac_{point.corner_id}": {"params": {"rtrim": campaign.RTRIM_RESET}, "measurements": {"v_st": 0.445}}}
+    lines = campaign.reset_lines(units)
+    assert row(lines, "v_st")[1:] == ["0.445", "n/a"]
+    assert row(lines, "irx from the op bench's sweep, uA")[2] == "n/a"
+
+
 def test_the_outputs_are_unit_ratios_of_the_master():
     top = instances()
     units = {name: int(next(w for w in words if w.startswith("m="))[2:]) for name, words in top.items()
