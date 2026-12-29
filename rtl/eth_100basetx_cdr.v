@@ -50,11 +50,11 @@ module eth_100basetx_cdr (
   // low six bits are zero, so e splits into a negation of the estimate's low
   // bits and a three-bit subtraction, and e[2] is the adder's carry in: one
   // nine-bit addition, to close 125 MHz (issue #166).
-  wire [5:0] error_low = 6'd0 - estimate[5:0];
-  wire [2:0] error_high = (crossing ^ 3'd4) - estimate[8:6] - {2'd0, |estimate[5:0]};
-  wire [8:0] error = {error_high, error_low};
+  wire [3:0] error_low = 4'd0 - estimate[5:2] - {3'd0, |estimate[1:0]}; // e[5:2]
+  wire [2:0] error_high = (crossing ^ 3'd4) - estimate[8:6] - {2'd0, |estimate[5:0]}; // e[8:6]
   wire [8:0] next_estimate = (changed && !freeze)
-                             ? estimate + {{3{error[8]}}, error[8:3]} + {8'd0, error[2]}
+                             ? estimate + {{3{error_high[2]}}, error_high, error_low[3:1]}
+                               + {8'd0, error_low[0]}
                              : estimate;
 
   // One update moves at most half a tap. Moving earlier from 0 to 7
