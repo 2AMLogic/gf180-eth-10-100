@@ -41,8 +41,10 @@ near-lock bench (``T_STEP``) and the 0.9 V slow-cold start runs with
 ``T_STEP_SLOW``, the pump slew from the control range's floor to the lock point.
 
 ``clk-mult-jitter`` -- the same loop started from the locked control voltage
-(a clamp released at 50 ns), with one seeded Gaussian current source across each
-delay cell’s differential output, the 50 % crossings of CLK0 over 2047 periods and the
+(a clamp released at 50 ns), with seeded Gaussian current sources across each
+delay cell’s differential output (one white at the thermal density, and filtered
+ones that give the flicker spectrum; densities from the noise calibration,
+``noise_cal_manifest``), the 50 % crossings of CLK0 over 2047 periods and the
 residuals against the fitted timing grid (row 13's definition, applied to the
 multiplier's clock; frequency offset from 8 ns reported separately). ``na`` 0 is the noise-off numerical-floor control. The timestep is
 not what limits the adaptive step (a 100 ps and a 200 ps bound give the same
