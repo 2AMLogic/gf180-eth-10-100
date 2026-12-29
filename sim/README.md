@@ -70,8 +70,11 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   and are graded by `measure/tx_grade.py` (which measures with
   `measure/tx_waveform.py`); `limits/tx_10baset.json` (row
   14: half-bit and link-pulse sampling) and `limits/tx_trim.json` (row 10:
-  monotonicity, range, step) hold those thresholds. Every record says that
-  the reference currents are ideal and the evidence is schematic.
+  monotonicity, range, step) hold those thresholds. The `*_real` twins use
+  the bias generator. Pass the same `--rcodes sim/bias-gen/_build/rcodes.json`
+  to both sweep and traffic stages so each process case holds its calibrated
+  reference across M45. The record lists the staged reference codes. Ideal
+  benches run independently of this file.
 - `tx-edge-10baset/` — the row 15 edge and jitter bench (issue #133): the
   pattern is the 10BASE-T encoder's own output. `stimulus.py` runs
   `rtl/eth_10baset.v` (and, for a fast link pulse, `rtl/eth_autoneg.v`) in
@@ -119,7 +122,8 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   (issue #155, DR-0006) is provisioned per process case: the op bench runs all
   32 reference codes as operating points beside its two mode points, `rcodes`
   reads the 27 C / 3.30 V one of each case into `_build/rcodes.json`, and
-  every real-bias unit then carries that code, held over the grid; the
+  `stage --rcodes` requires all nine codes and holds each over its grid.
+  Omit the file for the initial calibration at reset code 0. The
   `traffic` group is the real-bias TX traffic over M81 on the held codes. Each
   launch writes its
   own output directory, and `collect` reads a unit only from the group's latest

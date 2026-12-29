@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.util
+import json
 import shutil
 from pathlib import Path
 
@@ -45,6 +46,12 @@ def test_the_bench_is_labelled_interim_and_keeps_its_controls():
     assert tb.checks["tx_rl_min_db"]["min"] == tb.checks["rx_rl_min_db"]["min"] == 12.0
     assert tb.checks["cal_rl_min_db"]["min"] == 40.0
     assert (tb.checks["neg_rl_min_db"]["min"], tb.checks["neg_rl_max_db"]["max"]) == (9.3, 9.7)
+
+
+def test_typical_reference_code_matches_the_recorded_calibration():
+    record = SIM_DIR / "bias-gen/records/20261229-084701-0b8c5d8.json"
+    sweep = json.loads(record.read_text())["units"]["bias-gen-op_tt_27c_3.30v"]["rtrim_sweep"]
+    assert sweep["monotonic"] and load_generator().RTRIM_TT == sweep["code"]
 
 
 def test_the_bias_comes_from_the_generator_and_the_bandgap():

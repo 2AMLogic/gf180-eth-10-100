@@ -57,8 +57,12 @@ def _campaign(campaign_name: str, monkeypatch, tmp_path, variant: str | None = N
     return module
 
 
+def _rcodes():
+    return {"tt": 18, "ff": 5, "ss": 27, "fs": 18, "sf": 18}
+
+
 def _stage(module, campaign_name: str):
-    return module.stage(None) if campaign_name == "tx-line-driver" else module.stage()
+    return module.stage(None, rcodes=_rcodes()) if campaign_name == "tx-line-driver" else module.stage()
 
 
 def _staged(module):
@@ -464,9 +468,43 @@ def test_tx_results_require_matching_successful_complete_receipts(monkeypatch, t
     assert not module.load_units()[0][uid]["graded"]
 
 
+def test_real_tx_requires_a_complete_reference_map_before_replacing_a_phase(monkeypatch, tmp_path):
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    benches = ["trim_real", "mlt3_real", "10baset_real", "trim"]
+    phase = module.phase_name(benches)
+    codes = {**_rcodes(), "sf": 0, "fs": 31}
+    module.stage(None, benches, codes)
+    units, _ = module.load_units()
+    assert {u["bench"] for u in units.values()} == set(benches)
+    for uid, u in units.items():
+        deck = (module.BUILD / f"stage-{phase}" / f"{uid}.spice").read_text()
+        if u["bias"] == "real":
+            code = codes[u["point"]["corner"]]
+            assert u["params"]["rtrim"] == code
+            assert f".param rtrim={code}" in deck.splitlines()
+        else:
+            assert "rtrim" not in u["params"] and ".param rtrim=" not in deck
+    monkeypatch.setattr(module, "RECORDS", tmp_path / "records")
+    record = module.write_record({}, units, None)
+    assert "ff = 5; fs = 31; sf = 0; ss = 27; tt = 18" in record.read_text()
+    assert "untrimmed" not in record.read_text()
+    assert json.loads(record.with_suffix(".json").read_text())["units"]["trim_real_tt_27c_3.30v"]["params"]["rtrim"] == 18
+    trim = units["trim_real_tt_27c_3.30v"]
+    traffic = units["mlt3_real_tt_27c_3.30v"]
+    trim["graded"] = traffic["graded"] = True
+    module.check_references(units)
+    traffic["params"]["rtrim"] = 19
+    with pytest.raises(SystemExit, match="conflicting reference codes for tt"):
+        module.check_references(units)
+    for invalid in (None, {}, {"tt": 18}, {**codes, "tt": True}, {**codes, "ss": 32}):
+        with pytest.raises(SystemExit, match="--rcodes"):
+            module.stage(None, benches, invalid)
+    assert (module.BUILD / f"stage-{phase}" / "trim_real_tt_27c_3.30v.spice").exists()
+
+
 def test_tx_missing_code_pair_never_stages_enabled_traffic(monkeypatch, tmp_path):
     module = _campaign("tx-line-driver", monkeypatch, tmp_path)
-    path = module.stage({"ideal": {"tt": {"100": 30, "10": None}}}, ["mlt3", "10baset_real"])
+    path = module.stage({"ideal": {"tt": {"100": 30, "10": None}}}, ["mlt3", "10baset_real"], _rcodes())
     assert json.loads(path.read_text())["decks"] == []
     assert all(meta["unprovisioned"] for meta in json.loads((module.BUILD / "units-mlt3+10baset_real.json").read_text()).values())
 
@@ -496,7 +534,7 @@ def test_tx_miss_sizes_and_equal_code_mean_step(monkeypatch, tmp_path):
 
 def test_tx_unsettled_reference_cannot_provision_even_with_all_trim_samples(monkeypatch, tmp_path):
     module = _campaign("tx-line-driver", monkeypatch, tmp_path)
-    module.stage(None, ["trim_real"])
+    module.stage(None, ["trim_real"], _rcodes())
     uid = "trim_real_fs_27c_3.30v"
     meta = json.loads((module.BUILD / "units-trim_real.json").read_text())[uid]
     inputs = json.loads((module.BUILD / "inputs-trim_real.json").read_text())["trim_real"]

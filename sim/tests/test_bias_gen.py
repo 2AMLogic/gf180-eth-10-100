@@ -117,6 +117,17 @@ def test_a_non_monotonic_sweep_is_reported_and_selects_no_code():
     alone = campaign.rtrim_lines([], {"a": unit("tt", bad)})
     assert any("NOT all monotonic; no case selects a code" in x for x in alone)
 
+    units = {"fleet": unit("tt", bad), "debug": unit("tt", good, status="local")}
+    for keys in (("fleet", "debug"), ("debug", "fleet")):
+        ordered = {k: units[k] for k in keys}
+        assert campaign.rtrim_codes(ordered) == {}
+        assert row(campaign.rtrim_lines([], ordered), "tt")[2:4] == ["NO", "n/a"]
+
+    held = unit("tt", good, params={"rtrim": 16}, measurements={"i100_m100": 2.4e-3})
+    other = unit("tt", good, params={"rtrim": 17}, measurements={"i100_m100": 2.5e-3})
+    lines = campaign.rtrim_lines([held, other], {"op": held})
+    assert any("over 1 M81 points" in line for line in lines)
+
     # with no tt code the RX unit ran at the reset code: nothing is "provisioned"
     units = {f"bias-gen-op_{point.corner_id}": unit("tt", bad),
              f"bias-rx-ac_{point.corner_id}": {"params": {"rtrim": campaign.RTRIM_RESET}, "measurements": {"v_st": 0.445}}}
@@ -184,12 +195,32 @@ def test_each_bench_loads_over_m81_with_the_real_generator(bench):
     assert {"bias_gen.spice", "bandgap_top.inc.spice"} <= names
 
 
+def test_calibration_file_cannot_select_reset_through_null_or_repeated_keys(tmp_path):
+    path = tmp_path / "rcodes.json"
+    for raw in ("null", '[]', '{"tt": 18, "tt": 0}'):
+        path.write_text(raw)
+        with pytest.raises(SystemExit, match="--rcodes"):
+            campaign.read_rcodes(path)
+
+
+def test_supplied_reference_map_must_cover_m81_with_five_bit_integers():
+    rcodes = {p.corner.name: 0 for p in campaign.points()}
+    invalid_maps = [{}, {"tt": 18}]
+    invalid_maps.extend({**rcodes, "res_ff": c} for c in (-1, 32, True, 2.5, "5", None))
+    for invalid in invalid_maps:
+        with pytest.raises(SystemExit, match="--rcodes"):
+            campaign.plan(None, invalid)
+    assert campaign.plan(None, rcodes)
+
+
 def test_the_grid_is_m81_and_every_unit_is_planned_once():
     plan = campaign.plan(None)
     assert len(campaign.points()) == 81
     assert len({uid for _, uid, *_ in plan}) == len(plan) == 81 * 4 + 81 * 2 + 81 * 2 + 8
     assert all(over["rtrim"] == 0 for g, uid, exp, point, over in plan if exp in (*campaign.BIAS_BENCHES, "bias-tx-trim", "bias-tx-mlt3", "bias-tx-10baset"))
-    plan = campaign.plan({"real": {"tt": {"100": 29, "10": 30}}}, {"tt": 18, "ff": 5, "ss": 26})
+    rcodes = {p.corner.name: 18 for p in campaign.points()}
+    rcodes.update(ff=5, ss=26)
+    plan = campaign.plan({"real": {"tt": {"100": 29, "10": 30}}}, rcodes)
     real = {(exp, point.corner.name): over for g, uid, exp, point, over in plan if g in ("bias", "trim", "traffic")}
     assert real[("bias-gen-op", "tt")]["rtrim"] == 18 and real[("bias-tx-trim", "ff")]["rtrim"] == 5
     assert real[("bias-tx-mlt3", "tt")] == {"code100": 29, "code10": 0, "rtrim": 18} and real[("tx-driver-trim", "tt")] == {}

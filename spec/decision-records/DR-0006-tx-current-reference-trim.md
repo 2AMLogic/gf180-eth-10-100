@@ -75,8 +75,8 @@ The trim needs two properties.
   ratio is 0.8 to 1.2; reserving ±2 % for the bandgap's untrimmed spread and a
   few per cent for geometry gives 19 kΩ to 32 kΩ. The string covers 18.4 kΩ
   (code 31) to 31.96 kΩ (code 0). On the grid the typical case sits at code
-  18, `ff` and `res_ff` at 5 and 4, `ss` and `res_ss` at 27 and 28, so four
-  or five codes are spare at each end beyond the corner extremes.
+  18, `ff` and `res_ff` at 5 and 4, `ss` and `res_ss` at 27 and 28, leaving
+  four steps down to 0 and three up to 31. Mismatch coverage is pending.
 - **Resolution.** Around nominal the step is 1.6 to 1.8 % of current, so the
   residual after choosing the code is within ±0.9 %. The driver's largest step
   at nominal is 1.53 to 1.55 % against the 1.6 % limit (3 % of headroom), so
@@ -110,6 +110,12 @@ section 6.3 except that the commit now carries three codes. Hardware enables
 TX only after the commit and reference start-up complete, as before.
 
 ### R4 — Unprovisioned and reset behaviour
+
+The integration must hold all five shunt gates low throughout the analog
+supply ramp, including while the MDIO domain is off or in reset. The bias
+generator exposes bare gate inputs. The top level must provide the clamp
+and verify the handoff to a valid drive during power sequencing. Until
+then the reset-current measurements assume driven gates.
 
 `rtrim` resets to 0, which leaves every segment in the string and the current
 at its lowest. Before the host writes the code the line driver is disabled, as

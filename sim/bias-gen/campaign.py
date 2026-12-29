@@ -27,7 +27,8 @@ process case is that case's calibration sweep; `rcodes` reads them (the
 fleet's units first, else a local debug unit, which the record then labels
 `local`) into _build/rcodes.json. Every real-bias unit carries its process
 case's code, held over temperature and supply as spec section 6.3 holds the
-TX codes. Without rcodes.json every unit runs at the reset code 0.
+TX codes. Omitting --rcodes selects reset code 0 for calibration. A supplied map
+must cover all nine cases.
 
 `submit --only` launches the named experiments of a group alone (issue #132:
 the generator's op bench over M81, with the other benches left as not run);
@@ -69,6 +70,7 @@ from harness import pdk as pdk_mod  # noqa: E402
 from harness import testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid, resolve_corners  # noqa: E402
 from measure import tx_waveform as tw  # noqa: E402
+from measure.reference_trim import RT_BITS, RTRIM_RESET, read_rcodes, reference_text, rtrim_of  # noqa: E402
 from measure.tx_grade import grade_trim, grade_unit, not_ready  # noqa: E402
 
 BUILD = HERE / "_build"
@@ -82,10 +84,8 @@ GROUPS = {"bias": (380, 54), "trim": (380, 27), "traffic": (300, 27), "typ": (15
 #: The real-bias TX traffic benches over M81 (rows 9 and 14 with the generator).
 M81_TRAFFIC = {"mlt3": "bias-tx-mlt3", "10baset": "bias-tx-10baset"}
 #: The reference trim (issue #155): the unit current's target through iref100
-#: (48 units) and the code's reset value.
-I_REF100_NOM, RTRIM_RESET = 2.4e-3, 0
-#: The reference trim's width (design/gen_bias_gen.py, sim/bias-gen/gen_benches.py).
-RT_BITS = 5
+#: (48 units).
+I_REF100_NOM = 2.4e-3
 POOL = 8
 JOB_TIMEOUT_S = 3600
 MAX_CONCURRENT_JOBS = 6
@@ -108,13 +108,6 @@ def typ_point() -> PvtPoint:
     return PvtPoint(resolve_corners([TYP[0]])[0], TYP[1], TYP[2])
 
 
-def rtrim_of(rcodes: dict | None, corner: str) -> int:
-    """The reference code provisioned for ``corner`` at 27 C / 3.30 V (the
-    reset code when none is)."""
-    code = (rcodes or {}).get(corner, RTRIM_RESET)
-    return code if type(code) is int and 0 <= code < 2 ** RT_BITS else RTRIM_RESET
-
-
 def plan(codes: dict | None, rcodes: dict | None = None) -> list[tuple[str, str, str, PvtPoint, dict]]:
     """``(group, unit id, experiment, point, parameter overrides)``.
 
@@ -122,7 +115,7 @@ def plan(codes: dict | None, rcodes: dict | None = None) -> list[tuple[str, str,
     """
     out = []
     for point in points():
-        code = rtrim_of(rcodes, point.corner.name)
+        code = RTRIM_RESET if rcodes is None else rtrim_of(rcodes, point.corner.name)
         out += [("bias", f"{b}_{point.corner_id}", b, point, {"rtrim": code}) for b in BIAS_BENCHES]
         out += [("trim", f"{TRIM_BENCHES['real']}_{point.corner_id}", TRIM_BENCHES["real"], point, {"rtrim": code}),
                 ("trim", f"{TRIM_BENCHES['ideal']}_{point.corner_id}", TRIM_BENCHES["ideal"], point, {})]
@@ -130,7 +123,8 @@ def plan(codes: dict | None, rcodes: dict | None = None) -> list[tuple[str, str,
             pair = codes_for(codes, "real", point.corner.name)
             over = {} if pair is None else {"code100": pair["100"], "code10": 0} if bench == "mlt3" else {"code100": 0, "code10": pair["10"]}
             out.append(("traffic", f"{exp}_{point.corner_id}", exp, point, {**over, "rtrim": code}))
-    point, code = typ_point(), rtrim_of(rcodes, TYP[0])
+    point = typ_point()
+    code = RTRIM_RESET if rcodes is None else rtrim_of(rcodes, TYP[0])
     for bench, pair_ in TRAFFIC.items():  # the ideal-bias twin at tt, for the typical-corner table
         exp, pair = pair_["ideal"], codes_for(codes, "ideal", TYP[0])
         over = {"code100": pair["100"], "code10": 0} if bench == "mlt3" else {"code100": 0, "code10": pair["10"]}
@@ -159,6 +153,7 @@ def stage(codes: dict | None, rcodes: dict | None = None) -> None:
     pdk = pdk_mod.find_pdk(SIM)
     if pdk.variant != "gf180mcuD":
         raise SystemExit(f"the PDK found is {pdk.variant}, not gf180mcuD")
+    planned = plan(codes, rcodes)
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
@@ -167,7 +162,7 @@ def stage(codes: dict | None, rcodes: dict | None = None) -> None:
     files: dict[str, Path] = {}
     decks: dict[str, list] = {g: [] for g in GROUPS}
     units, benches = {}, {}
-    for group, uid, exp, point, over in plan(codes, rcodes):
+    for group, uid, exp, point, over in planned:
         if exp not in benches:
             benches[exp] = tb_mod.load(SIM / exp / "testbench")
         tb = benches[exp]
@@ -399,17 +394,23 @@ def best_rtrim(sweep: list[float]) -> int:
     return min(range(len(sweep)), key=lambda c: (abs(sweep[c] - I_REF100_NOM), c))
 
 
+def calibration_sweeps(units: dict[str, dict]) -> dict[str, dict]:
+    """Choose the source before grading so a failed fleet sweep stays visible."""
+    selected = {}
+    for u in units.values():
+        p = u["point"]
+        if u["experiment"] != "bias-gen-op" or "rtrim_sweep" not in u or (p["temp_c"], p["vdd"]) != TYP[1:]:
+            continue
+        corner = p["corner"]
+        if corner not in selected or selected[corner].get("status") == "local":
+            selected[corner] = u
+    return selected
+
+
 def rtrim_codes(units: dict[str, dict]) -> dict:
-    """corner -> reference code, from the op bench's units at 27 C / 3.30 V
-    (each carries the 32-code sweep); only monotonic sweeps qualify, and a
-    fleet unit is preferred over a local debug unit of the same corner."""
-    out = {}
-    for u in sorted(units.values(), key=lambda u: u.get("status") == "local"):
-        if u["experiment"] == "bias-gen-op" and u["point"]["corner"] not in out and (u["point"]["temp_c"], u["point"]["vdd"]) == TYP[1:]:
-            sweep = u.get("rtrim_sweep")
-            if sweep and sweep["monotonic"]:
-                out[u["point"]["corner"]] = sweep["code"]
-    return out
+    """Only monotonic calibration sweeps qualify."""
+    return {corner: u["rtrim_sweep"]["code"] for corner, u in calibration_sweeps(units).items()
+            if u["rtrim_sweep"]["monotonic"]}
 
 
 def codes_of(units: dict[str, dict]) -> dict:
@@ -638,8 +639,8 @@ def removal_claim(units: dict[str, dict], ratio: float, mono: bool) -> str:
 def rtrim_lines(op: list[dict], units: dict[str, dict]) -> list[str]:
     """The reference trim (issue #155): each process case's 32-code sweep at
     27 C / 3.30 V, the code it selects, and the current held at that code."""
-    cal = [u for u in units.values() if u["experiment"] == "bias-gen-op" and "rtrim_sweep" in u
-           and (u["point"]["temp_c"], u["point"]["vdd"]) == TYP[1:]]
+    selected = calibration_sweeps(units)
+    cal = list(selected.values())
     if not cal:
         return ["", "## Reference trim (issue #155)", "", "No calibration sweep returned measurements."]
     local = [cid(u) for u in cal if u["status"] == "local"]
@@ -648,15 +649,18 @@ def rtrim_lines(op: list[dict], units: dict[str, dict]) -> list[str]:
          "| corner | sweep at 27 C / 3.30 V: iref100 at code 0 / 31, mA | monotonic | code | iref100 at code, mA | residual, % | irx at code, uA | iref100 at reset (code 0), mA | held iref100 over the 9 points, mA |",
          "|---|---|---|---|---|---|---|---|---|"]
     corners = [c.name for c in resolve_corners(["m81"])]
+    codes = rtrim_codes(units)
+    held_currents = []
     for corner in corners:
-        u = next((x for x in cal if x["point"]["corner"] == corner), None)
+        u = selected.get(corner)
         if u is None:
             L.append(f"| {corner} | not run | | | | | | | |")
             continue
         sw = u["rtrim_sweep"]
-        code = rtrim_codes({corner: u}).get(corner)  # None: a non-monotonic sweep selects no code
+        code = codes.get(corner)
         held = sorted(x["measurements"]["i100_m100"] for x in op if x["point"]["corner"] == corner and "i100_m100" in x["measurements"]
                       and code is not None and x.get("params", {}).get("rtrim") == code)
+        held_currents.extend(held)
         held_s = f"{1e3 * held[0]:.4g} / {1e3 * held[-1]:.4g}" if held else "n/a"
         at_code = ["n/a"] * 4 if code is None else [
             str(code), f"{1e3 * sw['i100'][code]:.4g}", f"{100 * (sw['i100'][code] / I_REF100_NOM - 1):+.2g}", f"{1e6 * sw['irx'][code]:.4g}"]
@@ -668,10 +672,9 @@ def rtrim_lines(op: list[dict], units: dict[str, dict]) -> list[str]:
     L.append(f"\nSweeps: {len(cal)} of {len(corners)} process cases ran; {'all monotonic' if mono else 'NOT all monotonic'}; {spans}.")
     if local:
         L.append(f"- **Sweeps taken from local debug units** ({', '.join(local)}): single-unit runs on the dispatch host, not the fleet; they are not fleet evidence.")
-    spread_now = [u["measurements"]["i100_m100"] for u in op if "i100_m100" in u["measurements"] and u.get("params", {}).get("rtrim", RTRIM_RESET) != RTRIM_RESET]
-    if spread_now:
-        ratio = max(spread_now) / min(spread_now)
-        L += ["", f"With the code held, iref100 spans {1e3 * min(spread_now):.4g} to {1e3 * max(spread_now):.4g} mA over {len(spread_now)} M81 points ({ratio:.3g}x; the untrimmed generator of record 20261228-121401-f816ac9 spanned 1.53x). "
+    if held_currents:
+        ratio = max(held_currents) / min(held_currents)
+        L += ["", f"With the code held, iref100 spans {1e3 * min(held_currents):.4g} to {1e3 * max(held_currents):.4g} mA over {len(held_currents)} M81 points ({ratio:.3g}x; the untrimmed generator of record 20261228-121401-f816ac9 spanned 1.53x). "
               + removal_claim(units, ratio, mono)]
     return L
 
@@ -769,6 +772,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     L += [f"- **Units**: " + "; ".join(
         f"{g}: {sum(bool(u['measurements']) for u in have(g))} of {len(have(g))} returned measurements"
         f" ({sum(u['status'] == 'local' for u in have(g))} local)" for g in GROUPS),
+          f"- **Reference trim** (rtrim in the staged decks by process case, 0 = reset): {reference_text(units)}",
           "- **Evidence class**: schematic (pre-layout); scores no spec row (spec section 2.3); spec and limits are `proposed`",
           f"- **DUT**: design/netlist/bias_gen.spice sha256 {sha('design/netlist/bias_gen.spice')}; reference design/netlist/bandgap_top.inc.spice sha256 {sha('design/netlist/bandgap_top.inc.spice')} (reuse.lock.json); TX {sha('design/netlist/tx_line_driver.spice')}; RX {sha('design/netlist/eth_rx_fe.spice')}",
           f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
@@ -837,7 +841,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
           + (f" Ungraded (no settled current or no operating-point reference): {len(ran_dead) - len(graded)} of {len(ran_dead)} points run."
              if len(graded) < len(ran_dead) else ""),
           "", "## TX peak with the code calibrated at 27 C / 3.30 V per process corner (spec section 6.3)", "",
-          f"Derived from 64-code trim sweeps, with real and ideal bias, simulated at {covered[TRIM_BENCHES['real']]} and {covered[TRIM_BENCHES['ideal']]} of {n_points} points (no point is interpolated): the code each corner's 27 C / 3.30 V sweep selects (closest to 1.00 / 2.50 V inside the guard-banded window) is held and the two polarities are read at it. The sweep drives 100 ns halves, not traffic. Windows: 0.95-1.05 V (100), 2.2-2.8 V (10). The real-bias generator carries its process case's reference code (issue #155); the bandgap is untrimmed (trim code 32). In the real-bias sweep the mode-10 phase starts 2 us later than in the issue #48 bench: the generator takes about 0.5 us to settle after the mode switch, and that bench reads the first 10BASE-TX code 100 ns after it.", "",
+          f"Derived from 64-code trim sweeps, with real and ideal bias, simulated at {covered[TRIM_BENCHES['real']]} and {covered[TRIM_BENCHES['ideal']]} of {n_points} points (no point is interpolated): the code each corner's 27 C / 3.30 V sweep selects (closest to 1.00 / 2.50 V inside the guard-banded window) is held and the two polarities are read at it. The sweep drives 100 ns halves, not traffic. Windows: 0.95-1.05 V (100), 2.2-2.8 V (10). The staged reference codes appear under Reference trim above (issue #155). The bandgap stays at code 32. In the real-bias sweep the mode-10 phase starts 2 us later than in the issue #48 bench: the generator takes about 0.5 us to settle after the mode switch, and that bench reads the first 10BASE-TX code 100 ns after it.", "",
           "| corner | mode | code real | code ideal | real: inside / run | ideal: inside / run |", "|---|---|---|---|---|---|"]
     inside = lambda rows, b: f"{sum(r[b]['result'] == 'pass' for r in rows)} / {sum(r[b]['result'] != 'not run' for r in rows)}"  # noqa: E731
     for corner in [c.name for c in resolve_corners(["m81"])]:
@@ -912,7 +916,7 @@ def typical_lines(units: dict[str, dict]) -> list[str]:
     get = lambda name: units.get(f"{name}_{point}", {})  # noqa: E731
     g = lambda x: "n/a" if x is None else f"{x:.4g}"  # noqa: E731
     L = ["", "## Typical corner (tt / 27 C / 3.30 V): TX traffic, real against ideal bias", "",
-         "Each bias at its own tt code from the trim sweep; the real bias at the provisioned tt reference code.", "",
+         "Each bias at its own tt code from the trim sweep; the real bias at the staged tt reference code.", "",
          "| quantity | real | ideal |", "|---|---|---|"]
     mr, mi = get("bias-tx-mlt3"), get("tx-driver-mlt3")
     tr, ti = get("bias-tx-10baset"), get("tx-driver-10baset")
@@ -987,14 +991,14 @@ def main() -> int:
     BUILD.mkdir(parents=True, exist_ok=True)
     if args.command == "stage":
         read = lambda path: json.loads(path.read_text()) if path else None  # noqa: E731
-        stage(read(args.codes), read(args.rcodes))
+        stage(read(args.codes), read_rcodes(args.rcodes) if args.rcodes else None)
         return 0
     if args.command == "rcodes":
         units = load_units()
         rcodes = rtrim_codes(units)
         if len(rcodes) != len(resolve_corners(["m81"])):
             raise SystemExit(f"calibration incomplete: {len(rcodes)} process cases have a monotonic sweep")
-        if any(u["status"] == "local" for u in units.values()):
+        if any(u["status"] == "local" for u in calibration_sweeps(units).values()):
             print("note: local debug units among the calibration sweeps", file=sys.stderr)
         (BUILD / "rcodes.json").write_text(json.dumps(rcodes, indent=1) + "\n")
         print(rcodes)

@@ -23,10 +23,11 @@ this script only adds what the fleet needs and what the benches grade:
            append-only record under sim/tx-line-driver/records/ from every
            phase that ran.
 
-  python3 sim/tx-line-driver/campaign.py stage [--benches trim,trim_real]
+  rcodes=sim/bias-gen/_build/rcodes.json
+  python3 sim/tx-line-driver/campaign.py stage --benches trim,trim_real --rcodes "$rcodes"
   python3 sim/tx-line-driver/campaign.py submit <phase> [--resume]
   python3 sim/tx-line-driver/campaign.py codes
-  python3 sim/tx-line-driver/campaign.py stage --benches mlt3,10baset,mlt3_real,10baset_real --codes _build/codes.json
+  python3 sim/tx-line-driver/campaign.py stage --benches mlt3,10baset,mlt3_real,10baset_real --codes sim/tx-line-driver/_build/codes.json --rcodes "$rcodes"
   python3 sim/tx-line-driver/campaign.py submit <phase>
   python3 sim/tx-line-driver/campaign.py collect [--note "Supersedes ... because ..."]
   python3 sim/tx-line-driver/campaign.py local <unit-id> [<phase>]   # one debug point
@@ -74,6 +75,7 @@ from harness import batch  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import report, runner, testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid  # noqa: E402
+from measure.reference_trim import read_rcodes, reference_text, rtrim_of  # noqa: E402
 from measure.tx_grade import GUARD_FRAC, STARTUP_NS, T_PATTERN, UI, grade_trim, grade_unit
 from measure.tx_grade import switch_times as pattern_switch_times
 from measure import tx_waveform as tw  # noqa: E402
@@ -194,13 +196,20 @@ def codes_for(codes: dict | None, bias: str, corner: str) -> dict[str, int] | No
     return pair
 
 
-def stage(codes: dict | None, benches: list[str] | None = None) -> Path:
+def stage(codes: dict | None, benches: list[str] | None = None, rcodes: dict | None = None) -> Path:
     """Compose every deck of the phase into its stage directory and write the
     request.  ``benches`` names the benches to stage (default: all six); the
     controls ride with their bench.  Returns the request path."""
     pdk = pdk_mod.find_pdk(SIM)
     if pdk.variant != PDK_REL:
         raise SystemExit(f"the PDK found is {pdk.variant}, not {PDK_REL} as the request names")
+    grid = points()
+    reference = {}
+    if any(bias_of(b) == "real" for b in benches or BENCHES):
+        if rcodes is None:
+            raise SystemExit("real-bias benches require --rcodes from sim/bias-gen/campaign.py rcodes")
+        corners = {p.corner.name for p in grid}
+        reference = {corner: rtrim_of(rcodes, corner) for corner in sorted(corners)}
     phase = phase_name(benches)
     stage_dir = BUILD / f"stage-{phase}"
     if stage_dir.exists():
@@ -229,9 +238,11 @@ def stage(codes: dict | None, benches: list[str] | None = None) -> Path:
         dut = next(path for path in tb.subckts if path.name == "tx_line_driver.spice")
         outputs = outputs_of(bench)
         bias = bias_of(bench)
-        for point in points():
+        for point in grid:
             uid = unit_id(bench, point)
             params = dict(tb.params)
+            if bias == "real":
+                params["rtrim"] = reference[point.corner.name]
             meta = {"bench": bench, "point": point.as_dict(), "params": params}
             units[uid] = meta
             if not is_trim(bench):
@@ -468,6 +479,8 @@ def load_units() -> tuple[dict[str, dict], dict[str, dict]]:
                 if (sha256_file(manifest) != inputs["manifest_sha256"]
                         or any(sha256_file(REPO / name) != digest for name, digest in inputs["files"].items())):
                     raise Ungradable("current DUT or bench differs from staged inputs")
+                if res["bias"] == "real" and "rtrim" not in res["params"]:
+                    raise Ungradable("missing reference trim: restage with --rcodes")
                 if meta.get("unprovisioned"):
                     raise Ungradable("no qualified code pair at nominal PVT")
                 trees = ((BUILD / f"fleet-{phase}" / uid, reported_by_id.get(uid, {}), False),
@@ -498,6 +511,7 @@ def load_units() -> tuple[dict[str, dict], dict[str, dict]]:
             old = units.get(uid)
             if old is None or (res["provisioned"], res["graded"], res["status"] == "pass") > (old["provisioned"], old["graded"], old["status"] == "pass"):
                 units[uid] = res
+    check_references(units)
     codes = codes_of(units)
     for res in units.values():
         if not is_trim(res["bench"]) and res["provisioned"]:
@@ -506,6 +520,18 @@ def load_units() -> tuple[dict[str, dict], dict[str, dict]]:
                 res["provisioned"] = False
                 res["code_issue"] = "staged pair differs from qualified nominal sweep"
     return units, fleets
+
+
+def check_references(units: dict[str, dict]) -> None:
+    # Separate phases can be staged with different calibration files.
+    # Never qualify a traffic run against a sweep at a different reference.
+    held = {}
+    for res in units.values():
+        if res["bias"] == "real" and res["graded"]:
+            corner = res["point"]["corner"]
+            code = res["params"]["rtrim"]
+            if held.setdefault(corner, code) != code:
+                raise SystemExit(f"conflicting reference codes for {corner}: restage real-bias phases with the same --rcodes")
 
 
 def codes_of(units: dict[str, dict]) -> dict:
@@ -838,8 +864,9 @@ def write_record(fleets: dict[str, dict], units: dict[str, dict], codes: dict | 
              *grid_lines(fleets, units),
              "- **Evidence class**: schematic (pre-layout) -- scores no spec row (spec section 2.3); the spec and the limits are `proposed`",
              f"- **DUT**: design/netlist/tx_line_driver.spice (klt netlist --block export of design/tx_line_driver.sch), sha256 {sha('design/netlist/tx_line_driver.spice')}",
-             f"- **Bias**: IDEAL reference currents ({I_REF100} into iref100, {I_REF10} into iref10, one live per mode; gen_benches.py) in `trim`, `mlt3`, `10baset`; REAL (design/netlist/bias_gen.spice sha256 {sha('design/netlist/bias_gen.spice')} on the pinned bandgap design/netlist/bandgap_top.inc.spice sha256 {sha('design/netlist/bandgap_top.inc.spice')}, untrimmed, bandgap code 32; sim/bias-gen/gen_benches.py) in the `*_real` twins",
+             f"- **Bias**: IDEAL reference currents ({I_REF100} into iref100, {I_REF10} into iref10, one live per mode; gen_benches.py) in `trim`, `mlt3`, `10baset`; REAL (design/netlist/bias_gen.spice sha256 {sha('design/netlist/bias_gen.spice')} on the pinned bandgap design/netlist/bandgap_top.inc.spice sha256 {sha('design/netlist/bandgap_top.inc.spice')}, bandgap code 32; sim/bias-gen/gen_benches.py) in the `*_real` twins",
              f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}) on {git['branch']}",
+             f"- **Reference trim** (rtrim per process case in the real-bias decks, 0 = reset): {reference_text(units)}",
              f"- **Trim codes**: {codes_text(codes)}",
              f"- **Provisioning guard band**: {GUARD_FRAC:g} of each half-window (rows 9 and 14) reserved for drift",
              ]
@@ -1179,6 +1206,7 @@ def main() -> int:
     ap.add_argument("command", choices=["stage", "submit", "codes", "collect", "local"])
     ap.add_argument("target", nargs="?", help="phase for `submit`, unit id for `local`")
     ap.add_argument("phase", nargs="?", help="for `local`: the phase to find the unit in (default: the one that staged it)")
+    ap.add_argument("--rcodes", type=Path, help="reference codes from bias-gen/campaign.py rcodes, required for *_real")
     ap.add_argument("--codes", type=Path, help="per-bias, per-corner provisioned codes (from `codes`)")
     ap.add_argument("--benches", help="for `stage`: a comma-separated subset of the benches (default: all six)")
     ap.add_argument("--note", help="for `collect`: a line for the record, e.g. what it supersedes and why")
@@ -1189,7 +1217,8 @@ def main() -> int:
         benches = args.benches.split(",") if args.benches else None
         if benches and set(benches) - set(BENCHES):
             raise SystemExit(f"unknown bench in --benches {args.benches!r}; known: {', '.join(BENCHES)}")
-        request = stage(json.loads(args.codes.read_text()) if args.codes else None, benches)
+        request = stage(json.loads(args.codes.read_text()) if args.codes else None, benches,
+                        read_rcodes(args.rcodes) if args.rcodes else None)
         print(f"staged {len(json.loads(request.read_text())['decks'])} decks for phase {request.stem.removesuffix('.request')}; request {request}")
         return 0
     if args.command == "submit":
