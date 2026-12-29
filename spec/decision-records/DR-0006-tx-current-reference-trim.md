@@ -34,7 +34,8 @@ Row 10's 64-code amplitude ladder is graded around nominal: it must reach 0.6
 and 1.4 of nominal with no step above 1.6 %. A ladder whose unit current
 scales with its reference can do that only if the reference spans at most
 (0.6 + 63 × 0.016) / 1.4 = 1.149×, whatever its offset, unit size or
-weighting. With the ideal reference the driver meets row 10 at 90 of 90
+weighting. That is for the specified six-bit ladder's 63 intervals; `N`
+intervals would admit (0.6 + 0.016 `N`) / 1.4. With the ideal reference the driver meets row 10 at 90 of 90
 point-modes; with the real generator it meets 54 of 90 and misses at every
 `ff` and `ss` point in both modes (record
 [`20261228-084333-d2f2dca`](../../sim/tx-line-driver/records/20261228-084333-d2f2dca.md),
@@ -63,8 +64,9 @@ spec change.
 The loop sets current from the ratio of the bandgap voltage to the effective
 reference resistance. The untrimmed spread here is dominated by the resistor.
 DR-0001 rules out an external bias resistor. The PDK's corner set offers
-no resistor type with a tighter absolute spread, and a wider or finer driver
-ladder cannot cross the 1.149× bound derived above. The switched resistor
+no resistor type with a tighter absolute spread, and resizing or reweighting
+the specified six-bit driver ladder cannot cross the 1.149× bound derived
+above. The switched resistor
 adds six resistors and five NMOS shunts around the existing loop.
 
 The trim needs two properties.
@@ -84,10 +86,12 @@ The trim needs two properties.
   codes 27 and 28 bracket 2.4 mA at 2.37993 and 2.43780 mA, a step of 2.41 %
   of the 2.4 mA target. Across the nine process sweeps at 27 °C / 3.30 V, the
   selected codes give residuals of −0.836 % to +0.862 % relative to 2.4 mA.
-  This is a schematic result for those sweeps. The separate 6-bit TX
-  amplitude ladder has about 3 % step headroom at nominal
-  (1.53 to 1.55 % measured against the 1.6 % limit). The real-bias row 10
-  sweep checks that headroom point by point.
+  This is a schematic result for those sweeps. The step of the separate 6-bit
+  TX amplitude ladder at nominal is pending for this driver: the
+  [#155 record][trim-record] has no `tt` amplitude sweep. The baseline record
+  `20261228-084333-d2f2dca`, on the previous bias generator and TX netlist,
+  measured 1.53 % (100BASE-TX) and 1.52 % (10BASE-T) with the real bias at
+  `tt` / 27 °C / 3.30 V, against the 1.6 % limit.
 
 The shunts are NMOS with their gate at the bit's avdd level: about 20 Ω against
 437 Ω for the least significant segment, which sits at vss where `VGS` is the
@@ -176,8 +180,8 @@ reference code is simply re-measured after it.
   reference (the kit's resistor mismatch envelope, spec section 2.2), the
   extracted netlist, the fixture and guard-band derivation for the reference
   code, and the receive rows at the reset code over the grid.
-- The driver's step headroom at nominal stays at 3 %. A later driver resize
-  that moves nominal from code 29 to 32 would widen it; that is not part of
-  this record.
+- The nominal step headroom of the revised driver is pending a two-mode
+  64-code sweep at `tt` / 27 °C / 3.30 V with `rtrim` = 18. A later driver
+  resize that moves nominal from code 29 to 32 is not part of this record.
 
 [trim-record]: ../../sim/bias-gen/records/20261229-084701-0b8c5d8.md

@@ -233,8 +233,7 @@
     "op",
     "let v_r100 = i(vi100)",
     "let v_rrx = i(virx)",
-    "let v_vfb = v(xb.vfb)",
-    "alter Vcode dc = {rtrim}"
+    "let v_vfb = v(xb.vfb)"
   ],
   "options": [
     "method=gear",

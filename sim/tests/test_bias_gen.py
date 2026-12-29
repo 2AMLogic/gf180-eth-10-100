@@ -191,7 +191,8 @@ def test_row10_removal_is_claimed_only_when_the_real_bias_ff_and_ss_sweeps_ran_a
                "rtrim_sweep": sweep} for c in ("ff", "ss")}
 
     def trim(corner, temp, vdd, ok=True, code=5):
-        return {"experiment": campaign.TRIM_BENCHES["real"], "point": {"corner": corner, "temp_c": temp, "vdd": vdd},
+        return {"experiment": campaign.TRIM_BENCHES["real"], "status": "pass",
+                "point": {"corner": corner, "temp_c": temp, "vdd": vdd},
                 "params": {"rtrim": code}, "trim": {m: {"passed": ok} for m in ("100", "10")}}
 
     def claim(rows):
@@ -202,6 +203,8 @@ def test_row10_removal_is_claimed_only_when_the_real_bias_ff_and_ss_sweeps_ran_a
     for short in ([], whole[:-1], whole[:-1] + [trim("ss", *at[-1], code=0)]):
         assert "pending" in claim(short) and "are removed" not in claim(short)
     assert "still miss at ss" in claim(whole[:-1] + [trim("ss", *at[-1], ok=False)])
+    local = claim(whole[:-1] + [{**whole[-1], "status": "local"}])
+    assert "pending" in local and "are removed" not in local
     assert "outside" in campaign.removal_claim({}, 1.2, True)
 
 
@@ -557,3 +560,66 @@ def test_real_tx_readiness_shifts_stimuli_and_samples_but_not_code_period():
     manchester = testbench.load(SIM / "bias-tx-10baset" / "testbench")
     assert any("meas tran pdp_iref FIND v(iref10)" in x for x in manchester.analyses)
     assert not any("xmnsr100.m0[id]" in x for x in manchester.analyses)
+
+
+def test_local_and_unheld_row10_sweeps_are_shown_apart_from_the_counts():
+    point = campaign.typ_point().as_dict()
+    verdict = {"passed": True, "failures": [], "range_low_frac": 0.44, "range_high_frac": 0.45,
+               "largest_step_frac": 0.015, "monotonic": True}
+    op = {"point": point, "experiment": "bias-gen-op", "status": "pass", "rtrim_sweep": {"monotonic": True, "code": 18}}
+    trim = {"point": point, "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 18},
+            "trim": {"100": verdict, "10": verdict}}
+    for change, counted in (({}, 1), ({"status": "local"}, 0), ({"params": {"rtrim": 0}}, 0)):
+        units = {"op": op, "trim": {**trim, **change}}
+        lines = campaign.row10_lines(lambda exp: [u for u in units.values() if u["experiment"] == exp], units)
+        assert any(x.startswith(f"| tt | 100 | {counted} / {counted} |") for x in lines)
+        assert any(x.startswith("| real | tt_27c_3.30v |") for x in lines) is not bool(counted)
+
+
+def test_an_incomplete_sweep_is_reported_without_stopping_the_other_units(tmp_path, monkeypatch):
+    data = json.loads((SIM / "bias-gen/records/20261229-084701-0b8c5d8.json").read_text())["units"]
+    uid, unit = next((k, u) for k, u in data.items() if u["experiment"] == "bias-gen-op" and u["measurements"])
+    whole = unit["measurements"]
+    partial = {k: v for k, v in whole.items() if k != "rrx_11"}
+    nan = {**whole, "r100_3": float("nan")}
+    meta = {k: unit[k] for k in ("group", "experiment", "point", "params")}
+    (tmp_path / "units.json").write_text(json.dumps({name: {**meta, "inputs": {}, "includes": {}} for name in ("cut", "nan", "whole")}))
+    scalars = {"cut": partial, "nan": nan, "whole": whole}
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign, "current_launch",
+                        lambda group: ({"units": [{"id": name} for name in scalars]}, tmp_path))
+    monkeypatch.setattr(campaign, "verified_scalars", lambda name, *_: name)
+    monkeypatch.setattr(campaign.runner, "parse_measurements", lambda name: scalars[name])
+    units = campaign.load_units()
+    assert "rtrim_sweep" in units["whole"]
+    for name in ("cut", "nan"):
+        assert "rtrim_sweep" not in units[name] and "1 of 64" in units[name]["rtrim_sweep_error"]
+    assert any("Incomplete reference sweep, cut:" in x for x in campaign.rtrim_lines([], units))
+
+
+def test_an_ideal_twin_with_no_qualifying_code_still_stages_every_experiment():
+    planned = campaign.plan({"ideal": {"tt": {"100": None, "10": 29}}})
+    assert len(planned) == len(campaign.plan(None))
+    over = {exp: params for group, _, exp, _, params in planned if group == "typ" and exp.startswith("tx-driver")}
+    assert over["tx-driver-mlt3"] == {"code100": campaign.DEFAULT_AMPLITUDE_CODE, "code10": 0}
+    assert over["tx-driver-10baset"] == {"code100": 0, "code10": 29}
+
+
+def test_the_row_26_screen_reads_the_parked_sinks():
+    """The archived crossing: at ff / 27 C / 3.63 V a parked 100BASE-TX sink passes the ceiling at 10BASE-T code 63."""
+    record = SIM / "tx-line-driver/records/20261228-114001-a9447a7-row26-bank-sinks.json"
+    unit = json.loads(record.read_text())["local_units"]["trim_real_ff_27c_3.63v"]
+    units = {"u": {"point": unit["point"], "measurements": unit["per_code_vgd_min"],
+                   "experiment": campaign.TRIM_BENCHES["real"], "trim": {}}}
+    row = next(x for x in campaign.terminal_lines(units) if x.startswith("| ff | real |"))
+    assert "| -6.0194 |" in row and "10: none" not in row
+
+
+def test_every_bench_that_reads_rtrim_declares_it():
+    """The standard runner takes parameters from the manifest alone; campaign staging would hide a missing one."""
+    for spice in SIM.glob("bias*/testbench/*.spice"):
+        text = spice.read_text()
+        if "{vdd_val*(floor(rtrim" in text or "{rtrim}" in text:
+            assert "rtrim" in json.loads((spice.parent / "tb.json").read_text())["params"], spice.name
+    op = json.loads((SIM / "bias-gen-op/testbench/tb.json").read_text())
+    assert not any("{rtrim}" in a for a in op["analyses"]), "a control-language vector, not the deck parameter"

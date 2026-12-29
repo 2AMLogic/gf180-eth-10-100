@@ -377,7 +377,9 @@ pulse sequencer are disabled. Host firmware validates the calibration
 record, writes both codes to vendor MDIO shadow fields, reads them back,
 then commits them together. Hardware enables TX only after that commit
 and reference startup are complete. Reset clears the valid state.
-Changing either code requires disabling TX before another commit. Test
+Changing any code, the reference code below included, requires disabling
+TX and recommitting the complete calibrated set: the amplitude pair and,
+under DR-0006 (proposed), `rtrim`. Test
 absent, invalid and interrupted provisioning and verify the first NLP,
 FLP and data emissions in every relevant startup mode.
 

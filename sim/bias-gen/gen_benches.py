@@ -163,7 +163,6 @@ def generator_benches(sim: Path) -> None:
         analyses += [f"alter Vcode dc = {code}", "op", "let v_r100 = i(vi100)", "let v_rrx = i(virx)", "let v_vfb = v(xb.vfb)"]
         for name, expr in (("r100", "v_r100"), ("rrx", "v_rrx"), ("rvfb", "v_vfb")):
             measure[f"{name}_{code}"] = f"op{3 + code}.{expr}"
-    analyses.append("alter Vcode dc = {rtrim}")
     write(sim, "bias-gen-op", "Bias generator: output currents, supply current and loop gain in both modes, and the reference trim swept over its 32 codes (issues #65, #155).",
           bias_bench("bias_gen_op -- currents, supply current, loop gain, reference trim sweep", supply,
                      "Vmsel msel 0 0\nBmode mode10 0 V='v(msel)*{vdd_val}'",
@@ -190,12 +189,13 @@ def generator_benches(sim: Path) -> None:
     write(sim, "bias-gen-dead", "Bias generator and bandgap released from the zero-current state with the supply already up (issue #65).",
           bias_bench("bias_gen_dead -- released from the zero-current state", supply, "Vm mode10 0 0", dead),
           subckts, ["tran 0.1u 400u uic", "meas tran f100 find i(vi100) at=399u", "meas tran frx find i(virx) at=399u",
-                    "meas tran vr find v(vref) at=399u"], {n: f"tran1.{n}" for n in ("f100", "frx", "vr")})
+                    "meas tran vr find v(vref) at=399u"], {n: f"tran1.{n}" for n in ("f100", "frx", "vr")},
+          params={"rtrim": 0})
 
     write(sim, "bias-gen-eq", "Bias generator loop equilibria: vfb forced from 0 to 2 V, the current the forcing source takes (issue #65).",
           bias_bench("bias_gen_eq -- vfb forced; every zero of i(vf) is an equilibrium", supply, "Vm mode10 0 0",
                      ["Vf xb.vfb 0 1.2"]),
-          subckts, ["dc Vf 0 2.0 0.005", "wrdata eq.txt i(vf)", "meas dc i0 find i(vf) at=0"], {"i0": "dc1.i0"})
+          subckts, ["dc Vf 0 2.0 0.005", "wrdata eq.txt i(vf)", "meas dc i0 find i(vf) at=0"], {"i0": "dc1.i0"}, params={"rtrim": 0})
 
 
 # ---------------------------------------------------------------------------
