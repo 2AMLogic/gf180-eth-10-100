@@ -68,6 +68,12 @@ a routed layout to check.
   ABC script with the default's buffering and sizing steps, which takes
   more cell area than the default mapping for shorter paths. A custom
   script gets no delay target from `clock_period_ns`.
+  `constraints.abc_constr` replaces the library default driving cell
+  (`buf_4`) with `inv_1`: ABC maps each module on its own and treats its
+  inputs, flip-flop outputs included, as driven by that cell, while the
+  registers here are the weakest flip-flops. `constraints.dont_use`
+  excludes the delay cells, which ABC otherwise picked as a buffer under
+  that driving cell.
 - `request-sta-{ref-clk,line-clk,ten-clk,mdc}.json` — `klt sta` of that
   netlist at `ss_125C_3v00`, one request per clock: each declares its one
   clock, so the registers of the other domains are simply unclocked there
