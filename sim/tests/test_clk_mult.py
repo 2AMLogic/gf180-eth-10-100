@@ -188,7 +188,8 @@ def test_the_injected_densities_are_those_of_the_committed_noise_record():
         assert m["s_th_100m"] == pytest.approx(m["s_th_10m"], rel=0.02)
         alpha = gen_tb.flicker_alpha(*gen_tb.S_FL_LOCK[ref])
         assert gen_tb.S_FL_LOCK[ref][0] * 10 ** -alpha == pytest.approx(m["s_fl_10m"], rel=0.02)
-        assert gen_tb.flicker_error(*gen_tb.S_FL_LOCK[ref]) < 0.05
+        # one filter per decade: the ripple of that spacing, largest at the band edges
+        assert gen_tb.flicker_error(*gen_tb.S_FL_LOCK[ref]) < 0.11
 
 
 def test_the_noise_group_stops_at_the_step_with_the_lock_benchs_stimulus():

@@ -107,11 +107,13 @@ FREE_MIN_HZ = 100e6    # the TT control runs at about 115 MHz at the start bias
 #: group of campaign.py): the thermal (all but flicker) density at 10 MHz, and
 #: the flicker density at 1 MHz and 100 MHz that fixes its power law.
 #: sim/tests/test_clk_mult.py holds these to the record.
-NOISE_RECORD = "pending"
-S_TH_LOCK = {"tt_27c_3.30v": 2.580e-24, "ff_-40c_3.63v": 2.0e-24,
-             "ss_125c_3.63v": 3.2e-24, "ss_-40c_2.97v": 2.6e-24}
-S_FL_LOCK = {"tt_27c_3.30v": (9.94e-24, 1.21e-25), "ff_-40c_3.63v": (7.0e-24, 9e-26),
-             "ss_125c_3.63v": (1.1e-23, 1.4e-25), "ss_-40c_2.97v": (1.2e-23, 1.5e-25)}
+NOISE_RECORD = "20261229-040455-610656c-noise"
+S_TH_LOCK = {"tt_27c_3.30v": 2.5801e-24, "ff_-40c_3.63v": 1.9811e-24,
+             "ss_125c_3.63v": 3.1861e-24, "ss_-40c_2.97v": 2.4473e-24}
+S_FL_LOCK = {"tt_27c_3.30v": (9.9444e-24, 1.2114e-25),
+             "ff_-40c_3.63v": (7.2267e-24, 8.8108e-26),
+             "ss_125c_3.63v": (1.1649e-23, 1.4151e-25),
+             "ss_-40c_2.97v": (1.3212e-23, 1.6089e-25)}
 #: Flicker synthesis: seeded white currents through one-pole low-passes, one per
 #: decade, summed into the port. The corner frequencies and the band over which
 #: the sum is fitted to the power law (below it the 16 us window and the loop
