@@ -297,21 +297,22 @@ module eth_rmii #(
 
   // ---------------------------------------------------------------- TX 100 Mb/s (line_clk)
   wire [5:0] tx100_head, tx100_tail;
-  wire [$clog2(TX100_DEPTH):0] tx100_count;
-  wire       tx100_full, tx100_empty, tx100_pop;
+  wire       tx100_full, tx100_empty;
+  wire       t100_short;       // under TX100_START entries
+  wire       tx100_pop;
 
-  eth_rmii_fifo #(.WIDTH(6), .DEPTH(TX100_DEPTH)) u_tx100 (
+  eth_rmii_fifo #(.WIDTH(6), .DEPTH(TX100_DEPTH), .MARK(TX100_START)) u_tx100 (
       .wclk(ref_clk), .wrst_n(rst_n), .push(tx100_push), .din(tx100_din),
       .full(tx100_full), .overflow(),
       .rclk(line_clk), .rrst_n(rst_n), .pop(tx100_pop),
-      .dout(tx100_head), .empty(tx100_empty), .tail(tx100_tail), .count(tx100_count)
+      .dout(tx100_head), .empty(tx100_empty), .tail(tx100_tail), .count(), .short(t100_short)
   );
 
   reg        t100_in_frame;
   reg        tx100_uf;
 
   // The first nibble waits for TX100_START nibbles, or for the whole frame.
-  wire t100_filled = (tx100_count >= TX100_START);
+  wire t100_filled = !t100_short;
   wire t100_whole  = (tx100_tail[5:4] == K_END);
 
   // The buffer's status is registered before it is acted on, to close
@@ -329,7 +330,7 @@ module eth_rmii #(
   wire [1:0] t100_kind = t100_head_q[5:4];
   wire       t100_start_q = t100_filled_q || t100_whole_q;
   wire t100_take = !t100_empty_q && (t100_in_frame
-                                     ? ((t100_kind == K_DATA) || (t100_kind == K_END))
+                                     ? !t100_kind[1]
                                      : ((t100_kind != K_DATA) || t100_start_q));
 
   always @(posedge line_clk) begin
@@ -364,6 +365,8 @@ module eth_rmii #(
     end
   end
 
+  // Not registered: the writer must see the space in time for the end marker
+  // of a frame that has filled the buffer.
   assign tx100_pop = tx_ready && t100_take;
 
   // ---------------------------------------------------------------- RX 100 Mb/s writer (line_clk)
@@ -823,7 +826,8 @@ endmodule
 // entries it has (count).
 module eth_rmii_fifo #(
     parameter integer WIDTH = 6,
-    parameter integer DEPTH = 8
+    parameter integer DEPTH = 8,
+    parameter integer MARK  = 0      // `short` is count < MARK
 ) (
     input  wire                   wclk,
     input  wire                   wrst_n,
@@ -838,7 +842,8 @@ module eth_rmii_fifo #(
     output wire [WIDTH-1:0]       dout,
     output wire                   empty,
     output wire [WIDTH-1:0]       tail,
-    output wire [$clog2(DEPTH):0] count
+    output wire [$clog2(DEPTH):0] count,
+    output reg                    short
 );
   localparam integer AW = $clog2(DEPTH);
   localparam [AW:0] CAPACITY = DEPTH;
@@ -883,7 +888,22 @@ module eth_rmii_fifo #(
   assign empty = (wgray_s2 == rgray);
   // Pointer distances are modulo twice the capacity, including after wrap.
   assign count = wbin_sync - rbin;
+  // count < MARK, asked as "the write pointer is one of the MARK values from
+  // the read pointer up": equality tests of Gray pointers instead of a
+  // decode, a subtraction and a comparison, to close 125 MHz (issue #166).
+  integer   n;
+  reg [AW:0] ahead;
+  always @(*) begin
+    short = 1'b0;
+    for (n = 0; n < MARK; n = n + 1) begin
+      ahead = rbin + n[AW:0];
+      if (wgray_s2 == gray_of(ahead)) short = 1'b1;
+    end
+  end
+
   assign dout  = mem[rbin[AW-1:0]];
+  // Read from the synchronised pointer only: logic on a synchroniser's first
+  // stage can sample a bit that has not yet resolved.
   assign tail  = mem[wbin_sync[AW-1:0] - 1'b1];
 
   always @(posedge wclk) begin

@@ -968,6 +968,7 @@ RMII_WRAPPER = VERIFICATION / "rmii_tb.v"
 RMII_MODULES = ("test_rmii.py", "rmii_model.py", "pcs_line_model.py", "pcs_code_groups.py",
                 "eth_10baset_model.py")
 RMII_TX_100 = "test_tx_100_matches_the_golden_model_through_the_line_loopback"
+RMII_TX_100_END = "test_tx_100_keeps_the_end_marker_in_a_full_buffer"
 RMII_TX_10 = "test_tx_10_matches_the_golden_model_at_the_far_phy"
 RMII_SPEED_CHANGE = "test_first_frame_after_each_speed_change"
 RMII_ELASTICITY_100_PLUS = "test_rx_elasticity_100_at_plus_100_ppm"
@@ -989,6 +990,7 @@ RMII_RESET = "test_reset_clears_the_rmii_outputs"
 RMII_TESTCASES = [
     RMII_SHIFTED_EPOCHS,
     RMII_TX_100,
+    RMII_TX_100_END,
     RMII_TX_10,
     RMII_SPEED_CHANGE,
     RMII_ELASTICITY_100_PLUS,
@@ -1127,10 +1129,14 @@ TOP_DISABLED_100 = "test_tx_stays_disabled_until_the_trim_codes_are_committed"
 TOP_FIRST_NLP = "test_the_first_10base_t_emission_is_a_whole_link_pulse"
 TOP_FIRST_BURST = "test_the_first_fast_link_pulse_burst_is_whole"
 TOP_INTERRUPTED = "test_interrupted_provisioning_and_reset_clear_the_committed_state"
+TOP_ONE_EDGE_RESET = "test_a_one_edge_reset_reaches_the_cdr_with_the_rmii_writer"
 TOP_REFERENCE = "test_reference_startup_gates_the_transmitter"
 TOP_LINK_100 = "test_100_link_passes_frames_both_ways_over_rmii"
 TOP_LINK_10 = "test_10_link_passes_frames_both_ways_over_rmii"
-TOP_TESTCASES = [TOP_DISABLED_100, TOP_FIRST_NLP, TOP_FIRST_BURST, TOP_INTERRUPTED, TOP_REFERENCE, TOP_LINK_100, TOP_LINK_10]
+TOP_TESTCASES = [
+    TOP_DISABLED_100, TOP_FIRST_NLP, TOP_FIRST_BURST, TOP_INTERRUPTED,
+    TOP_ONE_EDGE_RESET, TOP_REFERENCE, TOP_LINK_100, TOP_LINK_10,
+]
 #: every test that checks the line quiet while the trim pair is not committed
 #: or the reference not ready: the issue's TX-disabled check
 TOP_TX_DISABLED = [TOP_DISABLED_100, TOP_FIRST_NLP, TOP_FIRST_BURST, TOP_INTERRUPTED, TOP_REFERENCE]
@@ -1173,12 +1179,20 @@ class TestTopRequest:
         assert [Path(source).name for source in synthesis["sources"]] == list(TOP_RTL_SOURCES)
         assert synthesis["hdl_toplevel"] == "eth_10_100_top"
 
-    def test_every_top_bench_test_is_known_to_the_regressions(self):
-        names = [node.name for node in ast.parse((VERIFICATION / "test_top.py").read_text()).body
-                 if isinstance(node, ast.AsyncFunctionDef) and any(
-                     isinstance(decorator, ast.Call) and getattr(decorator.func, "attr", "") == "test"
-                     for decorator in node.decorator_list)]
-        assert names == TOP_TESTCASES
+
+@pytest.mark.parametrize("bench, registered", [
+    ("test_rmii.py", RMII_TESTCASES),
+    ("test_top.py", TOP_TESTCASES),
+], ids=["rmii", "top"])
+def test_every_bench_test_is_known_to_the_regressions(bench, registered):
+    names = [
+        node.name for node in ast.parse((VERIFICATION / bench).read_text()).body
+        if isinstance(node, ast.AsyncFunctionDef) and any(
+            ast.unparse(decorator.func if isinstance(decorator, ast.Call) else decorator) == "cocotb.test"
+            for decorator in node.decorator_list
+        )
+    ]
+    assert names == registered
 
 
 class TestTopRegressions:
