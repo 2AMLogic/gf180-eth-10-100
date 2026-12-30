@@ -82,9 +82,9 @@ offending value:
 
 TOP-LEVEL KEYS are closed (:data:`MANIFEST_KEYS`): an unknown key such as
 ``temperaturs_c`` is rejected at load with the manifest path, the unknown
-fields and the supported keys. A block that deliberately extends the loader
-passes ``load(dir, extra_keys=("my_key",))``; otherwise put block data in
-``evidence``.
+fields and the supported keys. The schema is fixed, with no per-caller
+additions: block-specific record metadata goes in ``evidence.extra`` and
+``evidence.notes``.
 
 SHARED SUBCIRCUITS: because the fragment cannot ``.include``, a testbench
 that instantiates a committed shared subcircuit (this block's
@@ -216,10 +216,9 @@ CHECK_KEYS = (
 #: Every top-level key a ``tb.json`` manifest may carry. Anything else is a
 #: typo (``temperaturs_c``, ``chekcs``, ``corner``) that would otherwise fall
 #: back to a default silently, so :func:`load` rejects it before freezing
-#: inputs, reserving evidence or launching a simulator. Block-specific
-#: metadata belongs in the ``evidence`` block (``evidence.from_manifest``); a
-#: block whose loader intentionally reads more top-level keys passes them as
-#: ``load(..., extra_keys=(...))`` (or wraps ``load`` with a fixed set).
+#: inputs, reserving evidence or launching a simulator. The set is fixed;
+#: block-specific record metadata belongs in ``evidence.extra`` and
+#: ``evidence.notes`` (``evidence.from_manifest``).
 MANIFEST_KEYS = (
     "name",
     "netlist",
@@ -810,14 +809,13 @@ def _manifest_string_array(manifest: dict, path: Path, field: str,
     return tuple(value)
 
 
-def _check_manifest_keys(manifest: dict, path: Path, extra_keys: tuple[str, ...]) -> None:
-    allowed = MANIFEST_KEYS + tuple(k for k in extra_keys if k not in MANIFEST_KEYS)
-    unknown = sorted(set(manifest) - set(allowed), key=str)
+def _check_manifest_keys(manifest: dict, path: Path) -> None:
+    unknown = sorted(set(manifest) - set(MANIFEST_KEYS), key=str)
     if unknown:
         raise ValueError(
             f"{path}: unknown top-level manifest field(s) {', '.join(map(repr, unknown))} "
             f"(a misspelt field would silently fall back to its default); "
-            f"supported: {', '.join(allowed)}. Block-specific data belongs in the "
+            f"supported: {', '.join(MANIFEST_KEYS)}. Block-specific data belongs in the "
             "'evidence' block"
         )
 
@@ -829,11 +827,11 @@ def _manifest_bool(manifest: dict, key: str, path: Path) -> bool:
     return value
 
 
-def load(directory: str | Path, extra_keys: tuple[str, ...] = ()) -> Testbench:
+def load(directory: str | Path) -> Testbench:
     """Load a testbench manifest into a :class:`Testbench`.
 
-    Unknown top-level manifest keys are rejected; ``extra_keys`` lets a block
-    that intentionally extends the loader add to the allowed set.
+    Top-level manifest keys are a fixed schema (:data:`MANIFEST_KEYS`); any
+    other key is rejected.
 
     Accepts the experiment directory (``sim/<slug>/``), its ``testbench/``
     subdirectory, or the ``tb.json`` path itself.
@@ -861,7 +859,7 @@ def load(directory: str | Path, extra_keys: tuple[str, ...] = ()) -> Testbench:
         raise ValueError(f"{manifest_path}: {exc}") from exc
     if not isinstance(manifest, dict):
         raise ValueError(f"{manifest_path}: manifest must be a JSON object")
-    _check_manifest_keys(manifest, manifest_path, tuple(extra_keys))
+    _check_manifest_keys(manifest, manifest_path)
     nominal_supply_v, supply_tolerance, temperatures_c = _pvt_axes(manifest, manifest_path)
     params = _manifest_params(manifest, manifest_path)
     analyses = _manifest_string_array(manifest, manifest_path, "analyses", ("op",), False)
