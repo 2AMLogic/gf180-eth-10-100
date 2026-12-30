@@ -188,13 +188,14 @@ ICARUS_TESTS_DIR = BUILD_ROOT / "icarus-tests"
 def summarize(verdicts: dict[str, int], expecting_failure, build_root: Path = BUILD_ROOT) -> int:
     """Print one line per request and the job's verdict.
     ``expecting_failure`` names the request(s) that must fail -- None when
-    every one must pass -- and each is held to its own detection."""
+    every one must pass -- and each is held to its own detection; a name
+    with none in ``EXPECTED_FAILURES`` raises ``KeyError``."""
     if expecting_failure is None:
         expecting = {}
     elif isinstance(expecting_failure, str):
-        expecting = {expecting_failure: EXPECTED_FAILURES.get(expecting_failure, detected_swap)}
+        expecting = {expecting_failure: EXPECTED_FAILURES[expecting_failure]}
     else:
-        expecting = {name: EXPECTED_FAILURES.get(name, detected_swap) for name in expecting_failure}
+        expecting = {name: EXPECTED_FAILURES[name] for name in expecting_failure}
     bad = 0
     for name, detect in expecting.items():
         if name not in verdicts:
