@@ -81,7 +81,7 @@ module encoder_tb;
   reg payload [0:1023];
   integer bits = 0, idle_cycles = 20, cycles = 320;
   integer k;
-  reg [1023:0] path;
+  string path;                 // a string: no cap on the path's length
   reg [1:0]  last = 2'b00;
 
   // The MAC's bit stream for the cycle whose posedge is next: tx_valid rises
@@ -118,8 +118,13 @@ module encoder_tb;
       if (!$value$plusargs("payload=%s", path)) $fatal(1, "encoder_tb: no +payload");
       if (!$value$plusargs("bits=%d", bits)) $fatal(1, "encoder_tb: no +bits");
       if (bits < 1 || bits > 1024) $fatal(1, "encoder_tb: +bits must be 1 to 1024");
-      for (k = 0; k < 1024; k = k + 1) payload[k] = 1'b0;
+      // Left x unless loaded: $readmemb only prints on a file it cannot open
+      // or that runs short, and the run would send whatever the cells held.
+      for (k = 0; k < 1024; k = k + 1) payload[k] = 1'bx;
       $readmemb(path, payload, 0, bits - 1);
+      for (k = 0; k < bits; k = k + 1)
+        if (payload[k] !== 1'b0 && payload[k] !== 1'b1)
+          $fatal(1, "encoder_tb: payload bit %0d not loaded from +payload=%s", k, path);
     end else begin
       $fatal(1, "encoder_tb: +mode is frame or link");
     end

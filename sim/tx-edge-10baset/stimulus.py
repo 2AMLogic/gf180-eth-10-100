@@ -95,9 +95,12 @@ def build(directory: Path, *, nlp_period_ns: int | None = None, break_link_ns: i
 
 def run(vvp: Path, *plusargs: str, cycles: int) -> list[tuple[int, int, int]]:
     """``(t ns, level, en)`` at every change of the encoder's output, the
-    first line being the first change after the reset."""
+    first line being the first change after the reset. A failed run raises
+    with what the simulator printed."""
     done = subprocess.run(["vvp", "-n", str(vvp), *[f"+{a}" for a in plusargs], f"+cycles={cycles}"],
-                          capture_output=True, text=True, check=True)
+                          capture_output=True, text=True)
+    if done.returncode:
+        raise RuntimeError(f"vvp exited {done.returncode}:\n{done.stdout}{done.stderr}")
     steps = []
     for line in done.stdout.splitlines():
         parts = line.split()
