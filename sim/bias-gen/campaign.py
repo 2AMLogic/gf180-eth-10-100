@@ -103,6 +103,8 @@ OUTPUTS = {"bias-gen-eq": ["eq.txt"], "bias-tx-mlt3": ["mdi.txt"], "tx-driver-ml
 TYP = ("tt", 27.0, 3.3)
 #: DR-0001 D11's allowance for reference and bias.
 ALLOWANCE_W = 1e-3
+#: The widest reference spread the six-bit ladder admits (DR-0006, Context).
+LADDER_SPREAD_MAX = (0.6 + 63 * 0.016) / 1.4
 
 
 def points() -> list[PvtPoint]:
@@ -412,11 +414,35 @@ def load_units() -> dict[str, dict]:
                 res["trim"] = {k: v.as_dict() for k, v in grade_trim(m).items()}
         for bench, pair in TRAFFIC.items():
             bias = next((b for b, e in pair.items() if e == exp), None)
-            if bias and m and (where / "mdi.txt").exists():
-                res.update(grade_unit(bench, where, m, bias=bias))
+            if bias and m:
+                try:
+                    if why_not := unfinished(exp, where, m):
+                        res["traffic_error"] = why_not
+                    else:
+                        res.update(grade_unit(bench, where, m, bias=bias))
+                except tw.WaveformError as exc:
+                    res["traffic_error"] = str(exc)
                 res["measurements"] = m
         units[uid] = res
     return units
+
+
+def stop_time_s(experiment: str) -> float:
+    """The end time the experiment's transient requests."""
+    analyses = tb_mod.load(SIM / experiment / "testbench").analyses
+    return float(next(x.split()[2].removesuffix("n") for x in analyses if x.startswith("tran "))) * 1e-9
+
+
+def unfinished(experiment: str, unit_dir: Path, measurements: dict) -> str | None:
+    """Why a traffic run cannot be graded: it stopped short of its requested end, else None."""
+    stop = stop_time_s(experiment)
+    end = measurements.get("transient_end")
+    if not isinstance(end, (int, float)) or not math.isfinite(end) or end < stop - 1e-12:
+        return f"transient stopped before the requested end ({stop:.4g} s)"
+    t, _ = tw.load_wrdata(unit_dir / "mdi.txt", 1)
+    if t[-1] < stop - 1e-12:
+        return f"MDI waveform stopped before the requested end ({stop:.4g} s)"
+    return None
 
 
 def incomplete(measurements: dict, names: list[str]) -> str | None:
@@ -589,15 +615,15 @@ def attribution(have: list[dict]) -> str:
 
             if ratio(tuple(corners), 1) > 1.05:
                 why = "the reference voltage moves by more than 5 %, so the spread is not the resistor's alone"
-            elif not (ratio(mos, 0) <= 1.15 < ratio(res, 0) and ratio(both, 0) > 1.15):
-                why = "the resistor alone does not exceed the 1.15x bound while the MOS families stay within it"
-            elif not (ratio(mos, 3) <= 1.15 < ratio(res, 3) and ratio(both, 3) > 1.15):
+            elif not (ratio(mos, 0) <= LADDER_SPREAD_MAX < ratio(res, 0) and ratio(both, 0) > LADDER_SPREAD_MAX):
+                why = f"the resistor alone does not exceed the {LADDER_SPREAD_MAX:.4g}x bound while the MOS families stay within it"
+            elif not (ratio(mos, 3) <= LADDER_SPREAD_MAX < ratio(res, 3) and ratio(both, 3) > LADDER_SPREAD_MAX):
                 why = "the inferred RREF does not carry the spread"
         if why:
             return f"No attribution of the row 10 misses is drawn from this record: {why} (mode {mode})."
     return ("Against row 10 of the TX line driver: a 64-code ladder graded around nominal (reaching 0.6 to 1.4 of nominal, "
             "no step above 1.6 %) admits a unit-current spread of at most (63 + 0.6 S) / (1.4 S) with S >= 62.5 units at nominal, "
-            "that is 1.15x, whatever its offset, unit size or weighting; a reference spanning more than that cannot be trimmed "
+            f"that is {LADDER_SPREAD_MAX:.4g}x, whatever its offset, unit size or weighting; a reference spanning more than that cannot be trimmed "
             "to row 10 at both ends. On this record, in both modes, the reference voltage holds, the resistor alone exceeds the "
             "bound and the MOS families alone do not, so the real-bias row 10 misses at the driver's ff and ss points (records "
             "20261228-050549-b92b164, 20261228-064555-67f11b7) are the reference resistor's, not a ladder sizing.")
@@ -670,9 +696,9 @@ def resistor_lines(op: list[dict]) -> list[str]:
 
 def removal_claim(units: dict[str, dict], ratio: float, mono: bool) -> str:
     """What a held-code reference spread says about the baseline row 10 misses. Removal is claimed only when the real-bias sweeps that missed ran, at the held code, and passed."""
-    if ratio > 1.15:
-        return "That is still outside the 1.15x the 64-code ladder admits."
-    inside = "That is inside the 1.15x the 64-code ladder admits"
+    if ratio > LADDER_SPREAD_MAX:
+        return f"That is still outside the {LADDER_SPREAD_MAX:.4g}x the 64-code ladder admits."
+    inside = f"That is inside the {LADDER_SPREAD_MAX:.4g}x the 64-code ladder admits"
     if not mono:
         return f"{inside}, but not every process case selects a code, so no removal of the row 10 misses is claimed."
     codes, pending, failed = rtrim_codes(units), [], []
@@ -899,8 +925,11 @@ def traffic_setup(unit: dict, mode: str, bias: str, codes: dict, references: dic
 def traffic_lines(units: dict[str, dict], codes: dict, references: dict) -> list[str]:
     """The real-bias traffic benches over M81 on the held codes: rows 9, 11, 12 and 14 per corner."""
     rows = [u for u in units.values() if u["experiment"] in M81_TRAFFIC.values() and u.get("measurements")]
+    bad = [f"- Traffic unit not graded, {cid(u)} ({u['experiment']}): {u['traffic_error']}."
+           for u in units.values() if "traffic_error" in u]
+    bad = ["", *bad] if bad else []
     if not rows:
-        return ["", "## Rows 9, 11, 12 and 14 with the real bias generator on the held codes over M81", "", "No traffic unit returned measurements."]
+        return ["", "## Rows 9, 11, 12 and 14 with the real bias generator on the held codes over M81", "", "No traffic unit returned measurements.", *bad]
     L = ["", "## Rows 9, 11, 12 and 14 with the real bias generator on the held codes over M81", "",
          "Pass counts cover fleet units whose two TX amplitude codes (active and parked) and reference code match the process case's 27 C / 3.30 V calibration. Each miss lists its failures.", "",
          "| bench | corner | row | pass / run | misses |", "|---|---|---|---|---|"]
@@ -923,7 +952,7 @@ def traffic_lines(units: dict[str, dict], codes: dict, references: dict) -> list
     if diagnostic:
         L += ["", "Traffic outside the held-code fleet counts:", "",
               "| bench | point | measured setup |", "|---|---|---|", *diagnostic]
-    return L
+    return L + bad
 
 
 def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: dict, git: dict, note: str | None) -> str:

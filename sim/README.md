@@ -119,7 +119,8 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   `m81` corner set) on the batch fleet and writes the record under
   `bias-gen/records/`; `--only` launches the named benches of a group alone
   and the record counts the rest as not run. The generator's reference trim
-  (issue #155, DR-0006) is provisioned per process case: the op bench runs all
+  (issue #155, DR-0006) is provisioned per unit (spec section 6.3). This
+  campaign has no mismatch, so its unit is the process case: the op bench runs all
   32 reference codes as operating points beside its two mode points, `rcodes`
   reads the 27 C / 3.30 V one of each case into `_build/rcodes.json`, and
   `stage --rcodes` requires all nine codes and holds each over its grid.

@@ -281,7 +281,13 @@ def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absen
                "bias-tx-10baset": real["10baset"], "tx-driver-10baset": ideal["10baset"]}
     for experiment, trace in traffic.items():
         run = "run-traffic" if experiment.startswith("bias-") else "run-typ"
-        write_unit(bias.BUILD / run / "out" / f"{experiment}_{point.corner_id}", {"mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3, **ready}, trace)
+        stop = bias.stop_time_s(experiment)
+        last_t, last_v = map(float, trace.splitlines()[-1].split())
+        assert last_t <= stop
+        if last_t < stop:  # idle to the requested end
+            trace += wrdata([stop], [last_v])
+        write_unit(bias.BUILD / run / "out" / f"{experiment}_{point.corner_id}",
+                   {"mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3, "transient_end": stop, **ready}, trace)
     # the reference calibration: the sweep selects the staged code (0), without which no real-bias sweep counts
     op = {f"{name}_{c}": 2.4e-3 + 1e-5 * c for name in ("r100", "rrx") for c in range(32)}
     write_unit(bias.BUILD / "run-bias" / "out" / f"bias-gen-op_{point.corner_id}", op)
@@ -298,6 +304,25 @@ def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absen
     assert [graded[f"{e}_{point.corner_id}"]["row14"]["passed"] for e in ("bias-tx-10baset", "tx-driver-10baset")] == [False, True]
     assert graded[f"bias-gen-op_{point.corner_id}"]["rtrim_sweep"]["code"] == 0
     assert bias.collect("graded with the TX campaign script absent") == 0
+
+    # a run cut short of its requested end is recorded against its unit and not counted
+    uid = f"bias-tx-10baset_{point.corner_id}"
+    tree = bias.BUILD / "run-traffic" / "out" / uid
+    whole = (tree / "mdi.txt").read_text().splitlines(keepends=True)
+    scalars = (tree / "scalars.txt").read_text()
+    stop = bias.stop_time_s("bias-tx-10baset")
+    for cut, end, why in ((9.1e-6, 9.1e-6, "transient stopped"), (6.0e-6, 6.0e-6, "transient stopped"),
+                          (9.1e-6, stop, "MDI waveform stopped"), (6.0e-6, stop, "MDI waveform stopped")):
+        (tree / "mdi.txt").write_text("".join(x for x in whole if float(x.split()[0]) <= cut))
+        (tree / "scalars.txt").write_text(scalars.replace(f"m_transient_end = {stop!r}", f"m_transient_end = {end!r}"))
+        record_fleet_run(bias, "traffic")
+        cut_units = bias.load_units()
+        assert why in cut_units[uid]["traffic_error"] and "row14" not in cut_units[uid]
+        assert "row11" in cut_units[f"bias-tx-mlt3_{point.corner_id}"]
+        codes = bias.codes_of(cut_units)
+        lines = bias.traffic_lines(cut_units, codes, bias.traffic_reference_codes(cut_units))
+        assert "| 10baset | tt | row14 | 0 / 0 | none |" in lines
+        assert any(x.startswith(f"- Traffic unit not graded, {bias.cid(cut_units[uid])} ") for x in lines)
     (record,) = bias.RECORDS.glob("*.json")
     assert json.loads(record.read_text())["codes"] == {"real": {point.corner.name: {"100": 31, "10": 31}},
                                                        "ideal": {point.corner.name: {"100": 29, "10": 29}}}

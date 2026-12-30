@@ -210,6 +210,9 @@ def test_row10_removal_is_claimed_only_when_the_real_bias_ff_and_ss_sweeps_ran_a
     local = claim(whole[:-1] + [{**whole[-1], "status": "local"}])
     assert "pending" in local and "are removed" not in local
     assert "outside" in campaign.removal_claim({}, 1.2, True)
+    # the bound is (0.6 + 63 x 0.016) / 1.4 = 1.14857, not its rounding to 1.15
+    assert "outside" in campaign.removal_claim({}, 1.1495, True)
+    assert "inside" in campaign.removal_claim({}, 1.1485, True)
 
 
 def test_the_outputs_are_unit_ratios_of_the_master():
@@ -668,7 +671,7 @@ def test_a_failed_held_current_is_named_and_no_spread_is_drawn(value):
     bad.pop("rtrim_sweep")
     text = "\n".join(campaign.rtrim_lines([cal, bad], {"op": cal}))
     assert "not a positive finite current at tt_bad" in text
-    assert "iref100 spans" not in text and "1.15x" not in text
+    assert "iref100 spans" not in text and "1.149x" not in text
 
 
 def test_the_start_up_bench_holds_reset_through_the_ramp_then_commits():

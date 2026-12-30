@@ -1,4 +1,4 @@
-# DR-0006: TX current reference — a switched reference resistor provisioned per process case
+# DR-0006: TX current reference — a switched reference resistor provisioned per unit
 
 - **Status**: proposed. Issue #155 has schematic measurements of the
   trimmed generator (2026-12-29). The full M81 row 10 sweep, mismatch
@@ -53,7 +53,7 @@ spec change.
 | # | Decision | Rows |
 |---|---|---|
 | R1 | The reference resistor is trimmed on chip. An 18.4 kΩ `ppolyf_u` base is in series with five binary-weighted segments (437.5 Ω × 1 / 2 / 4 / 8 / 16), each shunted by an NMOS controlled by one bit of `rtrim[4:0]`. All nine measured process sweeps at 27 °C / 3.30 V are monotonic. At `tt`, the measured `iref100` endpoints are 0.753× and 1.294× nominal. | 9, 10, 14 |
-| R2 | One reference code per process case, selected at 27 °C / 3.30 V as the code whose `iref100` is nearest 2.4 mA (the lower code when two are equally near) and held over temperature and supply, as section 6.3 holds the amplitude codes | 9, 10, 14 |
+| R2 | One reference code per calibrated unit (in the bench: process case, mismatch draw and assembled magnetics case), selected at 27 °C / 3.30 V as the code whose `iref100` is nearest 2.4 mA (the lower code when two are equally near) and held over temperature and supply, as section 6.3 holds the amplitude codes | 9, 10, 14 |
 | R3 | The reference code is factory-measured with the two amplitude codes, written to a vendor MDIO shadow field, read back and committed with them; the line driver is enabled only after that commit | 9, 10, 14 |
 | R4 | `rtrim` resets to 0: every segment in, the lowest current (0.63× to 0.94× nominal over the resistor corners at 27 °C / 3.30 V). Until the host writes the code the receive front end runs at that bias and the line driver stays disabled | — |
 | R5 | The bandgap keeps its own trim at code 32 (untrimmed); the reference code absorbs its ±2 % spread, which the trim range reserves | — |
@@ -103,11 +103,21 @@ full rail, and under 1 % of the most significant segment at the top. Their
 resistance contributes to the effective resistance during calibration and
 as temperature and supply vary at the held code.
 
-### R2 — One code per process case, held
+### R2 — One code per unit, held
 
 The selection is the reference's counterpart of section 6.3's rule for the
 amplitude codes. Choose once at the nominal supply and temperature for each
-process case and hold. The selection accounts for the die's effective
+unit and hold. A bench unit is a process case, a mismatch draw and an
+assembled magnetics case, as section 6.3 defines it. Each unit selects
+`rtrim` from its own 32-code sweep, then its amplitude codes at that code.
+Draws of one process case do not share a code: the fixture measures every
+board, so reusing the corner's code would grade a residual current that no
+provisioned part has. Under the section 2.2 resistor-ratio envelope, which
+covers the base and segment ratios the models do not vary, each envelope
+case is a unit too: the ratios are perturbed before both selections and
+stay perturbed at every held point. The codes quoted in this record are one
+per process case without mismatch. They are corner-only evidence and are
+not the codes of any mismatch unit. The selection accounts for the die's effective
 reference resistance and bandgap voltage. The fixture selects it on the same
 isolated board used to calibrate the amplitude codes.
 

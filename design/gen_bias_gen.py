@@ -20,7 +20,7 @@ NMOS shunt across each. A high ``rtrim<k>`` shorts segment k, so the current
 rises monotonically with the code. Ideal-switch sizing puts code 0 at 0.75x
 and code 31 at 1.31x of nominal at typical sheet; the measured endpoints are
 0.753x and 1.294x (the conducting shunts have finite resistance). One code per
-process case, chosen at 27 C / 3.30 V, is held over temperature and supply
+unit (process case here, without mismatch), chosen at 27 C / 3.30 V, is held over temperature and supply
 (sim/bias-gen/records/20261229-084701-0b8c5d8.md): the nine calibration
 residuals are -0.836 % to +0.862 % of 2.4 mA, and with the codes held iref100
 is 2.358 to 2.421 mA over 81 points (down to -1.75 %). The loop is unchanged:

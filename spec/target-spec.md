@@ -156,7 +156,7 @@ integrator's. Test conditions name the external model of §4 and the method of
 | 7 | Auto-Negotiation | IEEE 802.3 Clause 28: FLP transmit and receive, base page, parallel detection; advertises 10BASE-T and 100BASE-TX, half and full duplex | — | Row 22's benches with the Clause 28 timers of §6.4 | — | *standard-derived*: Clause 28 is where twisted-pair auto-negotiation is defined (Wikipedia, Autonegotiation). Promoted from the draft's stretch column: [`DR-0001`](decision-records/DR-0001-target-spec.md) D5 |
 | 8 | Reference clock | 50 MHz ± 50 ppm REF_CLK input, duty 35–65 % | 25 MHz reference input with a 50 MHz RMII clock output | §4.5 clock-input test at both frequency and duty-cycle endpoints, with and without injected jitter | — | *standard-derived*: REF_CLK shall be 50 MHz ± 50 ppm, duty 35–65 % (AN-1405); ±50 ppm input tolerance (DP83825I). [`DR-0001`](decision-records/DR-0001-target-spec.md) D6 |
 | 9 | 100BASE-TX TX differential peak voltage | 0.95–1.05 V peak (1.90–2.10 Vpp for symmetric levels) at the MDI into 100 Ω from the first transmission | 0.98–1.02 V peak | Both polarities in scrambled IDLE (§2.4); §4.2–§4.3 and row 10's provisioned code | M81 + mismatch MC | *standard-derived*: DP83848 VTPTD_100, DP83822 VOD and LAN8720A Table 5-5. [`DR-0001`](decision-records/DR-0001-target-spec.md) D2 |
-| 10 | TX amplitude trim | Two independent monotonic 6-bit codes; correction range ≥ ±40 % of nominal and step ≤ 1.6 % of nominal in each mode; TX disabled until provisioned. The current reference behind them carries one 5-bit code per process case (`rtrim`, §6.3) | — | Sweep all codes into the nominal §4.2 load with the block's own reference at its provisioned code, then qualify the same provisioned pair over §6.3; check reset and first transmission | M81 + mismatch MC | *engineering target*: an 80 % span over 63 intervals averages 1.270 %; range and provisioning in DR-0001 D8; the reference code in DR-0006 (proposed) |
+| 10 | TX amplitude trim | Two independent monotonic 6-bit codes; correction range ≥ ±40 % of nominal and step ≤ 1.6 % of nominal in each mode; TX disabled until provisioned. The current reference behind them carries one 5-bit code per calibrated unit (`rtrim`, §6.3) | — | Sweep all codes into the nominal §4.2 load with the block's own reference at its provisioned code, then qualify the same provisioned pair over §6.3; check reset and first transmission | M81 + mismatch MC | *engineering target*: an 80 % span over 63 intervals averages 1.270 %; range and provisioning in DR-0001 D8; the reference code in DR-0006 (proposed) |
 | 11 | 100BASE-TX TX voltage symmetry | 98–102 % (magnitude of +1 level over magnitude of −1 level) | 99–101 % | Symbol amplitude, IDLE traffic | M45 + mismatch MC | *standard-derived*: ±2 % (DP83848 VTPTDsym); 98/100/102 % (DP83822 VODsym) |
 | 12 | 100BASE-TX TX rise and fall time | 3.0–5.0 ns, 10 %–90 % of each 0 ↔ ±1 step; rise/fall mismatch ≤ 0.5 ns | 3.5–4.5 ns | MDI; §2.4 edge convention; mismatch = max − min over all edges in the pattern | M45 | *standard-derived*: 3/4/5 ns at 10 % and 90 % of the +1 or −1 amplitude; mismatch 500 ps (DP83848 T2.8.1); 3 ns < Tr, Tf < 5 ns (DP83822 §7.4.3.1.4) |
 | 13 | 100BASE-TX TX jitter | ≤ 1.4 ns peak-to-peak transition jitter over one 2047-UI scrambled-IDLE cycle | ≤ 0.5 ns | §4.2–§4.3; one full 11-bit scrambler period after settling, including both polarities and all transition classes; score separately over the §6.2 traffic patterns. At 50 % of each step, subtract the fitted 8 ns timing grid and take max − min of the residuals | M45 | *engineering target* for the pattern and window. DP83848 T2.8.2 and LAN8720A Table 5-5 list 1.4 ns; equivalence of the test windows remains open |
@@ -405,9 +405,17 @@ bias generator's reference resistor. It is measured with the two
 amplitude codes, on the same isolated board: the code whose 100BASE-TX
 reference current is nearest 2.4 mA at the nominal supply and
 temperature, the lower code when two are equally near. One code per
-process case; it is recorded with the amplitude pair, written, read back
-and committed with them, and held over voltage, temperature and load as
-they are. On reset `rtrim` is 0, every segment in: the lowest current.
+unit, selected before that unit's amplitude codes; it is recorded with the
+amplitude pair, written, read back and committed with them, and held over
+voltage, temperature and load as they are. In the bench a unit is the one
+of the calibration rule above (process case, mismatch draw and assembled
+magnetics case): each selects `rtrim` from its own 32-code reference sweep
+and then its amplitude codes at that `rtrim`. A code is never shared
+between draws of a process case. Under the §2.2 resistor-ratio envelope,
+each envelope case is a unit too: the ratios are perturbed before both
+selections and stay perturbed for every held point. The nine codes of the
+schematic record, one per process case, are corner-only evidence, without
+mismatch. On reset `rtrim` is 0, every segment in: the lowest current.
 Until the commit the line driver is disabled and auto-negotiation stays
 off, because the receive front end is then biased below its
 provisioned range. Reset clears the valid state with the amplitude codes'.
