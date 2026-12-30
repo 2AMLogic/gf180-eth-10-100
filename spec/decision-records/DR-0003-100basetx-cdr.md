@@ -1,13 +1,13 @@
 # DR-0003 — 100BASE-TX clock and data recovery
 
-**Status: proposed** · 2026-12-26 · Issue #47
+**Status: proposed** · 2026-12-26 · Issue #47 · Feedback revised 2026-12-29 in #166
 
 [DR-0001 D7](DR-0001-target-spec.md#d7--cdr-a-phase-picking-digital-loop)
 calls for a free-running slicer and digital phase selection. This record
 chooses eight phases, a transition detector and a phase accumulator with registered feedback
 for [row 20](../target-spec.md#3-target-table). It confirms the phase count
 assumed by [DR-0002 M2](DR-0002-clock-multiplier-oscillator.md) and changes
-no target. The [RTL results](../../verification/records/20261226-001602-e8f047b.md)
+no target. The [registered-loop measurements](../../verification/records/20261229-234402-917a63f-cdr.md)
 are interim under §2.3.
 
 ## Sampling clock
@@ -70,8 +70,8 @@ With input target x and phase p, the unquantized mean-density model is
 circle (0.9330 and 0.0670). Writing u = 1 − cos ω, the half-power point
 satisfies `4a u² + (2 − 6a) u = a²`. At 125 MHz the nominal bandwidth
 is **1,379,448 Hz**, up from 1,284,399 Hz with same-word correction.
-The actual selected tap is
-quantized and data dependent. With a 0.7 ns peak tone, both the detector
+The selected tap is quantized and data dependent. With a 0.7 ns peak
+tone, both the detector
 and the output quantizer have 1 ns steps. Their measured fundamental
 response can differ substantially from the linear model.
 
@@ -80,8 +80,8 @@ response can differ substantially from the linear model.
 The [CDR](../../rtl/eth_100basetx_cdr.v) uses the old pick to select this
 word and registers the result for the next clock. The new pick in the table
 includes the correction actually applied on this edge, measured one word
-earlier. A frozen word uses its old pick and produces one symbol. An earlier pick of 7
-after 0 means that the next symbol center is already at the far end of
+earlier. A frozen word uses its old pick and produces one symbol. An
+earlier pick of 7 after 0 means that the next symbol center is at the far end of
 this word. A later pick of 0 after 7 puts this symbol center in the next
 word. At 100 ppm a clean stream gains or loses one UI per 10,000 local
 clocks. A finite FIFO alone cannot absorb that difference indefinitely.
@@ -97,8 +97,9 @@ state once per supplied symbol. It clears event pulses once per local clock,
 so an empty word cannot replay an event and a second step cannot erase an
 event from the first. Two steps cannot complete two five-bit groups.
 The existing fixed-rate line top always requests one step. TX is unchanged.
-The two-step combinational path needs endpoint STA. Downstream elasticity
-still has to cross to RMII.
+The [pre-route STA](../../flow/records/20261229-234402-917a63f-sta.md)
+covers both symbol lanes at 125 MHz. The RMII receive FIFO crosses into
+the reference-clock domain.
 
 ## Timing reserve and limits
 
@@ -111,10 +112,12 @@ during transition starvation or after a wrong edge decision.
 
 The bench measures the smaller distance to the two displaced UI boundaries
 for every picked sample during tracking, including boundaries without a
-transition. The [original same-word loop measurement](../../verification/records/20261226-001602-e8f047b.md)
-reports a minimum of **2.6193 ns** at 5 MHz and +100 ppm. The measured
-fundamental of the picks peaked at 1.0895 times the input at 20 kHz and
-+100 ppm and fell to about 0.7 around 53–55 kHz. The reserve must cover
+transition. With registered correction the minimum margin was **2.6059 ns**
+at 5 MHz and +100 ppm, 13.4 ps below the same-word result. The measured
+peak gain was 1.0895 at 20 kHz and +100 ppm, with gain near 0.7 around
+53–55 kHz in both campaigns. [Acquisition and jitter comparison](../../verification/records/20261229-234402-917a63f-cdr.md).
+
+The reserve must cover
 combined phase mismatch and clock noise, channel distortion, slicer timing
 uncertainty and sampler setup/hold. Those effects can also change the
 decisions themselves. Row 17 needs the joint voltage and timing experiment.

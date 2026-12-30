@@ -143,7 +143,7 @@ Verilog sources.
 
   The pre-route netlist meets the 8 ns `line_clk` constraint at
   `ss_125C_3v00` with ideal clocks and no wire model. See the measured
-  setup and hold margins in the [flow records](../flow/records/).
+  setup and hold margins in the [STA record](../flow/records/20261229-234402-917a63f-sta.md).
 - `eth_100basetx_line.v` -- the 100BASE-TX line-coding chain of the IEEE 802.3
   Clause 24 PCS: 4B/5B framing with the /J/ /K/, /T/ /R/ and /I/ code groups,
   the 11-bit side-stream scrambler, NRZI and MLT-3 on the transmit side, and
