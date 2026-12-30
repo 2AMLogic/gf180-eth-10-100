@@ -717,6 +717,16 @@ def test_a_board_without_both_codes_has_no_provisioned_peak_pass(missing):
     assert other["result"] == "diagnostic" and "provisioning failed" in other["why"] and "pos" in other
 
 
+def test_every_start_up_recommit_has_its_own_excursion_screen():
+    deck = (SIM / "bias-gen-startup/testbench/tb.json").read_text()
+    end_of_run = max(end for *_, end in campaign.RECOMMITS)
+    assert f"tran 0.1u {end_of_run}u" in deck
+    for k, (at, _, mode, end) in enumerate(campaign.RECOMMITS):
+        live = {"100": "a", "10": "c"}[mode]
+        for name, op, x in (("rp", "max", live), ("rn", "min", live), ("vp", "max", "v(xb.vfb)")):
+            assert f"meas tran {name}{k} {op} {x} from={at}u to={end - 1}u" in deck
+
+
 def test_the_start_up_bench_recommits_up_and_down_in_both_modes():
     for mode in ("100", "10"):
         codes = [code for _, code, m, _ in campaign.RECOMMITS if m == mode]

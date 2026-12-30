@@ -369,7 +369,8 @@ keeps both polarities within that speed's guard-banded window. The
 fixture's calibration mode is separate from normal link operation.
 Derive the production guard bands from characterized drift over voltage,
 temperature, load and measurement uncertainty. Record the selected
-pair, board identity and magnetics configuration in host-side nonvolatile
+pair (with, under DR-0006 (proposed), the reference code `rtrim`, the third
+field), board identity and magnetics configuration in host-side nonvolatile
 memory. A board without a qualified pair stays disabled.
 
 On reset, Clause 22 MDIO is accessible while the line driver and link
@@ -378,11 +379,11 @@ record, writes the three fields (the 100BASE-TX amplitude code, the
 10BASE-T amplitude code and, under DR-0006 (proposed), the reference code
 `rtrim`) to vendor MDIO shadow fields, reads all three back, then commits
 them together. Hardware enables TX only after that commit
-and reference startup are complete, and no sooner than 10 µs after the
-commit, so the reference current has settled at the committed code. The
-10 µs figure is a **candidate** (DR-0006, proposed), open until transient
-evidence covers the permitted code transitions in both speed modes over M81
-and the first emission is checked against the commit time. The wait applies before the first NLP, FLP or data
+and reference startup are complete, and only after a post-commit settling
+wait, so the reference current has settled at the committed code. The length
+of the wait is **not fixed** (DR-0006, proposed): it is set once transient
+evidence covers the permitted code transitions in both speed modes over M81,
+and the first emission is then checked against the commit time. The wait applies before the first NLP, FLP or data
 emission, after every commit including a recommit. Reset clears the valid state.
 Changing any code, the reference code below included, requires disabling
 TX and recommitting the complete calibrated set: the amplitude pair and,

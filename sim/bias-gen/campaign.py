@@ -980,7 +980,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     L += resistor_lines(op)
     L += rtrim_lines(op, units)
     L += ["", "## Start-up (10 us supply ramp, mode 100; switch to mode 10 at 400 us)", "",
-          "The reference code is 0 through the supply ramp and the unit's code is applied at 200 us (the host's commit). Times are the last crossing into the +/-1 % band: around the reset-code current at 199 us, from the start of the ramp; around the current at 399 us, from the commit; around the current at 499 us, from the mode switch at 400 us. Full-scale recommits follow (31 and 0 in 10BASE-T from 500 us, then 31, 0, 31 in 100BASE-TX from 900 us), each timed from its commit into the band around the live output at the end of its segment. Peaks are over the first 500 us.", "",
+          "The reference code is 0 through the supply ramp and the unit's code is applied at 200 us (the host's commit). Times are the last crossing into the +/-1 % band: around the reset-code current at 199 us, from the start of the ramp; around the current at 399 us, from the commit; around the current at 499 us, from the mode switch at 400 us. Full-scale recommits follow (31 and 0 in 10BASE-T from 500 us, then 31, 0, 31 in 100BASE-TX from 900 us), each timed from its commit into the band around the live output at the end of its segment. The peak rows are over the first 500 us; each recommit segment has its own maximum, minimum and vfb maximum.", "",
           "| quantity | min (corner) | tt / 27 C / 3.30 V | max (corner) |", "|---|---|---|---|"]
     for u in st:
         if "t10" in u["measurements"]:
@@ -996,7 +996,10 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
                               ("sum of the five bit gates before commit, max V", "rtpre", 1), ("iref10 settle after switch, us", "t10_after", 1e6),
                               *((f"iref{mode} settle after recommit to code {code} in {mode} mode, us", f"rc{k}_after", 1e6)
                                 for k, (_, code, mode, _) in enumerate(RECOMMITS)),
-                              ("iref100 peak, mA", "pk100", 1e3), ("iref10 peak, mA", "pk10", 1e3), ("irx peak, uA", "pkrx", 1e6), ("vfb peak, V", "pkfb", 1)):
+                              ("iref100 peak, mA", "pk100", 1e3), ("iref10 peak, mA", "pk10", 1e3), ("irx peak, uA", "pkrx", 1e6), ("vfb peak, V", "pkfb", 1),
+                              *((f"iref{mode} {what} after recommit to code {code} in {mode} mode, {unit}", f"{key}{k}", scale)
+                                for k, (_, code, mode, _) in enumerate(RECOMMITS)
+                                for key, what, unit, scale in (("rp", "maximum", "mA", 1e3), ("rn", "minimum", "mA", 1e3), ("vp", "vfb maximum", "V", 1)))):
         L.append(f"| {label} | {spread(st, key, scale)} |")
     opm = {cid(u): u["measurements"] for u in op}
     reach = []

@@ -204,8 +204,12 @@ def generator_benches(sim: Path) -> None:
         live, name = {"100": ("a", "vi100"), "10": ("c", "vi10")}[mode]
         analyses += [f"meas tran rf{k} find i({name}) at={end - 1}u",
                      f"let o{k} = (time lt {at}u) + (time ge {at}u)*(abs({live}-rf{k})-0.01*rf{k})",
-                     f"meas tran rc{k} when o{k}=0 cross=last from=0 to={end - 1}u"]
-    names = (*(f"{p}{k}" for k in range(len(RECOMMITS)) for p in ("rf", "rc")), "rtpre", "f0", "f0rx", "f100", "frx", "f10", "pk100", "pkrx", "pk10", "pkfb", "t100", "trx", "tc100", "tcrx", "t10")
+                     f"meas tran rc{k} when o{k}=0 cross=last from=0 to={end - 1}u",
+                     # excursion over the segment: a down step overshoots in the minimum
+                     f"meas tran rp{k} max {live} from={at}u to={end - 1}u",
+                     f"meas tran rn{k} min {live} from={at}u to={end - 1}u",
+                     f"meas tran vp{k} max v(xb.vfb) from={at}u to={end - 1}u"]
+    names = (*(f"{p}{k}" for k in range(len(RECOMMITS)) for p in ("rf", "rc", "rp", "rn", "vp")), "rtpre", "f0", "f0rx", "f100", "frx", "f10", "pk100", "pkrx", "pk10", "pkfb", "t100", "trx", "tc100", "tcrx", "t10")
     write(sim, "bias-gen-startup", "Bias generator start-up from a 10 us supply ramp at reference code 0, the code committed at 200 us, 100 to 10 mode at 400 us, then full-scale recommits in both modes (issues #65, #155).",
           bias_bench("bias_gen_startup -- supply ramp, then the mode switch", "Vbvdd bvdd 0 PWL(0 0 10u {vdd_val})",
                      "Vm mode10 0 PWL(0 0 400u 0 400.01u {vdd_val} 800u {vdd_val} 800.01u 0)", bits=commit),

@@ -133,9 +133,10 @@ a post-commit settling wait, as below.
 A commit moves the reference current after power-up is long over: at `ss` /
 27 °C / 3.30 V, code 0 to 27 steps `iref100` from 1.513 to 2.380 mA, and a
 local single-point startup transient (debug, not evidence) enters the final
-±1 % band 0.318 µs after the commit. The hardware therefore waits at least
-10 µs after every commit, the first and each recommit, before the first NLP,
-FLP or data emission. The 10 µs figure is a candidate, not a verified bound.
+±1 % band 0.318 µs after the commit. The hardware therefore waits after every
+commit, the first and each recommit, before the first NLP, FLP or data
+emission. This record does not fix the length of that wait: the single points
+here are not a bound. It is set from the startup bench over M81.
 
 The startup bench commits the process case's code from reset in 100BASE-TX,
 then makes full-scale recommits: codes 31 and 0 in 10BASE-T, and 31, 0 and 31
@@ -198,6 +199,9 @@ reference code is simply re-measured after it.
   field; the MDIO shadow register map (DR-0001 D8, row 10) must carry it. The
   reset default is the lowest current, so the receive path before
   provisioning is biased below its characterized range (R4).
+- Generator start-up (reset at code 0 included), dead-state recovery and loop
+  equilibrium have no M81 result on the trimmed netlist (0 of 81 each), and the
+  post-commit wait has no fixed length until the start-up bench runs.
 - Not covered by this record: mismatch Monte Carlo of row 10 with the trimmed
   reference (the kit's resistor mismatch envelope, spec section 2.2), the
   extracted netlist, the fixture and guard-band derivation for the reference
