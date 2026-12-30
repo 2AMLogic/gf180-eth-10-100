@@ -140,6 +140,12 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   resistor sections (issue #132), and its reference-trim table the sweep,
   code and held current of each process case beside the row 10 verdicts with
   the real and the ideal bias (issue #155).
+  The start-up bench records signed gate, drain and junction voltage
+  extrema for all five reference-trim shunts through the ramp, speed
+  changes and recommits. Collection requires a full transient and reports
+  any voltage outside the thick-oxide screen. See the
+  [shunt stress debug record](bias-gen/records/20261230-044700-b4e1d60-rtrim-shunts.md)
+  for the thin-oxide crossing and the rerun with the 6 V shunts.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the

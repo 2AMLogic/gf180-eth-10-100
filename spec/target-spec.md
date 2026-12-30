@@ -413,9 +413,10 @@ magnetics case): each selects `rtrim` from its own 32-code reference sweep
 and then its amplitude codes at that `rtrim`. A code is never shared
 between draws of a process case. Under the §2.2 resistor-ratio envelope,
 each envelope case is a unit too: the ratios are perturbed before both
-selections and stay perturbed for every held point. The nine codes of the
-schematic record, one per process case, are corner-only evidence, without
-mismatch. On reset `rtrim` is 0, every segment in: the lowest current.
+selections and stay perturbed for every held point. The nine codes in the
+initial thin-oxide schematic record are corner-only measurements, one per
+process case without mismatch. On reset `rtrim` is 0, every segment in:
+the lowest current.
 Until the commit the line driver is disabled and auto-negotiation stays
 off, because the receive front end is then biased below its
 provisioned range. Reset clears the valid state with the amplitude codes'.

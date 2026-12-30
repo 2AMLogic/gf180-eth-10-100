@@ -71,7 +71,10 @@ from harness import pdk as pdk_mod  # noqa: E402
 from harness import testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid, resolve_corners  # noqa: E402
 from measure import tx_waveform as tw  # noqa: E402
-from measure.reference_trim import RECOMMITS, RT_BITS, RTRIM_RESET, read_rcodes, reference_text, rtrim_of  # noqa: E402
+from measure.reference_trim import (  # noqa: E402
+    RECOMMITS, RT_BITS, RTRIM_RESET, SHUNT_VOLTAGE_LIMITS, STARTUP_END_US,
+    read_rcodes, reference_text, rtrim_of,
+)
 from measure.tx_grade import grade_trim, grade_unit, not_ready  # noqa: E402
 
 BUILD = HERE / "_build"
@@ -970,6 +973,44 @@ def traffic_lines(units: dict[str, dict], codes: dict, references: dict) -> list
     return L + bad
 
 
+def shunt_lines(startup: list[dict]) -> list[str]:
+    """Screen signed shunt voltage extrema only on complete startup waveforms."""
+    lines = ["", "### Reference-trim shunt voltages (DR-0001 D10)", "",
+             "Signed min / max in V across start-up, both speed changes and every recommit.",
+             "The 6 V NMOS screen is ±6.0 V from gate to any terminal, ±6.6 V drain to source, and −0.3 to +6.6 V from drain or source to bulk.",
+             "Junction current and duration qualification remain open.", ""]
+    limits = {f"rt{k}_{term}_{bound}": bounds for k in range(RT_BITS)
+              for term, bounds in SHUNT_VOLTAGE_LIMITS.items() for bound in ("min", "max")}
+    complete, issues = [], []
+    passed = {"fleet": 0, "local debug": 0}
+    for unit in startup:
+        m = unit["measurements"]
+        if not m:
+            continue
+        source = "local debug" if unit["status"] == "local" else "fleet"
+        point = f"{cid(unit)} (rtrim {unit.get('params', {}).get('rtrim', 'unknown')}, {source})"
+        if why := incomplete(m, ["transient_end", *limits]):
+            issues.append(f"- {point}: ungraded, {why}.")
+            continue
+        if m["transient_end"] < STARTUP_END_US * 1e-6 - 1e-12:
+            issues.append(f"- {point}: ungraded, transient stopped before {STARTUP_END_US} us.")
+            continue
+        complete.append(m)
+        misses = [f"`{name}` = {m[name]:+.7f} V" for name, (lo, hi) in limits.items() if not lo <= m[name] <= hi]
+        if misses:
+            issues.append(f"- {point}: **FAIL** ({', '.join(misses)}).")
+        else:
+            passed[source] += 1
+    lines.append(f"Complete voltage screens: {len(complete)}. Within limits: {passed['fleet']} fleet, {passed['local debug']} local debug.")
+    if complete:
+        lines += ["", "| shunt | VGS | VGD | VGB | VDS | VDB | VSB |", "|---|---|---|---|---|---|---|"]
+        for k in range(RT_BITS):
+            cells = [f"{min(m[f'rt{k}_{term}_min'] for m in complete):+.7f} / {max(m[f'rt{k}_{term}_max'] for m in complete):+.7f}"
+                     for term in SHUNT_VOLTAGE_LIMITS]
+            lines.append(f"| MNrt{k} | " + " | ".join(cells) + " |")
+    return lines + (["", *issues] if issues else [])
+
+
 def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: dict, git: dict, note: str | None) -> str:
     by = lambda exp: [u for u in units.values() if u["experiment"] == exp]  # noqa: E731
     op, st, dead, eq = (by(b) for b in BIAS_BENCHES)
@@ -1024,7 +1065,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     L += resistor_lines(op)
     L += rtrim_lines(op, units)
     L += ["", "## Start-up (10 us supply ramp, mode 100; switch to mode 10 at 400 us)", "",
-          "The reference code is 0 through the supply ramp and the unit's code is applied at 200 us (the host's commit). Times are the last crossing into the +/-1 % band: around the reset-code current at 199 us, from the start of the ramp; around the current at 399 us, from the commit; around the current at 499 us, from the mode switch at 400 us. Full-scale recommits follow (31 and 0 in 10BASE-T from 500 us, then 31, 0, 31 in 100BASE-TX from 900 us), each timed from its commit into the band around the live output at the end of its segment. The peak rows are over the first 500 us; each recommit segment has its own maximum, minimum and vfb maximum.", "",
+          "The reference code is 0 through the supply ramp and the unit's code is applied at 200 us (the host's commit). Times are the last crossing into the +/-1 % band: around the reset-code current at 199 us, from the start of the ramp; around the current at 399 us, from the commit; around the current at 499 us, from the mode switch at 400 us. Recommits follow (selected code to 31 to 0 in 10BASE-T, then 0 to 31 to 0 to 31 in 100BASE-TX), each timed from its commit into the band around the live output at the end of its segment. The peak rows are over the first 500 us. Each recommit segment has its own current maximum and minimum and vfb maximum.", "",
           "| quantity | min (corner) | tt / 27 C / 3.30 V | max (corner) |", "|---|---|---|---|"]
     for u in st:
         if "t10" in u["measurements"]:
@@ -1053,8 +1094,9 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
             reach.append(max(abs(m["f100"] / ref["i100_m100"] - 1), abs(m["frx"] / ref["irx_m100"] - 1), abs(m["f10"] / ref["i10_m10"] - 1)))
     unsettled = [cid(u) for u in st if u["measurements"] and not {"t100", "trx", "tc100", "tcrx", "t10", *(f"rc{k}" for k in range(len(RECOMMITS)))} <= u["measurements"].keys()]
     L += ["", f"- Currents at the end of the ramp run against the DC operating point of the same corner: worst difference {100 * max(reach):.3g} % over {len(reach)} points." if reach else "- Final currents: not compared.",
-          f"- Points without a settle time: {', '.join(unsettled) or 'none'} ({len(st) - sum(not u['measurements'] for u in st)} of {len(st)} points ran).",
-          "", "## Zero-current state", ""]
+          f"- Points without a settle time: {', '.join(unsettled) or 'none'} ({len(st) - sum(not u['measurements'] for u in st)} of {len(st)} points ran)."]
+    L += shunt_lines(st)
+    L += ["", "## Zero-current state", ""]
     n_eq = [(len(u["equilibria_v"]), cid(u), u["equilibria_v"]) for u in eq if "equilibria_v" in u]
     bad = [f"{c} ({n})" for n, c, _ in n_eq if n != 1]
     where = [v for n, _, vs in n_eq for v in vs]

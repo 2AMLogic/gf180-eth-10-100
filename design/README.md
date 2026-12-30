@@ -288,17 +288,18 @@ each length, and every code fails at 100 m (their eyes differ).
 - `RREF` is therefore trimmed on chip (issue #155, DR-0006): an 18.4 kohm
   `ppolyf_u` base (2 um x 102 um) in series with five binary-weighted
   segments (437.5 ohm x 1 / 2 / 4 / 8 / 16, 2 um wide, 2.09 to 38.6 um
-  long), each shorted by a `nfet_03v3` shunt (40 um / 0.3 um) on its bit of
-  the 5-bit code `rtrim`. Each high bit shunts its segment. Ideal switches
-  and a 1.2 V reference give sizing estimates of 0.751x and 1.304x nominal
-  at codes 0 and 31. At tt / 27 C / 3.30 V, the schematic sweep measured
-  1.807 and 3.105 mA (0.753x and 1.294x of 2.4 mA), with finite shunt
-  resistance at code 31. All nine process sweeps were monotonic. The op
-  bench selects the code nearest 2.4 mA at 27 C / 3.30 V (18 at tt, 5 at
-  ff, 27 at ss). At these calibration points, the measured residuals span
-  -0.836 to +0.862 %. With each selected code held over M81, `iref100`
-  spans 2.358 to 2.421 mA. `rtrim` resets to 0, the lowest current. The
+  long), each shorted by a `nfet_06v0` shunt (96 um / 0.7 um) on its bit of
+  the 5-bit code `rtrim`. A high bit shunts its segment. The 6 V gates
+  accommodate undershoot at the switch terminals during mode changes
+  with the gate held at 3.63 V. The op bench selects the code nearest
+  2.4 mA at 27 C / 3.30 V. `rtrim` resets to 0, the lowest current. The
   benches drive the five bits from the harness parameter `rtrim`.
+- The [shunt stress debug record](../sim/bias-gen/records/20261230-044700-b4e1d60-rtrim-shunts.md)
+  documents the thin-oxide failure and the replay with thick-oxide shunts.
+  The initial [thin-oxide schematic record](../sim/bias-gen/records/20261229-084701-0b8c5d8.md)
+  measured monotonic trim in nine process sweeps and 2.358 to 2.421 mA
+  over M81 with the selected codes held. Recalibration and M81 measurements
+  on the thick-oxide DUT are pending.
 - Regenerate with `python3 gen_bias_gen.py`, then the `klt netlist` commands
   above on `bias_gen.sch`, output `netlist/bias_gen.spice`.
 - Evidence: `sim/bias-gen/records/` (benches `sim/bias-*/`, run with

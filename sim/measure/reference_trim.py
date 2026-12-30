@@ -11,6 +11,14 @@ RTRIM_RESET = 0
 # mode, end of the segment in us). Codes 31 and 0 are the string's ends. The mode
 # returns to 100BASE-TX at 800 us.
 RECOMMITS = ((500, 31, "10", 600), (600, 0, "10", 800), (900, 31, "100", 1000), (1000, 0, "100", 1100), (1100, 31, "100", 1200))
+STARTUP_END_US = RECOMMITS[-1][-1]
+
+# DR-0001 D10 voltage screen for the 6 V NMOS shunts. Negative VDB and VSB
+# forward-bias the NMOS junctions; use the same 0.3 V screen as the RX bench.
+SHUNT_VOLTAGE_LIMITS = {
+    "vgs": (-6.0, 6.0), "vgd": (-6.0, 6.0), "vgb": (-6.0, 6.0),
+    "vds": (-6.6, 6.6), "vdb": (-0.3, 6.6), "vsb": (-0.3, 6.6),
+}
 
 
 def read_rcodes(path: Path) -> dict:

@@ -67,7 +67,8 @@ def test_the_reference_trim_shorts_each_segment_on_its_bit():
     assert set(gen.PORTS[:7]) == {"avdd", "vss", "vref", "mode10", "iref100", "iref10", "irx"}
     for k in range(5):
         r, m = top[f"XRRT{k}"], top[f"XMNrt{k}"]
-        assert {r[0], r[1]} == {m[0], m[2]} and m[1] == f"rtrim{k}" and m[3] == "vss" and m[4] == "nfet_03v3"
+        assert {r[0], r[1]} == {m[0], m[2]} and m[1] == f"rtrim{k}" and m[3] == "vss"
+        assert m[4] == "nfet_06v0", "a rail-driven gate can see below-ground segment voltages"
     lengths = {k: float(next(w for w in top[f"XRRT{k}"] if w.startswith("r_length="))[len("r_length="):-1]) for k in range(5)}
     assert all(lengths[k] < lengths[k + 1] for k in range(4)) and lengths[0] < 3 < 30 < lengths[4] < 40
 
@@ -679,6 +680,41 @@ def test_the_start_up_bench_holds_reset_through_the_ramp_then_commits():
     bits = [x for x in deck.splitlines() if x.startswith("Vrt")]
     assert len(bits) == 5 and all("PWL(0 0 200u 0 200.01u {vdd_val*(floor(rtrim" in x for x in bits)
     assert campaign.COMMIT_S == 200e-6
+
+
+def test_startup_measures_both_signed_extrema_for_every_shunt():
+    tb = testbench.load(SIM / "bias-gen-startup/testbench")
+    assert "let rt4_vgd = v(rt4)-v(xb.rt4)" in tb.analyses
+    assert "let rt4_vgs = v(rt4)-v(xb.rt3)" in tb.analyses
+    assert "let rt0_vsb = (0*time)-(0*time)" in tb.analyses
+    assert tb.measure["transient_end"] == "vecmax(time)"
+    for bit in range(5):
+        for term in ("vgs", "vgd", "vgb", "vds", "vdb", "vsb"):
+            for op in ("min", "max"):
+                probe = f"rt{bit}_{term}"
+                key = f"{probe}_{op}"
+                assert f"meas tran {key} {op} {probe}" in tb.analyses
+                assert tb.measure[key] == f"tran1.{key}"
+    assert tb.checks["rt4_vgd_max"] == {"min": -6.0, "max": 6.0}
+    assert tb.checks["rt0_vdb_min"] == {"min": -0.3, "max": 6.6}
+
+
+def test_shunt_record_reports_voltage_misses_and_does_not_grade_short_transients():
+    tb = testbench.load(SIM / "bias-gen-startup/testbench")
+    measurements = dict.fromkeys(tb.checks, 0.0)
+    measurements.update(transient_end=1.2e-3, rt4_vgd_max=6.0002, rt2_vdb_min=-0.301)
+    unit = {"point": {"corner_id": "tt_high"}, "params": {"rtrim": 18},
+            "status": "local", "measurements": measurements}
+    lines = campaign.shunt_lines([unit])
+    assert any("local debug" in line and "**FAIL**" in line and "`rt4_vgd_max` = +6.0002000 V" in line
+               and "`rt2_vdb_min` = -0.3010000 V" in line for line in lines)
+
+    measurements.update(rt4_vgd_max=3.630681, rt2_vdb_min=-0.001)
+    assert "Complete voltage screens: 1. Within limits: 0 fleet, 1 local debug." in campaign.shunt_lines([unit])
+    measurements["transient_end"] = 401e-6
+    lines = campaign.shunt_lines([unit])
+    assert any("ungraded, transient stopped" in line for line in lines)
+    assert not any(line.startswith("| MNrt") for line in lines)
 
 
 def test_a_sweep_off_the_selected_reference_supplies_no_code_and_no_count():

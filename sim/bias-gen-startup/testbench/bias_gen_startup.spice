@@ -8,7 +8,7 @@ Xb bvdd 0 vref mode10 i100 i10 irx rt0 rt1 rt2 rt3 rt4 bias_gen
 Vbvdd bvdd 0 PWL(0 0 10u {vdd_val})
 Vm mode10 0 PWL(0 0 400u 0 400.01u {vdd_val} 800u {vdd_val} 800.01u 0)
 * the reference code is 0 through the supply ramp; the host commits rtrim at 200 us
-* then full-scale recommits: up and down in 10BASE-T, down and up in 100BASE-TX
+* then recommits: selected code -> 31 -> 0 in 10BASE-T, 0 -> 31 -> 0 -> 31 in 100BASE-TX
 Vrt0 rt0 0 PWL(0 0 200u 0 200.01u {vdd_val*(floor(rtrim/1)-2*floor(rtrim/2))} 500u {vdd_val*(floor(rtrim/1)-2*floor(rtrim/2))} 500.01u {vdd_val} 600u {vdd_val} 600.01u 0 900u 0 900.01u {vdd_val} 1000u {vdd_val} 1000.01u 0 1100u 0 1100.01u {vdd_val})
 Vrt1 rt1 0 PWL(0 0 200u 0 200.01u {vdd_val*(floor(rtrim/2)-2*floor(rtrim/4))} 500u {vdd_val*(floor(rtrim/2)-2*floor(rtrim/4))} 500.01u {vdd_val} 600u {vdd_val} 600.01u 0 900u 0 900.01u {vdd_val} 1000u {vdd_val} 1000.01u 0 1100u 0 1100.01u {vdd_val})
 Vrt2 rt2 0 PWL(0 0 200u 0 200.01u {vdd_val*(floor(rtrim/4)-2*floor(rtrim/8))} 500u {vdd_val*(floor(rtrim/4)-2*floor(rtrim/8))} 500.01u {vdd_val} 600u {vdd_val} 600.01u 0 900u 0 900.01u {vdd_val} 1000u {vdd_val} 1000.01u 0 1100u 0 1100.01u {vdd_val})

@@ -52,7 +52,7 @@ GENERATOR = [
 #: sources at vdd_val, in the subcircuit's port order rtrim0 .. rtrim4.
 RT_BITS = 5
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from measure.reference_trim import RECOMMITS  # noqa: E402
+from measure.reference_trim import RECOMMITS, SHUNT_VOLTAGE_LIMITS, STARTUP_END_US  # noqa: E402
 
 
 def rtrim_sources(tag: str = "") -> tuple[list[str], list[str]]:
@@ -176,7 +176,7 @@ def generator_benches(sim: Path) -> None:
 
     # Reset to provisioned (DR-0006 R4): every bit low through the ramp, the code at 200 us.
     commit = ["* the reference code is 0 through the supply ramp; the host commits rtrim at 200 us",
-              "* then full-scale recommits: up and down in 10BASE-T, down and up in 100BASE-TX"]
+              "* then recommits: selected code -> 31 -> 0 in 10BASE-T, 0 -> 31 -> 0 -> 31 in 100BASE-TX"]
     for k, line in enumerate(rtrim_sources()[0]):
         name, node, gnd, value = line.split(" ", 3)
         pwl, held = ["0 0"], "0"
@@ -184,7 +184,7 @@ def generator_benches(sim: Path) -> None:
             pwl.append(f"{at}u {held} {at}.01u {level}")
             held = level
         commit.append(f"{name} {node} {gnd} PWL({' '.join(pwl)})")
-    analyses = ["tran 0.1u 1200u",
+    analyses = ["set measdgt=9", f"tran 0.1u {STARTUP_END_US}u",
                 "let rts = " + "+".join(f"v({n})" for n in rtrim_sources()[1]),
                 "meas tran rtpre max rts from=0 to=199.9u",
                 "meas tran f0 find i(vi100) at=199u", "meas tran f0rx find i(virx) at=199u",
@@ -210,10 +210,33 @@ def generator_benches(sim: Path) -> None:
                      f"meas tran rn{k} min {live} from={at}u to={end - 1}u",
                      f"meas tran vp{k} max v(xb.vfb) from={at}u to={end - 1}u"]
     names = (*(f"{p}{k}" for k in range(len(RECOMMITS)) for p in ("rf", "rc", "rp", "rn", "vp")), "rtpre", "f0", "f0rx", "f100", "frx", "f10", "pk100", "pkrx", "pk10", "pkfb", "t100", "trx", "tc100", "tcrx", "t10")
-    write(sim, "bias-gen-startup", "Bias generator start-up from a 10 us supply ramp at reference code 0, the code committed at 200 us, 100 to 10 mode at 400 us, then full-scale recommits in both modes (issues #65, #155).",
+    measure = {n: f"tran1.{n}" for n in names}
+    measure["transient_end"] = "vecmax(time)"
+    checks = {"transient_end": {"min": STARTUP_END_US * 1e-6 - 1e-12}}
+    # Signed extrema throughout the ramp, both speed changes and all commits.
+    # rt<k> is the driven gate outside Xb and the segment's high node inside Xb.
+    for k in range(RT_BITS):
+        # A grounded pin is a zero-valued vector so even VSB of MNrt0
+        # has a sample at every transient time.
+        ground = "(0*time)"
+        pins = {"g": f"v(rt{k})", "d": f"v(xb.rt{k})",
+                "s": f"v(xb.rt{k - 1})" if k else ground, "b": ground}
+        for term, (lo, hi) in SHUNT_VOLTAGE_LIMITS.items():
+            _, positive, negative = term
+            probe = f"rt{k}_{term}"
+            analyses.append(f"let {probe} = {pins[positive]}-{pins[negative]}")
+            for bound in ("min", "max"):
+                name = f"{probe}_{bound}"
+                analyses.append(f"meas tran {name} {bound} {probe}")
+                measure[name] = f"tran1.{name}"
+                checks[name] = {"min": lo, "max": hi}
+    write(sim, "bias-gen-startup",
+          "Bias generator start-up from a 10 us supply ramp at reference code 0. The code is committed at 200 us. "
+          "The bench enters 10BASE-T at 400 us and recommits to 31 and 0, then returns to 100BASE-TX at 800 us "
+          "and recommits to 31, 0, 31. Signed shunt terminal voltages cover the whole waveform (issues #65, #155).",
           bias_bench("bias_gen_startup -- supply ramp, then the mode switch", "Vbvdd bvdd 0 PWL(0 0 10u {vdd_val})",
                      "Vm mode10 0 PWL(0 0 400u 0 400.01u {vdd_val} 800u {vdd_val} 800.01u 0)", bits=commit),
-          subckts, analyses, {n: f"tran1.{n}" for n in names}, params={"rtrim": 0})
+          subckts, analyses, measure, params={"rtrim": 0}, checks=checks)
 
     dead = [".ic v(xb.pbias)={vdd_val} v(xb.vcas)={vdd_val} v(xb.nbias)=0 v(xb.vfb)=0 v(vref)=0 v(xbg.fb)={vdd_val}",
             "+ v(xbg.casc)={vdd_val} v(xbg.ibias)=0 v(p100)=0 v(p10)=0 v(prx)=0 v(i100)=0 v(irx)=0"]

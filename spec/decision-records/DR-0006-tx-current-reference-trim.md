@@ -1,9 +1,10 @@
 # DR-0006: TX current reference — a switched reference resistor provisioned per unit
 
 - **Status**: proposed. Issue #155 has schematic measurements of the
-  trimmed generator (2026-12-29). The full M81 row 10 sweep, mismatch
-  Monte Carlo, extracted verification and receive-path qualification
-  at the reset code remain open.
+  initial trimmed generator (2026-12-29) and single-point debug checks of
+  the thick-oxide shunt revision. Recalibration and held-code verification
+  of that revision over M81, mismatch Monte Carlo, extracted verification
+  and receive-path qualification at the reset code remain open.
 - **Date**: 2026-12-29
 - **Proposed in**: issue #155
 - **Related**: [DR-0001](DR-0001-target-spec.md) D8 (on-chip amplitude trim,
@@ -52,9 +53,9 @@ spec change.
 
 | # | Decision | Rows |
 |---|---|---|
-| R1 | The reference resistor is trimmed on chip. An 18.4 kΩ `ppolyf_u` base is in series with five binary-weighted segments (437.5 Ω × 1 / 2 / 4 / 8 / 16), each shunted by an NMOS controlled by one bit of `rtrim[4:0]`. All nine measured process sweeps at 27 °C / 3.30 V are monotonic. At `tt`, the measured `iref100` endpoints are 0.753× and 1.294× nominal. | 9, 10, 14 |
+| R1 | The reference resistor is trimmed on chip. An 18.4 kΩ `ppolyf_u` base is in series with five binary-weighted segments (437.5 Ω × 1 / 2 / 4 / 8 / 16), each shunted by a 6 V NMOS controlled by one bit of `rtrim[4:0]`. | 9, 10, 14 |
 | R2 | One reference code per calibrated unit (in the bench: process case, mismatch draw and assembled magnetics case), selected at 27 °C / 3.30 V as the code whose `iref100` is nearest 2.4 mA (the lower code when two are equally near) and held over temperature and supply, as section 6.3 holds the amplitude codes | 9, 10, 14 |
-| R3 | The reference code is factory-measured with the two amplitude codes, written to a vendor MDIO shadow field, read back and committed with them; the line driver is enabled only after that commit | 9, 10, 14 |
+| R3 | The reference code is factory-measured with the two amplitude codes, written to a vendor MDIO shadow field, read back and committed with them. TX and auto-negotiation are enabled only after valid provisioning and settling. | 7, 9, 10, 14 |
 | R4 | `rtrim` resets to 0: every segment in, the lowest current (0.63× to 0.94× nominal over the resistor corners at 27 °C / 3.30 V). Until the host writes the code the receive front end runs at that bias and the line driver stays disabled | — |
 | R5 | The bandgap keeps its own trim at code 32 (untrimmed); the reference code absorbs its ±2 % spread, which the trim range reserves | — |
 | R6 | Row 10's limits (monotonic, ≥ 40 % range each way, step ≤ 1.6 %) and its `grade_trim` screen are unchanged | 10 |
@@ -73,7 +74,8 @@ DR-0001 D10 selects `ppolyf_u` and its 1 kΩ, 2 kΩ and 3 kΩ sheet variants for
 resistors; this trim uses `ppolyf_u`. The switched resistor
 adds six resistors and five NMOS shunts around the existing loop.
 
-The trim needs two properties.
+The range and resolution measurements below are from the initial thin-oxide
+shunt netlist in the [#155 schematic record][trim-record].
 
 - **Range.** The nominal resistance the loop wants is 24 kΩ × (1 + bandgap
   error) / (sheet ratio × geometry error). Over the resistor corners the sheet
@@ -97,11 +99,16 @@ The trim needs two properties.
   measured 1.53 % (100BASE-TX) and 1.52 % (10BASE-T) with the real bias at
   `tt` / 27 °C / 3.30 V, against the 1.6 % limit.
 
-The shunts are NMOS with their gate at the bit's avdd level: about 20 Ω against
-437 Ω for the least significant segment, which sits at vss where `VGS` is the
-full rail, and under 1 % of the most significant segment at the top. Their
-resistance contributes to the effective resistance during calibration and
-as temperature and supply vary at the held code.
+At the 3.63 V rail, a speed change drives the MSB drain below ground while its
+gate is high. The thin-oxide shunt reached +3.630681 V VGD at `tt` during the
+100BASE-TX to 10BASE-T transition, beyond the DR-0001 D10 screen. The five
+shunts now use `nfet_06v0` (96 µm / 0.7 µm). Their gate drive still comes
+from the avdd-level `rtrim` bits. In a local replay of that operating point,
+the peak was +3.630842 V against the 6.0 V gate limit. The
+[shunt stress record][shunt-record] gives signed extrema over startup, both
+speed changes and the recommits. The revised shunt resistance contributes
+to effective resistance, so select new reference and amplitude codes before
+qualifying the revised DUT over the grid.
 
 ### R2 — One code per unit, held
 
@@ -137,8 +144,8 @@ The reference code joins the pair of amplitude codes in the same host-side
 record and the same commit sequence: written to a vendor MDIO shadow field,
 read back, committed together. Nothing changes in the reset handling of
 section 6.3 except that the commit now carries three codes. Hardware enables
-TX only after the commit and reference start-up complete, and then only after
-a post-commit settling wait, as below.
+TX and auto-negotiation receive arbitration only after the commit, reference
+start-up and post-commit settling wait.
 
 A commit moves the reference current after power-up is long over: at `ss` /
 27 °C / 3.30 V, code 0 to 27 steps `iref100` from 1.513 to 2.380 mA, and a
@@ -160,20 +167,32 @@ The steps between 0 and 31 are the largest permitted transitions, but they do no
 prove a bound for every pair of codes. The bench times the current only, not the
 first emission against the commit time.
 
-The digital top already implements provisioning for the two amplitude codes
-only. `rtl/eth_tx_trim.v` takes a commit once `TRIM_100` and `TRIM_10` have been
+The digital top implements provisioning for the two amplitude codes.
+`rtl/eth_tx_trim.v` takes a commit once `TRIM_100` and `TRIM_10` have been
 written, and `rtl/eth_10_100_top.v` enables TX on that commit and reference
-ready, with no settling wait. A two-word commit therefore enables transmission
-today, without any reference code. This record changes no RTL. The following
-digital integration is outstanding:
+ready. Its TX gate also allows receive arbitration to advance on an
+unprovisioned PHY. With a peer forced to 100 Mb/s, the PR review observed
+parallel detect setting MDIO auto-negotiation complete and partner ability
+while the trim status still showed uncommitted and TX was disabled.
+The integration and verification work includes:
 
 - a third shadow field for `rtrim`, with readback, and its committed output to
   the bias generator, reset to 0;
 - one atomic commit of all three codes, rejected unless all three were written;
-- a post-commit settling gate that holds TX, after the first commit and every
-  recommit, for the wait set as above;
-- a first-emission bench that requires a two-word commit to be rejected and TX
-  to stay held through the settling wait, in every startup mode.
+- a provisioning gate for TX and auto-negotiation receive arbitration that
+  holds both through the reference-start and post-commit settling wait,
+  including on recommit. While held, clear negotiation complete and link
+  status, keep the MDIO link partner ability at its reset value, and discard
+  any received pulse or parallel-detect state so negotiation starts fresh
+  when the gate releases;
+- an integration bench with a live peer. Exercise incoming FLPs and a forced
+  100 Mb/s peer that drives parallel detect. At reset, after incomplete shadow
+  writes and after a rejected two-word commit, verify no negotiation progress,
+  no negotiated speed or partner ability reported through MDIO, link and
+  auto-negotiation complete clear, and no TX emission. Repeat the checks
+  through the settling wait after a valid commit. After release, verify
+  negotiation starts with fresh peer activity and time the first permitted
+  emission in each startup mode. Include a valid recommit.
 
 Until that integration and the bound exist, the provisioning in this record is
 not qualified and no time from commit to first emission is claimed.
@@ -216,13 +235,14 @@ reference code is simply re-measured after it.
 
 ## Consequences
 
-- The reference current spans 1.53× untrimmed and 1.027× with held codes.
-  The [#155 schematic record][trim-record] reports 56 passing real-bias
+- The [#155 schematic record][trim-record] measures 1.53× reference-current
+  spread untrimmed and 1.027× with held codes on the thin-oxide shunt DUT.
+  It reports 56 passing real-bias
   row 10 point-modes out of 56 measured. The `tt`, `ff`, `ss`, `res_ff`
   and `mimcap_ss` sweeps remain pending, including the `ff` and `ss` misses
   from the baseline record `20261228-084333-d2f2dca`.
-- The generator outputs `iref10` and `irx` track `iref100` over the 81
-  operating points. They span 5.895 to 6.053 mA and 49.13 to 50.45 µA,
+- In that record, `iref10` and `irx` track `iref100` over the 81 operating
+  points. They span 5.895 to 6.053 mA and 49.13 to 50.45 µA,
   respectively. The loaded RX equalizer tail spans 104.4 to 208.3 µA,
   including 104.4 µA at `ss` / −40 °C / 2.97 V versus 199.2 µA at
   `tt` / 27 °C / 3.30 V. Generator output tracking does not bound the
@@ -232,15 +252,15 @@ reference code is simply re-measured after it.
   field; the MDIO shadow register map (DR-0001 D8, row 10) must carry it. The
   reset default is the lowest current, so the receive path before
   provisioning is biased below its characterized range (R4).
-- Generator start-up (reset at code 0 included), dead-state recovery and loop
-  equilibrium have no M81 result on the trimmed netlist (0 of 81 each), and the
-  post-commit wait has no fixed length until the start-up bench runs.
+- Generator start-up (reset at code 0 included), shunt terminal stress,
+  dead-state recovery and loop equilibrium still need M81 coverage on the
+  revised netlist. The wait bound also needs the start-up runs.
 - Not covered by this record: mismatch Monte Carlo of row 10 with the trimmed
   reference (the kit's resistor mismatch envelope, spec section 2.2), the
   extracted netlist, the fixture and guard-band derivation for the reference
   code, and the receive rows at the reset code over the grid.
-- The nominal step headroom of the revised driver is pending a two-mode
-  64-code sweep at `tt` / 27 °C / 3.30 V with `rtrim` = 18. A later driver
-  resize that moves nominal from code 29 to 32 is not part of this record.
+- The nominal step headroom is pending a two-mode 64-code amplitude sweep
+  at `tt` / 27 °C / 3.30 V with the recalibrated reference code.
 
 [trim-record]: ../../sim/bias-gen/records/20261229-084701-0b8c5d8.md
+[shunt-record]: ../../sim/bias-gen/records/20261230-044700-b4e1d60-rtrim-shunts.md

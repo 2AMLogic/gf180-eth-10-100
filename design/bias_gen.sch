@@ -11,7 +11,7 @@ T {The OTA (MNa / MNb, PMOS mirror load) drives pbias until vfb, across R, equal
 T {vref sees only the gate of MNb. MPm / MPc is the cascoded master; every output is a ratio of its units.} 0 -275 0 0 0.3 0.3 {layer=15}
 T {mode10 switches the unused output's cascode gate to avdd and the live one's to vcas.} 0 -250 0 0 0.3 0.3 {layer=15}
 T {MNt's current comes from RT off avdd, not from the loop: there is no self-biased zero-current state.} 0 -225 0 0 0.3 0.3 {layer=15}
-T {RREF is trimmed (issue #155): a base in series with five shunted segments; a high rtrim<k> shorts segment k, so the current rises with the code.} 0 -200 0 0 0.3 0.3 {layer=15}
+T {RREF is trimmed (issue #155): a base in series with five segments; an rtrim<k> high turns on the thick-oxide shunt across segment k.} 0 -200 0 0 0.3 0.3 {layer=15}
 C {devices/iopin.sym} 0 0 0 0 {name=p_avdd lab=avdd}
 C {devices/iopin.sym} 0 40 0 0 {name=p_vss lab=vss}
 C {devices/ipin.sym} 0 80 0 0 {name=p_vref lab=vref}
@@ -232,12 +232,12 @@ C {devices/lab_pin.sym} 900 760 0 0 {name=p_M sig_type=std_logic lab=rt3}
 N 880 700 850 700 {
 lab=vss}
 C {devices/lab_pin.sym} 850 700 0 0 {name=p_B sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 1100 700 0 0 {name=MNrt4
-L=0.3u
-W=40u
-m=1
+C {symbols/nfet_06v0.sym} 1100 700 0 0 {name=MNrt4
+L=0.7u
+W=96u
 nf=1
-model=nfet_03v3
+m=1
+model=nfet_06v0
 spiceprefix=X
 }
 N 1080 700 1050 700 {
@@ -268,12 +268,12 @@ C {devices/lab_pin.sym} 900 960 0 0 {name=p_M sig_type=std_logic lab=rt2}
 N 880 900 850 900 {
 lab=vss}
 C {devices/lab_pin.sym} 850 900 0 0 {name=p_B sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 1100 900 0 0 {name=MNrt3
-L=0.3u
-W=40u
-m=1
+C {symbols/nfet_06v0.sym} 1100 900 0 0 {name=MNrt3
+L=0.7u
+W=96u
 nf=1
-model=nfet_03v3
+m=1
+model=nfet_06v0
 spiceprefix=X
 }
 N 1080 900 1050 900 {
@@ -304,12 +304,12 @@ C {devices/lab_pin.sym} 900 1160 0 0 {name=p_M sig_type=std_logic lab=rt1}
 N 880 1100 850 1100 {
 lab=vss}
 C {devices/lab_pin.sym} 850 1100 0 0 {name=p_B sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 1100 1100 0 0 {name=MNrt2
-L=0.3u
-W=40u
-m=1
+C {symbols/nfet_06v0.sym} 1100 1100 0 0 {name=MNrt2
+L=0.7u
+W=96u
 nf=1
-model=nfet_03v3
+m=1
+model=nfet_06v0
 spiceprefix=X
 }
 N 1080 1100 1050 1100 {
@@ -340,12 +340,12 @@ C {devices/lab_pin.sym} 900 1360 0 0 {name=p_M sig_type=std_logic lab=rt0}
 N 880 1300 850 1300 {
 lab=vss}
 C {devices/lab_pin.sym} 850 1300 0 0 {name=p_B sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 1100 1300 0 0 {name=MNrt1
-L=0.3u
-W=40u
-m=1
+C {symbols/nfet_06v0.sym} 1100 1300 0 0 {name=MNrt1
+L=0.7u
+W=96u
 nf=1
-model=nfet_03v3
+m=1
+model=nfet_06v0
 spiceprefix=X
 }
 N 1080 1300 1050 1300 {
@@ -376,12 +376,12 @@ C {devices/lab_pin.sym} 900 1560 0 0 {name=p_M sig_type=std_logic lab=vss}
 N 880 1500 850 1500 {
 lab=vss}
 C {devices/lab_pin.sym} 850 1500 0 0 {name=p_B sig_type=std_logic lab=vss}
-C {symbols/nfet_03v3.sym} 1100 1500 0 0 {name=MNrt0
-L=0.3u
-W=40u
-m=1
+C {symbols/nfet_06v0.sym} 1100 1500 0 0 {name=MNrt0
+L=0.7u
+W=96u
 nf=1
-model=nfet_03v3
+m=1
+model=nfet_06v0
 spiceprefix=X
 }
 N 1080 1500 1050 1500 {

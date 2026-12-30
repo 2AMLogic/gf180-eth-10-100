@@ -15,17 +15,12 @@ the MOS families alone move it about 1 % (sim/bias-gen/records). Row 10's
 64-code ladder admits about 1.15x of unit-current spread, so R is trimmed
 (issue #155): RREF is an 18.4 kohm base in series with five binary-weighted
 ppolyf_u segments (437.5 ohm x 1 / 2 / 4 / 8 / 16: 7 kohm the largest,
-13.5625 kohm in total) and an
-NMOS shunt across each. A high ``rtrim<k>`` shorts segment k, so the current
-rises monotonically with the code. Ideal-switch sizing puts code 0 at 0.75x
-and code 31 at 1.31x of nominal at typical sheet; the measured endpoints are
-0.753x and 1.294x (the conducting shunts have finite resistance). One code per
-unit (process case here, without mismatch), chosen at 27 C / 3.30 V, is held over temperature and supply
-(sim/bias-gen/records/20261229-084701-0b8c5d8.md): the nine calibration
-residuals are -0.836 % to +0.862 % of 2.4 mA, and with the codes held iref100
-is 2.358 to 2.421 mA over 81 points (down to -1.75 %). The loop is unchanged:
-the largest |vfb - vref| of the trimmed generator is 0.37235 mV (ss, 125 C,
-2.97 V).
+13.5625 kohm in total) and a 6 V NMOS shunt across each. The thick oxide
+allows for undershoot at the segment terminals during speed and code changes
+with a shunt gate at the high rail. A high ``rtrim<k>`` shorts segment k, so
+the current rises with the code. Ideal-switch sizing puts code 0 at 0.75x
+and code 31 at 1.31x of nominal at typical sheet. One code per unit is chosen
+at 27 C / 3.30 V and held over temperature and supply.
 
     python3 design/gen_bias_gen.py
     cd design && klt netlist bias_gen.sch -o netlist/bias_gen.spice --block \\
@@ -71,9 +66,11 @@ M100, M10, MRX = 48, 120, 1
 #: ideal switches that is 0.75x to 1.31x of nominal at code 0 and 31.
 R_W, R_BASE = "2u", 18.4e3
 RT_BITS, RT_LSB = 5, 437.5
-#: The segment shunts: nfet_03v3 at the avdd-level bit, about 20 ohm against
-#: 437 ohm, bottom (LSB) at vss where VGS is the full rail.
-RT_SW_W, RT_SW_L = "40u", "0.3u"
+#: The segment shunts take avdd-level bits. Speed changes couple into the
+#: string through the bias loop and can pull a terminal below vss while the
+#: gate is high, so use 6 V oxide on all five bits. W keeps Ron small relative
+#: to the 437 ohm LSB at the low rail.
+RT_SW_W, RT_SW_L = "96u", "0.7u"
 #: The ppolyf_u model (sm141064.ngspice): rsh_ppolyf_u over (r_length - 2 r_dl)
 #: / (r_width - 2 r_dw) plus a 60 ohm/sq end at each terminal (l = 1u).
 PPOLY_RSH, PPOLY_END_RSH, PPOLY_DW, PPOLY_DL = 350.0, 60.0, 2 * 25.5e-9, 2 * 20e-15
@@ -121,13 +118,12 @@ def rtrim_string(x: int, y: int) -> list[str]:
     """
     out = res("RREF", x, y, {"P": "vfb", "M": "rt4", "B": "vss"}, W=R_W, L=poly_length(R_BASE), m=1)
     y += 200
-    n3 = dict(nf=1, model="nfet_03v3", spiceprefix="X")
     for k in range(RT_BITS - 1, -1, -1):
         lo = f"rt{k - 1}" if k else "vss"
         hi = f"rt{k}" if k < RT_BITS - 1 else f"rt{RT_BITS - 1}"
         out += res(f"RRT{k}", x, y, {"P": hi, "M": lo, "B": "vss"}, W=R_W, L=poly_length(RT_LSB * 2 ** k), m=1)
-        out += tx.mos(tx.NMOS3, f"MNrt{k}", x + 200, y, {"G": f"rtrim{k}", "D": hi, "S": lo, "B": "vss"},
-                      L=RT_SW_L, W=RT_SW_W, m=1, **n3)
+        out += tx.mos(tx.NMOS6, f"MNrt{k}", x + 200, y, {"G": f"rtrim{k}", "D": hi, "S": lo, "B": "vss"},
+                      L=RT_SW_L, W=RT_SW_W, nf=1, m=1, model="nfet_06v0", spiceprefix="X")
         y += 200
     return out
 
@@ -139,7 +135,7 @@ def top_sheet() -> str:
            tx.text("vref sees only the gate of MNb. MPm / MPc is the cascoded master; every output is a ratio of its units.", 0, -275),
            tx.text("mode10 switches the unused output's cascode gate to avdd and the live one's to vcas.", 0, -250),
            tx.text("MNt's current comes from RT off avdd, not from the loop: there is no self-biased zero-current state.", 0, -225),
-           tx.text("RREF is trimmed (issue #155): a base in series with five shunted segments; a high rtrim<k> shorts segment k, so the current rises with the code.", 0, -200)]
+           tx.text("RREF is trimmed (issue #155): a base in series with five segments; an rtrim<k> high turns on the thick-oxide shunt across segment k.", 0, -200)]
     for i, n in enumerate(PORTS):
         out += tx.pin(n, 0, 40 * i, "iopin" if n in ("avdd", "vss", "iref100", "iref10", "irx") else "ipin")
     n3 = dict(nf=1, model="nfet_03v3", spiceprefix="X")
