@@ -151,12 +151,12 @@ with `design.ngspice` ahead of it, `sim/toolchain.json` pins the PDK's
   Entries are full ngspice command / option text (e.g. `"tran 1n 100n"`);
   there is no command allowlist.
 
-  Top-level keys are a closed set (`testbench.MANIFEST_KEYS`): an unknown
+  Top-level keys are a fixed schema (`testbench.MANIFEST_KEYS`): an unknown
   key (`temperaturs_c`, `chekcs`, `corner`, ...) is rejected at load, naming
   the manifest, the unknown fields and the supported keys, so a typo cannot
-  silently fall back to a default. Block-specific data goes in the `evidence`
-  block (`evidence.from_manifest`); a block that deliberately reads extra
-  top-level keys passes `testbench.load(dir, extra_keys=("my_key",))`.
+  silently fall back to a default. There is no per-caller override:
+  block-specific record metadata goes in `evidence.extra` and `evidence.notes`
+  (`evidence.from_manifest`).
 
   `calibrated_corners_only` (optional, default `false`) marks a fragment whose
   calibration holds only at the manifest's `corners`: the CLI then refuses any
