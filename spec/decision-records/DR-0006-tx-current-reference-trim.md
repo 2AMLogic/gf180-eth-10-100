@@ -139,11 +139,14 @@ emission. This record does not fix the length of that wait: the single points
 here are not a bound. It is set from the startup bench over M81.
 
 The startup bench commits the process case's code from reset in 100BASE-TX,
-then makes full-scale recommits: codes 31 and 0 in 10BASE-T, and 31, 0 and 31
-again in 100BASE-TX. It times each into the ±1 % band of the live output. At
+then recommits the string's end codes. In 10BASE-T the transitions are the
+selected code to 31 (27 to 31 at `ss`) and 31 to 0. In 100BASE-TX they are 0 to
+31, 31 to 0 and 0 to 31. The bench does not exercise 0 to 31 in 10BASE-T, so
+qualifying the wait has to add that direction. It times each recommit into the
+±1 % band of the live output. At
 `ss` / 27 °C / 3.30 V, a local single-point run (debug, not evidence) settles
 every recommit within 0.42 µs. Confirmation still needs that bench over M81.
-The full-scale steps are the largest permitted transitions, but they do not
+The steps between 0 and 31 are the largest permitted transitions, but they do not
 prove a bound for every pair of codes. The bench times the current only. The
 first emission against the commit time needs the provisioning sequencer, which
 does not exist yet.
@@ -164,10 +167,13 @@ then the reset-current measurements assume driven gates.
 `rtrim` resets to 0, which leaves every segment in the string and the current
 at its lowest. Before the host writes the code the line driver is disabled, as
 row 10 already requires, so no transmission depends on the reset code. The
-receive front end, the squelch and the signal detector do see it: at 27 °C /
-3.30 V `irx` is 31.5 µA at `ss`, 37.7 µA at `tt` and 47.0 µA at `ff` against
-50 µA provisioned. Auto-negotiation therefore must not be enabled before the
-reference code is committed. The RX dc/ac and terminal benches at `tt` with
+receive front end does see it, through its `ibias` port: at 27 °C / 3.30 V
+`irx` is 31.5 µA at `ss`, 37.7 µA at `tt` and 47.0 µA at `ff` against 50 µA
+provisioned. Auto-negotiation therefore must not be enabled before the
+reference code is committed. The squelch and the signal detector do not take
+`irx` in the current netlists: neither has a bias input, and their tail
+currents are ideal 100 µA sources. Integrating their bias, and verifying it
+at the reset code if it comes from this generator, are pending. The RX dc/ac and terminal benches at `tt` with
 the reset code are recorded beside the provisioned ones in the #155 record;
 the receive rows over the grid at the reset code are not measured and are not
 claimed.
