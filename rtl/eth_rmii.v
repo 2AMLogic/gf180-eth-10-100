@@ -207,7 +207,7 @@ module eth_rmii #(
   reg [1:0] half;
   reg       tx100_open;    // at least one nibble of this frame was queued
   reg       tx100_push;
-  reg [5:0] tx100_din;
+  reg [4:0] tx100_din;     // end marker, nibble
 
   reg [3:0] cell_cnt;      // 0..9 within a 10 Mb/s di-bit cell
   reg [5:0] dibit_cnt;     // di-bits of this frame at their mid-cell sample
@@ -227,7 +227,7 @@ module eth_rmii #(
       half         <= 2'b00;
       tx100_open   <= 1'b0;
       tx100_push   <= 1'b0;
-      tx100_din    <= 6'd0;
+      tx100_din    <= 5'd0;
       cell_cnt     <= 4'd0;
       dibit_cnt    <= 6'd0;
       push1        <= 1'b0;
@@ -260,7 +260,7 @@ module eth_rmii #(
             half_pending <= 1'b1;
           end else begin
             tx100_push   <= 1'b1;
-            tx100_din    <= {K_DATA, txd, half};
+            tx100_din    <= {1'b0, txd, half};
             half_pending <= 1'b0;
             tx100_open   <= 1'b1;
           end
@@ -288,7 +288,7 @@ module eth_rmii #(
         push1        <= 1'b0;
         if (tx_mode100 && tx100_open) begin
           tx100_push <= 1'b1;
-          tx100_din  <= {K_END, 4'h0};
+          tx100_din  <= {1'b1, 4'h0};
         end
         tx100_open <= 1'b0;
       end
@@ -296,12 +296,13 @@ module eth_rmii #(
   end
 
   // ---------------------------------------------------------------- TX 100 Mb/s (line_clk)
-  wire [5:0] tx100_head, tx100_tail;
+  wire [4:0] tx100_head, tx100_tail;
   wire       tx100_full, tx100_empty;
   wire       t100_short;       // under TX100_START entries
   wire       tx100_pop;
 
-  eth_rmii_fifo #(.WIDTH(6), .DEPTH(TX100_DEPTH), .MARK(TX100_START)) u_tx100 (
+  eth_rmii_fifo #(.WIDTH(5), .DEPTH(TX100_DEPTH), .MARK(TX100_START),
+                  .TAIL_MASK(TX100_START > 2 ? 5'b10000 : 5'b00000)) u_tx100 (
       .wclk(ref_clk), .wrst_n(rst_n), .push(tx100_push), .din(tx100_din),
       .full(tx100_full), .overflow(),
       .rclk(line_clk), .rrst_n(rst_n), .pop(tx100_pop),
@@ -313,25 +314,26 @@ module eth_rmii #(
 
   // The first nibble waits for TX100_START nibbles, or for the whole frame.
   wire t100_filled = !t100_short;
-  wire t100_whole  = (tx100_tail[5:4] == K_END);
+  // Below a two-entry threshold a nonempty FIFO contains only its head.
+  // A lone END is always consumed; a lone DATA cannot be a whole frame.
+  wire t100_whole  = (TX100_START > 2) && tx100_tail[4];
 
   // The buffer's status is registered before it is acted on, to close
   // 125 MHz (issue #166). Entries leave only at tx_ready, one line clock in
   // five, so the registered head is the present head there; an entry that
   // arrives is seen one line clock later.
-  reg       t100_empty_q, t100_filled_q, t100_whole_q;
-  reg [5:0] t100_head_q;
+  reg       t100_empty_q, t100_start_q;
+  reg [4:0] t100_head_q;
   always @(posedge line_clk) begin
     t100_empty_q <= !rst_n || tx100_empty;
-    t100_filled_q <= t100_filled;
-    t100_whole_q <= t100_whole;
+    t100_start_q <= t100_filled || t100_whole;
     t100_head_q  <= tx100_head;
   end
-  wire [1:0] t100_kind = t100_head_q[5:4];
-  wire       t100_start_q = t100_filled_q || t100_whole_q;
-  wire t100_take = !t100_empty_q && (t100_in_frame
-                                     ? !t100_kind[1]
-                                     : ((t100_kind != K_DATA) || t100_start_q));
+  wire       t100_end = t100_head_q[4];
+  // Only DATA and END are written to this buffer. While sending, either
+  // entry is consumed. Before a frame, a marker can always be discarded.
+  wire t100_take = !t100_empty_q &&
+                   (t100_in_frame || t100_end || t100_start_q);
 
   always @(posedge line_clk) begin
     if (!rst_n) begin
@@ -344,7 +346,7 @@ module eth_rmii #(
       // tx_nibble; the next nibble is loaded here for the interval after.
       if (tx_ready) begin
         if (t100_in_frame) begin
-          if (!t100_empty_q && (t100_kind == K_DATA)) begin
+          if (!t100_empty_q && !t100_end) begin
             tx_nibble <= t100_head_q[3:0];
             tx_valid  <= 1'b1;
           end else begin
@@ -353,7 +355,7 @@ module eth_rmii #(
             t100_in_frame <= 1'b0;
           end
         end else begin
-          if (!t100_empty_q && (t100_kind == K_DATA) && t100_start_q) begin
+          if (!t100_empty_q && !t100_end && t100_start_q) begin
             tx_nibble     <= t100_head_q[3:0];
             tx_valid      <= 1'b1;
             t100_in_frame <= 1'b1;
@@ -435,7 +437,7 @@ module eth_rmii #(
   wire [$clog2(RX100_DEPTH):0] rx100_count;
   wire       rx100_empty, rx100_overflow, rx100_pop;
 
-  eth_rmii_fifo #(.WIDTH(6), .DEPTH(RX100_DEPTH)) u_rx100 (
+  eth_rmii_fifo #(.WIDTH(6), .DEPTH(RX100_DEPTH), .TAIL_MASK(6'b100000)) u_rx100 (
       .wclk(line_clk), .wrst_n(rst_n), .push(rx100_push_q), .din(rx100_din_q),
       .full(), .crowded(rx100_crowded), .overflow(rx100_overflow),
       .rclk(ref_clk), .rrst_n(rst_n), .pop(rx100_pop),
@@ -524,7 +526,7 @@ module eth_rmii #(
   wire [2:0] tx10_head;
   wire       tx10_empty, tx10_pop;
 
-  eth_rmii_fifo #(.WIDTH(3), .DEPTH(TX10_DEPTH)) u_tx10 (
+  eth_rmii_fifo #(.WIDTH(3), .DEPTH(TX10_DEPTH), .TAIL_MASK(3'b0)) u_tx10 (
       .wclk(ref_clk), .wrst_n(rst_n), .push(tx10_push), .din(tx10_din),
       .full(), .overflow(),
       .rclk(ten_clk), .rrst_n(rst_n), .pop(tx10_pop),
@@ -662,7 +664,7 @@ module eth_rmii #(
   wire [3:0] rx10_head;
   wire       rx10_empty, rx10_overflow, rx10_pop;
 
-  eth_rmii_fifo #(.WIDTH(4), .DEPTH(RX10_DEPTH)) u_rx10 (
+  eth_rmii_fifo #(.WIDTH(4), .DEPTH(RX10_DEPTH), .TAIL_MASK(4'b0)) u_rx10 (
       .wclk(ten_clk), .wrst_n(rst_n), .push(rx10_push), .din(rx10_din),
       .full(), .overflow(rx10_overflow),
       .rclk(ref_clk), .rrst_n(rst_n), .pop(rx10_pop),
@@ -827,7 +829,8 @@ endmodule
 module eth_rmii_fifo #(
     parameter integer WIDTH = 6,
     parameter integer DEPTH = 8,
-    parameter integer MARK  = 0      // `short` is count < MARK
+    parameter integer MARK  = 0,     // `short` is count < MARK
+    parameter [WIDTH-1:0] TAIL_MASK = {WIDTH{1'b1}}  // bits needed by the reader
 ) (
     input  wire                   wclk,
     input  wire                   wrst_n,
@@ -850,7 +853,21 @@ module eth_rmii_fifo #(
 
   reg [WIDTH-1:0] mem [0:DEPTH-1];
   reg [AW:0] wbin, wgray, rbin, rgray;
-  reg [AW:0] wgray_s1, wgray_s2, rgray_s1, rgray_s2;
+  reg [AW:0] wgray_s1, wgray_s2_q, rgray_s1, rgray_s2_q;
+  reg wseen, rseen;
+  // Keep the two synchronizer flops directly connected. On a reset edge
+  // the second stage can still contain an old pointer; mask it for that
+  // cycle. On release the second stage samples the reset first stage.
+  always @(posedge rclk) begin
+    wgray_s2_q <= wgray_s1;
+    rseen <= rrst_n;
+  end
+  always @(posedge wclk) begin
+    rgray_s2_q <= rgray_s1;
+    wseen <= wrst_n;
+  end
+  wire [AW:0] wgray_s2 = rseen ? wgray_s2_q : 0;
+  wire [AW:0] rgray_s2 = wseen ? rgray_s2_q : 0;
 
   function [AW:0] gray_of;
     input [AW:0] bin;
@@ -904,14 +921,26 @@ module eth_rmii_fifo #(
   assign dout  = mem[rbin[AW-1:0]];
   // Read from the synchronised pointer only: logic on a synchroniser's first
   // stage can sample a bit that has not yet resolved.
-  assign tail  = mem[wbin_sync[AW-1:0] - 1'b1];
+  assign tail = mem[wbin_sync[AW-1:0] - 1'b1] & TAIL_MASK;
+
+  genvar addr;
+  // Qualify each row locally. At row i the write pointer is either i or
+  // i+DEPTH, so the Gray code of the opposite pointer is a constant in
+  // each lap. This avoids a shared full-to-RAM write-enable path.
+  generate for (addr = 0; addr < DEPTH; addr = addr+1) begin : ram_write
+    localparam [AW:0] ROW = addr;
+    wire blocked = wbin[AW] ? (rgray_s2 == gray_of(ROW))
+                            : (rgray_s2 == gray_of(ROW ^ CAPACITY));
+    always @(posedge wclk)
+      if (wrst_n && push && (wbin[AW-1:0] == ROW[AW-1:0]) && !blocked)
+        mem[addr] <= din;
+  end endgenerate
 
   always @(posedge wclk) begin
     if (!wrst_n) begin
       wbin      <= 0;
       wgray     <= 0;
       rgray_s1  <= 0;
-      rgray_s2  <= 0;
       overflow  <= 1'b0;
       crowded   <= 1'b0;
     end else begin
@@ -921,8 +950,6 @@ module eth_rmii_fifo #(
         wgray <= gray_of(wbin_up);
       end
       rgray_s1 <= rgray;
-      rgray_s2 <= rgray_s1;
-      if (wr_en) mem[wbin[AW-1:0]] <= din;
       if (push && full) overflow <= 1'b1;
     end
   end
@@ -932,14 +959,12 @@ module eth_rmii_fifo #(
       rbin      <= 0;
       rgray     <= 0;
       wgray_s1  <= 0;
-      wgray_s2  <= 0;
     end else begin
       if (pop) begin
         rbin  <= rbin_up;
         rgray <= gray_of(rbin_up);
       end
       wgray_s1 <= wgray;
-      wgray_s2 <= wgray_s1;
     end
   end
 endmodule

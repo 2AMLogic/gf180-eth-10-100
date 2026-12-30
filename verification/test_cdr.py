@@ -3,6 +3,7 @@
 import cmath
 import itertools
 import math
+import random
 from bisect import bisect_right
 from collections import Counter, deque
 
@@ -23,8 +24,16 @@ from cocotb.triggers import Timer
 
 # DR-0003, nominal transition density 1/2 and gain 1/8 per transition.
 A = 1 / 16
-BANDWIDTH = round(125e6 * math.acos(1 - A**2 / (2 * (1 - A))) / math.tau)
-GRID = sorted([scale * 10**d for d in range(3, 7) for scale in (1, 2, 5)] + [10**7, BANDWIDTH])
+# A registered error gives H(z) = A*z^-2 / (1 - z^-1 + A*z^-2).
+# At half power u = 1-cos(omega) solves 4*A*u^2 + (2-6*A)*u = A^2.
+B = 2 - 6 * A
+HALF_POWER_U = 2 * A**2 / (B + math.sqrt(B**2 + 16 * A**3))
+BANDWIDTH = round(125e6 * math.acos(1 - HALF_POWER_U) / math.tau)
+# Repeat the original loop's half-power point for direct comparison.
+GRID = sorted(
+    [scale * 10**d for d in range(3, 7) for scale in (1, 2, 5)]
+    + [10**7, 1_284_399, BANDWIDTH]
+)
 RATES = (-100, 100)
 #: line_clk cycles the receive pipeline adds (issue #166): outputs for the
 #: symbols registered at one edge appear this many edges later than they did
@@ -210,6 +219,56 @@ async def exercise(
         gain,
     )
     return counts
+
+
+@cocotb.test()
+async def registered_correction(dut):
+    """Score the delayed update directly, including every signed error value."""
+    rng = random.Random(166)
+    phase, pending, level = 288, 0, 0
+    errors = set()
+    half = Timer(4, unit="ns")
+    dut.clk.value = 0
+    dut.rst_n.value = 0
+    dut.freeze.value = 0
+    dut.samples.value = 0
+    await half
+    dut.clk.value = 1
+    await half
+    dut.rst_n.value = 1
+
+    for i in range(8192):
+        # Include adjacent observations, several crossings in one word,
+        # transition-free words, and freeze with a correction in flight.
+        word, crossing = 0, None
+        for tap in range(8):
+            if rng.randrange(8) == 0:
+                level ^= 1
+                crossing = tap
+            word |= level << (2 * tap)
+        frozen = i % 101 == 47
+        dut.clk.value = 0
+        dut.samples.value = word
+        dut.freeze.value = int(frozen)
+        old_phase = phase
+        if not frozen:
+            phase = (phase + pending) % 512
+        pending = 0
+        if crossing is not None and not frozen:
+            target = ((crossing + 4) % 8) * 64
+            error = (target - old_phase + 256) % 512 - 256
+            pending = (error + 4) // 8
+            errors.add(error)
+
+        old_tap, new_tap = old_phase // 64, phase // 64
+        count = {(0, 7): 2, (7, 0): 0}.get((old_tap, new_tap), 1)
+        await half
+        dut.clk.value = 1
+        await half
+        assert int(dut.phase.value) == phase
+        assert int(dut.count.value) == count
+        assert int(dut.levels.value) == (level << 2) | ((word >> (2 * old_tap)) & 3)
+    assert errors == set(range(-256, 256))
 
 
 @cocotb.test()

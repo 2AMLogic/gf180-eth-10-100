@@ -6,8 +6,9 @@ dch -f
 if -g -K 6
 dch -f
 map -B 0.9
+cleanup -i -o
 buffer -N 4
 upsize
 dnsize
-upsize
+upsize -W 10
 stime -p

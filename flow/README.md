@@ -65,15 +65,15 @@ a routed layout to check.
   commit-safe Yosys script and the cell statistics are kept under
   `records/` with the synthesis record.
   `synthesis.abc_script` is `abc-delay.abc` (issue #166): a delay-oriented
-  ABC script with the default's buffering and sizing steps, which takes
-  more cell area than the default mapping for shorter paths. A custom
+  ABC script. After mapping it removes dangling gates, buffers to a fanout
+  target of four and sizes cells over the near-critical paths. A custom
   script gets no delay target from `clock_period_ns`.
-  `constraints.abc_constr` replaces the library default driving cell
-  (`buf_4`) with `inv_1`: ABC maps each module on its own and treats its
-  inputs, flip-flop outputs included, as driven by that cell, while the
-  registers here are the weakest flip-flops. `constraints.dont_use`
-  excludes the delay cells, which ABC otherwise picked as a buffer under
-  that driving cell.
+  `constraints.abc_constr` models a module input with `inv_1` and an
+  output with 13.43 fF. The library exclusions reserve clock cells for clock
+  networks, exclude delay cells, and select stronger equivalents for the
+  weakest data buffer, two-input NOR and flip-flop. The flip-flop choice
+  requires the dfflibmap exclusion fix in klayout-tools #12003. The
+  synthesis response reports the cells actually excluded and mapped.
 - `request-sta-{ref-clk,line-clk,ten-clk,mdc}.json` — `klt sta` of that
   netlist at `ss_125C_3v00`, one request per clock: each declares its one
   clock, so the registers of the other domains are simply unclocked there
