@@ -738,6 +738,34 @@ def test_the_start_up_bench_recommits_up_and_down_in_both_modes():
     assert [c for _, c, m, _ in campaign.RECOMMITS if m == "10"] == [31, 0]
 
 
+@pytest.mark.parametrize("bias", ["real", "ideal"])
+@pytest.mark.parametrize("end", [32.96e-6, 26.0e-6, float("nan"), None])
+def test_an_unfinished_trim_run_grades_nothing_and_clears_no_voltage(tmp_path, monkeypatch, bias, end):
+    """Every scalar can be there while the run stopped inside the last VGD window."""
+    record = json.loads((SIM / "bias-gen/records/20261229-084701-0b8c5d8.json").read_text())["units"]
+    exp = campaign.TRIM_BENCHES[bias]
+    uid, unit = next((k, u) for k, u in record.items()
+                     if u["experiment"] == exp and u["point"]["corner"] == "fs" and u["measurements"])
+    if end is not None and end >= campaign.stop_time_s(exp):
+        pytest.skip("past this bench's requested end")
+    meas = {**unit["measurements"], "vgd10_100p_c63": -6.1}
+    meas.pop("transient_end")
+    if end is not None:
+        meas["transient_end"] = end
+    meta = {k: unit[k] for k in ("group", "experiment", "point", "params")}
+    (tmp_path / "units.json").write_text(json.dumps({uid: {**meta, "inputs": {}, "includes": {}}}))
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign, "current_launch", lambda group: ({"units": [{"id": uid}]}, tmp_path))
+    monkeypatch.setattr(campaign, "verified_scalars", lambda *_: "")
+    monkeypatch.setattr(campaign.runner, "parse_measurements", lambda _: meas)
+    units = campaign.load_units()
+    assert "trim" not in units[uid] and "requested end" in units[uid]["trim_error"]
+    assert not campaign.codes_of(units)
+    lines = campaign.terminal_lines(units)
+    assert any(x.startswith(f"| fs | {bias} | incomplete |") for x in lines)
+    assert any("Beyond the 6 V gate ceiling" in x and "sink 100p" in x for x in lines)
+
+
 def test_an_excursion_in_an_incomplete_sweep_stays_visible_and_the_ceiling_is_inclusive():
     point = {"corner": "ff", "corner_id": "ff_x", "temp_c": 27.0, "vdd": 3.63}
     meas = {f"vgd{m}_{tag}_c{c}": -5.0 for m in ("100", "10") for tag in campaign.SINK_TAGS for c in range(64)}

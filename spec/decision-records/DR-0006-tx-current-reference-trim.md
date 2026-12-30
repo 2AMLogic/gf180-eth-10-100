@@ -157,9 +157,26 @@ qualifying the wait has to add that direction. It times each recommit into the
 `ss` / 27 °C / 3.30 V, a local single-point run (debug, not evidence) settles
 every recommit within 0.42 µs. Confirmation still needs that bench over M81.
 The steps between 0 and 31 are the largest permitted transitions, but they do not
-prove a bound for every pair of codes. The bench times the current only. The
-first emission against the commit time needs the provisioning sequencer, which
-does not exist yet.
+prove a bound for every pair of codes. The bench times the current only, not the
+first emission against the commit time.
+
+The digital top already implements provisioning for the two amplitude codes
+only. `rtl/eth_tx_trim.v` takes a commit once `TRIM_100` and `TRIM_10` have been
+written, and `rtl/eth_10_100_top.v` enables TX on that commit and reference
+ready, with no settling wait. A two-word commit therefore enables transmission
+today, without any reference code. This record changes no RTL. The following
+digital integration is outstanding:
+
+- a third shadow field for `rtrim`, with readback, and its committed output to
+  the bias generator, reset to 0;
+- one atomic commit of all three codes, rejected unless all three were written;
+- a post-commit settling gate that holds TX, after the first commit and every
+  recommit, for the wait set as above;
+- a first-emission bench that requires a two-word commit to be rejected and TX
+  to stay held through the settling wait, in every startup mode.
+
+Until that integration and the bound exist, the provisioning in this record is
+not qualified and no time from commit to first emission is claimed.
 
 The schematic bench reads `iref100` through the internal zero-volt probe
 `Vi100`. Fixture qualification must demonstrate how the isolated board

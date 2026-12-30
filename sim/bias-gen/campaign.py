@@ -406,7 +406,9 @@ def load_units() -> dict[str, dict]:
         if m and exp == "bias-gen-eq" and (where / "eq.txt").exists():
             res["equilibria_v"] = equilibria(where / "eq.txt")
         if m and exp in TRIM_BENCHES.values():
-            if why_not := incomplete(m, [f"c{mode}_{c}_{s}" for mode in ("100", "10") for c in range(64) for s in ("pos", "neg")]):
+            if short := stopped_short(exp, m):
+                res["unfinished"] = res["trim_error"] = short
+            elif why_not := incomplete(m, [f"c{mode}_{c}_{s}" for mode in ("100", "10") for c in range(64) for s in ("pos", "neg")]):
                 res["trim_error"] = why_not
             elif exp == TRIM_BENCHES["real"] and (late := not_ready(m, "100") + not_ready(m, "10")):
                 res["trim_error"] = "reference not ready at TX enable: " + ", ".join(late)
@@ -433,12 +435,24 @@ def stop_time_s(experiment: str) -> float:
     return float(next(x.split()[2].removesuffix("n") for x in analyses if x.startswith("tran "))) * 1e-9
 
 
-def unfinished(experiment: str, unit_dir: Path, measurements: dict) -> str | None:
-    """Why a traffic run cannot be graded: it stopped short of its requested end, else None."""
+def stopped_short(experiment: str, measurements: dict) -> str | None:
+    """Why the reported end time does not show the requested transient finished, else None.
+
+    A run cut short can still report every scalar, a ``min`` over a window
+    reading only the part that was simulated.
+    """
     stop = stop_time_s(experiment)
     end = measurements.get("transient_end")
     if not isinstance(end, (int, float)) or not math.isfinite(end) or end < stop - 1e-12:
         return f"transient stopped before the requested end ({stop:.4g} s)"
+    return None
+
+
+def unfinished(experiment: str, unit_dir: Path, measurements: dict) -> str | None:
+    """Why a traffic run cannot be graded: it stopped short of its requested end, else None."""
+    if why_not := stopped_short(experiment, measurements):
+        return why_not
+    stop = stop_time_s(experiment)
     t, _ = tw.load_wrdata(unit_dir / "mdi.txt", 1)
     if t[-1] < stop - 1e-12:
         return f"MDI waveform stopped before the requested end ({stop:.4g} s)"
@@ -832,7 +846,7 @@ def terminal_lines(units: dict[str, dict]) -> list[str]:
         return []
     names = [f"vgd{mode}_{tag}_c{c}" for mode in ("100", "10") for tag in SINK_TAGS for c in range(64)]
     L = ["", "## Output sink VGD at the trim extremes (row 26 screen, DR-0001 D10; issue #149)", "",
-         f"Per corner and setup, the point with the lowest sink VGD over the sweep: that minimum, the code that first takes a sink beyond the {GATE_CEILING_V:g} V gate ceiling (`none` when no code does; the ceiling itself is allowed; `incomplete` when no sweep has every scalar, so nothing is cleared), and VGD at codes "
+         f"Per corner and setup, the point with the lowest sink VGD over the sweep: that minimum, the code that first takes a sink beyond the {GATE_CEILING_V:g} V gate ceiling (`none` when no code does; the ceiling itself is allowed; `incomplete` when no sweep ran to its requested end with every scalar, so nothing is cleared), and VGD at codes "
          + ", ".join(str(c) for c in EXTREME_CODES) + " of each mode's sweep. Each value is the lowest of all four output sinks, the parked bank included. `setup` names the source of the units and, for real bias, their reference code.", "",
          "| corner | bias | setup | worst point | VGD min over the sweep, V | first code beyond | 100 mode: VGD at codes 0 / 32 / 63, V | 10 mode: VGD at codes 0 / 32 / 63, V |", "|---|---|---|---|---|---|---|---|"]
     references = rtrim_codes(units)
@@ -852,7 +866,8 @@ def terminal_lines(units: dict[str, dict]) -> list[str]:
         for bias, exp in TRIM_BENCHES.items():
             groups: dict[str, list] = {}
             for u in rows:
-                if u["experiment"] == exp and u["point"]["corner"] == corner and not incomplete(u["measurements"], names):
+                if (u["experiment"] == exp and u["point"]["corner"] == corner and "unfinished" not in u
+                        and not incomplete(u["measurements"], names)):
                     groups.setdefault(setup(u), []).append(u)
             if not groups:
                 ran = any(u["experiment"] == exp and u["point"]["corner"] == corner for u in rows)
@@ -867,7 +882,7 @@ def terminal_lines(units: dict[str, dict]) -> list[str]:
                          f"{', '.join(f'{m}: ' + ('none' if first[m] is None else str(first[m])) for m in first)} | {at} |")
     bad = []
     for u in rows:
-        if not (why := incomplete(u["measurements"], names)):
+        if not (why := u.get("unfinished") or incomplete(u["measurements"], names)):
             continue
         bad.append(f"- Sink VGD incomplete, {cid(u)}: {why}.")
         for mode in ("100", "10"):

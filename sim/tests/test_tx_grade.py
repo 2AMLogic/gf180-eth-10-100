@@ -275,7 +275,8 @@ def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absen
              for name, value in (("min_error", 0.0), ("max_error", 0.0), ("late", 2e-3))}
     trims["bias-tx-trim"] |= ready
     for experiment, measurements in trims.items():
-        write_unit(bias.BUILD / "run-trim" / "out" / f"{experiment}_{point.corner_id}", measurements)
+        write_unit(bias.BUILD / "run-trim" / "out" / f"{experiment}_{point.corner_id}",
+                   {**measurements, "transient_end": bias.stop_time_s(experiment)})
     real, ideal = scheduled_traces("real", 2.1), scheduled_traces("ideal", 2.5)
     traffic = {"bias-tx-mlt3": real["mlt3"], "tx-driver-mlt3": ideal["mlt3"],
                "bias-tx-10baset": real["10baset"], "tx-driver-10baset": ideal["10baset"]}
