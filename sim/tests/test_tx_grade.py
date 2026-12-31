@@ -268,7 +268,7 @@ def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absen
     bias = campaign(scratch / "sim", "bias-gen")
     bias.stage(None)
     units = json.loads((bias.BUILD / "units.json").read_text())
-    assert len(units) == 81 * 4 + 81 * 2 + 81 * 2 + 8
+    assert len(units) == 81 * 4 + 81 * 2 + 81 * 2 + 108 + 8
     point = bias.typ_point()
     trims = {"bias-tx-trim": sweep(), "tx-driver-trim": sweep(0.6, 0.0140)}
     ready = {f"ready{mode}_{name}": value for mode in ("100", "10")

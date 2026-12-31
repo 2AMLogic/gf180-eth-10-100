@@ -105,6 +105,15 @@ def request_models(pdk: Pdk) -> dict:
     return {"pdk": pdk.variant, "pdk_expect": {"stamp_sha256": stamp}}
 
 
+def worker_pdk(report: dict) -> dict | None:
+    """Return the worker PDK when every reported job agrees on its stamp."""
+    remote = (report.get("environment") or {}).get("remote") or {}
+    stamps = [((shard.get("remote") or shard).get("worker_environment") or {}).get("pdk") or {}
+              for shard in remote.get("shards") or [remote]]
+    stamp = stamps[0].get("stamp_sha256")
+    return stamps[0] if stamp and all(pdk.get("stamp_sha256") == stamp for pdk in stamps) else None
+
+
 def relocate(deck: str, pdk: Pdk, staged: dict[str, str]) -> tuple[str, list[str]]:
     """Rewrite ``deck``'s absolute include targets for the fleet.
 

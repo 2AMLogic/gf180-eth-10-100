@@ -73,8 +73,10 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   monotonicity, range, step) hold those thresholds. The `*_real` twins use
   the bias generator. Pass the same `--rcodes sim/bias-gen/_build/rcodes.json`
   to both sweep and traffic stages so each process case holds its calibrated
-  reference across M45. The record lists the staged reference codes. Ideal
-  benches run independently of this file.
+  reference across M45. The real-bias coverage count requires the calibration
+  to match the staged bias and bandgap netlists, the code in the deck and the
+  fleet worker's PDK stamp. Plain code maps and stale calibrations stage
+  diagnostic runs. Ideal benches run independently of this file.
 - `tx-edge-10baset/` — the row 15 edge and jitter bench (issue #133): the
   pattern is the 10BASE-T encoder's own output. `stimulus.py` runs
   `rtl/eth_10baset.v` (and, for a fast link pulse, `rtl/eth_autoneg.v`) in
@@ -114,7 +116,7 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   equilibrium sweep), the TX benches with the real generator
   (`bias-tx-{trim,mlt3,10baset}/`) and the RX dc/ac and terminal benches with it
   and against the frozen ideal-source netlist (`bias-rx-*/`). `campaign.py`
-  (`stage [--codes] [--rcodes]`, `submit bias|trim|traffic|typ [--only
+  (`stage [--codes] [--rcodes]`, `submit bias|trim|traffic|typ|rx [--only
   bench,...]`, `rcodes`, `codes`, `collect`, `local`) runs them over M81 (the
   `m81` corner set) on the batch fleet and writes the record under
   `bias-gen/records/`; `--only` launches the named benches of a group alone
@@ -122,12 +124,20 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   (issue #155, DR-0006) is provisioned per unit (spec section 6.3). This
   campaign has no mismatch, so its unit is the process case: the op bench runs all
   32 reference codes as operating points beside its two mode points, `rcodes`
-  reads the 27 C / 3.30 V one of each case into `_build/rcodes.json`, and
-  `stage --rcodes` requires all nine codes and holds each over its grid.
-  Omit the file for the initial calibration at reset code 0. Stage the
+  reads the 27 C / 3.30 V one of each case into `_build/rcodes.json`.
+  Verified fleet sweeps bind the export to the bias and bandgap netlists
+  and the worker's PDK stamp. `stage --rcodes` requires all nine codes and
+  holds each over its grid.
+  Omit the file for the initial calibration at reset code 0. After exporting
+  the codes and restaging, submit `bias --only bias-gen-op`, `trim` and `rx`
+  against that stage to collect their results in one record. Stage the
   `traffic` group with the amplitude codes from `codes` and the reference
   codes from `rcodes`. The report counts fleet traffic toward held-code
   coverage when both settings match the nominal sweeps for that process case.
+  The `rx` group compares the loaded front end against ideal current sources
+  at all nine temperature/supply points each at `ff` and `ss`. It records
+  tail currents, common mode, gain and slicer thresholds, plus terminal
+  excursions in both modes from completed transients.
   Each launch writes its own output directory, and `collect` reads a unit only
   from the group's latest one, with a passing report and receipt that match
   the staged deck and the netlists captured at `stage`. It reads values from

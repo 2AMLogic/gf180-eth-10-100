@@ -40,6 +40,8 @@ and the driver (issue #132).
 
 `codes.json` maps bias -> "<corner>": {"100": code, "10": code} (a flat
 corner -> pair map is read as the ideal bias's).
+`rcodes.json` from the bias campaign binds the reference code to the measured
+bias generator, bandgap and worker PDK. Legacy code maps can stage diagnostics.
 
 Two negative controls ride with the ideal benches (issue #54): the tt / 27 C
 / 3.30 V unit with one fault planted -- a 5 % smaller sink current on the
@@ -75,7 +77,7 @@ from harness import batch  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import report, runner, testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid  # noqa: E402
-from measure.reference_trim import read_rcodes, reference_text, rtrim_of  # noqa: E402
+from measure.reference_trim import calibration_issue, read_rcodes, reference_text, rtrim_of  # noqa: E402
 from measure.tx_grade import GUARD_FRAC, STARTUP_NS, T_PATTERN, UI, grade_trim, grade_unit
 from measure.tx_grade import switch_times as pattern_switch_times
 from measure import tx_waveform as tw  # noqa: E402
@@ -205,11 +207,14 @@ def stage(codes: dict | None, benches: list[str] | None = None, rcodes: dict | N
         raise SystemExit(f"the PDK found is {pdk.variant}, not {PDK_REL} as the request names")
     grid = points()
     reference = {}
+    models = {"pdk": PDK_REL}
     if any(bias_of(b) == "real" for b in benches or BENCHES):
         if rcodes is None:
             raise SystemExit("real-bias benches require --rcodes from sim/bias-gen/campaign.py rcodes")
         corners = {p.corner.name for p in grid}
         reference = {corner: rtrim_of(rcodes, corner) for corner in sorted(corners)}
+        pdk = batch.pin_pdk_sources(pdk)
+        models = batch.request_models(pdk)
     phase = phase_name(benches)
     stage_dir = BUILD / f"stage-{phase}"
     if stage_dir.exists():
@@ -238,6 +243,8 @@ def stage(codes: dict | None, benches: list[str] | None = None, rcodes: dict | N
         dut = next(path for path in tb.subckts if path.name == "tx_line_driver.spice")
         outputs = outputs_of(bench)
         bias = bias_of(bench)
+        if bias == "real":
+            staged_benches[bench]["reference_calibration"] = rcodes
         for point in grid:
             uid = unit_id(bench, point)
             params = dict(tb.params)
@@ -288,9 +295,11 @@ def stage(codes: dict | None, benches: list[str] | None = None, rcodes: dict | N
         meta["deck_sha256"] = sha256_file(path)
         includes = [match[1].strip("\"'") for match in batch._SPICE_INCLUDE.finditer(path.read_text())]
         meta["includes"] = {name: sha256_file(stage_dir / name) for name in includes if not name.startswith("$PDK_ROOT/")}
-    request = {"backend": "batch", "models": {"pdk": PDK_REL}, "decks": decks,
+    request = {"backend": "batch", "models": models, "decks": decks,
                "options": {"timeout_s": max(TIMEOUTS.values()), "max_workers": POOL, "ngspice_init": ["set num_threads=1"]},
                "batch": {"job_timeout_s": JOB_TIMEOUT_S, "capacity_wait_s": 600}}
+    if reference:
+        request["options"]["require_pdk_match"] = True
     request_path = BUILD / f"{phase}.request.json"
     request_path.write_text(json.dumps(request, indent=1) + "\n")
     (BUILD / f"inputs-{phase}.json").write_text(json.dumps(staged_benches, indent=1) + "\n")
@@ -336,7 +345,7 @@ def phase_of(uid: str) -> str:
 
 def run_local(uid: str, phase: str | None = None) -> int:
     """One debug point locally (allowed: a single unit, never a grid)."""
-    return batch.run_local(BUILD / f"{phase or phase_of(uid)}.request.json", uid, cwd=REPO)
+    return batch.run_local(BUILD / f"{phase or phase_of(uid)}.request.json", uid, cwd=REPO, drop_pdk_match=True)
 
 
 # ---------------------------------------------------------------------------
@@ -418,6 +427,19 @@ def matching_result(uid: str, meta: dict, tree: Path, phase: str, reported: dict
     return receipt
 
 
+def reference_issue(meta: dict, inputs: dict, models: dict, worker_stamp: str | None, deck: Path) -> str | None:
+    calibration = inputs.get("reference_calibration") or {}
+    if issue := calibration_issue(calibration, inputs["files"], models):
+        return issue
+    code = calibration["codes"].get(meta["point"]["corner"])
+    if (type(code) is not int or meta["params"]["rtrim"] != code
+            or f".param rtrim={code}" not in deck.read_text().splitlines()):
+        return "staged reference code differs from calibration"
+    if worker_stamp != models["pdk_expect"]["stamp_sha256"]:
+        return "the run did not attest to the calibration's fleet PDK stamp"
+    return None
+
+
 def grade_candidate(meta: dict, inputs: dict, tree: Path) -> dict:
     """Every expected scalar must be finite and the transient must finish."""
     measurements = runner.parse_measurements((tree / SCALARS).read_text(errors="replace"))
@@ -453,7 +475,9 @@ def load_units() -> tuple[dict[str, dict], dict[str, dict]]:
     for units_path in sorted(BUILD.glob("units-*.json")):
         phase = units_path.name[len("units-"):-len(".json")]
         launch = read_json(BUILD / f"launch-{phase}.json")
-        identity = batch.request_identity(BUILD / f"{phase}.request.json")
+        request = BUILD / f"{phase}.request.json"
+        identity = batch.request_identity(request)
+        models = read_json(request).get("models", {})
         report_path = BUILD / f"fleet-report-{phase}.json"
         fleet = {}
         if (launch.get("request_sha256") == identity and report_path.is_file()
@@ -462,6 +486,7 @@ def load_units() -> tuple[dict[str, dict], dict[str, dict]]:
         if not fleet and launch.get("request_sha256") == identity and launch.get("exit_code"):
             fleet = {"status": "launch failed", "error": launch.get("error", "klt sim exited " + str(launch["exit_code"]))}
         fleets[phase] = fleet
+        worker_stamp = (batch.worker_pdk(fleet) or {}).get("stamp_sha256")
         reported_by_id = {u["id"]: u for u in fleet.get("units", [])}
         staged = read_json(BUILD / f"inputs-{phase}.json")
         for uid, meta in read_json(units_path).items():
@@ -496,20 +521,27 @@ def load_units() -> tuple[dict[str, dict], dict[str, dict]]:
                     try:
                         matching_result(uid, meta, tree, phase, reported)
                         grade = grade_candidate(meta, inputs, tree)
+                        issue = None
+                        if res["bias"] == "real":
+                            deck = BUILD / f"stage-{phase}" / f"{uid}.spice"
+                            issue = reference_issue(meta, inputs, models, None if local else worker_stamp, deck)
                     except (Ungradable, OSError, ValueError, KeyError, IndexError) as exc:
                         errors.append(f"{'local' if local else 'fleet'}: {exc}")
                         continue
                     res.update(grade, graded=True, status="local (pass)" if local else "pass",
                                where=str(tree.relative_to(BUILD)), input_sha256=meta["deck_sha256"])
+                    if issue:
+                        res["reference_issue"] = issue
+                    elif res["bias"] == "real":
+                        res["reference_pdk_stamp"] = worker_stamp
                     break
                 if not res["graded"]:
                     raise Ungradable("; ".join(errors) or "no successful unit report")
             except (Ungradable, KeyError, OSError, TypeError) as exc:
                 res["ungraded"] = str(exc)
-            # When overlapping phases exist, prefer evidence from the
-            # provisioned traffic phase over a nominal debug phase.
+            # Prefer qualified measurements when overlapping phases include a diagnostic.
             old = units.get(uid)
-            if old is None or (res["provisioned"], res["graded"], res["status"] == "pass") > (old["provisioned"], old["graded"], old["status"] == "pass"):
+            if old is None or evidence_rank(res) > evidence_rank(old):
                 units[uid] = res
     check_references(units)
     codes = codes_of(units)
@@ -522,16 +554,25 @@ def load_units() -> tuple[dict[str, dict], dict[str, dict]]:
     return units, fleets
 
 
+def evidence_rank(unit: dict) -> tuple[bool, bool, bool, bool]:
+    return (unit["graded"] and "reference_issue" not in unit,
+            unit["provisioned"], unit["graded"], unit["status"] == "pass")
+
+
 def check_references(units: dict[str, dict]) -> None:
     # Separate phases can be staged with different calibration files.
     # Never qualify a traffic run against a sweep at a different reference.
     held = {}
     for res in units.values():
-        if res["bias"] == "real" and res["graded"]:
+        if res["bias"] == "real" and res.get("reference_pdk_stamp"):
             corner = res["point"]["corner"]
             code = res["params"]["rtrim"]
-            if held.setdefault(corner, code) != code:
+            stamp = res["reference_pdk_stamp"]
+            previous_code, previous_stamp = held.setdefault(corner, (code, stamp))
+            if previous_code != code:
                 raise SystemExit(f"conflicting reference codes for {corner}: restage real-bias phases with the same --rcodes")
+            if previous_stamp != stamp:
+                raise SystemExit(f"conflicting reference calibration models for {corner}: restage real-bias phases against the same PDK")
 
 
 def codes_of(units: dict[str, dict]) -> dict:
@@ -539,8 +580,8 @@ def codes_of(units: dict[str, dict]) -> dict:
     codes: dict = {b: {} for b in BIASES}
     for res in units.values():
         p = res["point"]
-        if (is_trim(res["bench"]) and res.get("graded") and res.get("row26", {}).get("passed")
-                and "trim" in res and "fault" not in res
+        if (is_trim(res["bench"]) and eligible(res) and res.get("row26", {}).get("passed")
+                and "trim" in res
                 and p["temp_c"] == 27 and abs(p["vdd"] - 3.3) < 1e-9):
             pair = {mode: v["code"] for mode, v in res["trim"].items()}
             if all(type(pair.get(mode)) is int and 0 <= pair[mode] <= 63 for mode in ("100", "10")):
@@ -885,8 +926,9 @@ def write_record(fleets: dict[str, dict], units: dict[str, dict], codes: dict | 
             w = twin.get("trim", {}).get(mode)
             cell = lambda x, here: "-- | -- | -- | -- | -- | --" if x is None else (f"{'yes' if x['monotonic'] else 'NO'} | {100 * x['range_low_frac']:.1f} % / {100 * x['range_high_frac']:.1f} % | {100 * x['largest_step_frac']:.2f} % | {'--' if here is None else here} | {'--' if x['code'] is None else x['code']} | {'pass' if x['passed'] else 'FAIL'}")  # noqa: E731
             held = codes.get("ideal", {}).get(pt["corner"], {}).get(mode)
-            held_real = codes.get("real", {}).get(pt["corner"], {}).get(mode)
-            lines.append(f"| {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {mode} | {cell(v, held)} | {cell(w, held_real)} |")
+            held_real = codes.get("real", {}).get(pt["corner"], {}).get(mode) if eligible(twin) else None
+            diagnostic = " (diagnostic)" if w and not eligible(twin) else ""
+            lines.append(f"| {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {mode} | {cell(v, held)} | {cell(w, held_real)}{diagnostic} |")
     # ---- rows 9, 11, 12 -------------------------------------------------------------------
     lines += ["", "## Rows 9, 11, 12 -- 100BASE-TX MLT-3 traffic at the held code, 45 points, ideal against real bias", "",
               "A qualified code is the corner's 27 C / 3.30 V code of the same bias. Debug-only codes are labelled in the table.", "",
@@ -897,7 +939,7 @@ def write_record(fleets: dict[str, dict], units: dict[str, dict], codes: dict | 
             if "row9" not in res:
                 continue
             pt, r9, r11, r12, fe = res["point"], res["row9"], res["row11"], res["row12"], res["first_emission"]
-            lines.append(f"| {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {res['bias']} | {res['code']} {'(debug)' if not res['provisioned'] else ''} | {fmt(r9['peak_pos'])} | {fmt(r9['peak_neg'])} | "
+            lines.append(f"| {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {res['bias']} | {res['code']} {'(debug)' if not eligible(res) else ''} | {fmt(r9['peak_pos'])} | {fmt(r9['peak_neg'])} | "
                          f"{fmt(r11['symmetry_pct'])} % | {e(r12['rise_min'])} / {e(r12['rise_max'])} ns | {e(r12['fall_min'])} / {e(r12['fall_max'])} ns | "
                          f"{e(r12['mismatch'])} ns | {'n/a' if fe is None else fmt(fe['peak']) + ' V' + ('' if fe['in_window'] else ' OUT')} | "
                          f"{'pass' if r9['passed'] else 'FAIL'} | {'pass' if r11['passed'] else 'FAIL'} | {'pass' if r12['passed'] else 'FAIL'} |")
@@ -910,7 +952,7 @@ def write_record(fleets: dict[str, dict], units: dict[str, dict], codes: dict | 
             if "row14" not in res:
                 continue
             pt, r14, fe = res["point"], res["row14"], res["first_emission"]
-            lines.append(f"| {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {res['bias']} | {res['code']} {'(debug)' if not res['provisioned'] else ''} | {fmt(r14['peak_pos'])} | {fmt(r14['peak_neg'])} | "
+            lines.append(f"| {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {res['bias']} | {res['code']} {'(debug)' if not eligible(res) else ''} | {fmt(r14['peak_pos'])} | {fmt(r14['peak_neg'])} | "
                          f"{r14['n_halfbits']} | {r14['pulse']} | "
                          f"{'n/a' if fe is None else fmt(fe['peak']) + ' V' + ('' if fe['in_window'] else ' OUT')} | {'pass' if r14['passed'] else 'FAIL'} |")
     lines += ["", "## Reference readiness (real bias)", "",
@@ -958,6 +1000,8 @@ def write_record(fleets: dict[str, dict], units: dict[str, dict], codes: dict | 
             fails.append(f"- {uid}: {res['ungraded']} ({res['status']})")
         if res.get("code_issue"):
             fails.append(f"- {uid}: {res['code_issue']}")
+        if res.get("reference_issue"):
+            fails.append(f"- {uid}: diagnostic reference code: {res['reference_issue']}")
         for row in ("row9", "row11", "row12", "row14"):
             if row in res and not res[row]["passed"]:
                 fails.append(f"- {uid}: {row}: " + "; ".join(res[row]["failures"]))
@@ -1000,7 +1044,9 @@ def mean_step(measurements: dict, mode: str, nominal: float) -> float:
 
 def eligible(res: dict) -> bool:
     """A completed normal unit with a qualified code for traffic."""
-    return res.get("graded", False) and "fault" not in res and (is_trim(res["bench"]) or res.get("provisioned", False))
+    return (res.get("graded", False) and "fault" not in res
+            and (res.get("bias") != "real" or bool(res.get("reference_pdk_stamp")))
+            and (is_trim(res["bench"]) or res.get("provisioned", False)))
 
 
 def attribution_lines(units: dict[str, dict]) -> list[str]:
@@ -1164,7 +1210,7 @@ def code_attribution_lines(units: dict[str, dict], codes: dict) -> list[str]:
         twin = real.get(uid.replace("trim_", "trim_real_", 1), {})
         for mode in ("100", "10"):
             held = codes.get("ideal", {}).get(pt["corner"], {}).get(mode)
-            held_real = codes.get("real", {}).get(pt["corner"], {}).get(mode)
+            held_real = codes.get("real", {}).get(pt["corner"], {}).get(mode) if eligible(twin) else None
             lines.append(f"| {pt['corner']} | {pt['temp_c']:g} C | {pt['vdd']:g} V | {mode} | {code_cell(res, mode, held, pt['vdd'])} | {code_cell(twin, mode, held_real, pt['vdd'])} |")
     lines += ["", "### What the codes say", ""]
     for bias, bench in (("ideal", "trim"), ("real", "trim_real")):
@@ -1177,7 +1223,7 @@ def code_attribution_lines(units: dict[str, dict], codes: dict) -> list[str]:
             worst63 = min((worst_vgd(r, mode, 63), uid) for uid, r in swept)
             held_of = codes.get(bias, {})
             at_held = [(worst_vgd(r, mode, held_of.get(r["point"]["corner"], {}).get(mode)), uid) for uid, r in swept
-                       if held_of.get(r["point"]["corner"], {}).get(mode) is not None]
+                       if eligible(r) and held_of.get(r["point"]["corner"], {}).get(mode) is not None]
             held_text = (f"at the held code of each corner the worst VGD is {fmt(min(at_held)[0])} V ({min(at_held)[1]}), "
                          f"{1e3 * abs(GATE_CEILING_V + min(at_held)[0]):.0f} mV {'inside' if min(at_held)[0] >= -GATE_CEILING_V else 'beyond'} the ceiling"
                          if at_held else "no held code")

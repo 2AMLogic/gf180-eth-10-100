@@ -20,6 +20,8 @@ SHUNT_VOLTAGE_LIMITS = {
     "vds": (-6.6, 6.6), "vdb": (-0.3, 6.6), "vsb": (-0.3, 6.6),
 }
 
+REFERENCE_NETLISTS = ("design/netlist/bias_gen.spice", "design/netlist/bandgap_top.inc.spice")
+
 
 def read_rcodes(path: Path) -> dict:
     try:
@@ -33,10 +35,28 @@ def read_rcodes(path: Path) -> dict:
 
 def rtrim_of(rcodes: dict, corner: str) -> int:
     """Require an explicit five-bit code, including when zero was selected."""
-    code = rcodes.get(corner)
+    codes = rcodes.get("codes", rcodes)
+    code = codes.get(corner) if isinstance(codes, dict) else None
     if type(code) is not int or not 0 <= code < 2 ** RT_BITS:
         raise SystemExit(f"--rcodes requires a reference code from 0 to 31 for {corner}")
     return code
+
+
+def reference_inputs(files: dict) -> dict:
+    """The bias generator and its voltage reference as captured by the bench."""
+    return {name: files[name] for name in REFERENCE_NETLISTS if name in files}
+
+
+def calibration_issue(calibration: dict, files: dict, models: dict) -> str | None:
+    """Explain why a reference calibration cannot qualify a real-bias run."""
+    if not isinstance(calibration.get("codes"), dict) or "inputs" not in calibration or "models" not in calibration:
+        return "reference codes lack calibration provenance; regenerate with bias-gen/campaign.py rcodes"
+    inputs = reference_inputs(files)
+    if len(inputs) != len(REFERENCE_NETLISTS) or calibration["inputs"] != inputs:
+        return "reference calibration used a different bias or bandgap netlist"
+    if not models.get("pdk_expect", {}).get("stamp_sha256") or calibration["models"] != models:
+        return "reference calibration used a different or unverified PDK model set"
+    return None
 
 
 def reference_text(units: dict[str, dict]) -> str:

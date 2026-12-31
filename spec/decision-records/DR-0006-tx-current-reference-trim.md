@@ -60,7 +60,7 @@ spec change.
 | R1 | The reference resistor is trimmed on chip. An 18.4 kΩ `ppolyf_u` base is in series with five binary-weighted segments (437.5 Ω × 1 / 2 / 4 / 8 / 16), each shunted by a 6 V NMOS controlled by one bit of `rtrim[4:0]`. | 9, 10, 14 |
 | R2 | One reference code per calibrated unit (in the bench: process case, mismatch draw and assembled magnetics case), selected at 27 °C / 3.30 V as the code whose `iref100` is nearest 2.4 mA (the lower code when two are equally near) and held over temperature and supply, as section 6.3 holds the amplitude codes | 9, 10, 14 |
 | R3 | The reference code is factory-measured with the two amplitude codes, written to a vendor MDIO shadow field, read back and committed with them. TX and auto-negotiation are enabled only after valid provisioning and settling. | 7, 9, 10, 14 |
-| R4 | `rtrim` resets to 0: every segment in, the lowest current (0.63× to 0.94× nominal over the resistor corners at 27 °C / 3.30 V). Until the host writes the code the receive front end runs at that bias and the line driver stays disabled | — |
+| R4 | `rtrim` resets to 0: every segment in, the lowest current (0.63× to 0.94× nominal over the resistor corners at 27 °C / 3.30 V). The receive front end runs at that bias until a valid three-field commit. The line driver and auto-negotiation stay disabled through settling. | — |
 | R5 | The bandgap keeps its own trim at code 32 (untrimmed); the reference code absorbs its ±2 % spread, which the trim range reserves | — |
 | R6 | Row 10's limits (monotonic, ≥ 40 % range each way, step ≤ 1.6 %) and its `grade_trim` screen are unchanged | 10 |
 
@@ -244,7 +244,7 @@ reference code is simply re-measured after it.
 
 ## Consequences
 
-- The [#155 schematic record][trim-record] measures 1.53× reference-current
+- The [untrimmed bias record](../../sim/bias-gen/records/20261228-121401-f816ac9.md) measures 1.53× reference-current
   spread untrimmed. With held codes the thick-oxide netlist spans 1.027× over
   M81 ([partial held-code record](../../sim/bias-gen/records/20261231-061100-6c4e556-held-code-partial.md)). Row 10 with the real bias has run
   on that netlist at the calibrated code only at `ss` (18 of 18 point-modes
@@ -259,6 +259,9 @@ reference code is simply re-measured after it.
   `tt` / 27 °C / 3.30 V. Generator output tracking does not bound the
   current in that tail transistor. The same record gives the RX dc/ac and
   terminal comparison at `tt` with the provisioned and reset codes.
+  The revised netlist's [local corner diagnostics](../../sim/bias-gen/records/20261231-073800-2c44ec2-corner-debug.md)
+  measured 202.94 µA at `ff` / 27 °C / 3.30 V and 104.39 µA at
+  `ss` / −40 °C / 2.97 V. Loaded-RX fleet runs at those corners remain open.
 - A third code to provision. The fixture step and the host record gain one
   field; the MDIO shadow register map (DR-0001 D8, row 10) must carry it. The
   reset default is the lowest current, so the receive path before

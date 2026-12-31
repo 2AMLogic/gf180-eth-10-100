@@ -492,6 +492,7 @@ def test_real_tx_requires_a_complete_reference_map_before_replacing_a_phase(monk
     trim = units["trim_real_tt_27c_3.30v"]
     traffic = units["mlt3_real_tt_27c_3.30v"]
     trim["graded"] = traffic["graded"] = True
+    trim["reference_pdk_stamp"] = traffic["reference_pdk_stamp"] = "test-stamp"
     module.check_references(units)
     traffic["params"]["rtrim"] = 19
     with pytest.raises(SystemExit, match="conflicting reference codes for tt"):
@@ -500,6 +501,54 @@ def test_real_tx_requires_a_complete_reference_map_before_replacing_a_phase(monk
         with pytest.raises(SystemExit, match="--rcodes"):
             module.stage(None, benches, invalid)
     assert (module.BUILD / f"stage-{phase}" / "trim_real_tt_27c_3.30v.spice").exists()
+
+
+def test_tx_only_counts_real_sweeps_with_matching_calibration_and_worker_models(monkeypatch, tmp_path):
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    records = SIM_DIR / "bias-gen" / "records"
+    thin = json.loads((records / "20261229-084701-0b8c5d8.json").read_text())
+    revised = json.loads((records / "20261231-061100-6c4e556-held-code-partial.json").read_text())
+    old_codes = {corner: thin["units"][f"bias-gen-op_{corner}_27c_3.30v"]["rtrim_sweep"]["code"] for corner in _rcodes()}
+    assert old_codes["ff"] == 5
+    recorded = {uid.replace("bias-tx-trim_", "trim_real_"): value["grade"]
+                for uid, value in revised["trim"].items() if uid.startswith("bias-tx-trim_ff_")}
+    assert len(recorded) == 4
+    monkeypatch.setattr(module, "matching_result", lambda *args: None)
+    monkeypatch.setattr(module, "grade_candidate", lambda meta, inputs, tree: {"trim": recorded[tree.name]})
+    models = module.batch.request_models(module.pdk_mod.find_pdk(SIM_DIR))
+    stamp = models["pdk_expect"]["stamp_sha256"]
+    netlist = "design/netlist/bias_gen.spice"
+    inputs = {name: module.sha256_file(module.REPO / name)
+              for name in (netlist, "design/netlist/bandgap_top.inc.spice")}
+    # Both records use these bias DUTs. A model-matching old calibration still
+    # cannot qualify the four code-5 sweeps on the revised DUT.
+    old_inputs = {**inputs, netlist: "0cc15c83534d167bd23fca2c0d3e391695e4cf55d72b94989065796c2bc8a689"}
+    stale = {"codes": old_codes, "inputs": old_inputs, "models": models}
+    current = {"codes": {**old_codes, "ff": 4}, "inputs": inputs, "models": models}
+    report_path = module.BUILD / "fleet-report-trim_real.json"
+
+    def load(calibration, worker_stamp):
+        request = module.stage(None, ["trim_real"], calibration)
+        report_path.write_text(json.dumps({"units": [{"id": uid, "status": "pass"} for uid in recorded],
+                                            "environment": {"remote": {"worker_environment": {
+                                                "pdk": {"stamp_sha256": worker_stamp}}}}}))
+        (module.BUILD / "launch-trim_real.json").write_text(json.dumps({
+            "request_sha256": module.batch.request_identity(request),
+            "report_sha256": module.sha256_file(report_path),
+        }))
+        units, _ = module.load_units()
+        return [units[uid] for uid in recorded]
+
+    assert all(unit["graded"] and not module.eligible(unit) and "lack calibration provenance" in unit["reference_issue"]
+               for unit in load(old_codes, stamp))
+    assert all(unit["graded"] and not module.eligible(unit) and "different bias" in unit["reference_issue"]
+               for unit in load(stale, stamp))
+    wrong_models = {**current, "models": {**models, "pdk_expect": {"stamp_sha256": "stale-models"}}}
+    assert all(unit["graded"] and not module.eligible(unit) and "different or unverified PDK" in unit["reference_issue"]
+               for unit in load(wrong_models, stamp))
+    assert all(unit["graded"] and not module.eligible(unit) and "did not attest" in unit["reference_issue"]
+               for unit in load(current, "worker-model-drift"))
+    assert all(module.eligible(unit) and unit["params"]["rtrim"] == 4 for unit in load(current, stamp))
 
 
 def test_tx_missing_code_pair_never_stages_enabled_traffic(monkeypatch, tmp_path):

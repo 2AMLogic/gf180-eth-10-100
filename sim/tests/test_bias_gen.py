@@ -95,6 +95,23 @@ def test_the_calibration_sweep_is_graded_from_the_27_c_3_30_v_op_unit():
     assert campaign.rtrim_codes(units)["ff"] == 2 and campaign.rtrim_codes({k: v for k, v in units.items() if k != "a"})["ff"] == 1
 
 
+def test_reference_export_requires_all_nine_nominal_sweeps_on_the_pinned_models():
+    inputs = {f"design/netlist/{name}": campaign.file_sha256(NETLIST.parent / name)
+              for name in ("bias_gen.spice", "bandgap_top.inc.spice")}
+    models = {"pdk": "gf180mcuD", "pdk_expect": {"stamp_sha256": "test-stamp"}}
+    nominal = [p for p in campaign.points() if (p.temp_c, p.vdd) == (27, 3.3)]
+    units = {p.corner.name: {"experiment": "bias-gen-op", "point": p.as_dict(),
+                             "rtrim_sweep": {"code": 4, "monotonic": True}, "status": "pass",
+                             "reference_inputs": inputs, "pdk_stamp": "test-stamp"} for p in nominal}
+    codes = dict.fromkeys(units, 4)
+    assert campaign.reference_calibration(units, models) == {"codes": codes, "inputs": inputs, "models": models}
+    assert campaign.reference_calibration({**units, "ff": {**units["ff"], "status": "local"}}, models) == codes
+    assert campaign.reference_calibration({**units, "ff": {**units["ff"], "pdk_stamp": "different"}}, models) == codes
+    del units["ff"]
+    with pytest.raises(SystemExit, match="calibration incomplete"):
+        campaign.reference_calibration(units, models)
+
+
 def test_a_non_monotonic_sweep_is_reported_and_selects_no_code():
     """The record must still be written for the run that finds the problem."""
     point = campaign.typ_point()
@@ -275,7 +292,7 @@ def test_supplied_reference_map_must_cover_m81_with_five_bit_integers():
 def test_the_grid_is_m81_and_every_unit_is_planned_once():
     plan = campaign.plan(None)
     assert len(campaign.points()) == 81
-    assert len({uid for _, uid, *_ in plan}) == len(plan) == 81 * 4 + 81 * 2 + 81 * 2 + 8
+    assert len({uid for _, uid, *_ in plan}) == len(plan) == 81 * 4 + 81 * 2 + 81 * 2 + 108 + 8
     assert all(over["rtrim"] == 0 for g, uid, exp, point, over in plan if exp in (*campaign.BIAS_BENCHES, "bias-tx-trim", "bias-tx-mlt3", "bias-tx-10baset"))
     rcodes = {p.corner.name: 18 for p in campaign.points()}
     rcodes.update(ff=5, ss=26)
@@ -286,7 +303,11 @@ def test_the_grid_is_m81_and_every_unit_is_planned_once():
     assert real[("bias-tx-mlt3", "ff")] == {"code100": 32, "code10": 0, "rtrim": 5}, "unprovisioned corners run the nominal TX code"
     reset = [over for g, uid, exp, point, over in plan if uid.endswith(("-reset_tt_27c_3.30v", "-reset-m0_tt_27c_3.30v", "-reset-m1_tt_27c_3.30v")) and g == "typ"]
     assert len(reset) == 3 and all(over["rtrim"] == 0 for over in reset)
-    assert len({uid for _, uid, *_ in plan}) == len(plan) == 81 * 4 + 81 * 2 + 81 * 2 + 11
+    assert len({uid for _, uid, *_ in plan}) == len(plan) == 81 * 4 + 81 * 2 + 81 * 2 + 108 + 11
+    rx = [(exp, point, over) for group, _, exp, point, over in plan if group == "rx"]
+    assert len(rx) == 108 and {p.corner.name for _, p, _ in rx} == {"ff", "ss"}
+    assert all(over.get("rtrim") == (None if exp.endswith("-ideal") else rcodes[p.corner.name]) for exp, p, over in rx)
+    assert {over["mode10"] for exp, _, over in rx if exp == "bias-rx-term"} == {"0", "1"}
 
 
 def test_equilibria_counts_every_sign_change(tmp_path):

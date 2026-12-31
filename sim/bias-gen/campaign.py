@@ -12,10 +12,11 @@ with the real and with the ideal bias over M81), `traffic` (the real-bias TX
 traffic benches over M81 on the held codes; TX codes from --codes), `typ` (the
 ideal-bias TX traffic and the RX benches, real and ideal, at tt / 27 C /
 3.30 V, the real ones at the provisioned reference code; the RX benches again
-at the reset code 0).
+at the reset code 0), and `rx` (the loaded RX and its ideal controls over the
+nine temperature/supply points each at ff and ss).
 
   python3 sim/bias-gen/campaign.py stage [--codes codes.json] [--rcodes rcodes.json]
-  python3 sim/bias-gen/campaign.py submit bias|trim|traffic|typ [--only bias-gen-op,...]
+  python3 sim/bias-gen/campaign.py submit bias|trim|traffic|typ|rx [--only bias-gen-op,...]
   python3 sim/bias-gen/campaign.py rcodes        # from the op bench's 27 C / 3.30 V units
   python3 sim/bias-gen/campaign.py codes         # after `submit trim`
   python3 sim/bias-gen/campaign.py collect [--note TEXT]
@@ -28,7 +29,8 @@ fleet's units first, else a local debug unit, which the record then labels
 `local`) into _build/rcodes.json. Every real-bias unit carries its process
 case's code, held over temperature and supply as spec section 6.3 holds the
 TX codes. Omitting --rcodes selects reset code 0 for calibration. A supplied map
-must cover all nine cases.
+must cover all nine cases. The export binds codes from verified fleet sweeps
+to their bias netlist, bandgap and worker model set.
 
 `submit --only` launches the named experiments of a group alone (issue #132:
 the generator's op bench over M81, with the other benches left as not run);
@@ -67,13 +69,14 @@ REPO = SIM.parent
 sys.path.insert(0, str(SIM))
 
 from harness import batch, report, runner  # noqa: E402
+from harness.batch import worker_pdk  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid, resolve_corners  # noqa: E402
 from measure import tx_waveform as tw  # noqa: E402
 from measure.reference_trim import (  # noqa: E402
     RECOMMITS, RT_BITS, RTRIM_RESET, SHUNT_VOLTAGE_LIMITS, STARTUP_END_US,
-    read_rcodes, reference_text, rtrim_of,
+    calibration_issue, read_rcodes, reference_inputs, reference_text, rtrim_of,
 )
 from measure.tx_grade import grade_trim, grade_unit, not_ready  # noqa: E402
 
@@ -84,7 +87,7 @@ CAPACITY_WAIT_S = 600
 #: (per-unit timeout s, decks per fleet job). A job runs its decks in waves of
 #: POOL; the whole-job bound is stated, so klt does not take the serial sum. Few
 #: large jobs: a launch per 9 decks ran into the fleet's instance cap.
-GROUPS = {"bias": (380, 54), "trim": (380, 27), "traffic": (300, 27), "typ": (1500, 10)}
+GROUPS = {"bias": (380, 54), "trim": (380, 27), "traffic": (300, 27), "typ": (1500, 10), "rx": (900, 24)}
 #: The real-bias TX traffic benches over M81 (rows 9 and 14 with the generator).
 M81_TRAFFIC = {"mlt3": "bias-tx-mlt3", "10baset": "bias-tx-10baset"}
 TRAFFIC_MODE = {"mlt3": "100", "10baset": "10"}
@@ -104,6 +107,10 @@ TRAFFIC = {"mlt3": {"real": "bias-tx-mlt3", "ideal": "tx-driver-mlt3"},
 OUTPUTS = {"bias-gen-eq": ["eq.txt"], "bias-tx-mlt3": ["mdi.txt"], "tx-driver-mlt3": ["mdi.txt"],
            "bias-tx-10baset": ["mdi.txt"], "tx-driver-10baset": ["mdi.txt"]}
 TYP = ("tt", 27.0, 3.3)
+RX_CORNERS = ("ff", "ss")
+RX_TAIL_KEYS = ("i_tail_fol", "i_tail_eq", "i_tail_slicer")
+RX_AC_KEYS = ("v_st", "eq_out_cm_v", "gain11_62m5mhz_db", "th_sp_in_v", "th_sn_in_v")
+RX_TERM_KEYS = ("rxp_min", "st_min", "st_max")
 #: DR-0001 D11's allowance for reference and bias.
 ALLOWANCE_W = 1e-3
 #: The widest reference spread the six-bit ladder admits (DR-0006, Context).
@@ -116,6 +123,17 @@ def points() -> list[PvtPoint]:
 
 def typ_point() -> PvtPoint:
     return PvtPoint(resolve_corners([TYP[0]])[0], TYP[1], TYP[2])
+
+
+def rx_plan(group: str, point: PvtPoint, code: int) -> list[tuple[str, str, str, PvtPoint, dict]]:
+    planned = []
+    for suffix in ("", "-ideal"):
+        ref = {"rtrim": code} if not suffix else {}
+        ac, term = f"bias-rx-ac{suffix}", f"bias-rx-term{suffix}"
+        planned.append((group, f"{ac}_{point.corner_id}", ac, point, ref))
+        for mode in ("0", "1"):
+            planned.append((group, f"{term}-m{mode}_{point.corner_id}", term, point, {"mode10": mode, **ref}))
+    return planned
 
 
 def plan(codes: dict | None, rcodes: dict | None = None) -> list[tuple[str, str, str, PvtPoint, dict]]:
@@ -134,6 +152,8 @@ def plan(codes: dict | None, rcodes: dict | None = None) -> list[tuple[str, str,
             amplitude = amplitude_code(codes, "real", point.corner.name, mode, default=DEFAULT_AMPLITUDE_CODE)
             over = {} if amplitude is None else amplitude_words(codes, "real", point.corner.name, mode, amplitude)
             out.append(("traffic", f"{exp}_{point.corner_id}", exp, point, {**over, "rtrim": code}))
+        if point.corner.name in RX_CORNERS:
+            out.extend(rx_plan("rx", point, code))
     point = typ_point()
     code = RTRIM_RESET if rcodes is None else rtrim_of(rcodes, TYP[0])
     for bench, pair_ in TRAFFIC.items():  # the ideal-bias twin at tt, for the typical-corner table
@@ -143,12 +163,7 @@ def plan(codes: dict | None, rcodes: dict | None = None) -> list[tuple[str, str,
         amplitude = amplitude_code(codes, "ideal", TYP[0], mode, default=DEFAULT_AMPLITUDE_CODE)
         over = amplitude_words(codes, "ideal", TYP[0], mode, DEFAULT_AMPLITUDE_CODE if amplitude is None else amplitude)
         out.append(("typ", f"{exp}_{point.corner_id}", exp, point, over))
-    for suffix in ("", "-ideal"):
-        real = suffix == ""
-        out.append(("typ", f"bias-rx-ac{suffix}_{point.corner_id}", f"bias-rx-ac{suffix}", point, {"rtrim": code} if real else {}))
-        for mode in ("0", "1"):
-            out.append(("typ", f"bias-rx-term{suffix}-m{mode}_{point.corner_id}", f"bias-rx-term{suffix}", point,
-                        {"mode10": mode, **({"rtrim": code} if real else {})}))
+    out.extend(rx_plan("typ", point, code))
     if code != RTRIM_RESET:  # the same RX benches at the reset code, before the host writes it
         out.append(("typ", f"bias-rx-ac-reset_{point.corner_id}", "bias-rx-ac", point, {"rtrim": RTRIM_RESET}))
         for mode in ("0", "1"):
@@ -206,7 +221,9 @@ def stage(codes: dict | None, rcodes: dict | None = None) -> None:
             elif (STAGE / path.name).read_bytes() != data:
                 raise SystemExit(f"two different inputs are both named {path.name}")
         variant = dataclasses.replace(tb, params={**tb.params, **over})
-        deck, included = batch.relocate(batch.with_scalars(runner.compose_deck(variant, pdk, point, num_threads=1), tb.measure),
+        if group == "rx" and exp.startswith("bias-rx-term"):
+            variant = dataclasses.replace(variant, measure={**variant.measure, "transient_end": "vecmax(time)"})
+        deck, included = batch.relocate(batch.with_scalars(runner.compose_deck(variant, pdk, point, num_threads=1), variant.measure),
                                         pdk, {str(path): name for name, path in files.items()})
         (STAGE / f"{uid}.spice").write_text(deck)
         digests = {path: hashlib.sha256(data).hexdigest() for path, data in sources.items()}
@@ -368,14 +385,6 @@ def verified_scalars(uid: str, meta: dict, tree: Path, reported: dict) -> str:
         raise ValueError(f"no usable receipt: {type(exc).__name__}: {exc}") from exc
 
 
-def worker_pdk(report_: dict) -> dict | None:
-    """The PDK the fleet's workers reported: per shard when the decks were split
-    over several jobs. ``None`` unless every job reports the same stamp."""
-    remote = (report_.get("environment") or {}).get("remote") or {}
-    found = [((s.get("remote") or s).get("worker_environment") or {}).get("pdk") or {} for s in remote.get("shards") or [remote]]
-    return found[0] if found and len({p.get("stamp_sha256") for p in found}) == 1 and found[0].get("stamp_sha256") else None
-
-
 def load_units() -> dict[str, dict]:
     launches = {group: current_launch(group) for group in GROUPS}
     units = {}
@@ -403,11 +412,19 @@ def load_units() -> dict[str, dict]:
             res["rtrim_sweep_error"] = why_not
         elif m and exp == "bias-gen-op":
             sweep = [m[f"r100_{c}"] for c in range(2 ** RT_BITS)]
+            res["reference_inputs"] = reference_inputs(meta["inputs"])
             res["rtrim_sweep"] = {"i100": sweep, "irx": [m[f"rrx_{c}"] for c in range(2 ** RT_BITS)],
                                   "monotonic": all(a < b for a, b in zip(sweep, sweep[1:])),
                                   "code": best_rtrim(sweep), "i100_at_code": sweep[best_rtrim(sweep)]}
         if m and exp == "bias-gen-eq" and (where / "eq.txt").exists():
             res["equilibria_v"] = equilibria(where / "eq.txt")
+        if m and meta["group"] == "rx":
+            if exp.startswith("bias-rx-term"):
+                error = stopped_short(exp, m) or incomplete(m, RX_TERM_KEYS)
+            else:
+                error = incomplete(m, RX_AC_KEYS if exp.endswith("-ideal") else (*RX_AC_KEYS, *RX_TAIL_KEYS))
+            if error:
+                res["rx_error"] = error
         if m and exp in TRIM_BENCHES.values():
             if short := stopped_short(exp, m):
                 res["unfinished"] = res["trim_error"] = short
@@ -495,6 +512,23 @@ def rtrim_codes(units: dict[str, dict]) -> dict:
     """Only monotonic calibration sweeps qualify."""
     return {corner: u["rtrim_sweep"]["code"] for corner, u in calibration_sweeps(units).items()
             if u["rtrim_sweep"]["monotonic"]}
+
+
+def reference_calibration(units: dict[str, dict], models: dict) -> dict:
+    """Export provenance only when all nominal sweeps attest to the same inputs."""
+    codes = rtrim_codes(units)
+    if len(codes) != len(resolve_corners(["m81"])):
+        raise SystemExit(f"calibration incomplete: {len(codes)} process cases have a monotonic sweep")
+    sweeps = list(calibration_sweeps(units).values())
+    inputs = sweeps[0].get("reference_inputs", {})
+    stamp = models.get("pdk_expect", {}).get("stamp_sha256")
+    calibration = {"codes": codes, "inputs": inputs, "models": models}
+    if (calibration_issue(calibration, inputs, models)
+            or any(u["status"] != "pass" or u.get("pdk_stamp") != stamp
+                   or u.get("reference_inputs") != inputs for u in sweeps)):
+        print("note: reference codes lack a common verified fleet calibration and are diagnostic", file=sys.stderr)
+        return codes
+    return calibration
 
 
 def codes_of(units: dict[str, dict]) -> dict:
@@ -1150,6 +1184,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     references = traffic_reference_codes(units)
     L += traffic_lines(units, codes, references)
     L += typical_lines(units, codes, references)
+    L += rx_lines(units)
     L += reset_lines(units)
     L += ["", "## Units with no measurements", ""]
     empty = [f"- {uid}: {u['status']}" for uid, u in units.items() if not u["measurements"]]
@@ -1231,6 +1266,47 @@ def typical_lines(units: dict[str, dict], codes: dict, references: dict) -> list
     return L
 
 
+def rx_lines(units: dict[str, dict]) -> list[str]:
+    """Loaded receive-front-end measurements at ff and ss with matched controls."""
+    L = ["", "## Loaded RX front end at ff and ss", "",
+         "Each corner has nine temperature/supply points. The DC/AC bench and both terminal modes run with the held reference and an ideal-current control.",
+         "These are characterizations without a pass/fail limit in these benches.", "",
+         "| point | setup | follower / EQ / slicer tails, µA | EQ tail / output CM, V | code 11 gain at 62.5 MHz, dB | slicer thresholds, V | RX pin min / EQ tail min / max, V |",
+         "|---|---|---|---|---|---|---|"]
+    coverage = dict.fromkeys(RX_CORNERS, 0)
+    references = calibration_sweeps(units)
+    for uid, unit in units.items():
+        if unit["group"] != "rx" or not unit.get("measurements"):
+            continue
+        corner = unit["point"]["corner"]
+        code = unit["params"].get("rtrim")
+        reference = references.get(corner, {})
+        sweep = reference.get("rtrim_sweep", {})
+        stamp = unit.get("pdk_stamp")
+        calibrated = (sweep.get("monotonic") and code == sweep["code"]
+                      and stamp and stamp == reference.get("pdk_stamp"))
+        source = "local debug" if unit["status"] == "local" else "fleet"
+        if code is not None and not calibrated:
+            source += ", reference code unverified"
+        setup = f"{'ideal' if code is None else f'rtrim {code}'} ({source})"
+        if "rx_error" in unit:
+            L.append(f"| {uid} | {setup}, incomplete: {unit['rx_error']} | — | — | — | — | — |")
+            continue
+        if unit["status"] == "pass" and stamp and (code is None or calibrated):
+            coverage[corner] += 1
+        m = unit["measurements"]
+        if unit["experiment"].startswith("bias-rx-ac"):
+            tails = "—" if code is None else " / ".join(f"{1e6 * m[key]:.4g}" for key in RX_TAIL_KEYS)
+            L.append(f"| {uid} | {setup} | {tails} | {m['v_st']:.4g} / {m['eq_out_cm_v']:.4g} | "
+                     f"{m['gain11_62m5mhz_db']:.4g} | {m['th_sp_in_v']:.4g} / {m['th_sn_in_v']:.4g} | — |")
+        else:
+            term = " / ".join(f"{m[key]:.4g}" for key in RX_TERM_KEYS)
+            L.append(f"| {uid} | {setup} | — | — | — | — | {term} |")
+    L += ["", "Complete fleet units at the held reference or with ideal current: "
+          + ", ".join(f"{corner} {coverage[corner]} of {sum(p.corner.name == corner for p in points()) * 6}" for corner in RX_CORNERS) + "."]
+    return L
+
+
 def collect(note: str | None) -> int:
     units = load_units()
     codes = codes_of(units)
@@ -1278,12 +1354,8 @@ def main() -> int:
         stage(read(args.codes), read_rcodes(args.rcodes) if args.rcodes else None)
         return 0
     if args.command == "rcodes":
-        units = load_units()
-        rcodes = rtrim_codes(units)
-        if len(rcodes) != len(resolve_corners(["m81"])):
-            raise SystemExit(f"calibration incomplete: {len(rcodes)} process cases have a monotonic sweep")
-        if any(u["status"] == "local" for u in calibration_sweeps(units).values()):
-            print("note: local debug units among the calibration sweeps", file=sys.stderr)
+        models = read_json(BUILD / "bias.request.json").get("models", {})
+        rcodes = reference_calibration(load_units(), models)
         (BUILD / "rcodes.json").write_text(json.dumps(rcodes, indent=1) + "\n")
         print(rcodes)
         return 0
