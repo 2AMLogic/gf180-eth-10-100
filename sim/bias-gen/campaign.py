@@ -1188,7 +1188,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
         L.append(f"| {r['corner']} | {r['temp_c']:g} C | {r['vdd']:g} V | {r['mode']} | {v('real')} | {r['real']['result']} | {v('ideal')} | {r['ideal']['result']} |")
     L += ["", "## Row 10 range, real against ideal bias (min over the points run of each corner's 9)", "",
           "| corner | mode | real: range below / above nominal, % | ideal | monotonic (real) |", "|---|---|---|---|---|"]
-    references = rtrim_codes(units)
+    references = verified_references(units)
     for corner in [c.name for c in resolve_corners(["m81"])]:
         for mode in ("100", "10"):
             cell, mono = [], "n/a"

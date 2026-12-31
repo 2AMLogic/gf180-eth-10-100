@@ -881,3 +881,17 @@ def test_an_unverified_calibration_leaves_every_real_bias_measurement_diagnostic
     lines = campaign.traffic_lines(units, codes, campaign.traffic_reference_codes(units))
     assert "| mlt3 | tt | row9 | 0 / 0 | none |" in lines
     assert {r["real"]["result"] for r in campaign.calibrated(units, codes)} == {"diagnostic", "not run"}
+
+
+def test_the_record_writes_its_trim_ranges_from_verified_units():
+    """The range table is a separate reader of the calibration; it must take the same form."""
+    point = campaign.typ_point().as_dict()
+    verdict = {"passed": True, "failures": [], "monotonic": True, "code": 30, "range_low_frac": 0.44,
+               "range_high_frac": 0.45, "largest_step_frac": 0.015}
+    units = {"op": {"point": point, "experiment": "bias-gen-op", "group": "bias", "status": "pass", "measurements": {},
+                    "rtrim_sweep": {"monotonic": True, "code": 18, "i100": [2.4e-3] * 32, "irx": [5e-5] * 32,
+                                    "i100_at_code": 2.4e-3}, **VERIFIED},
+             "trim": {"point": point, "experiment": "bias-tx-trim", "group": "trim", "status": "pass", "measurements": {},
+                      "params": {"rtrim": 18}, "trim": {"100": verdict, "10": verdict}, **VERIFIED}}
+    text = campaign.record_text("id", units, [], {}, {"short": "abc", "commit": "abc", "branch": "b", "dirty": False}, None)
+    assert "| tt | 100 | 44.0 / 45.0 |" in text
