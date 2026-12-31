@@ -4,9 +4,9 @@ arithmetic (decks, equilibrium count) is right. Hermetic: no PDK, no ngspice."""
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import re
+import runpy
 import sys
 from pathlib import Path
 
@@ -20,14 +20,7 @@ sys.path.insert(0, str(SIM))
 sys.path.insert(0, str(REPO / "design"))
 from harness import testbench  # noqa: E402
 
-
-def load(name: str, path: Path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
+load = runpy.run_path(str(SIM / "bias-gen" / "gen_benches.py"))["load"]
 gen_benches = load("bias_gen_benches", SIM / "bias-gen" / "gen_benches.py")
 campaign = load("bias_campaign", SIM / "bias-gen" / "campaign.py")
 
