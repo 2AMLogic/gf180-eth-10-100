@@ -1424,11 +1424,11 @@ def units_from_record(path: Path) -> dict[str, dict]:
         raise SystemExit(f"{path}: reuse requires a clean, pinned source commit")
     inputs = {}
     for name in (*BIAS_DC_NETLISTS, "sim/models/transformer_ct.spice", "sim/models/ref_network.spice"):
-        blob = subprocess.run(["git", "show", f"{commit}:{name}"], cwd=REPO, capture_output=True)
-        if blob.returncode != 0 or blob.stdout != (REPO / name).read_bytes():
+        blob = report.git_blob(REPO, commit, name)
+        if blob is None or blob != (REPO / name).read_bytes():
             raise SystemExit(f"{path}: archived DUT input {name} is unavailable or has changed")
         if name in BIAS_DC_NETLISTS:
-            inputs[name] = hashlib.sha256(blob.stdout).hexdigest()
+            inputs[name] = hashlib.sha256(blob).hexdigest()
     for unit in units.values():
         if unit["experiment"] in BIAS_BENCHES and unit.get("reference_inputs") == reference_inputs(inputs):
             # Earlier clean records pinned the consumer netlists by Git, without

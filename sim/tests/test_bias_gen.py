@@ -1002,14 +1002,12 @@ def test_the_archived_split_campaign_restages_30_30_18_at_nominal(tmp_path, monk
     archive = SIM / "bias-gen/records/20261231-082830-7f80942.json"
     monkeypatch.setattr(campaign, "BUILD", tmp_path)
 
-    def archived_blob(cmd, **_):
-        assert cmd[:2] == ["git", "show"]
-        commit, name = cmd[2].split(":", 1)
+    def archived_blob(repo_root, commit, name):
         assert commit == "7f809429baa848fc52227bbd4edff2290f8b8a1d"
-        return campaign.subprocess.CompletedProcess(cmd, 0, stdout=(REPO / name).read_bytes())
+        return (repo_root / name).read_bytes()
 
     # CI's shallow checkout need not contain the archive's commit.
-    monkeypatch.setattr(campaign.subprocess, "run", archived_blob)
+    monkeypatch.setattr(campaign.report, "git_blob", archived_blob)
     units, _ = campaign.merge_builds([], archive)
     assert campaign.codes_of(units)["real"]["tt"] == {"100": 30, "10": 30}
     assert campaign.rtrim_codes(units)["tt"] == 18
@@ -1030,3 +1028,24 @@ def test_the_archived_split_campaign_restages_30_30_18_at_nominal(tmp_path, monk
     assert "rx: 87 of 108 returned measurements" in text
     assert "| 10 → 100 | 2100 | 0 / 0 / 81 |" in text
     assert "| 100 → 10 | 2100 | 0 / 0 / 81 |" in text
+
+
+@pytest.mark.parametrize("blob", [None, b"changed since the archive"])
+def test_reuse_refuses_an_unavailable_or_changed_archived_input(tmp_path, monkeypatch, blob):
+    record = tmp_path / "record.json"
+    record.write_text(json.dumps({"units": {"u": {}}, "git": {"commit": "a" * 40, "dirty": False}}))
+    monkeypatch.setattr(campaign.report, "git_blob", lambda *_: blob)
+    with pytest.raises(SystemExit, match="unavailable or has changed"):
+        campaign.units_from_record(record)
+
+
+def test_git_blob_returns_exact_bytes_or_none(tmp_path):
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+           "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false"]
+    run = campaign.batch.subprocess.run
+    run([*git, "init", "-q"], check=True)
+    (tmp_path / "f").write_bytes(b"  body\n\n")
+    run([*git, "add", "f"], check=True)
+    run([*git, "commit", "-qm", "f"], check=True)
+    assert campaign.report.git_blob(tmp_path, "HEAD", "f") == b"  body\n\n"
+    assert campaign.report.git_blob(tmp_path, "HEAD", "absent") is None
