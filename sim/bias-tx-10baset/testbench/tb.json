@@ -24,6 +24,7 @@
   "params": {
     "code100": 0,
     "code10": 32,
+    "speed_wait_ns": 2100,
     "rtrim": 0
   },
   "analyses": [

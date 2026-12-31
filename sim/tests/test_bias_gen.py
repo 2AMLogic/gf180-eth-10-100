@@ -552,12 +552,46 @@ def test_the_row_10_diagnosis_needs_the_resistor_to_carry_the_spread_in_both_mod
 @pytest.mark.parametrize("with_op, said", [(True, "1 of 1 graded points"), (False, "0 of 0 graded points")])
 def test_a_dead_start_without_an_operating_point_is_ungraded(monkeypatch, with_op, said):
     monkeypatch.setattr(campaign, "library_matches", lambda _: False)
-    op = {**op_unit("tt", 2.4e-3), "params": {}}
+    op = {**op_unit("tt", 2.4e-3), "params": {"rtrim": 18}, "pdk_stamp": "worker",
+          "bias_dc_inputs": dict.fromkeys(campaign.BIAS_DC_NETLISTS, "digest")}
     dead = {**op, "experiment": "bias-gen-dead", "measurements": {"f100": 2.4e-3}}
     units = {"d": dead, **({"o": op} if with_op else {})}
     text = campaign.record_text("id", units, [], {}, {"commit": "0" * 40, "dirty": False, "branch": "b"}, None)
     assert said in text and "Not: " not in text
-    assert ("no operating-point reference): 1 of 1" in text) is not with_op
+    assert ("no matching operating-point reference): 1 of 1" in text) is not with_op
+
+
+@pytest.mark.parametrize("mismatch", [None, "model", "load", "code"])
+def test_recovery_uses_the_matching_code_of_a_separately_staged_op_sweep(monkeypatch, mismatch):
+    monkeypatch.setattr(campaign, "library_matches", lambda _: False)
+    held = 2.391955e-3
+    op = {**op_unit("tt", 1.807445e-3), "params": {"rtrim": 0}, "pdk_stamp": "worker",
+          "bias_dc_inputs": dict.fromkeys(campaign.BIAS_DC_NETLISTS, "digest")}
+    op["measurements"].update(r100_18=held, rrx_18=held / 48)
+    dead = {**op, "experiment": "bias-gen-dead", "params": {"rtrim": 18}, "measurements": {"f100": held}}
+    startup = {**dead, "experiment": "bias-gen-startup", "measurements": {"f100": held, "frx": held / 48, "f10": held * 2.5}}
+    if mismatch == "model":
+        op["pdk_stamp"] = "another worker"
+    elif mismatch == "load":
+        op["bias_dc_inputs"] = {**op["bias_dc_inputs"], campaign.BIAS_DC_NETLISTS[-1]: "different load"}
+    elif mismatch == "code":
+        op["measurements"].pop("r100_18")
+    text = campaign.record_text("id", {"op": op, "dead": dead, "start": startup}, [], {},
+                                {"commit": "0" * 40, "dirty": False, "branch": "b"}, None)
+    assert ("1 of 1 graded points reach" in text) == (mismatch is None)
+    assert ("0 of 0 graded points reach" in text) == (mismatch is not None)
+    assert f"iref100: {int(mismatch is None)} of 1 measured points compared" in text
+    assert f"irx: {int(mismatch in (None, 'code'))} of 1 measured points compared" in text
+    assert "iref10: 0 of 1 measured points compared" in text
+
+
+def test_only_exact_dc_reference_compares_startup_in_mode_10():
+    dc = {**op_unit("tt", 2.4e-3), "params": {"rtrim": 18}, "pdk_stamp": "worker",
+          "bias_dc_inputs": dict.fromkeys(campaign.BIAS_DC_NETLISTS, "digest")}
+    startup = {**dc, "measurements": {"f10": 6e-3}}
+    samples = {"f10": ("i10_m10", None)}
+    assert campaign.final_current_errors(startup, [dc], samples) == {"f10": pytest.approx(0)}
+    assert campaign.final_current_errors(startup, [{**dc, "params": {"rtrim": 17}}], samples) == {}
 
 
 def test_the_record_attributes_the_current_spread_to_the_resistor_sections(monkeypatch):
@@ -903,3 +937,80 @@ def test_a_lost_shard_does_not_unstamp_the_units_of_the_others():
                                                     {"unit_ids": ["lost"], "remote": {}}]}}}
     assert campaign.unit_stamp(report, "u") == "a"
     assert campaign.unit_stamp(report, "lost") is None
+
+
+def test_separate_builds_keep_the_plan_and_export_the_merged_calibration(tmp_path, monkeypatch):
+    main, cal, rx = (tmp_path / name for name in ("main", "cal", "rx"))
+    for build in (main, cal, rx):
+        build.mkdir()
+    monkeypatch.setattr(campaign, "BUILD", main)
+    monkeypatch.setattr(campaign, "STAGE", main / "stage")
+    monkeypatch.setattr(campaign, "current_launch", lambda group: ({}, tmp_path))
+    observed = {"measurements": {"f100": 2.4e-3}, "status": "pass"}
+    pending = {"measurements": {}, "status": "missing"}
+    rejected = {**pending, "status": "fleet rejected: shard failed"}
+    builds = {main: {"rx_ff": observed}, cal: {}, rx: {"rx_ff": rejected, "rx_ss": rejected}}
+    for point in campaign.points():
+        corner = point.corner.name
+        if (point.temp_c, point.vdd) != campaign.TYP[1:]:
+            continue
+        fields = {"point": point.as_dict(), "status": "pass", "measurements": {"present": 1}, **VERIFIED}
+        op = {**fields, "experiment": "bias-gen-op", "rtrim_sweep": {"monotonic": True, "code": 18}}
+        builds[cal][f"bias-gen-op_{point.corner_id}"] = op
+        trim = {**fields, "experiment": "bias-tx-trim", "params": {"rtrim": 18},
+                "trim": {"100": {"code": 30}, "10": {"code": 30}}}
+        builds[main][f"bias-tx-trim_{point.corner_id}"] = trim
+    monkeypatch.setattr(campaign, "load_units", lambda: builds[campaign.BUILD])
+    models = {"pdk": "gf180mcuD", "pdk_expect": {"stamp_sha256": VERIFIED["pdk_stamp"]}}
+    (main / "bias.request.json").write_text(json.dumps({"models": models}))
+
+    units, _ = campaign.merge_builds([cal, rx])
+    assert units["rx_ff"] == observed
+    assert units["rx_ss"] == rejected
+    assert (campaign.BUILD, campaign.STAGE) == (main, main / "stage")
+    del builds[main]["rx_ff"]
+    builds[rx]["rx_ss"] = pending
+    assert campaign.merge_builds([rx])[0]["rx_ss"] == pending
+
+    for command in ("codes", "rcodes"):
+        monkeypatch.setattr(sys, "argv", ["campaign.py", command, "--also", str(cal)])
+        assert campaign.main() == 0
+    codes = json.loads((main / "codes.json").read_text())
+    rcodes = json.loads((main / "rcodes.json").read_text())
+    traffic = [(point, params) for group, _, _, point, params in campaign.plan(codes, rcodes) if group == "traffic"]
+    assert len(traffic) == 162
+    assert all(params == {"code100": 30, "code10": 30, "rtrim": 18} for _, params in traffic)
+
+
+def test_the_archived_split_campaign_restages_30_30_18_at_nominal(tmp_path, monkeypatch):
+    archive = SIM / "bias-gen/records/20261231-082830-7f80942.json"
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+
+    def archived_blob(cmd, **_):
+        assert cmd[:2] == ["git", "show"]
+        commit, name = cmd[2].split(":", 1)
+        assert commit == "7f809429baa848fc52227bbd4edff2290f8b8a1d"
+        return campaign.subprocess.CompletedProcess(cmd, 0, stdout=(REPO / name).read_bytes())
+
+    # CI's shallow checkout need not contain the archive's commit.
+    monkeypatch.setattr(campaign.subprocess, "run", archived_blob)
+    units, _ = campaign.merge_builds([], archive)
+    assert campaign.codes_of(units)["real"]["tt"] == {"100": 30, "10": 30}
+    assert campaign.rtrim_codes(units)["tt"] == 18
+    op = units[f"bias-gen-op_{campaign.typ_point().corner_id}"]
+    assert set(op["bias_dc_inputs"]) == set(campaign.BIAS_DC_NETLISTS)
+    assert op["params"]["rtrim"] == 0
+
+    plan = {uid: {"group": group, "experiment": exp, "point": point.as_dict(),
+                  "params": {**params, **({"speed_wait_ns": 2100} if group == "traffic" else {})},
+                  "measurements": {}, "status": "missing"}
+            for group, uid, exp, point, params in campaign.plan(None, campaign.rtrim_codes(units))
+            if group in ("rx", "traffic")}
+    campaign.merge_units(units, plan)
+    expected_missing = [uid for uid in plan if units[uid]["group"] == "rx" and not units[uid]["measurements"]]
+    assert len(expected_missing) == 21 and all(units[uid]["point"]["corner"] == "ss" for uid in expected_missing)
+    text = campaign.record_text("id", units, [], campaign.codes_of(units),
+                                {"commit": "0" * 40, "dirty": False, "branch": "b"}, None)
+    assert "rx: 87 of 108 returned measurements" in text
+    assert "| 10 → 100 | 2100 | 0 / 0 / 81 |" in text
+    assert "| 100 → 10 | 2100 | 0 / 0 / 81 |" in text

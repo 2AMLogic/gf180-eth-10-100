@@ -391,6 +391,19 @@ under DR-0006 (proposed), `rtrim`. Test
 absent, invalid and interrupted provisioning and verify the first NLP,
 FLP and data emissions in every relevant startup mode.
 
+With valid provisioning, a speed change keeps all three codes committed.
+The transmitter inhibits data and link pulses before changing the analog
+bank select. After the new bank is selected, hold TX disabled through the
+new bank's settling interval. Restart that interval if the bank changes
+again. Release requires valid provisioning, reference startup, and
+completion of both the last commit wait and the last bank-select wait.
+Qualify both directions with the codes held and no recommit. Measure the
+time from the bank-select edge to the first permitted emission at the
+loaded MDI and grade it against row 9 or 14 for the new speed, including
+the first link pulse where applicable. Derive the inhibit interval from
+the passing transitions over M81 and the applicable mismatch and load
+conditions.
+
 In the bench, calibrate once at the nominal supply and temperature for
 each simulated process, mismatch draw and assembled magnetics case.
 Hold that unit's codes fixed while exercising the required voltage,

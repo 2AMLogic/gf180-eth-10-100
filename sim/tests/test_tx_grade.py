@@ -99,8 +99,10 @@ def scheduled_traces(bias: str, pulse: float) -> dict[str, str]:
     levels = [2.5, -2.5] * 32 + [0.0] * 9 + [pulse] * 2 + [0.0] * 10
     t = [i * 1e-9 for i in range(len(levels) * 50 + 1)]
     ten = wrdata([0.0] + [start + x for x in t[1:]], two_level(t, levels, 50e-9))
-    mlt = [line.split() for line in mlt3_trace(p_level=0.95 if pulse != 2.5 else None).splitlines()]
-    return {"10baset": ten, "mlt3": wrdata([start + float(x) for x, _ in mlt], [float(v) for _, v in mlt])}
+    symbols = [level for level, length in tx_grade.MLT3_RUNS for _ in range(length)]
+    volts = {-1: -1.0, 0: 0.0, 1: 0.95 if pulse != 2.5 else 1.0}
+    times, values = render(level_stream(symbols, ui=UI, edge_total=5e-9, tail=4e-9, volts=volts), DT)
+    return {"10baset": ten, "mlt3": wrdata([start + x for x in times], values)}
 
 
 def ladder(mode: str, a=0.6, b=0.0127) -> tuple[list[float], list[float]]:
@@ -181,13 +183,40 @@ def test_first_emission_is_graded_from_the_bench_schedule_of_each_bias(tmp_path)
     halfbit = 50e-9
     levels = [0.0] * 104 + [1.8] + [-2.5, 2.5] * 31 + [-2.5] + [0.0] * 10 + [2.5] * 2 + [0.0] * 10
     t = [i * 1e-9 for i in range(int(len(levels) * halfbit / 1e-9) + 1)]
-    m = {"ready10_min_error": 0.0, "ready10_max_error": 0.0, "ready10_late": 6e-3}
+    m = {"ready10_min_error": 0.0, "ready10_max_error": 0.0, "ready10_late": 6e-3,
+         "mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3}
     unit = write_unit(tmp_path / "weak", m, wrdata([x + 40e-9 for x in t], two_level(t, levels, halfbit)))
     result = tx_grade.grade_unit("10baset", unit, m, bias="real")
     assert result["first_emission"] == {"t": pytest.approx(5.265e-6), "peak": pytest.approx(1.8), "in_window": False}
     assert any("boundary half-bit 1.8 V" in f for f in result["row14"]["failures"])
     unready = tx_grade.grade_unit("10baset", unit, {**m, "ready10_max_error": 0.2}, bias="real")
     assert any("reference not ready" in f for f in unready["row14"]["failures"])
+
+
+@pytest.mark.parametrize(("bench", "mode", "row", "expected_mode_source"), [
+    ("mlt3", "100", "row9", "PWL(0 {vdd_val} {(5199-speed_wait_ns)*1e-9} {vdd_val} {(5200-speed_wait_ns)*1e-9} 0)"),
+    ("10baset", "10", "row14", "PWL(0 0 {(5199-speed_wait_ns)*1e-9} 0 {(5200-speed_wait_ns)*1e-9} {vdd_val})"),
+])
+def test_held_speed_change_checks_first_emission_and_inhibit(tmp_path, bench, mode, row, expected_mode_source):
+    folder = SIM / f"bias-tx-{bench}" / "testbench"
+    assert json.loads((folder / "tb.json").read_text())["params"]["speed_wait_ns"] == 2100
+    assert f"Vmode mode10 0 {expected_mode_source}" in (folder / f"bias_tx_{bench}.spice").read_text()
+    measurements = {f"ready{mode}_min_error": 0, f"ready{mode}_max_error": 0, f"ready{mode}_late": 2e-3,
+                    "mdi_dis_pos": 0.01, "mdi_dis_neg": -0.01}
+    trace = scheduled_traces("real", 2.5)[bench]
+    unit = write_unit(tmp_path / bench, measurements, trace)
+    good = tx_grade.grade_unit(bench, unit, measurements, bias="real")
+    assert good[row]["passed"], good[row]["failures"]
+    assert good["first_emission"]["in_window"]
+    premature = tx_grade.grade_unit(bench, unit, {**measurements, "mdi_dis_neg": -0.02}, bias="real")
+    assert not premature[row]["passed"] and "TX inhibited" in premature[row]["failures"][-1]
+    if bench == "mlt3":
+        data = [tuple(map(float, line.split())) for line in trace.splitlines()]
+        weak = wrdata([t for t, _ in data], [0.2 * v if 5.27e-6 <= t <= 5.307e-6 else v for t, v in data])
+        (unit / "mdi.txt").write_text(weak)
+        bad = tx_grade.grade_unit(bench, unit, measurements, bias="real")
+        assert not bad[row]["passed"]
+        assert bad["first_emission"] is None or not bad["first_emission"]["in_window"]
 
 
 def test_a_trim_unit_is_graded_in_both_modes_with_the_provisioning_guard_band():

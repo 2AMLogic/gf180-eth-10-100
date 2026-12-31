@@ -134,8 +134,20 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   `traffic` group with the amplitude codes from `codes` and the reference
   codes from `rcodes`. The report counts fleet traffic toward held-code
   coverage when both settings match the nominal sweeps for that process case.
-  `collect --also DIR` (repeatable) merges a separately staged build into the
-  record, each verified against its own decks and receipts.
+  Each real-bias traffic deck changes from the opposite speed with all
+  three codes held and drives its first MDI data after the candidate
+  `speed_wait_ns` interval (2100 ns by default). The grader checks the first
+  loaded-MDI emission, the pre-enable reference and the inhibited MDI.
+  Use `collect --also DIR`, `codes --also DIR` or `rcodes --also DIR`
+  (repeatable) to combine separately staged builds. All planned units
+  contribute to the totals, and an unavailable or incomplete result
+  leaves a complete earlier measurement in place. Each live build is
+  verified against its own decks and receipts. The same commands accept
+  `--from-record FILE` to carry forward verified results from an archived
+  JSON record pinned to the same netlists. When comparing transient recovery
+  with DC, collection requires the same PVT, bias and load netlists, worker
+  PDK and applied reference code. DC sweep values supply the mode-100
+  comparisons when the separate operating points used another code.
   The `rx` group compares the loaded front end against ideal current sources
   at all nine temperature/supply points each at `ff` and `ss`. It records
   tail currents, common mode, gain and slicer thresholds, plus terminal

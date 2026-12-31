@@ -300,8 +300,14 @@ each length, and every code fails at 100 m (their eyes differ).
   measured monotonic trim in nine process sweeps and 2.358 to 2.421 mA
   over M81 with the selected codes held. On the thick-oxide DUT the
   [partial held-code record](../sim/bias-gen/records/20261231-061100-6c4e556-held-code-partial.md)
-  has the recalibration over M81 and row 10 at the calibrated code for `ss`
-  only; the other 72 points are pending.
+  has the recalibration over M81 and the initial held-code row 10 results
+  at `ss`. The [full held-code record](../sim/bias-gen/records/20261231-082830-7f80942.md)
+  measures 2.36028–2.42465 mA over M81 and passes row 10 at all 162
+  real-bias and all 162 ideal-bias point-modes. At `tt` / 27 °C / 3.30 V
+  with `rtrim = 18`, the largest measured amplitude steps are 1.52319 %
+  at 100 Mb/s and 1.51356 % at 10 Mb/s. These are schematic sweeps.
+  Held-code traffic and the integrated speed-change wait need separate
+  qualification.
 - Regenerate with `python3 gen_bias_gen.py`, then the `klt netlist` commands
   above on `bias_gen.sch`, output `netlist/bias_gen.spice`.
 - Evidence: `sim/bias-gen/records/` (benches `sim/bias-*/`, run with

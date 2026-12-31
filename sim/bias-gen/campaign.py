@@ -17,9 +17,9 @@ nine temperature/supply points each at ff and ss).
 
   python3 sim/bias-gen/campaign.py stage [--codes codes.json] [--rcodes rcodes.json]
   python3 sim/bias-gen/campaign.py submit bias|trim|traffic|typ|rx [--only bias-gen-op,...]
-  python3 sim/bias-gen/campaign.py rcodes        # from the op bench's 27 C / 3.30 V units
-  python3 sim/bias-gen/campaign.py codes         # after `submit trim`
-  python3 sim/bias-gen/campaign.py collect [--note TEXT]
+  python3 sim/bias-gen/campaign.py rcodes [--also DIR] [--from-record FILE]
+  python3 sim/bias-gen/campaign.py codes [--also DIR] [--from-record FILE]
+  python3 sim/bias-gen/campaign.py collect [--also DIR] [--from-record FILE] [--note TEXT]
   python3 sim/bias-gen/campaign.py local <unit-id>
 
 The reference trim (issue #155): the op bench runs all 32 reference codes as
@@ -87,7 +87,7 @@ CAPACITY_WAIT_S = 600
 #: (per-unit timeout s, decks per fleet job). A job runs its decks in waves of
 #: POOL; the whole-job bound is stated, so klt does not take the serial sum. Few
 #: large jobs: a launch per 9 decks ran into the fleet's instance cap.
-GROUPS = {"bias": (380, 54), "trim": (380, 27), "traffic": (300, 27), "typ": (1500, 10), "rx": (900, 24)}
+GROUPS = {"bias": (380, 54), "trim": (380, 27), "traffic": (600, 27), "typ": (1500, 10), "rx": (900, 24)}
 #: The real-bias TX traffic benches over M81 (rows 9 and 14 with the generator).
 M81_TRAFFIC = {"mlt3": "bias-tx-mlt3", "10baset": "bias-tx-10baset"}
 TRAFFIC_MODE = {"mlt3": "100", "10baset": "10"}
@@ -101,6 +101,7 @@ POOL = 8
 JOB_TIMEOUT_S = 3600
 MAX_CONCURRENT_JOBS = 6
 BIAS_BENCHES = ("bias-gen-op", "bias-gen-startup", "bias-gen-dead", "bias-gen-eq")
+BIAS_DC_NETLISTS = (*REFERENCE_NETLISTS, "design/netlist/tx_line_driver.spice", "design/netlist/eth_rx_fe.spice")
 TRIM_BENCHES = {"real": "bias-tx-trim", "ideal": "tx-driver-trim"}
 TRAFFIC = {"mlt3": {"real": "bias-tx-mlt3", "ideal": "tx-driver-mlt3"},
            "10baset": {"real": "bias-tx-10baset", "ideal": "tx-driver-10baset"}}
@@ -385,17 +386,16 @@ def verified_scalars(uid: str, meta: dict, tree: Path, reported: dict) -> str:
         raise ValueError(f"no usable receipt: {type(exc).__name__}: {exc}") from exc
 
 
-def unit_stamp(report_: dict, uid: str) -> str | None:
-    """The worker PDK stamp of the job that ran ``uid``.
+def unit_shard(report_: dict, uid: str) -> dict:
+    shards = ((report_.get("environment") or {}).get("remote") or {}).get("shards") or []
+    return next((shard for shard in shards if uid in (shard.get("unit_ids") or [])), {})
 
-    A sharded launch with a lost shard has no stamp common to the report, so a
-    collected unit takes its own shard's.
-    """
+
+def unit_stamp(report_: dict, uid: str) -> str | None:
+    """A lost shard leaves no common PDK stamp, so use the unit's own shard."""
     pdk = worker_pdk(report_)
-    if not pdk:
-        for shard in ((report_.get("environment") or {}).get("remote") or {}).get("shards") or []:
-            if uid in (shard.get("unit_ids") or []):
-                pdk = worker_pdk({"environment": {"remote": shard.get("remote") or shard}})
+    if not pdk and (shard := unit_shard(report_, uid)):
+        pdk = worker_pdk({"environment": {"remote": shard.get("remote") or shard}})
     return (pdk or {}).get("stamp_sha256")
 
 
@@ -408,6 +408,10 @@ def load_units() -> dict[str, dict]:
         local_dir = BUILD / f"local-{uid}"
         local = next((u for u in read_json(local_dir / "report.json").get("units") or [] if u.get("id") == uid), None)
         where, m, status, stamp = None, {}, "missing", None
+        if fleet is None:
+            shard_state = unit_shard(report_, uid).get("state")
+            if shard_state and shard_state != "collected":
+                status = f"fleet shard {shard_state}"
         for reported, tree, is_local in ((fleet, outdir / uid, False), (local, local_dir / uid, True)):
             if reported is None:
                 continue
@@ -423,6 +427,8 @@ def load_units() -> dict[str, dict]:
         res = {**{k: v for k, v in meta.items() if k not in ("inputs", "includes")}, "status": status, "pdk_stamp": stamp, "measurements": m,
                "reference_inputs": reference_inputs(meta["inputs"])}
         exp = meta["experiment"]
+        if exp in BIAS_BENCHES:
+            res["bias_dc_inputs"] = {name: meta["inputs"][name] for name in BIAS_DC_NETLISTS if name in meta["inputs"]}
         if m and exp == "bias-gen-op" and (why_not := incomplete(m, [f"{k}_{c}" for k in ("r100", "rrx") for c in range(2 ** RT_BITS)])):
             res["rtrim_sweep_error"] = why_not
         elif m and exp == "bias-gen-op":
@@ -1041,6 +1047,33 @@ def traffic_lines(units: dict[str, dict], codes: dict, references: dict) -> list
     return L + bad
 
 
+def speed_change_lines(units: dict[str, dict], codes: dict, references: dict) -> list[str]:
+    """Report first loaded-MDI emissions separately from steady-speed traffic."""
+    candidates = [u for u in units.values() if u["experiment"] in M81_TRAFFIC.values()
+                  and "speed_wait_ns" in u.get("params", {})]
+    if not candidates:
+        return []
+    lines = ["", "### First emission after a speed change with all trim codes held", "",
+             "The wait runs from the end of the mode-select edge to TX enable. The grade includes"
+             " the first emission, the pre-enable reference check and the ±10 mV inhibited MDI screen.", "",
+             "| direction | wait, ns | fleet passed / graded / planned | fleet first peak, V | local first peak, V (debug) |",
+             "|---|---|---|---|---|"]
+    for bench, exp in M81_TRAFFIC.items():
+        direction, row = ("10 → 100", "row9") if bench == "mlt3" else ("100 → 10", "row14")
+        planned = [u for u in candidates if u["experiment"] == exp]
+        for wait in sorted({u["params"]["speed_wait_ns"] for u in planned}):
+            group = [u for u in planned if u["params"]["speed_wait_ns"] == wait]
+            fleet = [u for u in group if u["status"] == "pass" and row in u
+                     and traffic_codes_match(u, TRAFFIC_MODE[bench], "real", codes, references)]
+            peaks = [u["first_emission"]["peak"] for u in fleet if u.get("first_emission")]
+            measured = f"{min(peaks):.6g}–{max(peaks):.6g}" if peaks else "n/a"
+            local = [f"{cid(u)}: {u['first_emission']['peak']:.6g} ({'pass' if u[row]['passed'] else 'FAIL'})"
+                     for u in group if u["status"] == "local" and u.get("first_emission") and row in u]
+            lines.append(f"| {direction} | {wait:g} | {sum(u[row]['passed'] for u in fleet)} / {len(fleet)} / {len(group)} | "
+                         f"{measured} | {', '.join(local) or 'n/a'} |")
+    return lines
+
+
 def shunt_lines(startup: list[dict]) -> list[str]:
     """Screen signed shunt voltage extrema only on complete startup waveforms."""
     lines = ["", "### Reference-trim shunt voltages (DR-0001 D10)", "",
@@ -1077,6 +1110,29 @@ def shunt_lines(startup: list[dict]) -> list[str]:
                      for term in SHUNT_VOLTAGE_LIMITS]
             lines.append(f"| MNrt{k} | " + " | ".join(cells) + " |")
     return lines + (["", *issues] if issues else [])
+
+
+def final_current_errors(unit: dict, op: list[dict], samples: dict[str, tuple[str, str | None]]) -> dict[str, float]:
+    """Relative errors against the same PVT, DC loads, PDK and applied code."""
+    inputs = unit.get("bias_dc_inputs", {})
+    stamp = unit.get("pdk_stamp")
+    code = unit.get("params", {}).get("rtrim")
+    if (set(inputs) != set(BIAS_DC_NETLISTS) or not all(inputs.values()) or not stamp
+            or type(code) is not int or not 0 <= code < 2 ** RT_BITS):
+        return {}
+    matching = [u for u in op if u["point"] == unit["point"] and u.get("pdk_stamp") == stamp
+                and u.get("bias_dc_inputs") == inputs]
+    errors = {}
+    for sample, (dc_name, sweep_prefix) in samples.items():
+        measured = unit["measurements"].get(sample)
+        if measured is None or not math.isfinite(measured):
+            continue
+        direct = [u["measurements"].get(dc_name) for u in matching if u.get("params", {}).get("rtrim") == code]
+        swept = [u["measurements"].get(f"{sweep_prefix}_{code}") for u in matching] if sweep_prefix else []
+        reference = next((i for i in (*direct, *swept) if i is not None and math.isfinite(i) and i > 0), None)
+        if reference is not None:
+            errors[sample] = abs(measured / reference - 1)
+    return errors
 
 
 def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: dict, git: dict, note: str | None) -> str:
@@ -1154,30 +1210,34 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
                                 for k, (_, code, mode, _) in enumerate(RECOMMITS)
                                 for key, what, unit, scale in (("rp", "maximum", "mA", 1e3), ("rn", "minimum", "mA", 1e3), ("vp", "vfb maximum", "V", 1)))):
         L.append(f"| {label} | {spread(st, key, scale)} |")
-    opm = {cid(u): u["measurements"] for u in op}
-    reach = []
-    for u in st:
-        m, ref = u["measurements"], opm.get(cid(u), {})
-        if {"f100", "frx", "f10"} <= m.keys() and all(ref.get(k) for k in ("i100_m100", "irx_m100", "i10_m10")):
-            reach.append(max(abs(m["f100"] / ref["i100_m100"] - 1), abs(m["frx"] / ref["irx_m100"] - 1), abs(m["f10"] / ref["i10_m10"] - 1)))
-    unsettled = [cid(u) for u in st if u["measurements"] and not {"t100", "trx", "tc100", "tcrx", "t10", *(f"rc{k}" for k in range(len(RECOMMITS)))} <= u["measurements"].keys()]
-    L += ["", f"- Currents at the end of the ramp run against the DC operating point of the same corner: worst difference {100 * max(reach):.3g} % over {len(reach)} points." if reach else "- Final currents: not compared.",
-          f"- Points without a settle time: {', '.join(unsettled) or 'none'} ({len(st) - sum(not u['measurements'] for u in st)} of {len(st)} points ran)."]
+    startup_currents = {"f100": ("i100_m100", "r100"), "frx": ("irx_m100", "rrx"), "f10": ("i10_m10", None)}
+    ran_startup = [u for u in st if u["measurements"]]
+    startup_errors = [final_current_errors(u, op, startup_currents) for u in ran_startup]
+    L += ["", "Final currents compared with DC at the applied reference code, matching PVT, netlists and worker PDK:"]
+    for sample, label in (("f100", "iref100"), ("frx", "irx"), ("f10", "iref10")):
+        errors = [e[sample] for e in startup_errors if sample in e]
+        worst = f"; worst difference {100 * max(errors):.3g} %" if errors else ""
+        L.append(f"- {label}: {len(errors)} of {len(ran_startup)} measured points compared{worst}. Points without a comparable DC current are ungraded.")
+    unsettled = [cid(u) for u in ran_startup if not {"t100", "trx", "tc100", "tcrx", "t10", *(f"rc{k}" for k in range(len(RECOMMITS)))} <= u["measurements"].keys()]
+    L.append(f"- Points without a settle time: {', '.join(unsettled) or 'none'} ({len(ran_startup)} of {len(st)} points ran).")
     L += shunt_lines(st)
     L += ["", "## Zero-current state", ""]
     n_eq = [(len(u["equilibria_v"]), cid(u), u["equilibria_v"]) for u in eq if "equilibria_v" in u]
     bad = [f"{c} ({n})" for n, c, _ in n_eq if n != 1]
     where = [v for n, _, vs in n_eq for v in vs]
     ran_dead = [u for u in dead if u["measurements"]]
-    graded = [u for u in ran_dead if "f100" in u["measurements"] and opm.get(cid(u), {}).get("i100_m100")]
-    recovered = [cid(u) for u in graded if abs(u["measurements"]["f100"] / opm[cid(u)]["i100_m100"] - 1) < 0.01]
-    failed = sorted(cid(u) for u in graded if cid(u) not in recovered)
+    recovery = [(cid(u), final_current_errors(u, op, {"f100": startup_currents["f100"]}).get("f100"))
+                for u in ran_dead]
+    graded = [(point, error) for point, error in recovery if error is not None]
+    recovered = sum(error <= 0.01 for _, error in graded)
+    failed = sorted(point for point, error in graded if error > 0.01)
+    ungraded = sorted(point for point, error in recovery if error is None)
     L += [f"- Forced-vfb sweep, 0 to 2 V: {len(n_eq)} points run; points with other than one equilibrium: {', '.join(bad) or 'none'}"
           + (f"; the equilibrium lies at {min(where):.4f} to {max(where):.4f} V (the sweep step is 5 mV)." if where else "."),
-          f"- Released with the supply up from pbias = vcas = bandgap fb = VDD and vfb = vref = 0: {len(recovered)} of {len(graded)} graded points reach the operating-point current within 1 % by 399 us."
+          f"- Released with the supply up from pbias = vcas = bandgap fb = VDD and vfb = vref = 0: {recovered} of {len(graded)} graded points reach the operating-point current within 1 % by 399 us."
           + (f" Not: {', '.join(failed)}." if failed else "")
-          + (f" Ungraded (no settled current or no operating-point reference): {len(ran_dead) - len(graded)} of {len(ran_dead)} points run."
-             if len(graded) < len(ran_dead) else ""),
+          + (f" Ungraded (no settled current or no matching operating-point reference): {len(ungraded)} of {len(ran_dead)} points run ({', '.join(ungraded)})."
+             if ungraded else ""),
           "", "## TX peak with the code calibrated at 27 C / 3.30 V per process corner (spec section 6.3)", "",
           f"Derived from 64-code trim sweeps, with real and ideal bias, simulated at {covered[TRIM_BENCHES['real']]} and {covered[TRIM_BENCHES['ideal']]} of {n_points} points (no point is interpolated): the code each corner's 27 C / 3.30 V sweep selects (closest to 1.00 / 2.50 V inside the guard-banded window) is held and the two polarities are read at it. Only fleet sweeps at the selected reference code supply a code or count; other peaks read at a code are marked `diagnostic`. The sweep drives 100 ns halves, not traffic. Windows: 0.95-1.05 V (100), 2.2-2.8 V (10). The staged reference codes appear under Reference trim above (issue #155). The bandgap stays at code 32. In the real-bias sweep the mode-10 phase starts 2 us later than in the issue #48 bench: the generator takes about 0.5 us to settle after the mode switch, and that bench reads the first 10BASE-TX code 100 ns after it.", "",
           "| corner | mode | code real | code ideal | real: inside / run | ideal: inside / run |", "|---|---|---|---|---|---|"]
@@ -1217,6 +1277,7 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     L += terminal_lines(units)
     references = traffic_reference_codes(units)
     L += traffic_lines(units, codes, references)
+    L += speed_change_lines(units, codes, references)
     L += typical_lines(units, codes, references)
     L += rx_lines(units)
     L += reset_lines(units)
@@ -1338,28 +1399,74 @@ def rx_lines(units: dict[str, dict]) -> list[str]:
     return L
 
 
-def merge_builds(also: list[Path]) -> tuple[dict[str, dict], list[dict]]:
-    """Units of the main build, replaced by those a later separately staged build measured.
+def merge_units(units: dict[str, dict], incoming: dict[str, dict]) -> None:
+    """Keep the union of plans and the best measurement for an overlapping unit."""
+    def quality(unit: dict) -> tuple[int, bool]:
+        if not unit["measurements"]:
+            return (0, unit["status"] != "missing")
+        incomplete = any(key in unit for key in ("rtrim_sweep_error", "trim_error", "traffic_error", "rx_error"))
+        return (1 if incomplete else 2, unit["status"] == "pass")
 
-    Each build is verified against its own staged decks and receipts.
-    """
+    for uid, unit in incoming.items():
+        previous = units.get(uid)
+        if previous is None:
+            units[uid] = unit
+            continue
+        if quality(unit) >= quality(previous):
+            units[uid] = unit
+
+
+def units_from_record(path: Path) -> dict[str, dict]:
+    """Reuse an earlier collection on the same DUT, including its calibration."""
+    record = read_json(path)
+    units = record.get("units")
+    if not isinstance(units, dict) or not units:
+        raise SystemExit(f"{path}: expected a bias-gen campaign record with units")
+    git = record.get("git", {})
+    commit = git.get("commit", "")
+    if git.get("dirty") is not False or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise SystemExit(f"{path}: reuse requires a clean, pinned source commit")
+    inputs = {}
+    for name in (*BIAS_DC_NETLISTS, "sim/models/transformer_ct.spice", "sim/models/ref_network.spice"):
+        blob = subprocess.run(["git", "show", f"{commit}:{name}"], cwd=REPO, capture_output=True)
+        if blob.returncode != 0 or blob.stdout != (REPO / name).read_bytes():
+            raise SystemExit(f"{path}: archived DUT input {name} is unavailable or has changed")
+        if name in BIAS_DC_NETLISTS:
+            inputs[name] = hashlib.sha256(blob.stdout).hexdigest()
+    for unit in units.values():
+        if unit["experiment"] in BIAS_BENCHES and unit.get("reference_inputs") == reference_inputs(inputs):
+            # Earlier clean records pinned the consumer netlists by Git, without
+            # repeating their digests in every operating-point unit.
+            unit.setdefault("bias_dc_inputs", inputs)
+    return units
+
+
+def merge_builds(also: list[Path], from_record: Path | None = None) -> tuple[dict[str, dict], list[dict]]:
+    """Merge a saved record and staged builds, each checked against its own receipts at collection."""
     global BUILD, STAGE
     main_build, main_stage = BUILD, STAGE
-    units, launches = load_units(), []
+    units = units_from_record(from_record) if from_record is not None else {}
+    launches = []
     try:
-        for extra in also:
-            BUILD, STAGE = extra.resolve(), extra.resolve() / "stage"
-            units.update({uid: u for uid, u in load_units().items() if u["measurements"]})
-            launches += [{"build": extra.name, "group": g, "worker_pdk": worker_pdk(rep),
-                          "remote": rep.get("environment", {}).get("remote", {})}
-                         for g in GROUPS if (rep := current_launch(g)[0])]
+        for build in [main_build, *also]:
+            BUILD = build.resolve()
+            STAGE = BUILD / "stage"
+            if from_record is not None and build == main_build and not (BUILD / "units.json").is_file():
+                continue
+            merge_units(units, load_units())
+            if build != main_build:
+                launches += [{"build": build.name, "group": g, "worker_pdk": worker_pdk(rep),
+                              "remote": rep.get("environment", {}).get("remote", {})}
+                             for g in GROUPS if (rep := current_launch(g)[0])]
     finally:
         BUILD, STAGE = main_build, main_stage
     return units, launches
 
 
-def collect(note: str | None, also: list[Path] = ()) -> int:
-    units, extra_launches = merge_builds(list(also))
+def collect(note: str | None, also: list[Path] = (), from_record: Path | None = None) -> int:
+    units, extra_launches = merge_builds(list(also), from_record)
+    if from_record is not None:
+        note = "Earlier measurements carried forward from `" + from_record.name + "`." + (f" {note}" if note else "")
     codes = codes_of(units)
     cal = calibrated(units, codes)
     git = report.git_provenance(REPO)
@@ -1383,6 +1490,7 @@ def collect(note: str | None, also: list[Path] = ()) -> int:
         if u["experiment"] in TRIM_BENCHES.values():
             u["measurements"] = {k: float(f"{v:.5g}") for k, v in u["measurements"].items()}
     md.with_suffix(".json").write_text(json.dumps({"record_id": record_id, "git": git, "note": note, "jobs": jobs, "extra_builds": extra_launches,
+                                                    "source_record": from_record.name if from_record is not None else None,
                                                     "codes": codes, "calibrated": cal, "units": slim},
                                                    separators=(",", ":"), default=str) + "\n")
     print(f"wrote {md}")
@@ -1399,7 +1507,9 @@ def main() -> int:
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--note")
     ap.add_argument("--also", type=Path, action="append", default=[],
-                    help="collect: a separately staged build directory whose measured units replace this build's (repeatable)")
+                    help="collect, codes, rcodes: merge a separately staged build directory (repeatable)")
+    ap.add_argument("--from-record", type=Path,
+                    help="collect, codes, rcodes: carry forward units from a saved bias-gen JSON record")
     args = ap.parse_args()
     BUILD.mkdir(parents=True, exist_ok=True)
     if args.command == "stage":
@@ -1407,8 +1517,13 @@ def main() -> int:
         stage(read(args.codes), read_rcodes(args.rcodes) if args.rcodes else None)
         return 0
     if args.command == "rcodes":
+        units, _ = merge_builds(args.also, args.from_record)
+        # Exports for a saved record attest to the current local model set
+        # only if every selected fleet unit carries that same model stamp.
         models = read_json(BUILD / "bias.request.json").get("models", {})
-        rcodes = reference_calibration(load_units(), models)
+        if not models and args.from_record is not None:
+            models = batch.request_models(pdk_mod.find_pdk(SIM))
+        rcodes = reference_calibration(units, models)
         (BUILD / "rcodes.json").write_text(json.dumps(rcodes, indent=1) + "\n")
         print(rcodes)
         return 0
@@ -1420,11 +1535,12 @@ def main() -> int:
     if args.command == "local":
         return run_local(args.arg)
     if args.command == "codes":
-        codes = codes_of(load_units())
+        units, _ = merge_builds(args.also, args.from_record)
+        codes = codes_of(units)
         (BUILD / "codes.json").write_text(json.dumps(codes, indent=1) + "\n")
         print(codes)
         return 0
-    return collect(args.note, args.also)
+    return collect(args.note, args.also, args.from_record)
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ HERE = Path(__file__).resolve().parent
 SIM = HERE.parent
 sys.path.insert(0, str(SIM))
 
-from measure.tx_grade import MLT3_RUNS, STARTUP_NS, T_EN_NS, T_PATTERN, UI, switch_times  # noqa: E402
+from measure.tx_grade import MLT3_RUNS, SPEED_WAIT_NS, STARTUP_NS, T_EN_NS, T_PATTERN, UI, switch_times  # noqa: E402
 
 DUT = "../../../design/netlist/tx_line_driver.spice"
 MODELS = ["../../models/transformer_ct.spice", "../../models/ref_network.spice"]
@@ -445,6 +445,18 @@ def main(real_bias: bool = False) -> None:
     nlp = T_NLP + startup
     end_mlt3 = T_END_MLT3 + startup
     end_10 = T_END_10 + startup
+    # The real-bias traffic benches change speed without a recommit. The
+    # mode edge ends speed_wait_ns before enable; the TX sinks stay disabled
+    # through the edge and wait. Ideal-bias benches still start at speed.
+    def mode_source(final: str, initial: str) -> str:
+        if not real_bias:
+            return f"Vmode mode10 0 {final}"
+        edge_start = f"{{({en - 1:g}-speed_wait_ns)*1e-9}}"
+        edge_end = f"{{({en:g}-speed_wait_ns)*1e-9}}"
+        return f"Vmode mode10 0 PWL(0 {initial} {edge_start} {initial} {edge_end} {final})"
+
+    speed_params = {"speed_wait_ns": SPEED_WAIT_NS} if real_bias else {}
+    mode_comment = "* TX stays inhibited through the mode change and speed_wait_ns; all three codes are held."
     # ---- 100BASE-TX MLT-3 --------------------------------------------------
     segs_p, segs_n = [], []
     t = pattern_start
@@ -458,10 +470,10 @@ def main(real_bias: bool = False) -> None:
     lines = header("tx_driver_mlt3", "100BASE-TX MLT-3 traffic: the DUT into the section 4.2 load (rows 9, 11, 12; row 26)")
     lines[0] = "* tx_driver_mlt3 -- 100BASE-TX MLT-3 traffic into the section 4.2 TX test load"
     lines += [
-        f"* TX disabled for the first {en:g} ns (en low, both trim words committed), then an",
+        mode_comment if real_bias else f"* TX disabled for the first {en:g} ns (en low, both trim words committed), then an",
         "* MLT-3 pattern of 24 runs: holds of 3 to 5 UI for the row 9 sampling rule and",
         "* short levels of 1 to 2 UI for the edge tests. First emission: the first run.",
-        "Vmode mode10 0 0",
+        mode_source("0", "{vdd_val}"),
         f"Ven en 0 PWL(0 0 {en:g}n 0 {en + 1:g}n {{vdd_val}})",
         pwl("Vpon", "pon", "0", segs_p),
         pwl("Vnon", "non", "0", segs_n),
@@ -491,7 +503,7 @@ def main(real_bias: bool = False) -> None:
     if real_bias:
         readiness(analyses, measure, checks, "100", en, end_mlt3 - 10)
     write("tx-driver-mlt3", "tx_driver_mlt3", "100BASE-TX MLT-3 traffic: the TX line driver into the section 4.2 TX test load (rows 9, 11, 12; row 26 terminal voltages).",
-          lines, analyses, measure, checks, {"code100": 32, "code10": 0})
+          lines, analyses, measure, checks, {"code100": 32, "code10": 0, **speed_params})
 
     # ---- 10BASE-TX Manchester + NLP ----------------------------------------
     segs_p, segs_n = [], []
@@ -510,10 +522,10 @@ def main(real_bias: bool = False) -> None:
     lines = header("tx_driver_10baset", "10BASE-TX Manchester data and one normal link pulse (row 14; row 26)")
     lines[0] = "* tx_driver_10baset -- 10BASE-TX Manchester data and one NLP into the section 4.2 load"
     lines += [
-        f"* mode10 high throughout; TX disabled for the first {en:g} ns, then Manchester",
+        mode_comment if real_bias else f"* mode10 high throughout; TX disabled for the first {en:g} ns, then Manchester",
         "* data FF 00 55 01 (100 ns and 50 ns plateaus), a 460 ns idle gap, and one",
         "* 100 ns normal link pulse. First emission: the first data half-bit.",
-        "Vmode mode10 0 {vdd_val}",
+        mode_source("{vdd_val}", "0"),
         f"Ven en 0 PWL(0 0 {en:g}n 0 {en + 1:g}n {{vdd_val}})",
         pwl("Vpon", "pon", "0", segs_p),
         pwl("Vnon", "non", "0", segs_n),
@@ -542,7 +554,7 @@ def main(real_bias: bool = False) -> None:
     if real_bias:
         readiness(analyses, measure, checks, "10", en, end_10 - 10)
     write("tx-driver-10baset", "tx_driver_10baset", "10BASE-TX Manchester data and one normal link pulse: the TX line driver into the section 4.2 load (row 14; row 26).",
-          lines, analyses, measure, checks, {"code100": 0, "code10": 32})
+          lines, analyses, measure, checks, {"code100": 0, "code10": 32, **speed_params})
 
     # ---- trim sweep ----------------------------------------------------------
     T0_100 = en
