@@ -270,6 +270,7 @@ def submit(
 def run_fleet(
     request_path: Path, cwd: Path, *, outdir: Path, report_path: Path, transcript: Path,
     stdout_path: Path, job_flags: Sequence[str] = (), label: str = "", append: bool = False,
+    announce: bool = True,
 ) -> tuple[int, str]:
     """Run a campaign's staged request on the batch fleet.
 
@@ -279,23 +280,26 @@ def run_fleet(
     this function owns the command prefix, the output flags and the capture.
     The units land in ``outdir``, the report in ``report_path``, ``klt``'s
     stderr in ``transcript`` (replaced, or extended with ``append``) and its
-    stdout in ``stdout_path``. ``label`` names the run on the console line.
+    stdout in ``stdout_path``. ``label`` names the run on the console line; a
+    campaign that prints its own line passes ``announce=False``.
 
     Returns ``klt``'s exit code and the stderr of this run alone, so an
-    appended transcript does not report an earlier launch's error. Unlike
+    appended transcript does not report an earlier launch's error; bytes that
+    do not decode are replaced there and kept as written in the file. Unlike
     :func:`submit`, a run that leaves no report is not raised.
     """
     command = [
         KLT, "sim", str(request_path), "--backend", "batch", "--wait-for-capacity", str(CAPACITY_WAIT_S),
         *job_flags, "--format", "json", "-o", str(outdir), "--report-out", str(report_path),
     ]
-    with open(transcript, "a+" if append else "w+") as fh:
+    with open(transcript, "a+" if append else "w+", errors="replace") as fh:
         offset = fh.tell()
         done = subprocess.run(command, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=cwd, check=False)
         fh.seek(offset)
         said = fh.read()
     stdout_path.write_text(done.stdout)
-    print(" ".join(filter(None, ("klt sim", label, f"exit {done.returncode}; transcript {transcript}"))))
+    if announce:
+        print(" ".join(filter(None, ("klt sim", label, f"exit {done.returncode}; transcript {transcript}"))))
     return done.returncode, said
 
 

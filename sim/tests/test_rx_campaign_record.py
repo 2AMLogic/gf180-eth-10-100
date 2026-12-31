@@ -135,6 +135,28 @@ def test_only_a_capacity_refused_resume_of_the_same_request_inherits(campaign, m
     assert len(campaign.earlier_launches("ac")) == 2
 
 
+@pytest.mark.parametrize("resume", (False, True))
+def test_submit_passes_its_job_flags_replaces_the_transcript_and_prints_its_line(campaign, monkeypatch, capsys, resume):
+    write_request(campaign, "ac")
+    transcript = campaign.BUILD / "ac-transcript.log"
+    transcript.write_text("stale\n")
+    seen = []
+
+    def run(cmd, **kwargs):
+        seen.extend(cmd)
+        kwargs["stderr"].write("refused\n")
+        return campaign.batch.subprocess.CompletedProcess(cmd, 4, "")
+
+    monkeypatch.setattr(campaign.batch.subprocess, "run", run)
+    assert campaign.submit("ac", resume) == 4
+    assert seen[3:7] == ["--backend", "batch", "--wait-for-capacity", "600"]
+    assert seen[7:11] == ["--max-units-per-job", str(campaign.UNITS_PER_JOB.get("ac", 16)),
+                          "--max-concurrent-jobs", str(campaign.MAX_CONCURRENT_JOBS.get("ac", 1))]
+    assert ("--resume" in seen) is resume
+    assert transcript.read_text() == "refused\n"
+    assert capsys.readouterr().out == f"ac: klt sim exit 4; transcript {transcript}\n"
+
+
 def test_staging_another_group_keeps_the_request_identity(campaign):
     write_request(campaign, "line")
     request = campaign.BUILD / "line.request.json"

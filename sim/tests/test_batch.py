@@ -348,6 +348,23 @@ def test_run_fleet_returns_only_this_runs_stderr_with_a_nonzero_exit(append, kep
     assert (build / "stdout.json").read_text() == ""
 
 
+def test_run_fleet_keeps_undecodable_stderr_bytes_and_can_leave_the_console_line_to_the_campaign(
+    tmp_path, monkeypatch, capsys
+):
+    build = tmp_path / "build"
+    build.mkdir()
+    path, _ = _staged_request(build)
+
+    def fake_run(command, **kwargs):
+        os.write(kwargs["stderr"].fileno(), b"bad \xff byte\n")
+        return SimpleNamespace(returncode=4, stdout="")
+
+    monkeypatch.setattr(batch.subprocess, "run", fake_run)
+    assert _run_fleet(path, build, announce=False) == (4, "bad \ufffd byte\n")
+    assert (build / "transcript.log").read_bytes() == b"bad \xff byte\n"
+    assert capsys.readouterr().out == ""
+
+
 def test_fleet_summary_keeps_the_portable_part_of_a_report():
     assert batch.fleet_summary(None) is None and batch.fleet_summary({}) is None
     launch_failed = {"job_id": "klt-sim-5ed2f9c0c950", "state": "failed", "error": "launch timed out after 900.0s"}

@@ -119,7 +119,6 @@ ATTACH_MISMATCH = "attach_request_mismatch"
 RAN_DECKS = re.compile(r"ran decks (\[[^\]]*\]) but this request declares")
 #: Refusals the fleet makes before it admits anything, after the capacity wait.
 CAPACITY_REFUSALS = ("batch_no_capacity", "batch_concurrency_cap")
-CAPACITY_WAIT_S = 600
 #: What the record says of a launch whose passed units all left trees of
 #: another staging (``collect`` grades none of them); ``launch`` keeps the
 #: summary of the launch itself.
@@ -432,17 +431,16 @@ def submit(group: str, resume: bool = False) -> int:
     rotate(group)
     launch = {"resume": resume, "request_sha256": request_identity(request_path)}
     (BUILD / f"{group}-launch.json").write_text(json.dumps(launch) + "\n")
-    cmd = ["klt", "sim", str(request_path), "--backend", "batch", "--wait-for-capacity", str(CAPACITY_WAIT_S),
-           "--max-units-per-job", str(UNITS_PER_JOB.get(group, 16)), "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS.get(group, 1)),
-           "--format", "json", "-o", str(OUT / group), "--report-out", str(BUILD / f"{group}-report.json")]
-    if resume:
-        cmd.append("--resume")
     transcript = BUILD / f"{group}-transcript.log"
-    with open(transcript, "w") as fh:
-        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
-    (BUILD / f"{group}-stdout.json").write_text(done.stdout)
-    print(f"{group}: klt sim exit {done.returncode}; transcript {transcript}", flush=True)
-    return done.returncode
+    code, _ = batch.run_fleet(
+        request_path, REPO, outdir=OUT / group, report_path=BUILD / f"{group}-report.json",
+        transcript=transcript, stdout_path=BUILD / f"{group}-stdout.json",
+        job_flags=("--max-units-per-job", str(UNITS_PER_JOB.get(group, 16)),
+                   "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS.get(group, 1)),
+                   *(["--resume"] if resume else [])),
+        announce=False)
+    print(f"{group}: klt sim exit {code}; transcript {transcript}", flush=True)
+    return code
 
 
 def run_local(uid: str) -> int:
@@ -650,10 +648,10 @@ def refusal(*paths: Path) -> dict | None:
         if message is None:
             return None
         return {"status": "refused", "code": None, "limit": None, "message": message,
-                "launch_attempts": log.count("waiting for capacity"), "capacity_wait_s": CAPACITY_WAIT_S}
+                "launch_attempts": log.count("waiting for capacity"), "capacity_wait_s": batch.CAPACITY_WAIT_S}
     attempts = transcript.read_text(errors="replace").count("waiting for capacity") if transcript.exists() else 0
     return {"status": "refused", "code": error.get("code"), "limit": error.get("limit"), "message": error.get("message"),
-            "launch_attempts": attempts, "capacity_wait_s": CAPACITY_WAIT_S}
+            "launch_attempts": attempts, "capacity_wait_s": batch.CAPACITY_WAIT_S}
 
 
 def interrupted_outcome(log: str) -> str | None:
@@ -708,7 +706,7 @@ def launch_refusal(group: str, attempt: int | None = None) -> dict | None:
     outcome = refusal(launch_file(group, "stdout", attempt), launch_file(group, "transcript", attempt, ".log"))
     if outcome is None and launch_file(group, "launch", attempt).exists() and not launch_file(group, "report", attempt).exists():
         return {"status": "refused", "code": None, "limit": None, "message": UNRECORDED,
-                "launch_attempts": 0, "capacity_wait_s": CAPACITY_WAIT_S}
+                "launch_attempts": 0, "capacity_wait_s": batch.CAPACITY_WAIT_S}
     return outcome
 
 
