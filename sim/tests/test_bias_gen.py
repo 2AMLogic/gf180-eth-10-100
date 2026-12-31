@@ -8,6 +8,7 @@ import json
 import re
 import runpy
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ NETLIST = REPO / "design/netlist/bias_gen.spice"
 sys.path.insert(0, str(SIM))
 sys.path.insert(0, str(REPO / "design"))
 from harness import corners, testbench  # noqa: E402
+from harness.corners import sabotage  # noqa: E402
 
 load = runpy.run_path(str(SIM / "bias-gen" / "gen_benches.py"))["load"]
 gen_benches = load("bias_gen_benches", SIM / "bias-gen" / "gen_benches.py")
@@ -63,6 +65,8 @@ def test_the_reference_trim_shorts_each_segment_on_its_bit():
         assert {r[0], r[1]} == {m[0], m[2]} and m[1] == f"rg{k}" and m[3] == "vss"
         # the gate is reached only through its series resistor
         assert top[f"XRG{k}"][:2] == [f"rg{k}", f"rtrim{k}"]
+        # both terminals overshoot the 3.3 V rail on a fast edge: 6 V-area poly
+        assert "ppolyf_u_1k_6p0" in top[f"XRG{k}"]
         assert m[4] == "nfet_06v0", "a rail-driven gate can see below-ground segment voltages"
     lengths = {k: float(next(w for w in top[f"XRRT{k}"] if w.startswith("r_length="))[len("r_length="):-1]) for k in range(5)}
     assert all(lengths[k] < lengths[k + 1] for k in range(4)) and lengths[0] < 3 < 30 < lengths[4] < 40
@@ -348,6 +352,15 @@ def test_a_bad_selection_is_refused_before_anything_is_launched(tmp_path, monkey
         campaign.main()
 
 
+OP, DEAD = (f"bias-gen-{kind}_{campaign.typ_point().corner_id}" for kind in ("op", "dead"))
+
+
+def staged_deck(uid: str, point) -> str:
+    """The PVT lines of a composed deck."""
+    libs = "".join(f'.lib "models.ngspice" {section}\n' for section in point.corner.sections)
+    return f"* {uid}\n.param vdd_val={point.vdd!r}\n.param temp_c={point.temp_c!r}\n{libs}.temp {point.temp_c!r}\n"
+
+
 def fake_stage(tmp_path, monkeypatch):
     """Two staged units of the bias group in a scratch checkout."""
     monkeypatch.setattr(campaign, "BUILD", tmp_path)
@@ -356,11 +369,12 @@ def fake_stage(tmp_path, monkeypatch):
     (tmp_path / "dut.spice").write_text("* dut\n")
     (tmp_path / "stage" / "dut.spice").write_text("* dut\n")
     units, decks = {}, []
+    point = campaign.typ_point()
     for exp in ("bias-gen-op", "bias-gen-dead"):
-        uid = f"{exp}_tt"
+        uid = f"{exp}_{point.corner_id}"
         deck = tmp_path / "stage" / f"{uid}.spice"
-        deck.write_text(f"* {uid}\n")
-        units[uid] = {"group": "bias", "experiment": exp, "point": {"corner": "tt"}, "params": {},
+        deck.write_text(staged_deck(uid, point))
+        units[uid] = {"group": "bias", "experiment": exp, "point": point.as_dict(), "params": {},
                       "deck_sha256": campaign.file_sha256(deck), "inputs": {"dut.spice": campaign.file_sha256(tmp_path / "dut.spice")},
                       "includes": {"dut.spice": campaign.file_sha256(tmp_path / "dut.spice")}}
         decks.append({"id": uid, "deck": f"stage/{uid}.spice"})
@@ -396,11 +410,11 @@ def test_a_second_selection_does_not_collect_the_first_ones_outputs(tmp_path, mo
     fake_stage(tmp_path, monkeypatch)
     monkeypatch.setattr(campaign.batch.subprocess, "run", fake_fleet)
     campaign.submit("bias", False, ("bias-gen-op",))
-    assert measured() == ["bias-gen-op_tt"]
+    assert measured() == [OP]
     with pytest.raises(SystemExit, match="refusing --resume"):
         campaign.submit("bias", True, ("bias-gen-dead",))
     campaign.submit("bias", False, ("bias-gen-dead",))
-    assert measured() == ["bias-gen-dead_tt"]
+    assert measured() == [DEAD]
 
 
 def test_overlapping_launches_keep_their_own_outputs(tmp_path, monkeypatch):
@@ -414,7 +428,7 @@ def test_overlapping_launches_keep_their_own_outputs(tmp_path, monkeypatch):
 
     monkeypatch.setattr(campaign.batch.subprocess, "run", overlapped)
     campaign.submit("bias", False, ("bias-gen-op",))
-    assert measured() == ["bias-gen-dead_tt"]
+    assert measured() == [DEAD]
 
 
 def test_a_report_naming_an_unselected_unit_is_not_read(tmp_path, monkeypatch):
@@ -423,7 +437,7 @@ def test_a_report_naming_an_unselected_unit_is_not_read(tmp_path, monkeypatch):
     campaign.submit("bias", False, ("bias-gen-op",))
     path = run_dir(tmp_path) / "report.json"
     report = json.loads(path.read_text())
-    report["units"].append({"id": "bias-gen-dead_tt"})
+    report["units"].append({"id": DEAD})
     path.write_text(json.dumps(report))
     assert measured() == []
 
@@ -434,7 +448,7 @@ def test_a_resume_reads_and_writes_the_launch_it_resumes(tmp_path, monkeypatch):
     campaign.submit("bias", False, ("bias-gen-op",))
     first = run_dir(tmp_path)
     campaign.submit("bias", True, ("bias-gen-op",))
-    assert run_dir(tmp_path) == first and measured() == ["bias-gen-op_tt"]
+    assert run_dir(tmp_path) == first and measured() == [OP]
 
 
 @pytest.mark.parametrize("code", (0, 4))
@@ -468,17 +482,42 @@ def test_a_netlist_swapped_in_the_stage_is_not_accepted_under_the_checkouts_hash
     assert measured() == []
 
 
+@pytest.mark.parametrize("wrong", ["sections", "temperature", "supply", "point"])
+def test_a_build_simulated_off_its_named_point_cannot_replace_a_measurement(tmp_path, monkeypatch, wrong):
+    """The harness's sabotage control keeps the point's name and selects the typical sections."""
+    fake_stage(tmp_path, monkeypatch)
+    units = json.loads((tmp_path / "units.json").read_text())
+    ff = next(p for p in campaign.points() if (p.corner.name, p.temp_c, p.vdd) == ("ff", *campaign.TYP[1:]))
+    uid = f"bias-gen-op_{ff.corner_id}"
+    ran = {"sections": replace(ff, corner=sabotage([ff.corner])[0]), "temperature": replace(ff, temp_c=125.0),
+           "supply": replace(ff, vdd=3.63), "point": replace(ff, corner=sabotage([ff.corner])[0])}[wrong]
+    deck = tmp_path / "stage" / f"{uid}.spice"
+    deck.write_text(staged_deck(uid, ran))
+    filed = ran if wrong == "point" else ff  # "point": the build's own metadata records what it ran
+    units = {uid: {**units[OP], "point": filed.as_dict(), "deck_sha256": campaign.file_sha256(deck)}}
+    (tmp_path / "units.json").write_text(json.dumps(units))
+    (tmp_path / "bias.request.json").write_text(json.dumps({"decks": [{"id": uid, "deck": f"stage/{uid}.spice"}]}))
+    monkeypatch.setattr(campaign.batch.subprocess, "run", fake_fleet)
+    campaign.submit("bias", False)
+    loaded = campaign.load_units()
+    assert not loaded[uid]["measurements"] and "rejected" in loaded[uid]["status"]
+    genuine = {uid: {"measurements": {"i100_m100": 2.4e-3}, "status": "pass"}}
+    kept = dict(genuine)
+    campaign.merge_units(kept, loaded)
+    assert kept == genuine
+
+
 def run_dir(tmp_path) -> Path:
     return tmp_path / json.loads((tmp_path / "launch-bias.json").read_text())["run"]
 
 
-@pytest.mark.parametrize("change", ["stage/bias-gen-op_tt.spice", "stage/dut.spice", "dut.spice",
-                                    "RUN/out/bias-gen-op_tt/scalars.txt", "RUN/out/bias-gen-op_tt/unit.json"])
+@pytest.mark.parametrize("change", [f"stage/{OP}.spice", "stage/dut.spice", "dut.spice",
+                                    f"RUN/out/{OP}/scalars.txt", f"RUN/out/{OP}/unit.json"])
 def test_a_unit_that_no_longer_matches_what_was_submitted_is_not_read(tmp_path, monkeypatch, change):
     fake_stage(tmp_path, monkeypatch)
     monkeypatch.setattr(campaign.batch.subprocess, "run", fake_fleet)
     campaign.submit("bias", False, ("bias-gen-op",))
-    assert measured() == ["bias-gen-op_tt"]
+    assert measured() == [OP]
     (tmp_path / change.replace("RUN", run_dir(tmp_path).name)).write_text("m_i100_m100 = 9.0e-03\n")
     assert measured() == []
 

@@ -77,7 +77,7 @@ from harness.corners import PvtPoint, default_pvt_grid, resolve_corners  # noqa:
 from measure import tx_waveform as tw  # noqa: E402
 from measure.reference_trim import (  # noqa: E402
     RECOMMITS, RT_BITS, RTRIM_RESET, SHUNT_VOLTAGE_LIMITS, STARTUP_END_US,
-    REFERENCE_NETLISTS, calibration_issue, read_rcodes, reference_inputs, reference_text, rtrim_of,
+    REFERENCE_NETLISTS, calibration_issue, deck_sections, read_rcodes, reference_inputs, reference_text, rtrim_of,
 )
 from measure.tx_grade import grade_trim, grade_unit, not_ready  # noqa: E402
 
@@ -353,6 +353,23 @@ def equilibria(path: Path) -> list[float]:
     return [x1 - y1 * (x1 - x0) / (y1 - y0) for (x0, y0), (x1, y1) in zip(rows, rows[1:]) if (y0 > 0) != (y1 > 0)]
 
 
+def point_issue(uid: str, point: dict, expected: dict[str, dict]) -> str | None:
+    """A unit's name is no evidence of its corner: its PVT must be the resolved campaign point's."""
+    corner_id = point.get("corner_id")
+    if not corner_id or point != expected.get(corner_id) or not uid.endswith(f"_{corner_id}"):
+        return "process sections, temperature or supply do not match the resolved campaign point"
+    return None
+
+
+def deck_issue(deck: str, point: dict) -> str | None:
+    """The staged deck must simulate the point it is filed under (a sabotaged build keeps the names)."""
+    lines = set(deck.splitlines())
+    pvt = {f".temp {point['temp_c']!r}", f".param temp_c={point['temp_c']!r}", f".param vdd_val={point['vdd']!r}"}
+    if deck_sections(deck) != point["corner_sections"] or not pvt <= lines:
+        return "staged deck's process sections, temperature or supply differ from its campaign point"
+    return None
+
+
 def verified_scalars(uid: str, meta: dict, tree: Path, reported: dict) -> str:
     """The scalar output of a completed run of exactly this staged unit, or ``ValueError``.
 
@@ -377,6 +394,9 @@ def verified_scalars(uid: str, meta: dict, tree: Path, reported: dict) -> str:
             raise ValueError("the simulated includes are not the netlists captured at `stage`")
         if any(file_sha256(REPO / name) != digest for name, digest in meta["inputs"].items()):
             raise ValueError("bench or netlist changed since `stage`")
+        expected = {point.corner_id: point.as_dict() for point in points()}
+        if issue := point_issue(uid, meta["point"], expected) or deck_issue(deck.read_text(), meta["point"]):
+            raise ValueError(issue)
         if any(file_sha256(tree / name) != receipt["output_sha256"][name] for name in outputs_of(meta["experiment"])):
             raise ValueError("an output does not match its recorded digest")
         return (tree / batch.SCALARS).read_text(errors="replace")
@@ -1579,10 +1599,8 @@ def units_from_record(path: Path) -> dict[str, dict]:
 
     expected = {point.corner_id: point.as_dict() for point in points()}
     for uid, unit in units.items():
-        point = unit.get("point", {})
-        corner_id = point.get("corner_id")
-        if not corner_id or point != expected.get(corner_id) or not uid.endswith(f"_{corner_id}"):
-            reason = "process sections, temperature or supply do not match the resolved campaign point"
+        if issue := point_issue(uid, unit.get("point", {}), expected):
+            reason = issue
         elif stale := [name for name in measurement_inputs(unit["experiment"]) if not unchanged(name)]:
             reason = f"{', '.join(stale)} changed since the record"
         else:

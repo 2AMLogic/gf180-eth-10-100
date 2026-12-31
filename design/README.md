@@ -290,9 +290,11 @@ each length, and every code fails at 100 m (their eyes differ).
   segments (437.5 ohm x 1 / 2 / 4 / 8 / 16, 2 um wide, 2.09 to 38.6 um
   long), each shorted by a `nfet_06v0` shunt (96 um / 0.7 um) on its bit of
   the 5-bit code `rtrim`. A high bit shunts its segment. Each gate is driven
-  through a `ppolyf_u_1k` series resistor (1 um x 20 um), which keeps a fast
-  port edge from forward-biasing the shunt junction
-  ([record](../sim/bias-gen/records/20261231-114500-4405c52-shunt-gate-resistor-debug.md)). The 6 V gates
+  through a `ppolyf_u_1k_6p0` series resistor (1 um x 20 um, under Dualgate
+  in layout: its terminals pass 3.3 V). It slows a fast port edge; the shunt
+  junction screen holds on the
+  [replayed transitions](../sim/bias-gen/records/20261231-124000-9c7f88c-gate-resistor-6v-area-debug.md),
+  and other transitions and bit skew are not yet bounded. The 6 V gates
   accommodate undershoot at the switch terminals during mode changes
   with the gate held at 3.63 V. The op bench selects the code nearest
   2.4 mA at 27 C / 3.30 V. `rtrim` resets to 0, the lowest current. The
@@ -306,7 +308,8 @@ each length, and every code fails at 100 m (their eyes differ).
   has the recalibration over M81 and the initial held-code row 10 results
   at `ss`. The [full held-code record](../sim/bias-gen/records/20261231-082830-7f80942.md)
   measures 2.36028–2.42465 mA over M81 and passes row 10 at all 162
-  real-bias and all 162 ideal-bias point-modes. At `tt` / 27 °C / 3.30 V
+  real-bias and all 162 ideal-bias point-modes, on netlist `04669181`, before
+  the gate resistors; the current netlist `29b0838c` has not been re-collected. At `tt` / 27 °C / 3.30 V
   with `rtrim = 18`, the largest measured amplitude steps are 1.52319 %
   at 100 Mb/s and 1.51356 % at 10 Mb/s. These are schematic sweeps.
   Held-code traffic and the integrated speed-change wait need separate

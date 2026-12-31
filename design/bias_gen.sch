@@ -232,8 +232,8 @@ C {devices/lab_pin.sym} 900 760 0 0 {name=p_M sig_type=std_logic lab=rt3}
 N 880 700 850 700 {
 lab=vss}
 C {devices/lab_pin.sym} 850 700 0 0 {name=p_B sig_type=std_logic lab=vss}
-C {symbols/ppolyf_u_1k.sym} 1300 700 0 0 {name=RG4
-model=ppolyf_u_1k
+C {symbols/ppolyf_u_1k_6p0.sym} 1300 700 0 0 {name=RG4
+model=ppolyf_u_1k_6p0
 spiceprefix=X
 W=1u
 L=20u
@@ -284,8 +284,8 @@ C {devices/lab_pin.sym} 900 960 0 0 {name=p_M sig_type=std_logic lab=rt2}
 N 880 900 850 900 {
 lab=vss}
 C {devices/lab_pin.sym} 850 900 0 0 {name=p_B sig_type=std_logic lab=vss}
-C {symbols/ppolyf_u_1k.sym} 1300 900 0 0 {name=RG3
-model=ppolyf_u_1k
+C {symbols/ppolyf_u_1k_6p0.sym} 1300 900 0 0 {name=RG3
+model=ppolyf_u_1k_6p0
 spiceprefix=X
 W=1u
 L=20u
@@ -336,8 +336,8 @@ C {devices/lab_pin.sym} 900 1160 0 0 {name=p_M sig_type=std_logic lab=rt1}
 N 880 1100 850 1100 {
 lab=vss}
 C {devices/lab_pin.sym} 850 1100 0 0 {name=p_B sig_type=std_logic lab=vss}
-C {symbols/ppolyf_u_1k.sym} 1300 1100 0 0 {name=RG2
-model=ppolyf_u_1k
+C {symbols/ppolyf_u_1k_6p0.sym} 1300 1100 0 0 {name=RG2
+model=ppolyf_u_1k_6p0
 spiceprefix=X
 W=1u
 L=20u
@@ -388,8 +388,8 @@ C {devices/lab_pin.sym} 900 1360 0 0 {name=p_M sig_type=std_logic lab=rt0}
 N 880 1300 850 1300 {
 lab=vss}
 C {devices/lab_pin.sym} 850 1300 0 0 {name=p_B sig_type=std_logic lab=vss}
-C {symbols/ppolyf_u_1k.sym} 1300 1300 0 0 {name=RG1
-model=ppolyf_u_1k
+C {symbols/ppolyf_u_1k_6p0.sym} 1300 1300 0 0 {name=RG1
+model=ppolyf_u_1k_6p0
 spiceprefix=X
 W=1u
 L=20u
@@ -440,8 +440,8 @@ C {devices/lab_pin.sym} 900 1560 0 0 {name=p_M sig_type=std_logic lab=vss}
 N 880 1500 850 1500 {
 lab=vss}
 C {devices/lab_pin.sym} 850 1500 0 0 {name=p_B sig_type=std_logic lab=vss}
-C {symbols/ppolyf_u_1k.sym} 1300 1500 0 0 {name=RG0
-model=ppolyf_u_1k
+C {symbols/ppolyf_u_1k_6p0.sym} 1300 1500 0 0 {name=RG0
+model=ppolyf_u_1k_6p0
 spiceprefix=X
 W=1u
 L=20u

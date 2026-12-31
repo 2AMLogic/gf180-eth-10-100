@@ -180,6 +180,11 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   any voltage outside the thick-oxide screen. See the
   [shunt stress debug record](bias-gen/records/20261230-044700-b4e1d60-rtrim-shunts.md)
   for the thin-oxide crossing and the rerun with the 6 V shunts.
+  `bias-gen/replay_shunt.py --from-code N --to-code M` replays one direct code
+  step with 1 ps edges on the start-up bench's circuit (one local point), for
+  steps the bench's sequence does not take, such as selected to reset.
+  Collection rejects a live or archived unit unless its point and its staged
+  deck's model sections, temperature and supply match the resolved grid point.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the

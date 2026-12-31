@@ -71,11 +71,16 @@ RT_BITS, RT_LSB = 5, 437.5
 #: gate is high, so use 6 V oxide on all five bits. W keeps Ron small relative
 #: to the 437 ohm LSB at the low rail.
 RT_SW_W, RT_SW_L = "96u", "0.7u"
-#: A series resistor (ppolyf_u_1k, about 20 kohm) between each rtrim port and
+#: A series resistor (ppolyf_u_1k_6p0, about 20 kohm) between each rtrim port and
 #: its shunt gate. A standard cell switches a port in about 1 ns, and that edge
 #: couples through the shunt's overlap capacitance into the segment node and
 #: forward-biases the junction. The resistor and the gate set the edge at the
 #: gate inside the block, whatever drives the port. It carries no DC current.
+#: Both terminals reach the port's high level (3.63 V) and overshoot it on the
+#: coupled edge (3.75 V against the grounded substrate, PR #173 review), so it
+#: is the 6 V-area device, as the TX driver's RB is: layout draws it under
+#: Dualgate, and tb.json's +/-6 V screen on rg<k> covers it.
+RG_MODEL = "ppolyf_u_1k_6p0"
 RG_W, RG_L = "1u", "20u"
 #: The ppolyf_u model (sm141064.ngspice): rsh_ppolyf_u over (r_length - 2 r_dl)
 #: / (r_width - 2 r_dw) plus a 60 ohm/sq end at each terminal (l = 1u).
@@ -128,7 +133,7 @@ def rtrim_string(x: int, y: int) -> list[str]:
         lo = f"rt{k - 1}" if k else "vss"
         hi = f"rt{k}" if k < RT_BITS - 1 else f"rt{RT_BITS - 1}"
         out += res(f"RRT{k}", x, y, {"P": hi, "M": lo, "B": "vss"}, W=R_W, L=poly_length(RT_LSB * 2 ** k), m=1)
-        out += _res_1k(f"RG{k}", x + 400, y, f"rtrim{k}", f"rg{k}", W=RG_W, L=RG_L)
+        out += _res_1k(f"RG{k}", x + 400, y, f"rtrim{k}", f"rg{k}", W=RG_W, L=RG_L, model=RG_MODEL)
         out += tx.mos(tx.NMOS6, f"MNrt{k}", x + 200, y, {"G": f"rg{k}", "D": hi, "S": lo, "B": "vss"},
                       L=RT_SW_L, W=RT_SW_W, nf=1, m=1, model="nfet_06v0", spiceprefix="X")
         y += 200
@@ -183,10 +188,11 @@ def top_sheet() -> str:
     return "\n".join(out) + "\n"
 
 
-def _res_1k(name: str, x: int, y: int, p: str, m: str, W: str = RT_W, L: str = RT_L) -> list[str]:
-    """A ppolyf_u_1k (1 kohm / square) resistor, bulk at vss; the OTA tail's by default."""
+def _res_1k(name: str, x: int, y: int, p: str, m: str, W: str = RT_W, L: str = RT_L,
+            model: str = "ppolyf_u_1k") -> list[str]:
+    """A 1 kohm / square poly resistor, bulk at vss; the OTA tail's by default."""
     body = res(name, x, y, {"P": p, "M": m, "B": "vss"}, W=W, L=L, m=1)
-    body[0] = body[0].replace("symbols/ppolyf_u.sym", "symbols/ppolyf_u_1k.sym").replace("model=ppolyf_u\n", "model=ppolyf_u_1k\n")
+    body[0] = body[0].replace("symbols/ppolyf_u.sym", f"symbols/{model}.sym").replace("model=ppolyf_u\n", f"model={model}\n")
     return body
 
 
