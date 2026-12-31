@@ -39,7 +39,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import uuid
 from pathlib import Path
@@ -61,7 +60,6 @@ from measure.tx_grade import grade_trim, grade_unit, not_ready  # noqa: E402
 BUILD = HERE / "_build"
 STAGE = BUILD / "stage"
 RECORDS = HERE / "records"
-CAPACITY_WAIT_S = 600
 #: (per-unit timeout s, decks per fleet job). A job runs its decks in waves of
 #: POOL; the whole-job bound is stated, so klt does not take the serial sum. Few
 #: large jobs: a launch per 9 decks ran into the fleet's instance cap.
@@ -217,16 +215,14 @@ def submit(group: str, resume: bool, only: tuple[str, ...] | None = None) -> int
     run = BUILD / launch["run"]
     run.mkdir(parents=True, exist_ok=True)
     launch_path.write_text(json.dumps(launch) + "\n")
-    cmd = ["klt", "sim", str(request), "--backend", "batch",
-           "--wait-for-capacity", str(CAPACITY_WAIT_S), "--max-units-per-job", str(GROUPS[group][1]),
-           "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS),
-           "--format", "json", "-o", str(run / "out"), "--report-out", str(run / "report.json"),
-           *(["--resume"] if resume else [])]
-    with open(run / "transcript.log", "a") as fh:
-        done = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=fh, text=True, cwd=REPO, check=False)
-    (run / "stdout.json").write_text(done.stdout)
-    print(f"klt sim {group}{' (' + ', '.join(only) + ')' if only else ''} exit {done.returncode}; {run}")
-    return done.returncode
+    code, _ = batch.run_fleet(
+        request, REPO, outdir=run / "out", report_path=run / "report.json",
+        transcript=run / "transcript.log", stdout_path=run / "stdout.json",
+        job_flags=("--max-units-per-job", str(GROUPS[group][1]), "--max-concurrent-jobs", str(MAX_CONCURRENT_JOBS),
+                   *(["--resume"] if resume else [])),
+        append=True, announce=False)
+    print(f"klt sim {group}{' (' + ', '.join(only) + ')' if only else ''} exit {code}; {run}")
+    return code
 
 
 def current_launch(group: str) -> tuple[dict, Path]:

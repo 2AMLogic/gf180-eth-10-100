@@ -120,7 +120,7 @@ def test_only_request_cuts_a_group_to_the_named_experiments(tmp_path):
 @pytest.mark.parametrize("only", ["", ",", "bias-gen-dead,bias-tx-trim", "bias-gen-op,"])
 def test_a_bad_selection_is_refused_before_anything_is_launched(tmp_path, monkeypatch, only):
     fake_stage(tmp_path, monkeypatch)
-    monkeypatch.setattr(campaign.subprocess, "run", lambda *a, **k: pytest.fail("submitted"))
+    monkeypatch.setattr(campaign.batch.subprocess, "run", lambda *a, **k: pytest.fail("submitted"))
     monkeypatch.setattr(sys, "argv", ["campaign.py", "submit", "bias", "--only", only])
     with pytest.raises(SystemExit):
         campaign.main()
@@ -163,7 +163,7 @@ def fake_fleet(cmd, **_):
                                                     "result": unit}))
         units.append(unit)
     report.write_text(json.dumps({"units": units}))
-    return campaign.subprocess.CompletedProcess(cmd, 0, "")
+    return campaign.batch.subprocess.CompletedProcess(cmd, 0, "")
 
 
 def measured() -> list[str]:
@@ -172,7 +172,7 @@ def measured() -> list[str]:
 
 def test_a_second_selection_does_not_collect_the_first_ones_outputs(tmp_path, monkeypatch):
     fake_stage(tmp_path, monkeypatch)
-    monkeypatch.setattr(campaign.subprocess, "run", fake_fleet)
+    monkeypatch.setattr(campaign.batch.subprocess, "run", fake_fleet)
     campaign.submit("bias", False, ("bias-gen-op",))
     assert measured() == ["bias-gen-op_tt"]
     with pytest.raises(SystemExit, match="refusing --resume"):
@@ -186,18 +186,18 @@ def test_overlapping_launches_keep_their_own_outputs(tmp_path, monkeypatch):
     fake_stage(tmp_path, monkeypatch)
 
     def overlapped(cmd, **kw):
-        monkeypatch.setattr(campaign.subprocess, "run", fake_fleet)
+        monkeypatch.setattr(campaign.batch.subprocess, "run", fake_fleet)
         campaign.submit("bias", False, ("bias-gen-dead",))
         return fake_fleet(cmd, **kw)
 
-    monkeypatch.setattr(campaign.subprocess, "run", overlapped)
+    monkeypatch.setattr(campaign.batch.subprocess, "run", overlapped)
     campaign.submit("bias", False, ("bias-gen-op",))
     assert measured() == ["bias-gen-dead_tt"]
 
 
 def test_a_report_naming_an_unselected_unit_is_not_read(tmp_path, monkeypatch):
     fake_stage(tmp_path, monkeypatch)
-    monkeypatch.setattr(campaign.subprocess, "run", fake_fleet)
+    monkeypatch.setattr(campaign.batch.subprocess, "run", fake_fleet)
     campaign.submit("bias", False, ("bias-gen-op",))
     path = run_dir(tmp_path) / "report.json"
     report = json.loads(path.read_text())
@@ -208,17 +208,40 @@ def test_a_report_naming_an_unselected_unit_is_not_read(tmp_path, monkeypatch):
 
 def test_a_resume_reads_and_writes_the_launch_it_resumes(tmp_path, monkeypatch):
     fake_stage(tmp_path, monkeypatch)
-    monkeypatch.setattr(campaign.subprocess, "run", fake_fleet)
+    monkeypatch.setattr(campaign.batch.subprocess, "run", fake_fleet)
     campaign.submit("bias", False, ("bias-gen-op",))
     first = run_dir(tmp_path)
     campaign.submit("bias", True, ("bias-gen-op",))
     assert run_dir(tmp_path) == first and measured() == ["bias-gen-op_tt"]
 
 
+@pytest.mark.parametrize("code", (0, 4))
+def test_submit_passes_its_job_flags_appends_the_transcript_and_names_the_run(tmp_path, monkeypatch, capsys, code):
+    """A refused launch leaves no report; the line and the exit code still come back."""
+    fake_stage(tmp_path, monkeypatch)
+    commands = []
+
+    def run(cmd, **kwargs):
+        commands.append(cmd)
+        kwargs["stderr"].write(f"launch {len(commands)}\n")
+        return campaign.batch.subprocess.CompletedProcess(cmd, code, "out")
+
+    monkeypatch.setattr(campaign.batch.subprocess, "run", run)
+    assert campaign.submit("bias", False, ("bias-gen-op",)) == code
+    folder = run_dir(tmp_path)
+    assert capsys.readouterr().out == f"klt sim bias (bias-gen-op) exit {code}; {folder}\n"
+    assert campaign.submit("bias", True, ("bias-gen-op",)) == code
+    flags = ["--backend", "batch", "--wait-for-capacity", "600", "--max-units-per-job", "54", "--max-concurrent-jobs", "6"]
+    assert commands[0][3:11] == commands[1][3:11] == flags
+    assert "--resume" not in commands[0] and "--resume" in commands[1]
+    assert (folder / "transcript.log").read_text() == "launch 1\nlaunch 2\n"
+    assert (folder / "stdout.json").read_text() == "out"
+
+
 def test_a_netlist_swapped_in_the_stage_is_not_accepted_under_the_checkouts_hash(tmp_path, monkeypatch):
     fake_stage(tmp_path, monkeypatch)
     (tmp_path / "stage" / "dut.spice").write_text("* a different dut\n")
-    monkeypatch.setattr(campaign.subprocess, "run", fake_fleet)
+    monkeypatch.setattr(campaign.batch.subprocess, "run", fake_fleet)
     campaign.submit("bias", False, ("bias-gen-op",))
     assert measured() == []
 
@@ -231,7 +254,7 @@ def run_dir(tmp_path) -> Path:
                                     "RUN/out/bias-gen-op_tt/scalars.txt", "RUN/out/bias-gen-op_tt/unit.json"])
 def test_a_unit_that_no_longer_matches_what_was_submitted_is_not_read(tmp_path, monkeypatch, change):
     fake_stage(tmp_path, monkeypatch)
-    monkeypatch.setattr(campaign.subprocess, "run", fake_fleet)
+    monkeypatch.setattr(campaign.batch.subprocess, "run", fake_fleet)
     campaign.submit("bias", False, ("bias-gen-op",))
     assert measured() == ["bias-gen-op_tt"]
     (tmp_path / change.replace("RUN", run_dir(tmp_path).name)).write_text("m_i100_m100 = 9.0e-03\n")
