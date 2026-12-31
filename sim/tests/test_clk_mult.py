@@ -1234,17 +1234,8 @@ def test_a_transient_that_stops_after_the_step_keeps_the_readings_before_it(tmp_
     assert unit["status"] == "failed" and not unit["measurements"] and "|" not in campaign.unit_verdict(unit)
     assert "simulator diagnostic" in unit["message"]
     # a jitter deck keeps nothing unless the whole capture ran
-    (streams / "stdout.bin").write_text("m_jit8_pp = 1e-11\nm_n_tj = 2048\n")
     (streams / "stderr.bin").write_text("doAnalyses: TRAN:  Timestep too small; time = 2.0e-05, timestep = 1e-22\n")
     jit = next(u for u in index if index[u]["group"] == "jitter")
-    (worker / jit).mkdir(parents=True)
-    (worker / jit / "stdout.bin").write_text((streams / "stdout.bin").read_text())
-    (worker / jit / "stderr.bin").write_text((streams / "stderr.bin").read_text())
-    fleet["units"].append({"id": jit, "status": "pass", "exit_code": 0})
-    (attempt / "report.json").write_text(json.dumps(fleet))
-    monkeypatch.setattr(campaign, "read_submit", lambda group: {**campaign.read_submit(group), "attempt": attempt.name}
-                        if group == "lock" else {**campaign.read_submit(group), "attempt": attempt.name})
-    units = {u["id"]: u for u in fleet["units"] if u["id"] == jit}
     assert campaign.aborted([(streams / "stderr.bin").read_text()]) == 2.0e-05
     assert campaign.aborted(["nothing here"]) is None
     assert campaign.complete_before(2.0e-05, {**index[jit]}) == () and campaign.complete_before(None, {**index[uid]}) == ()
