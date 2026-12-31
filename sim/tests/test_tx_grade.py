@@ -99,8 +99,10 @@ def scheduled_traces(bias: str, pulse: float) -> dict[str, str]:
     levels = [2.5, -2.5] * 32 + [0.0] * 9 + [pulse] * 2 + [0.0] * 10
     t = [i * 1e-9 for i in range(len(levels) * 50 + 1)]
     ten = wrdata([0.0] + [start + x for x in t[1:]], two_level(t, levels, 50e-9))
-    mlt = [line.split() for line in mlt3_trace(p_level=0.95 if pulse != 2.5 else None).splitlines()]
-    return {"10baset": ten, "mlt3": wrdata([start + float(x) for x, _ in mlt], [float(v) for _, v in mlt])}
+    symbols = [level for level, length in tx_grade.MLT3_RUNS for _ in range(length)]
+    volts = {-1: -1.0, 0: 0.0, 1: 0.95 if pulse != 2.5 else 1.0}
+    times, values = render(level_stream(symbols, ui=UI, edge_total=5e-9, tail=4e-9, volts=volts), DT)
+    return {"10baset": ten, "mlt3": wrdata([start + x for x in times], values)}
 
 
 def ladder(mode: str, a=0.6, b=0.0127) -> tuple[list[float], list[float]]:
@@ -181,13 +183,40 @@ def test_first_emission_is_graded_from_the_bench_schedule_of_each_bias(tmp_path)
     halfbit = 50e-9
     levels = [0.0] * 104 + [1.8] + [-2.5, 2.5] * 31 + [-2.5] + [0.0] * 10 + [2.5] * 2 + [0.0] * 10
     t = [i * 1e-9 for i in range(int(len(levels) * halfbit / 1e-9) + 1)]
-    m = {"ready10_min_error": 0.0, "ready10_max_error": 0.0, "ready10_late": 6e-3}
+    m = {"ready10_min_error": 0.0, "ready10_max_error": 0.0, "ready10_late": 6e-3,
+         "mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3}
     unit = write_unit(tmp_path / "weak", m, wrdata([x + 40e-9 for x in t], two_level(t, levels, halfbit)))
     result = tx_grade.grade_unit("10baset", unit, m, bias="real")
     assert result["first_emission"] == {"t": pytest.approx(5.265e-6), "peak": pytest.approx(1.8), "in_window": False}
     assert any("boundary half-bit 1.8 V" in f for f in result["row14"]["failures"])
     unready = tx_grade.grade_unit("10baset", unit, {**m, "ready10_max_error": 0.2}, bias="real")
     assert any("reference not ready" in f for f in unready["row14"]["failures"])
+
+
+@pytest.mark.parametrize(("bench", "mode", "row", "expected_mode_source"), [
+    ("mlt3", "100", "row9", "PWL(0 {vdd_val} {(5199-speed_wait_ns)*1e-9} {vdd_val} {(5200-speed_wait_ns)*1e-9} 0)"),
+    ("10baset", "10", "row14", "PWL(0 0 {(5199-speed_wait_ns)*1e-9} 0 {(5200-speed_wait_ns)*1e-9} {vdd_val})"),
+])
+def test_held_speed_change_checks_first_emission_and_inhibit(tmp_path, bench, mode, row, expected_mode_source):
+    folder = SIM / f"bias-tx-{bench}" / "testbench"
+    assert json.loads((folder / "tb.json").read_text())["params"]["speed_wait_ns"] == 2100
+    assert f"Vmode mode10 0 {expected_mode_source}" in (folder / f"bias_tx_{bench}.spice").read_text()
+    measurements = {f"ready{mode}_min_error": 0, f"ready{mode}_max_error": 0, f"ready{mode}_late": 2e-3,
+                    "mdi_dis_pos": 0.01, "mdi_dis_neg": -0.01}
+    trace = scheduled_traces("real", 2.5)[bench]
+    unit = write_unit(tmp_path / bench, measurements, trace)
+    good = tx_grade.grade_unit(bench, unit, measurements, bias="real")
+    assert good[row]["passed"], good[row]["failures"]
+    assert good["first_emission"]["in_window"]
+    premature = tx_grade.grade_unit(bench, unit, {**measurements, "mdi_dis_neg": -0.02}, bias="real")
+    assert not premature[row]["passed"] and "TX inhibited" in premature[row]["failures"][-1]
+    if bench == "mlt3":
+        data = [tuple(map(float, line.split())) for line in trace.splitlines()]
+        weak = wrdata([t for t, _ in data], [0.2 * v if 5.27e-6 <= t <= 5.307e-6 else v for t, v in data])
+        (unit / "mdi.txt").write_text(weak)
+        bad = tx_grade.grade_unit(bench, unit, measurements, bias="real")
+        assert not bad[row]["passed"]
+        assert bad["first_emission"] is None or not bad["first_emission"]["in_window"]
 
 
 def test_a_trim_unit_is_graded_in_both_modes_with_the_provisioning_guard_band():
@@ -249,7 +278,9 @@ def record_fleet_run(bias, group: str) -> None:
             "key": {"deck": f"{tree.name}.spice", "deck_sha256": digest, "includes": staged[tree.name]["includes"]},
             "output_sha256": {p.name: bias.file_sha256(p) for p in tree.iterdir() if p.suffix == ".txt"}, "result": unit}))
         units.append(unit)
-    (run / "report.json").write_text(json.dumps({"units": units}))
+    stamp = json.loads(request.read_text())["models"]["pdk_expect"]["stamp_sha256"]  # as require_pdk_match holds it
+    worker = {"worker_environment": {"pdk": {"stamp_sha256": stamp}}}
+    (run / "report.json").write_text(json.dumps({"units": units, "environment": {"remote": worker}}))
 
 
 def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absent(tmp_path, monkeypatch):
@@ -268,20 +299,31 @@ def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absen
     bias = campaign(scratch / "sim", "bias-gen")
     bias.stage(None)
     units = json.loads((bias.BUILD / "units.json").read_text())
-    assert len(units) == 81 * 4 + 81 * 2 + 10
+    assert len(units) == 81 * 4 + 81 * 2 + 81 * 2 + 108 + 8
     point = bias.typ_point()
     trims = {"bias-tx-trim": sweep(), "tx-driver-trim": sweep(0.6, 0.0140)}
     ready = {f"ready{mode}_{name}": value for mode in ("100", "10")
              for name, value in (("min_error", 0.0), ("max_error", 0.0), ("late", 2e-3))}
     trims["bias-tx-trim"] |= ready
     for experiment, measurements in trims.items():
-        write_unit(bias.BUILD / "run-trim" / "out" / f"{experiment}_{point.corner_id}", measurements)
+        write_unit(bias.BUILD / "run-trim" / "out" / f"{experiment}_{point.corner_id}",
+                   {**measurements, "transient_end": bias.stop_time_s(experiment)})
     real, ideal = scheduled_traces("real", 2.1), scheduled_traces("ideal", 2.5)
     traffic = {"bias-tx-mlt3": real["mlt3"], "tx-driver-mlt3": ideal["mlt3"],
                "bias-tx-10baset": real["10baset"], "tx-driver-10baset": ideal["10baset"]}
     for experiment, trace in traffic.items():
-        write_unit(bias.BUILD / "run-typ" / "out" / f"{experiment}_{point.corner_id}", {"mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3, **ready}, trace)
-    for group in ("trim", "typ"):
+        run = "run-traffic" if experiment.startswith("bias-") else "run-typ"
+        stop = bias.stop_time_s(experiment)
+        last_t, last_v = map(float, trace.splitlines()[-1].split())
+        assert last_t <= stop
+        if last_t < stop:  # idle to the requested end
+            trace += wrdata([stop], [last_v])
+        write_unit(bias.BUILD / run / "out" / f"{experiment}_{point.corner_id}",
+                   {"mdi_dis_pos": 1e-3, "mdi_dis_neg": -2e-3, "transient_end": stop, **ready}, trace)
+    # the reference calibration: the sweep selects the staged code (0), without which no real-bias sweep counts
+    op = {f"{name}_{c}": 2.4e-3 + 1e-5 * c for name in ("r100", "rrx") for c in range(32)}
+    write_unit(bias.BUILD / "run-bias" / "out" / f"bias-gen-op_{point.corner_id}", op)
+    for group in ("bias", "trim", "typ", "traffic"):
         record_fleet_run(bias, group)
     graded = bias.load_units()
     limits = tw.LimitsTrim.load()
@@ -292,8 +334,27 @@ def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absen
     assert {v["code"] for v in graded[f"tx-driver-trim_{point.corner_id}"]["trim"].values()} == {29}
     assert [graded[f"{e}_{point.corner_id}"]["row11"]["passed"] for e in ("bias-tx-mlt3", "tx-driver-mlt3")] == [False, True]
     assert [graded[f"{e}_{point.corner_id}"]["row14"]["passed"] for e in ("bias-tx-10baset", "tx-driver-10baset")] == [False, True]
-    assert graded[f"bias-gen-op_{point.corner_id}"]["status"] == "missing"
+    assert graded[f"bias-gen-op_{point.corner_id}"]["rtrim_sweep"]["code"] == 0
     assert bias.collect("graded with the TX campaign script absent") == 0
+
+    # a run cut short of its requested end is recorded against its unit and not counted
+    uid = f"bias-tx-10baset_{point.corner_id}"
+    tree = bias.BUILD / "run-traffic" / "out" / uid
+    whole = (tree / "mdi.txt").read_text().splitlines(keepends=True)
+    scalars = (tree / "scalars.txt").read_text()
+    stop = bias.stop_time_s("bias-tx-10baset")
+    for cut, end, why in ((9.1e-6, 9.1e-6, "transient stopped"), (6.0e-6, 6.0e-6, "transient stopped"),
+                          (9.1e-6, stop, "MDI waveform stopped"), (6.0e-6, stop, "MDI waveform stopped")):
+        (tree / "mdi.txt").write_text("".join(x for x in whole if float(x.split()[0]) <= cut))
+        (tree / "scalars.txt").write_text(scalars.replace(f"m_transient_end = {stop!r}", f"m_transient_end = {end!r}"))
+        record_fleet_run(bias, "traffic")
+        cut_units = bias.load_units()
+        assert why in cut_units[uid]["traffic_error"] and "row14" not in cut_units[uid]
+        assert "row11" in cut_units[f"bias-tx-mlt3_{point.corner_id}"]
+        codes = bias.codes_of(cut_units)
+        lines = bias.traffic_lines(cut_units, codes, bias.traffic_reference_codes(cut_units))
+        assert "| 10baset | tt | row14 | 0 / 0 | none |" in lines
+        assert any(x.startswith(f"- Traffic unit not graded, {bias.cid(cut_units[uid])} ") for x in lines)
     (record,) = bias.RECORDS.glob("*.json")
     assert json.loads(record.read_text())["codes"] == {"real": {point.corner.name: {"100": 31, "10": 31}},
                                                        "ideal": {point.corner.name: {"100": 29, "10": 29}}}

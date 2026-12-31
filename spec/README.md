@@ -22,6 +22,18 @@
   buffers), states its bandwidth and damping at both oscillator gain
   extremes, its lock criterion and the method that measures the
   multiplier's part of row 13's jitter.
+  [`DR-0006-tx-current-reference-trim.md`](decision-records/DR-0006-tx-current-reference-trim.md)
+  trims the bias generator's reference resistor on chip with a 5-bit code
+  per calibrated unit to bring the TX amplitude ladder of row 10 within its
+  limits with the block's own reference. Measured so far on the thick-oxide
+  shunt netlist (`bias_gen.spice` sha256 `04669181`, record
+  `20261231-082830-7f80942`): reference calibration over
+  M81, and 162 of 162 real-bias row 10 point-modes at the calibrated codes,
+  all passed (schematic, no mismatch). Loaded RX is complete at `ff` and
+  partial at `ss`; rows 9 and 14 and mismatch qualification are pending.
+  Provisioning, reset behaviour and what is still open are recorded there
+  (proposed). The bias netlist has since gained a series resistor at each
+  shunt gate; those fleet results have to be re-collected on it.
 
 A decision record is required whenever a value or approach in the target
 table is set, changed or scoped. A ratified record is never rewritten or

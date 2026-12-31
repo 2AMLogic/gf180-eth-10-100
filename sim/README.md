@@ -70,8 +70,13 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   and are graded by `measure/tx_grade.py` (which measures with
   `measure/tx_waveform.py`); `limits/tx_10baset.json` (row
   14: half-bit and link-pulse sampling) and `limits/tx_trim.json` (row 10:
-  monotonicity, range, step) hold those thresholds. Every record says that
-  the reference currents are ideal and the evidence is schematic.
+  monotonicity, range, step) hold those thresholds. The `*_real` twins use
+  the bias generator. Pass the same `--rcodes sim/bias-gen/_build/rcodes.json`
+  to both sweep and traffic stages so each process case holds its calibrated
+  reference across M45. The real-bias coverage count requires the calibration
+  to match the staged bias and bandgap netlists, the code in the deck and the
+  fleet worker's PDK stamp. Plain code maps and stale calibrations stage
+  diagnostic runs. Ideal benches run independently of this file.
 - `tx-edge-10baset/` — the row 15 edge and jitter bench (issue #133): the
   pattern is the 10BASE-T encoder's own output. `stimulus.py` runs
   `rtl/eth_10baset.v` (and, for a fast link pulse, `rtl/eth_autoneg.v`) in
@@ -107,24 +112,79 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   (`squelch_tb.v`) at ten clock phases, and `record.py` writes the record.
 - `bias-gen/` — the bias generator (issue #65): `gen_benches.py` authors the
   generator benches `bias-gen-{op,startup,dead,eq}/` (currents and loop gain,
-  supply ramp and mode switch, release from the zero-current state, forced-vfb
+  supply ramp at reference code 0, the code committed at 200 us, then the mode switch, release from the zero-current state, forced-vfb
   equilibrium sweep), the TX benches with the real generator
   (`bias-tx-{trim,mlt3,10baset}/`) and the RX dc/ac and terminal benches with it
   and against the frozen ideal-source netlist (`bias-rx-*/`). `campaign.py`
-  (`stage`, `submit bias|trim|typ [--only bench,...]`, `collect`, `local`)
-  runs them over M81 (the `m81` corner set) on the batch fleet and writes the
-  record under `bias-gen/records/`; `--only` launches the named benches of a
-  group alone and the record counts the rest as not run. Each launch writes its
-  own output directory, and `collect` reads a unit only from the group's latest
-  one, with a passing report and receipt that match the staged deck and the
-  netlists captured at `stage`, values from the hashed `scalars.txt` output, and
-  quotes the library's sheet resistance only when its stamp is the fleet
-  worker's. Its TX trim and
+  (`stage [--codes] [--rcodes]`, `submit bias|trim|traffic|typ|rx [--only
+  bench,...]`, `rcodes`, `codes`, `collect`, `local`) runs them over M81 (the
+  `m81` corner set) on the batch fleet and writes the record under
+  `bias-gen/records/`; `--only` launches the named benches of a group alone
+  and the record counts the rest as not run. The generator's reference trim
+  (issue #155, DR-0006) is provisioned per unit (spec section 6.3). This
+  campaign has no mismatch, so its unit is the process case: the op bench runs all
+  32 reference codes as operating points beside its two mode points, `rcodes`
+  reads the 27 C / 3.30 V one of each case into `_build/rcodes.json`.
+  Verified fleet sweeps bind the export to the bias and bandgap netlists
+  and the worker's PDK stamp. `stage --rcodes` requires all nine codes and
+  holds each over its grid.
+  Omit the file for the initial calibration at reset code 0. After exporting
+  the codes and restaging, submit `bias --only bias-gen-op`, `trim` and `rx`
+  against that stage to collect their results in one record. Stage the
+  `traffic` group with the amplitude codes from `codes` and the reference
+  codes from `rcodes`. The report counts fleet traffic toward held-code
+  coverage when both settings match the nominal sweeps for that process case.
+  Each real-bias traffic deck changes from the opposite speed with all
+  three codes held and drives its first MDI data after the candidate
+  `speed_wait_ns` interval (2100 ns by default). The grader checks the first
+  loaded-MDI emission, the pre-enable reference and the inhibited MDI.
+  Use `collect --also DIR`, `codes --also DIR` or `rcodes --also DIR`
+  (repeatable) to combine separately staged builds. All planned units
+  contribute to the totals, and an unavailable or incomplete result
+  leaves a complete earlier measurement in place. Each live build is
+  verified against its own decks and receipts. The same commands accept
+  `--from-record FILE` to carry forward verified results from an archived
+  JSON record pinned to the same netlists. A carried unit must match the
+  resolved model sections, temperature and supply for its grid point, and
+  the bench manifest, fragment and subcircuits at the record's commit.
+  Traffic also requires matching grading code and limits. The current stage
+  supplies the plan when an archived unit is rejected, and the record keeps
+  the rejection reason. Changed trim grading inputs regrade saved sweeps.
+  New records preserve the captured scalar precision. When replaying an
+  older sweep rounded to five significant digits, collection verifies that
+  the available precision establishes the trim screen and code for each mode.
+  Fleet units on the campaign's PDK stamp (the staged `bias.request.json`,
+  else this host's PDK) supply codes and counts. When comparing transient recovery
+  with DC, collection requires the same PVT, bias and load netlists, worker
+  PDK and applied reference code. DC sweep values supply the mode-100
+  comparisons when the separate operating points used another code.
+  The `rx` group compares the loaded front end against ideal current sources
+  at all nine temperature/supply points each at `ff` and `ss`. It records
+  tail currents, common mode, gain and slicer thresholds, plus terminal
+  excursions in both modes from completed transients.
+  Each launch writes its own output directory, and `collect` reads a unit only
+  from the group's latest one, with a passing report and receipt that match
+  the staged deck and the netlists captured at `stage`. It reads values from
+  the hashed `scalars.txt` output and quotes the library's sheet resistance
+  only when its stamp is the fleet worker's. Its TX trim and
   traffic units are graded by `measure/tx_grade.py`, the TX line driver
   campaign's grader, imported as a module; the bias campaign does not load that
   campaign's script. The record's resistor table (`RREF = ratio x vfb / I_out`
   per corner) attributes the generator's current spread to the library's
-  resistor sections (issue #132).
+  resistor sections (issue #132), and its reference-trim table the sweep,
+  code and held current of each process case beside the row 10 verdicts with
+  the real and the ideal bias (issue #155).
+  The start-up bench records signed gate, drain and junction voltage
+  extrema for all five reference-trim shunts through the ramp, speed
+  changes and recommits. Collection requires a full transient and reports
+  any voltage outside the thick-oxide screen. See the
+  [shunt stress debug record](bias-gen/records/20261230-044700-b4e1d60-rtrim-shunts.md)
+  for the thin-oxide crossing and the rerun with the 6 V shunts.
+  `bias-gen/replay_shunt.py --from-code N --to-code M` replays one direct code
+  step with 1 ps edges on the start-up bench's circuit (one local point), for
+  steps the bench's sequence does not take, such as selected to reset.
+  Collection rejects a live or archived unit unless its point and its staged
+  deck's model sections, temperature and supply match the resolved grid point.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the

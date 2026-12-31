@@ -1,6 +1,6 @@
 {
   "name": "bias_gen_startup",
-  "description": "Bias generator start-up from a 10 us supply ramp, then 100 to 10 mode at 400 us (issue #65).",
+  "description": "Bias generator start-up from a 10 us supply ramp at reference code 0. The code is committed at 200 us. The bench enters 10BASE-T at 400 us and recommits to 31 and 0, then returns to 100BASE-TX at 800 us and recommits to 31, 0, 31. Signed shunt terminal voltages cover the whole waveform (issues #65, #155).",
   "claim": "None. Schematic-level evidence for the bias generator (issue #65; DR-0001 D12); the spec is `proposed`. Scores no row (spec section 2.3).",
   "netlist": "bias_gen_startup.spice",
   "subckts": [
@@ -20,25 +20,156 @@
   "corners": [
     "m81"
   ],
-  "params": {},
+  "params": {
+    "rtrim": 0
+  },
   "analyses": [
-    "tran 0.1u 500u",
+    "set measdgt=9",
+    "tran 0.1u 1200u",
+    "let rts = v(rt0)+v(rt1)+v(rt2)+v(rt3)+v(rt4)",
+    "meas tran rtpre max rts from=0 to=199.9u",
+    "meas tran f0 find i(vi100) at=199u",
+    "meas tran f0rx find i(virx) at=199u",
     "meas tran f100 find i(vi100) at=399u",
     "meas tran frx find i(virx) at=399u",
     "meas tran f10 find i(vi10) at=499u",
     "let a = i(vi100)",
     "let b = i(virx)",
     "let c = i(vi10)",
-    "meas tran pk100 max a",
-    "meas tran pkrx max b",
-    "meas tran pk10 max c",
-    "meas tran pkfb max v(xb.vfb)",
-    "let e100 = abs(a-f100)-0.01*f100",
-    "let erx = abs(b-frx)-0.01*frx",
+    "meas tran pk100 max a from=0 to=500u",
+    "meas tran pkrx max b from=0 to=500u",
+    "meas tran pk10 max c from=0 to=500u",
+    "meas tran pkfb max v(xb.vfb) from=0 to=500u",
+    "let e0 = abs(a-f0)-0.01*f0",
+    "let e0rx = abs(b-f0rx)-0.01*f0rx",
     "let e10 = abs(c-f10)-0.01*f10",
-    "meas tran t100 when e100=0 cross=last from=0 to=399u",
-    "meas tran trx when erx=0 cross=last from=0 to=399u",
-    "meas tran t10 when e10=0 cross=last from=400u to=500u"
+    "meas tran t100 when e0=0 cross=last from=0 to=199u",
+    "meas tran trx when e0rx=0 cross=last from=0 to=199u",
+    "let oc = (time lt 200u) + (time ge 200u)*(abs(a-f100)-0.01*f100)",
+    "let ocrx = (time lt 200u) + (time ge 200u)*(abs(b-frx)-0.01*frx)",
+    "meas tran tc100 when oc=0 cross=last from=0 to=399u",
+    "meas tran tcrx when ocrx=0 cross=last from=0 to=399u",
+    "meas tran t10 when e10=0 cross=last from=400u to=499u",
+    "meas tran rf0 find i(vi10) at=599u",
+    "let o0 = (time lt 500u) + (time ge 500u)*(abs(c-rf0)-0.01*rf0)",
+    "meas tran rc0 when o0=0 cross=last from=0 to=599u",
+    "meas tran rp0 max c from=500u to=599u",
+    "meas tran rn0 min c from=500u to=599u",
+    "meas tran vp0 max v(xb.vfb) from=500u to=599u",
+    "meas tran rf1 find i(vi10) at=799u",
+    "let o1 = (time lt 600u) + (time ge 600u)*(abs(c-rf1)-0.01*rf1)",
+    "meas tran rc1 when o1=0 cross=last from=0 to=799u",
+    "meas tran rp1 max c from=600u to=799u",
+    "meas tran rn1 min c from=600u to=799u",
+    "meas tran vp1 max v(xb.vfb) from=600u to=799u",
+    "meas tran rf2 find i(vi100) at=999u",
+    "let o2 = (time lt 900u) + (time ge 900u)*(abs(a-rf2)-0.01*rf2)",
+    "meas tran rc2 when o2=0 cross=last from=0 to=999u",
+    "meas tran rp2 max a from=900u to=999u",
+    "meas tran rn2 min a from=900u to=999u",
+    "meas tran vp2 max v(xb.vfb) from=900u to=999u",
+    "meas tran rf3 find i(vi100) at=1099u",
+    "let o3 = (time lt 1000u) + (time ge 1000u)*(abs(a-rf3)-0.01*rf3)",
+    "meas tran rc3 when o3=0 cross=last from=0 to=1099u",
+    "meas tran rp3 max a from=1000u to=1099u",
+    "meas tran rn3 min a from=1000u to=1099u",
+    "meas tran vp3 max v(xb.vfb) from=1000u to=1099u",
+    "meas tran rf4 find i(vi100) at=1199u",
+    "let o4 = (time lt 1100u) + (time ge 1100u)*(abs(a-rf4)-0.01*rf4)",
+    "meas tran rc4 when o4=0 cross=last from=0 to=1199u",
+    "meas tran rp4 max a from=1100u to=1199u",
+    "meas tran rn4 min a from=1100u to=1199u",
+    "meas tran vp4 max v(xb.vfb) from=1100u to=1199u",
+    "let rt0_vgs = v(xb.rg0)-(0*time)",
+    "meas tran rt0_vgs_min min rt0_vgs",
+    "meas tran rt0_vgs_max max rt0_vgs",
+    "let rt0_vgd = v(xb.rg0)-v(xb.rt0)",
+    "meas tran rt0_vgd_min min rt0_vgd",
+    "meas tran rt0_vgd_max max rt0_vgd",
+    "let rt0_vgb = v(xb.rg0)-(0*time)",
+    "meas tran rt0_vgb_min min rt0_vgb",
+    "meas tran rt0_vgb_max max rt0_vgb",
+    "let rt0_vds = v(xb.rt0)-(0*time)",
+    "meas tran rt0_vds_min min rt0_vds",
+    "meas tran rt0_vds_max max rt0_vds",
+    "let rt0_vdb = v(xb.rt0)-(0*time)",
+    "meas tran rt0_vdb_min min rt0_vdb",
+    "meas tran rt0_vdb_max max rt0_vdb",
+    "let rt0_vsb = (0*time)-(0*time)",
+    "meas tran rt0_vsb_min min rt0_vsb",
+    "meas tran rt0_vsb_max max rt0_vsb",
+    "let rt1_vgs = v(xb.rg1)-v(xb.rt0)",
+    "meas tran rt1_vgs_min min rt1_vgs",
+    "meas tran rt1_vgs_max max rt1_vgs",
+    "let rt1_vgd = v(xb.rg1)-v(xb.rt1)",
+    "meas tran rt1_vgd_min min rt1_vgd",
+    "meas tran rt1_vgd_max max rt1_vgd",
+    "let rt1_vgb = v(xb.rg1)-(0*time)",
+    "meas tran rt1_vgb_min min rt1_vgb",
+    "meas tran rt1_vgb_max max rt1_vgb",
+    "let rt1_vds = v(xb.rt1)-v(xb.rt0)",
+    "meas tran rt1_vds_min min rt1_vds",
+    "meas tran rt1_vds_max max rt1_vds",
+    "let rt1_vdb = v(xb.rt1)-(0*time)",
+    "meas tran rt1_vdb_min min rt1_vdb",
+    "meas tran rt1_vdb_max max rt1_vdb",
+    "let rt1_vsb = v(xb.rt0)-(0*time)",
+    "meas tran rt1_vsb_min min rt1_vsb",
+    "meas tran rt1_vsb_max max rt1_vsb",
+    "let rt2_vgs = v(xb.rg2)-v(xb.rt1)",
+    "meas tran rt2_vgs_min min rt2_vgs",
+    "meas tran rt2_vgs_max max rt2_vgs",
+    "let rt2_vgd = v(xb.rg2)-v(xb.rt2)",
+    "meas tran rt2_vgd_min min rt2_vgd",
+    "meas tran rt2_vgd_max max rt2_vgd",
+    "let rt2_vgb = v(xb.rg2)-(0*time)",
+    "meas tran rt2_vgb_min min rt2_vgb",
+    "meas tran rt2_vgb_max max rt2_vgb",
+    "let rt2_vds = v(xb.rt2)-v(xb.rt1)",
+    "meas tran rt2_vds_min min rt2_vds",
+    "meas tran rt2_vds_max max rt2_vds",
+    "let rt2_vdb = v(xb.rt2)-(0*time)",
+    "meas tran rt2_vdb_min min rt2_vdb",
+    "meas tran rt2_vdb_max max rt2_vdb",
+    "let rt2_vsb = v(xb.rt1)-(0*time)",
+    "meas tran rt2_vsb_min min rt2_vsb",
+    "meas tran rt2_vsb_max max rt2_vsb",
+    "let rt3_vgs = v(xb.rg3)-v(xb.rt2)",
+    "meas tran rt3_vgs_min min rt3_vgs",
+    "meas tran rt3_vgs_max max rt3_vgs",
+    "let rt3_vgd = v(xb.rg3)-v(xb.rt3)",
+    "meas tran rt3_vgd_min min rt3_vgd",
+    "meas tran rt3_vgd_max max rt3_vgd",
+    "let rt3_vgb = v(xb.rg3)-(0*time)",
+    "meas tran rt3_vgb_min min rt3_vgb",
+    "meas tran rt3_vgb_max max rt3_vgb",
+    "let rt3_vds = v(xb.rt3)-v(xb.rt2)",
+    "meas tran rt3_vds_min min rt3_vds",
+    "meas tran rt3_vds_max max rt3_vds",
+    "let rt3_vdb = v(xb.rt3)-(0*time)",
+    "meas tran rt3_vdb_min min rt3_vdb",
+    "meas tran rt3_vdb_max max rt3_vdb",
+    "let rt3_vsb = v(xb.rt2)-(0*time)",
+    "meas tran rt3_vsb_min min rt3_vsb",
+    "meas tran rt3_vsb_max max rt3_vsb",
+    "let rt4_vgs = v(xb.rg4)-v(xb.rt3)",
+    "meas tran rt4_vgs_min min rt4_vgs",
+    "meas tran rt4_vgs_max max rt4_vgs",
+    "let rt4_vgd = v(xb.rg4)-v(xb.rt4)",
+    "meas tran rt4_vgd_min min rt4_vgd",
+    "meas tran rt4_vgd_max max rt4_vgd",
+    "let rt4_vgb = v(xb.rg4)-(0*time)",
+    "meas tran rt4_vgb_min min rt4_vgb",
+    "meas tran rt4_vgb_max max rt4_vgb",
+    "let rt4_vds = v(xb.rt4)-v(xb.rt3)",
+    "meas tran rt4_vds_min min rt4_vds",
+    "meas tran rt4_vds_max max rt4_vds",
+    "let rt4_vdb = v(xb.rt4)-(0*time)",
+    "meas tran rt4_vdb_min min rt4_vdb",
+    "meas tran rt4_vdb_max max rt4_vdb",
+    "let rt4_vsb = v(xb.rt3)-(0*time)",
+    "meas tran rt4_vsb_min min rt4_vsb",
+    "meas tran rt4_vsb_max max rt4_vsb"
   ],
   "options": [
     "method=gear",
@@ -46,6 +177,34 @@
     "wnflag=1"
   ],
   "measure": {
+    "rf0": "tran1.rf0",
+    "rc0": "tran1.rc0",
+    "rp0": "tran1.rp0",
+    "rn0": "tran1.rn0",
+    "vp0": "tran1.vp0",
+    "rf1": "tran1.rf1",
+    "rc1": "tran1.rc1",
+    "rp1": "tran1.rp1",
+    "rn1": "tran1.rn1",
+    "vp1": "tran1.vp1",
+    "rf2": "tran1.rf2",
+    "rc2": "tran1.rc2",
+    "rp2": "tran1.rp2",
+    "rn2": "tran1.rn2",
+    "vp2": "tran1.vp2",
+    "rf3": "tran1.rf3",
+    "rc3": "tran1.rc3",
+    "rp3": "tran1.rp3",
+    "rn3": "tran1.rn3",
+    "vp3": "tran1.vp3",
+    "rf4": "tran1.rf4",
+    "rc4": "tran1.rc4",
+    "rp4": "tran1.rp4",
+    "rn4": "tran1.rn4",
+    "vp4": "tran1.vp4",
+    "rtpre": "tran1.rtpre",
+    "f0": "tran1.f0",
+    "f0rx": "tran1.f0rx",
     "f100": "tran1.f100",
     "frx": "tran1.frx",
     "f10": "tran1.f10",
@@ -55,9 +214,316 @@
     "pkfb": "tran1.pkfb",
     "t100": "tran1.t100",
     "trx": "tran1.trx",
-    "t10": "tran1.t10"
+    "tc100": "tran1.tc100",
+    "tcrx": "tran1.tcrx",
+    "t10": "tran1.t10",
+    "transient_end": "vecmax(time)",
+    "rt0_vgs_min": "tran1.rt0_vgs_min",
+    "rt0_vgs_max": "tran1.rt0_vgs_max",
+    "rt0_vgd_min": "tran1.rt0_vgd_min",
+    "rt0_vgd_max": "tran1.rt0_vgd_max",
+    "rt0_vgb_min": "tran1.rt0_vgb_min",
+    "rt0_vgb_max": "tran1.rt0_vgb_max",
+    "rt0_vds_min": "tran1.rt0_vds_min",
+    "rt0_vds_max": "tran1.rt0_vds_max",
+    "rt0_vdb_min": "tran1.rt0_vdb_min",
+    "rt0_vdb_max": "tran1.rt0_vdb_max",
+    "rt0_vsb_min": "tran1.rt0_vsb_min",
+    "rt0_vsb_max": "tran1.rt0_vsb_max",
+    "rt1_vgs_min": "tran1.rt1_vgs_min",
+    "rt1_vgs_max": "tran1.rt1_vgs_max",
+    "rt1_vgd_min": "tran1.rt1_vgd_min",
+    "rt1_vgd_max": "tran1.rt1_vgd_max",
+    "rt1_vgb_min": "tran1.rt1_vgb_min",
+    "rt1_vgb_max": "tran1.rt1_vgb_max",
+    "rt1_vds_min": "tran1.rt1_vds_min",
+    "rt1_vds_max": "tran1.rt1_vds_max",
+    "rt1_vdb_min": "tran1.rt1_vdb_min",
+    "rt1_vdb_max": "tran1.rt1_vdb_max",
+    "rt1_vsb_min": "tran1.rt1_vsb_min",
+    "rt1_vsb_max": "tran1.rt1_vsb_max",
+    "rt2_vgs_min": "tran1.rt2_vgs_min",
+    "rt2_vgs_max": "tran1.rt2_vgs_max",
+    "rt2_vgd_min": "tran1.rt2_vgd_min",
+    "rt2_vgd_max": "tran1.rt2_vgd_max",
+    "rt2_vgb_min": "tran1.rt2_vgb_min",
+    "rt2_vgb_max": "tran1.rt2_vgb_max",
+    "rt2_vds_min": "tran1.rt2_vds_min",
+    "rt2_vds_max": "tran1.rt2_vds_max",
+    "rt2_vdb_min": "tran1.rt2_vdb_min",
+    "rt2_vdb_max": "tran1.rt2_vdb_max",
+    "rt2_vsb_min": "tran1.rt2_vsb_min",
+    "rt2_vsb_max": "tran1.rt2_vsb_max",
+    "rt3_vgs_min": "tran1.rt3_vgs_min",
+    "rt3_vgs_max": "tran1.rt3_vgs_max",
+    "rt3_vgd_min": "tran1.rt3_vgd_min",
+    "rt3_vgd_max": "tran1.rt3_vgd_max",
+    "rt3_vgb_min": "tran1.rt3_vgb_min",
+    "rt3_vgb_max": "tran1.rt3_vgb_max",
+    "rt3_vds_min": "tran1.rt3_vds_min",
+    "rt3_vds_max": "tran1.rt3_vds_max",
+    "rt3_vdb_min": "tran1.rt3_vdb_min",
+    "rt3_vdb_max": "tran1.rt3_vdb_max",
+    "rt3_vsb_min": "tran1.rt3_vsb_min",
+    "rt3_vsb_max": "tran1.rt3_vsb_max",
+    "rt4_vgs_min": "tran1.rt4_vgs_min",
+    "rt4_vgs_max": "tran1.rt4_vgs_max",
+    "rt4_vgd_min": "tran1.rt4_vgd_min",
+    "rt4_vgd_max": "tran1.rt4_vgd_max",
+    "rt4_vgb_min": "tran1.rt4_vgb_min",
+    "rt4_vgb_max": "tran1.rt4_vgb_max",
+    "rt4_vds_min": "tran1.rt4_vds_min",
+    "rt4_vds_max": "tran1.rt4_vds_max",
+    "rt4_vdb_min": "tran1.rt4_vdb_min",
+    "rt4_vdb_max": "tran1.rt4_vdb_max",
+    "rt4_vsb_min": "tran1.rt4_vsb_min",
+    "rt4_vsb_max": "tran1.rt4_vsb_max"
   },
-  "checks": {},
+  "checks": {
+    "transient_end": {
+      "min": 0.001199999999
+    },
+    "rt0_vgs_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt0_vgs_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt0_vgd_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt0_vgd_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt0_vgb_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt0_vgb_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt0_vds_min": {
+      "min": -6.6,
+      "max": 6.6
+    },
+    "rt0_vds_max": {
+      "min": -6.6,
+      "max": 6.6
+    },
+    "rt0_vdb_min": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt0_vdb_max": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt0_vsb_min": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt0_vsb_max": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt1_vgs_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt1_vgs_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt1_vgd_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt1_vgd_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt1_vgb_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt1_vgb_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt1_vds_min": {
+      "min": -6.6,
+      "max": 6.6
+    },
+    "rt1_vds_max": {
+      "min": -6.6,
+      "max": 6.6
+    },
+    "rt1_vdb_min": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt1_vdb_max": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt1_vsb_min": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt1_vsb_max": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt2_vgs_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt2_vgs_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt2_vgd_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt2_vgd_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt2_vgb_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt2_vgb_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt2_vds_min": {
+      "min": -6.6,
+      "max": 6.6
+    },
+    "rt2_vds_max": {
+      "min": -6.6,
+      "max": 6.6
+    },
+    "rt2_vdb_min": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt2_vdb_max": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt2_vsb_min": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt2_vsb_max": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt3_vgs_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt3_vgs_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt3_vgd_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt3_vgd_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt3_vgb_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt3_vgb_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt3_vds_min": {
+      "min": -6.6,
+      "max": 6.6
+    },
+    "rt3_vds_max": {
+      "min": -6.6,
+      "max": 6.6
+    },
+    "rt3_vdb_min": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt3_vdb_max": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt3_vsb_min": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt3_vsb_max": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt4_vgs_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt4_vgs_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt4_vgd_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt4_vgd_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt4_vgb_min": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt4_vgb_max": {
+      "min": -6.0,
+      "max": 6.0
+    },
+    "rt4_vds_min": {
+      "min": -6.6,
+      "max": 6.6
+    },
+    "rt4_vds_max": {
+      "min": -6.6,
+      "max": 6.6
+    },
+    "rt4_vdb_min": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt4_vdb_max": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt4_vsb_min": {
+      "min": -0.3,
+      "max": 6.6
+    },
+    "rt4_vsb_max": {
+      "min": -0.3,
+      "max": 6.6
+    }
+  },
   "evidence": {
     "record_kind": "characterization",
     "data_provenance": "simulated: ngspice, schematic netlist, pinned bandgap netlist",

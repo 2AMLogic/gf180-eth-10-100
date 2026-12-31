@@ -412,5 +412,10 @@ Xd00 rxp rxn avdd vss vrefp vrefn b0 b1 eqp eqn sp sn ibias_00 eth_rx_fe
 Xbg bvdd 0 vref bandgap_top
 Vbvdd bvdd 0 {vdd_val}
 Vm mode10bias 0 0
-Xbias_00 bvdd 0 vref mode10bias i100_00 i10_00 ibias_00 bias_gen
+Xbias_00 bvdd 0 vref mode10bias i100_00 i10_00 ibias_00 rt0_00 rt1_00 rt2_00 rt3_00 rt4_00 bias_gen
+Vrt0_00 rt0_00 0 {vdd_val*(floor(rtrim/1)-2*floor(rtrim/2))}
+Vrt1_00 rt1_00 0 {vdd_val*(floor(rtrim/2)-2*floor(rtrim/4))}
+Vrt2_00 rt2_00 0 {vdd_val*(floor(rtrim/4)-2*floor(rtrim/8))}
+Vrt3_00 rt3_00 0 {vdd_val*(floor(rtrim/8)-2*floor(rtrim/16))}
+Vrt4_00 rt4_00 0 {vdd_val*(floor(rtrim/16)-2*floor(rtrim/32))}
 Vl100_00 i100_00 0 1.4

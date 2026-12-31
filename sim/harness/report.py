@@ -93,6 +93,12 @@ def _git(*args: str, cwd: Path) -> str:
         return ""
 
 
+def git_blob(repo_root: Path, commit: str, name: str) -> bytes | None:
+    """Exact bytes of ``name`` at ``commit``, or None if git cannot supply them."""
+    out = subprocess.run(["git", "show", f"{commit}:{name}"], cwd=repo_root, capture_output=True, check=False)
+    return out.stdout if out.returncode == 0 else None
+
+
 def git_provenance(repo_root: Path) -> dict:
     commit = _git("rev-parse", "HEAD", cwd=repo_root)
     dirty = bool(_git("status", "--porcelain", cwd=repo_root))

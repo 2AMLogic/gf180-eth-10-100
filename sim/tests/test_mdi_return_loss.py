@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib.util
+import json
 import shutil
 from pathlib import Path
 
@@ -47,6 +48,12 @@ def test_the_bench_is_labelled_interim_and_keeps_its_controls():
     assert (tb.checks["neg_rl_min_db"]["min"], tb.checks["neg_rl_max_db"]["max"]) == (9.3, 9.7)
 
 
+def test_typical_reference_code_matches_the_recorded_calibration():
+    record = SIM_DIR / "bias-gen/records/20261229-084701-0b8c5d8.json"
+    sweep = json.loads(record.read_text())["units"]["bias-gen-op_tt_27c_3.30v"]["rtrim_sweep"]
+    assert sweep["monotonic"] and load_generator().RTRIM_TT == sweep["code"]
+
+
 def test_the_bias_comes_from_the_generator_and_the_bandgap():
     tb = testbench.load(EXPERIMENT)
     names = [path.name for path in tb.subckt_paths]
@@ -57,7 +64,8 @@ def test_the_bias_comes_from_the_generator_and_the_bandgap():
     for net in "ab":
         assert f"X{net}bg {net}_bvdd vss {net}_vref bandgap_top" in fragment
         assert (f"X{net}bias {net}_bvdd vss {net}_vref mode10 {net}_iref100 {net}_iref10 "
-                f"{net}_ibias bias_gen") in fragment
+                f"{net}_ibias {net}_rt0 {net}_rt1 {net}_rt2 {net}_rt3 {net}_rt4 bias_gen") in fragment
+        assert f"V{net}rt4 {net}_rt4 0 {{vdd_val}}" in fragment and f"V{net}rt0 {net}_rt0 0 0" in fragment, "the tt reference code 18"
         assert f"+0.225'" in fragment and f"-0.225'" in fragment
     assert "0.06" not in fragment
     assert "vrefp/vrefn = equalizer CM +/- 0.225 V" in tb.evidence.extra["ideal_elements"]

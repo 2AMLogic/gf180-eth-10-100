@@ -25,6 +25,7 @@ is per phase and resumable, and keeps a launch record around that executor.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import importlib.util
 import json
@@ -33,6 +34,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from harness.corners import sabotage
 
 SIM_DIR = Path(__file__).resolve().parents[1]
 CAMPAIGNS = ("tx-line-driver", "rx-front-end")
@@ -57,8 +59,12 @@ def _campaign(campaign_name: str, monkeypatch, tmp_path, variant: str | None = N
     return module
 
 
+def _rcodes():
+    return {"tt": 18, "ff": 5, "ss": 27, "fs": 18, "sf": 18}
+
+
 def _stage(module, campaign_name: str):
-    return module.stage(None) if campaign_name == "tx-line-driver" else module.stage()
+    return module.stage(None, rcodes=_rcodes()) if campaign_name == "tx-line-driver" else module.stage()
 
 
 def _staged(module):
@@ -132,6 +138,50 @@ def test_bias_gen_stage_loads_each_testbench_once_per_stage(monkeypatch, tmp_pat
         units = json.loads((module.BUILD / "units.json").read_text())
         for _, uid, exp, _, over in plan:
             assert units[uid]["params"] == {**load(SIM_DIR / exp / "testbench").params, **over}, uid
+
+
+def test_bias_traffic_collection_keeps_the_staged_wait_and_codes_after_archive_rejection(monkeypatch, tmp_path):
+    module = _campaign("bias-gen", monkeypatch, tmp_path)
+    archive = SIM_DIR / "bias-gen/records/20261231-082830-7f80942.json"
+    stamp = json.loads(archive.read_text())["jobs"]["trim"]["worker_pdk"]["stamp_sha256"]
+    models = {"pdk": "gf180mcuD", "pdk_expect": {"stamp_sha256": stamp}}
+    monkeypatch.setattr(module.batch, "request_models", lambda _: models)
+
+    def archived_blob(root, _, name):
+        # The real archive predates the first-emission traffic fixtures.
+        if name.startswith(("sim/bias-tx-mlt3/", "sim/bias-tx-10baset/")):
+            return (root / name).read_bytes() + b"\n"
+        return (root / name).read_bytes()
+
+    monkeypatch.setattr(module.report, "git_blob", archived_blob)
+    units, _ = module.merge_builds([], archive)
+    uid = "bias-tx-mlt3_tt_27c_3.30v"
+    assert units[uid]["status"].startswith("archived rejected:")
+    assert units[uid]["params"] == {"code100": 32, "code10": 0, "rtrim": 18}
+    module.stage(module.codes_of(units), module.reference_calibration(units, models))
+    staged = json.loads((module.BUILD / "units.json").read_text())
+    traffic = {k: u for k, u in staged.items() if u["group"] == "traffic"}
+    assert len(traffic) == 162 and all(u["params"]["speed_wait_ns"] == 2100 for u in traffic.values())
+    assert all(traffic[uid]["params"][key] == value for key, value in {"code100": 30, "code10": 30, "rtrim": 18}.items())
+
+    local = module.BUILD / f"local-{uid}"
+    local.mkdir()
+    (local / "report.json").write_text(json.dumps({"units": [{"id": uid}]}))
+    monkeypatch.setattr(module, "verified_scalars", lambda *_: "m_transient_end = 1e-4")
+    monkeypatch.setattr(module, "unfinished", lambda *_: None)
+    monkeypatch.setattr(module, "grade_unit", lambda *_, **__: {
+        "first_emission": {"peak": 1.003026}, "row9": {"passed": True, "failures": []}})
+    monkeypatch.setattr(module, "RECORDS", tmp_path / "records")
+    assert module.collect(None, from_record=archive) == 0
+    (saved_path,) = module.RECORDS.glob("*.json")
+    collected = json.loads(saved_path.read_text())["units"]
+    for key, unit in traffic.items():
+        assert collected[key]["params"] == unit["params"]
+        assert collected[key]["status"] == ("local" if key == uid else "missing")
+        assert collected[key]["archive_rejections"] == units[key]["archive_rejections"]
+    report = saved_path.with_suffix(".md").read_text()
+    assert "| 10 → 100 | 2100 | 0 / 0 / 81 | n/a | tt_27c_3.30v: 1.00303 (pass) |" in report
+    assert "| 100 → 10 | 2100 | 0 / 0 / 81 |" in report
 
 
 def test_bias_gen_stage_refuses_a_malformed_manifest_on_first_use(monkeypatch, tmp_path):
@@ -464,9 +514,100 @@ def test_tx_results_require_matching_successful_complete_receipts(monkeypatch, t
     assert not module.load_units()[0][uid]["graded"]
 
 
+def test_real_tx_requires_a_complete_reference_map_before_replacing_a_phase(monkeypatch, tmp_path):
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    benches = ["trim_real", "mlt3_real", "10baset_real", "trim"]
+    phase = module.phase_name(benches)
+    codes = {**_rcodes(), "sf": 0, "fs": 31}
+    module.stage(None, benches, codes)
+    units, _ = module.load_units()
+    assert {u["bench"] for u in units.values()} == set(benches)
+    for uid, u in units.items():
+        deck = (module.BUILD / f"stage-{phase}" / f"{uid}.spice").read_text()
+        if u["bias"] == "real":
+            code = codes[u["point"]["corner"]]
+            assert u["params"]["rtrim"] == code
+            assert f".param rtrim={code}" in deck.splitlines()
+        else:
+            assert "rtrim" not in u["params"] and ".param rtrim=" not in deck
+    monkeypatch.setattr(module, "RECORDS", tmp_path / "records")
+    record = module.write_record({}, units, None)
+    assert "ff = 5; fs = 31; sf = 0; ss = 27; tt = 18" in record.read_text()
+    assert "untrimmed" not in record.read_text()
+    assert json.loads(record.with_suffix(".json").read_text())["units"]["trim_real_tt_27c_3.30v"]["params"]["rtrim"] == 18
+    trim = units["trim_real_tt_27c_3.30v"]
+    traffic = units["mlt3_real_tt_27c_3.30v"]
+    trim["graded"] = traffic["graded"] = True
+    trim["reference_pdk_stamp"] = traffic["reference_pdk_stamp"] = "test-stamp"
+    module.check_references(units)
+    traffic["params"]["rtrim"] = 19
+    with pytest.raises(SystemExit, match="conflicting reference codes for tt"):
+        module.check_references(units)
+    for invalid in (None, {}, {"tt": 18}, {**codes, "tt": True}, {**codes, "ss": 32}):
+        with pytest.raises(SystemExit, match="--rcodes"):
+            module.stage(None, benches, invalid)
+    assert (module.BUILD / f"stage-{phase}" / "trim_real_tt_27c_3.30v.spice").exists()
+
+
+def test_tx_only_counts_real_sweeps_with_matching_calibration_and_worker_models(monkeypatch, tmp_path):
+    module = _campaign("tx-line-driver", monkeypatch, tmp_path)
+    records = SIM_DIR / "bias-gen" / "records"
+    thin = json.loads((records / "20261229-084701-0b8c5d8.json").read_text())
+    revised = json.loads((records / "20261231-061100-6c4e556-held-code-partial.json").read_text())
+    old_codes = {corner: thin["units"][f"bias-gen-op_{corner}_27c_3.30v"]["rtrim_sweep"]["code"] for corner in _rcodes()}
+    assert old_codes["ff"] == 5
+    recorded = {uid.replace("bias-tx-trim_", "trim_real_"): value["grade"]
+                for uid, value in revised["trim"].items() if uid.startswith("bias-tx-trim_ff_")}
+    assert len(recorded) == 4
+    monkeypatch.setattr(module, "matching_result", lambda *args: None)
+    monkeypatch.setattr(module, "grade_candidate", lambda meta, inputs, tree: {"trim": recorded[tree.name]})
+    models = module.batch.request_models(module.pdk_mod.find_pdk(SIM_DIR))
+    stamp = models["pdk_expect"]["stamp_sha256"]
+    netlist = "design/netlist/bias_gen.spice"
+    inputs = {name: module.sha256_file(module.REPO / name)
+              for name in (netlist, "design/netlist/bandgap_top.inc.spice")}
+    # Both records use these bias DUTs. A model-matching old calibration still
+    # cannot qualify the four code-5 sweeps on the revised DUT.
+    old_inputs = {**inputs, netlist: "0cc15c83534d167bd23fca2c0d3e391695e4cf55d72b94989065796c2bc8a689"}
+    sections = {p.corner.name: list(p.corner.sections) for p in module.points()}
+    stale = {"codes": old_codes, "sections": sections, "inputs": old_inputs, "models": models}
+    current = {"codes": {**old_codes, "ff": 4}, "sections": sections, "inputs": inputs, "models": models}
+    report_path = module.BUILD / "fleet-report-trim_real.json"
+
+    def load(calibration, worker_stamp):
+        request = module.stage(None, ["trim_real"], calibration)
+        report_path.write_text(json.dumps({"units": [{"id": uid, "status": "pass"} for uid in recorded],
+                                            "environment": {"remote": {"worker_environment": {
+                                                "pdk": {"stamp_sha256": worker_stamp}}}}}))
+        (module.BUILD / "launch-trim_real.json").write_text(json.dumps({
+            "request_sha256": module.batch.request_identity(request),
+            "report_sha256": module.sha256_file(report_path),
+        }))
+        units, _ = module.load_units()
+        return [units[uid] for uid in recorded]
+
+    assert all(unit["graded"] and not module.eligible(unit) and "lack calibration provenance" in unit["reference_issue"]
+               for unit in load(old_codes, stamp))
+    assert all(unit["graded"] and not module.eligible(unit) and "different bias" in unit["reference_issue"]
+               for unit in load(stale, stamp))
+    wrong_models = {**current, "models": {**models, "pdk_expect": {"stamp_sha256": "stale-models"}}}
+    assert all(unit["graded"] and not module.eligible(unit) and "different or unverified PDK" in unit["reference_issue"]
+               for unit in load(wrong_models, stamp))
+    assert all(unit["graded"] and not module.eligible(unit) and "did not attest" in unit["reference_issue"]
+               for unit in load(current, "worker-model-drift"))
+    assert all(module.eligible(unit) and unit["params"]["rtrim"] == 4 for unit in load(current, stamp))
+    # The harness's negative control: typical sections under the same case names.
+    points = module.points()
+    typical = {c.name: c for c in sabotage([p.corner for p in points])}
+    monkeypatch.setattr(module, "points",
+                        lambda: [dataclasses.replace(p, corner=typical[p.corner.name]) for p in points])
+    assert all(unit["graded"] and not module.eligible(unit) and "process sections differ" in unit["reference_issue"]
+               for unit in load(current, stamp))
+
+
 def test_tx_missing_code_pair_never_stages_enabled_traffic(monkeypatch, tmp_path):
     module = _campaign("tx-line-driver", monkeypatch, tmp_path)
-    path = module.stage({"ideal": {"tt": {"100": 30, "10": None}}}, ["mlt3", "10baset_real"])
+    path = module.stage({"ideal": {"tt": {"100": 30, "10": None}}}, ["mlt3", "10baset_real"], _rcodes())
     assert json.loads(path.read_text())["decks"] == []
     assert all(meta["unprovisioned"] for meta in json.loads((module.BUILD / "units-mlt3+10baset_real.json").read_text()).values())
 
@@ -496,7 +637,7 @@ def test_tx_miss_sizes_and_equal_code_mean_step(monkeypatch, tmp_path):
 
 def test_tx_unsettled_reference_cannot_provision_even_with_all_trim_samples(monkeypatch, tmp_path):
     module = _campaign("tx-line-driver", monkeypatch, tmp_path)
-    module.stage(None, ["trim_real"])
+    module.stage(None, ["trim_real"], _rcodes())
     uid = "trim_real_fs_27c_3.30v"
     meta = json.loads((module.BUILD / "units-trim_real.json").read_text())[uid]
     inputs = json.loads((module.BUILD / "inputs-trim_real.json").read_text())["trim_real"]

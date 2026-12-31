@@ -42,10 +42,30 @@ Xd11 rxp rxn avdd vss vrefp_11 vrefn_11 b0_11 b1_11 eqp11 eqn11 sp11 sn11 ibias_
 Xbg bvdd 0 vref bandgap_top
 Vbvdd bvdd 0 {vdd_val}
 Vm mode10bias 0 0
-Xbias_00 bvdd 0 vref mode10bias i100_00 i10_00 ibias_00 bias_gen
-Xbias_01 bvdd 0 vref mode10bias i100_01 i10_01 ibias_01 bias_gen
-Xbias_10 bvdd 0 vref mode10bias i100_10 i10_10 ibias_10 bias_gen
-Xbias_11 bvdd 0 vref mode10bias i100_11 i10_11 ibias_11 bias_gen
+Xbias_00 bvdd 0 vref mode10bias i100_00 i10_00 ibias_00 rt0_00 rt1_00 rt2_00 rt3_00 rt4_00 bias_gen
+Xbias_01 bvdd 0 vref mode10bias i100_01 i10_01 ibias_01 rt0_01 rt1_01 rt2_01 rt3_01 rt4_01 bias_gen
+Xbias_10 bvdd 0 vref mode10bias i100_10 i10_10 ibias_10 rt0_10 rt1_10 rt2_10 rt3_10 rt4_10 bias_gen
+Xbias_11 bvdd 0 vref mode10bias i100_11 i10_11 ibias_11 rt0_11 rt1_11 rt2_11 rt3_11 rt4_11 bias_gen
+Vrt0_00 rt0_00 0 {vdd_val*(floor(rtrim/1)-2*floor(rtrim/2))}
+Vrt1_00 rt1_00 0 {vdd_val*(floor(rtrim/2)-2*floor(rtrim/4))}
+Vrt2_00 rt2_00 0 {vdd_val*(floor(rtrim/4)-2*floor(rtrim/8))}
+Vrt3_00 rt3_00 0 {vdd_val*(floor(rtrim/8)-2*floor(rtrim/16))}
+Vrt4_00 rt4_00 0 {vdd_val*(floor(rtrim/16)-2*floor(rtrim/32))}
+Vrt0_01 rt0_01 0 {vdd_val*(floor(rtrim/1)-2*floor(rtrim/2))}
+Vrt1_01 rt1_01 0 {vdd_val*(floor(rtrim/2)-2*floor(rtrim/4))}
+Vrt2_01 rt2_01 0 {vdd_val*(floor(rtrim/4)-2*floor(rtrim/8))}
+Vrt3_01 rt3_01 0 {vdd_val*(floor(rtrim/8)-2*floor(rtrim/16))}
+Vrt4_01 rt4_01 0 {vdd_val*(floor(rtrim/16)-2*floor(rtrim/32))}
+Vrt0_10 rt0_10 0 {vdd_val*(floor(rtrim/1)-2*floor(rtrim/2))}
+Vrt1_10 rt1_10 0 {vdd_val*(floor(rtrim/2)-2*floor(rtrim/4))}
+Vrt2_10 rt2_10 0 {vdd_val*(floor(rtrim/4)-2*floor(rtrim/8))}
+Vrt3_10 rt3_10 0 {vdd_val*(floor(rtrim/8)-2*floor(rtrim/16))}
+Vrt4_10 rt4_10 0 {vdd_val*(floor(rtrim/16)-2*floor(rtrim/32))}
+Vrt0_11 rt0_11 0 {vdd_val*(floor(rtrim/1)-2*floor(rtrim/2))}
+Vrt1_11 rt1_11 0 {vdd_val*(floor(rtrim/2)-2*floor(rtrim/4))}
+Vrt2_11 rt2_11 0 {vdd_val*(floor(rtrim/4)-2*floor(rtrim/8))}
+Vrt3_11 rt3_11 0 {vdd_val*(floor(rtrim/8)-2*floor(rtrim/16))}
+Vrt4_11 rt4_11 0 {vdd_val*(floor(rtrim/16)-2*floor(rtrim/32))}
 Vl100_00 i100_00 0 1.4
 Vl100_01 i100_01 0 1.4
 Vl100_10 i100_10 0 1.4

@@ -263,13 +263,13 @@ each length, and every code fails at 100 m (their eyes differ).
 
 ## Bias generator (issue #65)
 
-- `bias_gen.sch` -- ports `avdd vss vref mode10 iref100 iref10 irx`. An OTA
-  drives a cascoded `pfet_03v3` master until the voltage across `RREF`
-  (`ppolyf_u`, 2 um x 133.5 um) equals `vref`, so the unit current is
-  `vref / R` = 50 uA and the reference sees one MOS gate. Outputs are unit
-  ratios: 48 (`iref100`, 2.4 mA), 120 (`iref10`, 6.0 mA), 1 (`irx`, 50 uA).
-  `mode10` puts the unused output's cascode gate at `avdd`. The OTA tail has its
-  own resistor, so the loop has no self-biased zero-current state.
+- `bias_gen.sch` -- ports `avdd vss vref mode10 iref100 iref10 irx
+  rtrim0..rtrim4`. An OTA drives a cascoded `pfet_03v3` master until the
+  voltage across `RREF` equals `vref`, for a nominal unit current of
+  `vref / R` = 50 uA. The reference sees one MOS gate. The output ratios are
+  48 for `iref100` (2.4 mA), 120 for `iref10` (6.0 mA) and 1 for `irx`
+  (50 uA). `mode10` puts the unused output's cascode gate at `avdd`. The OTA
+  tail has its own resistor to keep the OTA biased at zero master current.
 - The reference is the sibling `gf180-bandgap`, pinned in `reuse.lock.json`
   (DR-0001 D12). The upstream netlist is committed verbatim under
   `third_party/`; `gen_bandgap_include.py` derives the includable
@@ -283,15 +283,45 @@ each length, and every code fails at 100 m (their eyes differ).
   issue #132). DR-0001 D8 lets a resistor set an absolute value only behind
   the TX trim; row 10's 64-code ladder graded around nominal admits about
   1.15x of unit-current spread, so the TX line driver's row 10 at its ff and
-  ss points with this generator is a decision on the reference (a trim of
-  RREF, or row 10 read as D8 sizes it), not a sizing of this loop.
+  ss points with the untrimmed generator is a decision on the reference, not
+  a sizing of this loop.
+- `RREF` is therefore trimmed on chip (issue #155, DR-0006): an 18.4 kohm
+  `ppolyf_u` base (2 um x 102 um) in series with five binary-weighted
+  segments (437.5 ohm x 1 / 2 / 4 / 8 / 16, 2 um wide, 2.09 to 38.6 um
+  long), each shorted by a `nfet_06v0` shunt (96 um / 0.7 um) on its bit of
+  the 5-bit code `rtrim`. A high bit shunts its segment. Each gate is driven
+  through a `ppolyf_u_1k_6p0` series resistor (1 um x 20 um, under Dualgate
+  in layout: its terminals pass 3.3 V). It slows a fast port edge; the shunt
+  junction screen holds on the
+  [replayed transitions](../sim/bias-gen/records/20261231-124000-9c7f88c-gate-resistor-6v-area-debug.md),
+  and other transitions and bit skew are not yet bounded. The 6 V gates
+  accommodate undershoot at the switch terminals during mode changes
+  with the gate held at 3.63 V. The op bench selects the code nearest
+  2.4 mA at 27 C / 3.30 V. `rtrim` resets to 0, the lowest current. The
+  benches drive the five bits from the harness parameter `rtrim`.
+- The [shunt stress debug record](../sim/bias-gen/records/20261230-044700-b4e1d60-rtrim-shunts.md)
+  documents the thin-oxide failure and the replay with thick-oxide shunts.
+  The initial [thin-oxide schematic record](../sim/bias-gen/records/20261229-084701-0b8c5d8.md)
+  measured monotonic trim in nine process sweeps and 2.358 to 2.421 mA
+  over M81 with the selected codes held. On the thick-oxide DUT the
+  [partial held-code record](../sim/bias-gen/records/20261231-061100-6c4e556-held-code-partial.md)
+  has the recalibration over M81 and the initial held-code row 10 results
+  at `ss`. The [full held-code record](../sim/bias-gen/records/20261231-082830-7f80942.md)
+  measures 2.36028–2.42465 mA over M81 and passes row 10 at all 162
+  real-bias and all 162 ideal-bias point-modes, on netlist `04669181`, before
+  the gate resistors; the current netlist `29b0838c` has not been re-collected. At `tt` / 27 °C / 3.30 V
+  with `rtrim = 18`, the largest measured amplitude steps are 1.52319 %
+  at 100 Mb/s and 1.51356 % at 10 Mb/s. These are schematic sweeps.
+  Held-code traffic and the integrated speed-change wait need separate
+  qualification.
 - Regenerate with `python3 gen_bias_gen.py`, then the `klt netlist` commands
   above on `bias_gen.sch`, output `netlist/bias_gen.spice`.
 - Evidence: `sim/bias-gen/records/` (benches `sim/bias-*/`, run with
   `sim/bias-gen/campaign.py`).
 
-Measured so far at tt / 27 C / 3.30 V only; **the M81 campaign is pending**
-(the batch fleet admitted none of its jobs):
+Earlier measurements with the untrimmed generator at tt / 27 C / 3.30 V
+(issue #65). Startup, dead-state recovery and equilibrium measurements
+remain pending on the trimmed generator:
 
 - 2.400 mA, 6.001 mA and 50.0 uA into the three consumers. The generator and
   bandgap overhead beside the delivered currents is under 0.3 mA of supply

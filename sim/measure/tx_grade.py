@@ -29,6 +29,8 @@ GUARD_FRAC = 0.4
 #: gets before it.
 T_EN_NS = 200.0
 STARTUP_NS = {"ideal": 0.0, "real": 5000.0}
+#: Candidate wait from the end of the mode edge to TX enable in the real bench.
+SPEED_WAIT_NS = 2100
 
 
 #: (level, UIs) -- MLT-3 runs with holds of 3 to 5 UI for the row 9 sampling
@@ -144,11 +146,17 @@ def grade_unit(bench: str, unit_dir: Path, measurements: dict[str, float], *, bi
     if bias:
         _require_schedule(bench, result, start_s)
     if bias == "real":
-        reasons = not_ready(measurements, "100" if bench == "mlt3" else "10")
-        if reasons:
+        failures = []
+        if reasons := not_ready(measurements, "100" if bench == "mlt3" else "10"):
+            failures.append("reference not ready at TX enable: " + ", ".join(reasons))
+        for name in ("mdi_dis_pos", "mdi_dis_neg"):
+            value = measurements.get(name)
+            if value is None or not -0.01 <= value <= 0.01:
+                failures.append(f"MDI not verified within ±10 mV while TX inhibited: {name}={value}")
+        if failures:
             for row in ("row9", "row11", "row12") if bench == "mlt3" else ("row14",):
                 result[row]["passed"] = False
-                result[row]["failures"].append("reference not ready at TX enable: " + ", ".join(reasons))
+                result[row]["failures"].extend(failures)
     return result
 
 

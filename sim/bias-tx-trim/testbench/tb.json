@@ -21,7 +21,9 @@
   "corners": [
     "m81"
   ],
-  "params": {},
+  "params": {
+    "rtrim": 0
+  },
   "analyses": [
     "tran 1n 33100n 0 1n",
     "let mdi = v(mdi_p) - v(mdi_m)",

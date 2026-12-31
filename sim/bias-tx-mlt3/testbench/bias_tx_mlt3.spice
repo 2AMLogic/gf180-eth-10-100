@@ -7,17 +7,23 @@ Vvss vss 0 0
 * are design/bias_gen.sch's. Vbvdd supplies those two alone.
 Xbg bvdd 0 vref bandgap_top
 Vbvdd bvdd 0 {vdd_val}
-Xbias bvdd 0 vref mode10 bias100 bias10 irx bias_gen
+Xbias bvdd 0 vref mode10 bias100 bias10 irx rt0 rt1 rt2 rt3 rt4 bias_gen
 Vi100 bias100 iref100 0
 Vi10 bias10 iref10 0
 * the generator's receive output into a diode-like load (no RX in this bench)
 Vrx irx 0 0.75
+* the reference trim's bits from the harness parameter rtrim (issue #155)
+Vrt0 rt0 0 {vdd_val*(floor(rtrim/1)-2*floor(rtrim/2))}
+Vrt1 rt1 0 {vdd_val*(floor(rtrim/2)-2*floor(rtrim/4))}
+Vrt2 rt2 0 {vdd_val*(floor(rtrim/4)-2*floor(rtrim/8))}
+Vrt3 rt3 0 {vdd_val*(floor(rtrim/8)-2*floor(rtrim/16))}
+Vrt4 rt4 0 {vdd_val*(floor(rtrim/16)-2*floor(rtrim/32))}
 Xload txp txn avdd mdi_p mdi_m eth_tx_testload
 Xdut txp txn avdd vss en mode10 pon non t100_0 t100_1 t100_2 t100_3 t100_4 t100_5 t10_0 t10_1 t10_2 t10_3 t10_4 t10_5 iref100 iref10 tx_line_driver
-* TX disabled for the first 5200 ns (en low, both trim words committed), then an
+* TX stays inhibited through the mode change and speed_wait_ns; all three codes are held.
 * MLT-3 pattern of 24 runs: holds of 3 to 5 UI for the row 9 sampling rule and
 * short levels of 1 to 2 UI for the edge tests. First emission: the first run.
-Vmode mode10 0 0
+Vmode mode10 0 PWL(0 {vdd_val} {(5199-speed_wait_ns)*1e-9} {vdd_val} {(5200-speed_wait_ns)*1e-9} 0)
 Ven en 0 PWL(0 0 5200n 0 5201n {vdd_val})
 Vpon pon 0 PWL(0 0 5271.5n 0 5272.5n {vdd_val} 5303.5n {vdd_val} 5304.5n 0 5351.5n 0 5352.5n {vdd_val} 5359.5n {vdd_val} 5360.5n 0 5399.5n 0 5400.5n {vdd_val} 5439.5n {vdd_val} 5440.5n 0 5495.5n 0 5496.5n {vdd_val} 5511.5n {vdd_val} 5512.5n 0 5567.5n 0 5568.5n {vdd_val} 5591.5n {vdd_val} 5592.5n 0 5623.5n 0 5624.5n {vdd_val} 5655.5n {vdd_val} 5656.5n 0)
 Vnon non 0 PWL(0 0 5311.5n 0 5312.5n {vdd_val} 5335.5n {vdd_val} 5336.5n 0 5367.5n 0 5368.5n {vdd_val} 5375.5n {vdd_val} 5376.5n 0 5447.5n 0 5448.5n {vdd_val} 5479.5n {vdd_val} 5480.5n 0 5519.5n 0 5520.5n {vdd_val} 5543.5n {vdd_val} 5544.5n 0 5599.5n 0 5600.5n {vdd_val} 5607.5n {vdd_val} 5608.5n 0 5663.5n 0 5664.5n {vdd_val})
