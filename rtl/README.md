@@ -110,7 +110,8 @@ Verilog sources.
   tie it to 1; `eth_10_100_top.v` drives it from the trim commit.
 - [`eth_100basetx_cdr.v`](eth_100basetx_cdr.v) recovers 100BASE-TX data
   from eight retimed slicer samples per 125 MHz clock. It tracks the
-  transition phase, selects the eye center and passes zero, one or two
+  transition phase, applies each measured correction one clock later,
+  selects the eye center and passes zero, one or two
   symbols per word to `eth_100basetx_rx` in `eth_100basetx_line.v`.
   `rx_valid` qualifies a recovered nibble. `rx_locked` reports descrambler
   lock. Tie `freeze` low for normal operation. The sampler interface is
@@ -136,8 +137,13 @@ Verilog sources.
   delay; row 22 cites the 88-bit descrambler window, and the lock indication
   still asserts inside it; row 5 bounds RMII pin timing against REF_CLK.
 
-  `line_clk` does not yet close at `ss_125C_3v00`; the latest STA record
-  under `flow/records/` lists the remaining paths.
+  The later restructuring of the framing stage, the descrambler's IDLE
+  tests, the CDR's symbol count and the FIFO pointers adds no latency:
+  every output keeps the cycle described above.
+
+  The pre-route netlist meets the 8 ns `line_clk` constraint at
+  `ss_125C_3v00` with ideal clocks and no wire model. See the measured
+  setup and hold margins in the [STA record](../flow/records/20261229-234402-917a63f-sta.md).
 - `eth_100basetx_line.v` -- the 100BASE-TX line-coding chain of the IEEE 802.3
   Clause 24 PCS: 4B/5B framing with the /J/ /K/, /T/ /R/ and /I/ code groups,
   the 11-bit side-stream scrambler, NRZI and MLT-3 on the transmit side, and

@@ -497,9 +497,20 @@ def test_encoder_tb_refuses_a_bad_mode_or_payload(tmp_path):
     vvp = st.build(tmp_path)
     with pytest.raises(Exception):
         st.run(vvp, "mode=nope", cycles=5)
-    (tmp_path / "p.txt").write_text("0\n1\n")
-    with pytest.raises(Exception):
-        st.run(vvp, "mode=frame", "payload=/nonexistent", "bits=2", cycles=5)
+    (tmp_path / "short.txt").write_text("1\n")
+    cycles = st.frame_cycles(2)   # enough for a whole frame of the unread payload
+    for name in ("nonexistent", "short.txt"):
+        with pytest.raises(RuntimeError, match=rf"payload bit \d not loaded from \+payload=.*{name}"):
+            st.run(vvp, "mode=frame", f"payload={tmp_path / name}", "bits=2", cycles=cycles)
+
+
+@needs_iverilog
+def test_the_encoder_reads_a_payload_from_a_path_longer_than_128_bytes(tmp_path):
+    directory = tmp_path / ("p" * 100) / ("q" * 100)
+    bits = [1, 0, 1, 1]
+    steps = st.encode_frame(bits, directory)
+    assert len(str(directory / "payload.txt").encode()) > 128
+    assert st.frame_halfbits(steps) == st.halfbits(bits)
 
 
 # ---------------------------------------------------------------------------

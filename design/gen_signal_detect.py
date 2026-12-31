@@ -51,18 +51,6 @@ SW_W, SW_L = "4u", "0.35u"
 PORTS = ("rxp", "rxn", "avdd", "vss", "vron", "vroff", "sel", "dp", "dn")
 
 
-def isrc(name: str, x: int, y: int, p: str, m: str, value: str) -> list[str]:
-    """One ideal current source (devices/isource.sym): p at (x, y-30), m at (x, y+30).
-
-    SPICE `I p m value` draws `value` from p into m, so p is the sink node.
-    """
-    out = [f"C {{devices/isource.sym}} {x} {y} 0 0 {{name={name}\nvalue={value}\n}}"]
-    for px, py, lx, ly, net in ((x, y - 30, x, y - 60, p), (x, y + 30, x, y + 60, m)):
-        out.append(f"N {px} {py} {lx} {ly} {{\nlab={net}}}")
-        out.append(f"C {{devices/lab_pin.sym}} {lx} {ly} 0 0 {{name=p_{net} sig_type=std_logic lab={net}}}")
-    return out
-
-
 def slicer_sheet() -> str:
     """sd_slicer: signal pair and reference pair into a mirror load, then rx_inv.
 
@@ -78,10 +66,10 @@ def slicer_sheet() -> str:
     n3 = dict(L=SL_L, W=SL_W, nf=1, m=1, model="nfet_03v3", spiceprefix="X")
     out += tx.mos(rx.NMOS3, "MSP", 240, 40, {"G": "inp", "D": "oa", "S": "ns", "B": "vss"}, **n3)
     out += tx.mos(rx.NMOS3, "MSN", 440, 40, {"G": "inn", "D": "ob", "S": "ns", "B": "vss"}, **n3)
-    out += isrc("ISP", 340, 240, "ns", "vss", I_SL)
+    out += tx.isrc("ISP", 340, 240, "ns", "vss", I_SL)
     out += tx.mos(rx.NMOS3, "MRP", 700, 40, {"G": "refp", "D": "ob", "S": "nr", "B": "vss"}, **n3)
     out += tx.mos(rx.NMOS3, "MRN", 900, 40, {"G": "refn", "D": "oa", "S": "nr", "B": "vss"}, **n3)
-    out += isrc("IRP", 800, 240, "nr", "vss", I_SL)
+    out += tx.isrc("IRP", 800, 240, "nr", "vss", I_SL)
     m3 = dict(L=rx.MR_L, W=rx.MR_W, nf=1, m=1, model="pfet_03v3", spiceprefix="X")
     out += rx.pmos("MPM", 1160, 40, {"G": "oa", "D": "oa", "S": "avdd", "B": "avdd"}, **m3)
     out += rx.pmos("MPO", 1360, 40, {"G": "oa", "D": "ob", "S": "avdd", "B": "avdd"}, **m3)
@@ -103,7 +91,7 @@ def top_sheet() -> str:
                                                 ("MRH", "avdd", "frh", "IRH"), ("MRL", "vr", "frl", "IRL"))):
         x = 400 + 240 * i
         out += tx.mos(rx.NMOS6, name, x, 40, {"G": gate, "D": "avdd", "S": src, "B": "vss"}, **fol)
-        out += isrc(isr, x + 100, 240, src, "vss", I_FOL)
+        out += tx.isrc(isr, x + 100, 240, src, "vss", I_FOL)
     sw = dict(L=SW_L, W=SW_W, nf=1, m=1, model="pfet_03v3", spiceprefix="X")
     out += rx.pmos("MSON", 1460, 40, {"G": "sel", "D": "vr", "S": "vron", "B": "avdd"}, **sw)
     out += rx.pmos("MSOF", 1660, 40, {"G": "selb", "D": "vr", "S": "vroff", "B": "avdd"}, **sw)

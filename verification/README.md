@@ -65,10 +65,11 @@ than editing it.
   MLT-3 waveform on eight clock phases. [`test_cdr.py`](test_cdr.py) checks
   transmitted UI indices, line levels, descrambler alignment, decoded
   nibbles and frame boundaries. It includes directed phase wraps and
-  negative controls for a frozen loop and excessive jitter. The 1 kHz
-  point alone takes over 1.25 million clocks per rate. See the
-  [interim results](records/20261226-001602-e8f047b.md) for the sweep,
-  loop bandwidth and limits of this digital fixture.
+  negative controls for a frozen loop and excessive jitter. A directed
+  check covers every signed correction and verifies the selected symbols
+  and count across freeze and wrap. The 1 kHz point alone takes over 1.25
+  million clocks per rate. See the [acquisition and jitter results](records/20261229-234402-917a63f-cdr.md)
+  for the registered loop and the comparison with the original sweep.
 - `eth_mdio` Clause 22 management slave (`rtl/eth_mdio.v`), for proposed
   spec row 6, row 22 and section 6.4 (no spec row is claimed as met):
   - `mdio_model.py` -- the golden model of the MDC/MDIO slave: a scanner

@@ -10,8 +10,26 @@ _None yet._
 
 ## Entries
 
+### 2026-12-30
+
+- **PR #185**: Fail the row 15 encoder bench on an unread payload, and accept long paths
+- **PR #182**: Drop the unused testbench manifest allowlist override
+- **PR #181**: Drop the implicit RMII detector fallback in cocotb CI
+- **Issue #183** (closed): Row 15 Icarus testbench silently drops payloads from long paths
+- **Issue #115** (closed): Drop the unused testbench manifest allowlist override
+- **Issue #151** (closed): Drop the implicit RMII detector fallback in cocotb CI
+- **PR #177**: Close 125 MHz line-clock timing at the GF180 slow corner
+- **Issue #166** (closed): Close 125 MHz line_clk timing at the slow corner
+
 ### 2026-12-29
 
+- **PR #175**: Improve line_clk worst setup slack by 0.58 ns toward 125 MHz
+- **PR #174**: Shorten the 100BASE-TX receive paths toward 125 MHz without added latency (partial)
+- **PR #170**: Separate thermal from flicker noise in the clock multiplier jitter bench and rerun the jitter points
+- **PR #172**: Pipeline the 100BASE-TX receive path toward 125 MHz (partial)
+- **PR #169**: Rerun the 10BASE-T squelch fleet campaign with deck binding (#66)
+- **Issue #167** (closed): Separate thermal from flicker noise in the clock multiplier jitter bench and rerun the jitter points
+- **Issue #66** (closed): Design the 10BASE-T receive comparator with squelch and bench it against the row 19 thresholds
 - **PR #164**: Lock the clock multiplier's loop and measure its jitter (issue #131)
 - **Issue #131** (closed): Close the loop of the 125 MHz clock multiplier and measure its transmit jitter
 

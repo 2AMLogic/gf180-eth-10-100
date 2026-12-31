@@ -40,49 +40,34 @@ module eth_100basetx_cdr (
     end
   end
 
-  // Unsigned modulo-8 phase, 1/64 ns units. Include a +1/2 ns rounding
-  // bias in the state so its integer part selects the nearest tap. The
-  // biased eye center is (k - 1/2) + 4 + 1/2 = k + 4. Subtraction modulo
-  // 512 interpreted as signed takes the short way around the phase circle.
-  reg [8:0] estimate;
-  // The error e is the signed nine-bit {crossing ^ 4, 6'b0} - estimate, and
-  // the correction is floor((e + 4) / 8) = floor(e / 8) + e[2]. The target's
-  // low six bits are zero, so e splits into a negation of the estimate's low
-  // bits and a three-bit subtraction, and e[2] is the adder's carry in: one
-  // nine-bit addition, to close 125 MHz (issue #166).
-  wire [3:0] error_low = 4'd0 - estimate[5:2] - {3'd0, |estimate[1:0]}; // e[5:2]
-  wire [2:0] error_high = (crossing ^ 3'd4) - estimate[8:6] - {2'd0, |estimate[5:0]}; // e[8:6]
-  wire [8:0] next_estimate = (changed && !freeze)
-                             ? estimate + {{3{error_high[2]}}, error_high, error_low[3:1]}
-                               + {8'd0, error_low[0]}
-                             : estimate;
+  // The biased phase and target are in 1/64 ns units modulo eight taps.
+  // Register the signed error of each observation. The accumulator applies
+  // that observation one clock later, independently of the next word.
+  reg [8:0] phase;
+  wire [2:0] pick = phase[8:6];
+  wire [8:0] target = {crossing ^ 3'd4, 6'd0};
+  wire [8:0] error = target - phase;
+  reg [6:0] error_q;  // signed error[8:2]; lower bits do not affect rounding
+  wire [8:0] step = {{3{error_q[6]}}, error_q[6:1]};
+  wire [8:0] next_phase = phase + step + error_q[0];
+  wire two = (pick == 0) && (next_phase[8:6] == 7);
+  wire skip = (pick == 7) && (next_phase[8:6] == 0);
 
-  // One update moves at most half a tap. Moving earlier from 0 to 7
-  // recovers both ends of THIS word. Moving later from 7 to 0 defers the
-  // sample to the next word. No phase mux on a clock net.
-  wire [2:0] pick = estimate[8:6];
-  // How many symbols the word just registered holds follows from the pick it
-  // was taken with and the pick that followed, both registers, so the count
-  // is decoded here and not behind the phase adder.
-  reg [2:0] last_pick;
-  reg       live;   // a word has been registered since reset
-  wire take_two = (last_pick == 0 && pick == 7);
-  wire skip_word = (last_pick == 7 && pick == 0);
-  wire [1:0] count = !live ? 2'd0 : take_two ? 2'd2 : skip_word ? 2'd0 : 2'd1;
+  reg [1:0] count;
   reg [3:0] levels;
   always @(posedge clk) begin
     if (!rst_n) begin
-      previous  <= 2'b00;
-      estimate  <= {3'd4, 6'd32};
-      last_pick <= 3'd4;
-      live      <= 1'b0;
-      levels    <= 4'd0;
+      previous <= 2'b00;
+      phase <= 9'd288;
+      error_q <= 0;
+      count <= 2'd0;
+      levels <= 4'd0;
     end else begin
-      previous  <= samples[15:14];
-      estimate  <= next_estimate;
-      last_pick <= pick;
-      live      <= 1'b1;
-      levels    <= {samples[15:14], samples[2*pick +: 2]};
+      previous <= samples[15:14];
+      error_q <= (changed && !freeze) ? error[8:2] : 7'd0;
+      if (!freeze) phase <= next_phase;
+      count <= !freeze && two ? 2'd2 : !freeze && skip ? 2'd0 : 2'd1;
+      levels <= {samples[15:14], samples[2*pick +: 2]};
     end
   end
 

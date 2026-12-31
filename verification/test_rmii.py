@@ -492,6 +492,45 @@ async def test_tx_100_matches_the_golden_model_through_the_line_loopback(dut):
 
 
 @cocotb.test()
+async def test_tx_100_keeps_the_end_marker_in_a_full_buffer(dut):
+    """A frame whose transmission starts late, at four queued entries, fills
+    the transmit buffer by its end. The entry the line takes has to free its
+    place in time for the end marker. The phases are ones at which it does so
+    only if the read pointer moves on the edge that takes the entry. The
+    later start is forced here: the bench's parameters are the top's."""
+    b = Rmii(dut)
+    tx = dut.u_dut
+    frame = frames_of(random.Random(SEED), (64,))[0]
+    for delay, phase_ns in [(d, p) for d in (0, 1) for p in range(3)]:
+        await b.start(speed_100=1)
+        for clock in b.clocks:
+            clock.cancel()
+        await Timer(REF_NS, unit="ns")
+        b.clocks = [cocotb.start_soon(Clock(dut.ref_clk, REF_NS, unit="ns").start()),
+                    cocotb.start_soon(Clock(dut.ten_clk, TEN_NS, unit="ns").start())]
+        await Timer(phase_ns + 1, unit="ns")
+        b.clocks.append(cocotb.start_soon(Clock(dut.line_clk, LINE_NS, unit="ns").start()))
+        await b.start(watch=("tx100",), speed_100=1)
+        tx.t100_short.value = Force(1)
+
+        async def start_at_four():
+            while int(tx.u_tx100.count.value) < 4:
+                await FallingEdge(dut.line_clk)
+            tx.t100_short.value = Release()
+
+        starting = cocotb.start_soon(start_at_four())
+        for _ in range(delay):
+            await FallingEdge(dut.ref_clk)
+        await b.mac_send_100(frame)
+        await b.wait(1_000)
+        assert starting.done(), "the buffer never held four entries"
+        what = f"100 Mb/s transmit from a full buffer, phase {phase_ns} ns, delay {delay}"
+        assert int(tx.u_tx100.overflow.value) == 0, f"{what}: an entry was dropped"
+        check_stream(b.tx100_log, [model.tx_nibbles_100(frame)], what, "frame")
+        check_no_fault(dut, what)
+
+
+@cocotb.test()
 async def test_tx_10_matches_the_golden_model_at_the_far_phy(dut):
     """Transmit at 10 Mb/s: the preamble and SFD are consumed, the bits the
     10BASE-T block samples are the model's, and the far-end block, on a

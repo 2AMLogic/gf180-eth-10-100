@@ -333,15 +333,26 @@ class TestLimits:
         with pytest.raises(WaveformError):
             Limits.from_dict(doc)
 
-    def test_load_reports_a_missing_or_invalid_file(self, tmp_path):
-        with pytest.raises(WaveformError):
-            Limits.load(tmp_path / "absent.json")
-        (tmp_path / "broken.json").write_text("{")
-        with pytest.raises(WaveformError):
-            Limits.load(tmp_path / "broken.json")
-        (tmp_path / "array.json").write_text("[]")
-        with pytest.raises(WaveformError):
-            Limits.load(tmp_path / "array.json")
+    @pytest.mark.parametrize("limits_cls", [Limits, tw.Limits10, tw.LimitsTiming, tw.LimitsTrim])
+    def test_load_reports_a_missing_or_invalid_file(self, tmp_path, limits_cls):
+        path = tmp_path / "limits.json"
+        with pytest.raises(WaveformError) as error:
+            limits_cls.load(path)
+        cause = error.value.__cause__
+        assert isinstance(cause, FileNotFoundError)
+        assert str(error.value) == f"{path}: cannot be read: {cause}"
+
+        path.write_text("{")
+        with pytest.raises(WaveformError) as error:
+            limits_cls.load(path)
+        cause = error.value.__cause__
+        assert isinstance(cause, json.JSONDecodeError)
+        assert str(error.value) == f"{path} is not valid JSON: {cause}"
+
+        path.write_text("[]")
+        with pytest.raises(WaveformError) as error:
+            limits_cls.load(path)
+        assert str(error.value) == f"{path}: limits must be a JSON object, got list"
 
 
 class TestGrading:

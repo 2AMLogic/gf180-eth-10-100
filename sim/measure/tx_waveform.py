@@ -404,6 +404,17 @@ def measure(
 # limits and grading
 # ---------------------------------------------------------------------------
 
+def _read_limits_json(path: Path) -> object:
+    try:
+        text = path.read_text()
+    except OSError as exc:
+        raise WaveformError(f"{path}: cannot be read: {exc}") from exc
+    try:
+        return json.loads(text)
+    except ValueError as exc:
+        raise WaveformError(f"{path} is not valid JSON: {exc}") from exc
+
+
 @dataclass(frozen=True)
 class Limits:
     """Thresholds read from a JSON config (see :func:`Limits.load`).
@@ -452,15 +463,7 @@ class Limits:
     def load(cls, path: str | os.PathLike[str] | None = None) -> "Limits":
         """Read :data:`DEFAULT_LIMITS_PATH`, or the file ``path`` names."""
         path = Path(path) if path is not None else DEFAULT_LIMITS_PATH
-        try:
-            text = path.read_text()
-        except OSError as exc:
-            raise WaveformError(f"{path}: cannot be read: {exc}") from exc
-        try:
-            doc = json.loads(text)
-        except ValueError as exc:
-            raise WaveformError(f"{path} is not valid JSON: {exc}") from exc
-        return cls.from_dict(doc, where=str(path), path=str(path))
+        return cls.from_dict(_read_limits_json(path), where=str(path), path=str(path))
 
     @classmethod
     def from_dict(cls, doc, where: str = "limits", path: str = "") -> "Limits":
@@ -733,15 +736,7 @@ class Limits10:
     @classmethod
     def load(cls, path: str | os.PathLike[str] | None = None) -> "Limits10":
         path = Path(path) if path is not None else DEFAULT_10BASET_LIMITS_PATH
-        try:
-            text = path.read_text()
-        except OSError as exc:
-            raise WaveformError(f"{path}: cannot be read: {exc}") from exc
-        try:
-            doc = json.loads(text)
-        except ValueError as exc:
-            raise WaveformError(f"{path} is not valid JSON: {exc}") from exc
-        return cls.from_dict(doc, where=str(path), path=str(path))
+        return cls.from_dict(_read_limits_json(path), where=str(path), path=str(path))
 
     @classmethod
     def from_dict(cls, doc, where: str = "limits", path: str = "") -> "Limits10":
@@ -1058,15 +1053,7 @@ class LimitsTiming:
     @classmethod
     def load(cls, path: str | os.PathLike[str] | None = None) -> "LimitsTiming":
         path = Path(path) if path is not None else DEFAULT_TIMING_LIMITS_PATH
-        try:
-            text = path.read_text()
-        except OSError as exc:
-            raise WaveformError(f"{path}: cannot be read: {exc}") from exc
-        try:
-            doc = json.loads(text)
-        except ValueError as exc:
-            raise WaveformError(f"{path} is not valid JSON: {exc}") from exc
-        return cls.from_dict(doc, where=str(path), path=str(path))
+        return cls.from_dict(_read_limits_json(path), where=str(path), path=str(path))
 
     @classmethod
     def from_dict(cls, doc, where: str = "limits", path: str = "") -> "LimitsTiming":
@@ -1545,15 +1532,7 @@ class LimitsTrim:
     @classmethod
     def load(cls, path: str | os.PathLike[str] | None = None) -> "LimitsTrim":
         path = Path(path) if path is not None else DEFAULT_TRIM_LIMITS_PATH
-        try:
-            text = path.read_text()
-        except OSError as exc:
-            raise WaveformError(f"{path}: cannot be read: {exc}") from exc
-        try:
-            doc = json.loads(text)
-        except ValueError as exc:
-            raise WaveformError(f"{path} is not valid JSON: {exc}") from exc
-        return cls.from_dict(doc, where=str(path), path=str(path))
+        return cls.from_dict(_read_limits_json(path), where=str(path), path=str(path))
 
     @classmethod
     def from_dict(cls, doc, where: str = "limits", path: str = "") -> "LimitsTrim":

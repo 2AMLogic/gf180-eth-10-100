@@ -7,7 +7,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-29T01:05:03Z (snapshot; compare against live labels)_
+_Generated: 2026-12-31T08:15:01Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -24,7 +24,7 @@ _None._
 
 `loom:important`; taken before unlabelled work.
 
-_None._
+- **#149**: TX driver: give the trim sweep headroom under D10 at ff / 3.63 V on the real bias (10BASE-TX codes 60-63) *(held)*
 
 ## Ready
 
@@ -42,7 +42,7 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-_None._
+- **#155**: TX row 10: stabilize the TX current reference so the pointwise trim screen passes with the real bias generator
 
 ## PRs Awaiting Review
 
@@ -60,14 +60,18 @@ _None._
 
 Issues carrying `loom:curated`.
 
-- **#66**: Design the 10BASE-T receive comparator with squelch and bench it against the row 19 thresholds *(curated)* *(held)*
 - **#149**: TX driver: give the trim sweep headroom under D10 at ff / 3.63 V on the real bias (10BASE-TX codes 60-63) *(curated)* *(held)*
+- **#155**: TX row 10: stabilize the TX current reference so the pointwise trim screen passes with the real bias generator *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-- **#115**: Drop the unused testbench manifest allowlist override *(hermit)* *(held)*
-- **#124**: Return only the rewritten SPICE deck from batch.relocate *(hermit)* *(held)*
-- **#151**: Drop the implicit RMII detector fallback in cocotb CI *(hermit)* *(held)*
+- **#168**: Reuse the bias bench generator’s module loader in its tests *(hermit)*
+- **#171**: Reuse the fleet runner for bias-generator and RX-front-end submissions *(hermit)*
+- **#176**: Remove the unused PDK map and unit ID helper from the clock campaign *(hermit)*
+- **#179**: Share JSON file loading across the four TX waveform limit classes *(hermit)*
+- **#180**: Share the ideal current source emitter between the squelch and signal-detect sheet generators *(hermit)*
+- **#184**: Remove the unused jitter report setup and recursive read_submit patch from the clock abort test *(hermit)*
+- **#186**: Grade MLT-3 units through the existing grade_waveform helper in tx_grade *(hermit)*
 
 ## Epics
 
@@ -79,13 +83,13 @@ _None._
 |------|-------|
 | Operator merge-risk holds | 0 |
 | Very important | 0 |
-| Important | 0 |
+| Important | 1 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 0 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 3 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 2 |
-| Architect / Hermit proposals | 3 |
+| Architect / Hermit proposals | 7 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->

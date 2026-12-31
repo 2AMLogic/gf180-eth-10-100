@@ -86,9 +86,8 @@ def grade_unit(bench: str, unit_dir: Path, measurements: dict[str, float], *, bi
     expected = [{"t": when, "v": tw._value_at(t, v, when)} for when in boundary_samples]
     if bench == "mlt3":
         limits = tw.Limits.load()
-        metrics = tw.measure(t, v, levels=limits.levels, band=limits.band, low_pct=limits.low_pct,
-                             high_pct=limits.high_pct, ui=limits.ui_s, hold_uis=limits.hold_uis)
-        verdict = tw.grade(metrics, limits)
+        verdict = tw.grade_waveform(t, v, limits)
+        metrics = verdict.metrics
         holds = [h for h in metrics.holds if h.level != metrics.levels[len(metrics.levels) // 2]]
         first = holds[0] if holds else None
         structural = [f for f in verdict.failures if not f.startswith("row ")]

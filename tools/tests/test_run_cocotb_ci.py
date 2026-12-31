@@ -165,3 +165,10 @@ def test_both_comparisons_are_expected_over_the_whole_tree(tmp_path, capsys):
     assert out.count("detected swapped RXD") == 2 and "cocotb benches: OK" in out
     assert summarize(verdicts, [BROKEN_REQUEST], tmp_path) == 1      # the top bench fails where it should pass
     assert summarize({BROKEN_REQUEST: 1, TOP_REQUEST: 0}, [BROKEN_REQUEST], tmp_path) == 0
+
+
+@pytest.mark.parametrize("expecting", ["request-unknown.json", [BROKEN_REQUEST, "request-unknown.json"]])
+def test_an_unregistered_expected_failure_is_refused(tmp_path, capsys, expecting):
+    with pytest.raises(KeyError, match="request-unknown.json"):
+        summarize({"request-unknown.json": 1}, expecting, tmp_path)
+    assert capsys.readouterr().out == ""
