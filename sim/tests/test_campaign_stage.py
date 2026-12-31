@@ -138,6 +138,50 @@ def test_bias_gen_stage_loads_each_testbench_once_per_stage(monkeypatch, tmp_pat
             assert units[uid]["params"] == {**load(SIM_DIR / exp / "testbench").params, **over}, uid
 
 
+def test_bias_traffic_collection_keeps_the_staged_wait_and_codes_after_archive_rejection(monkeypatch, tmp_path):
+    module = _campaign("bias-gen", monkeypatch, tmp_path)
+    archive = SIM_DIR / "bias-gen/records/20261231-082830-7f80942.json"
+    stamp = json.loads(archive.read_text())["jobs"]["trim"]["worker_pdk"]["stamp_sha256"]
+    models = {"pdk": "gf180mcuD", "pdk_expect": {"stamp_sha256": stamp}}
+    monkeypatch.setattr(module.batch, "request_models", lambda _: models)
+
+    def archived_blob(root, _, name):
+        # The real archive predates the first-emission traffic fixtures.
+        if name.startswith(("sim/bias-tx-mlt3/", "sim/bias-tx-10baset/")):
+            return (root / name).read_bytes() + b"\n"
+        return (root / name).read_bytes()
+
+    monkeypatch.setattr(module.report, "git_blob", archived_blob)
+    units, _ = module.merge_builds([], archive)
+    uid = "bias-tx-mlt3_tt_27c_3.30v"
+    assert units[uid]["status"].startswith("archived rejected:")
+    assert units[uid]["params"] == {"code100": 32, "code10": 0, "rtrim": 18}
+    module.stage(module.codes_of(units), module.reference_calibration(units, models))
+    staged = json.loads((module.BUILD / "units.json").read_text())
+    traffic = {k: u for k, u in staged.items() if u["group"] == "traffic"}
+    assert len(traffic) == 162 and all(u["params"]["speed_wait_ns"] == 2100 for u in traffic.values())
+    assert all(traffic[uid]["params"][key] == value for key, value in {"code100": 30, "code10": 30, "rtrim": 18}.items())
+
+    local = module.BUILD / f"local-{uid}"
+    local.mkdir()
+    (local / "report.json").write_text(json.dumps({"units": [{"id": uid}]}))
+    monkeypatch.setattr(module, "verified_scalars", lambda *_: "m_transient_end = 1e-4")
+    monkeypatch.setattr(module, "unfinished", lambda *_: None)
+    monkeypatch.setattr(module, "grade_unit", lambda *_, **__: {
+        "first_emission": {"peak": 1.003026}, "row9": {"passed": True, "failures": []}})
+    monkeypatch.setattr(module, "RECORDS", tmp_path / "records")
+    assert module.collect(None, from_record=archive) == 0
+    (saved_path,) = module.RECORDS.glob("*.json")
+    collected = json.loads(saved_path.read_text())["units"]
+    for key, unit in traffic.items():
+        assert collected[key]["params"] == unit["params"]
+        assert collected[key]["status"] == ("local" if key == uid else "missing")
+        assert collected[key]["archive_rejections"] == units[key]["archive_rejections"]
+    report = saved_path.with_suffix(".md").read_text()
+    assert "| 10 → 100 | 2100 | 0 / 0 / 81 | n/a | tt_27c_3.30v: 1.00303 (pass) |" in report
+    assert "| 100 → 10 | 2100 | 0 / 0 / 81 |" in report
+
+
 def test_bias_gen_stage_refuses_a_malformed_manifest_on_first_use(monkeypatch, tmp_path):
     module = _campaign("bias-gen", monkeypatch, tmp_path)
     sim = tmp_path / "sim"

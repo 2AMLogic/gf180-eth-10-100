@@ -133,15 +133,17 @@ not the codes of any mismatch unit. The selection accounts for the die's effecti
 reference resistance and bandgap voltage. The fixture selects it on the same
 isolated board used to calibrate the amplitude codes.
 
-The loop gives approximately `iref100 = 48 × vref / Reffective`. At `tt`
-and 3.30 V, `vref` falls from 1.20198 V at 27 °C to 1.19728 V at 125 °C.
+The loop gives approximately `iref100 = 48 × vref / Reffective`. In the
+[initial thin-oxide sweep][trim-record] at `tt` and 3.30 V, `vref` falls
+from 1.20198 V at 27 °C to 1.19728 V at 125 °C.
 Both the bandgap and effective resistance therefore contribute to drift.
 At 3.30 V, relative to each process case's own 27 °C current, measured
 `iref100` changes by −1.105 % to −0.755 % at −40 °C and −0.417 % to
 +0.125 % at 125 °C. The largest measured change between the 2.97 V and
 3.63 V endpoints is at `ss` / 125 °C, from 2.37286 to 2.37588 mA, or
-+0.127 % relative to the 2.97 V current. These measurements use held codes
-at all 81 operating points in the [#155 schematic record][trim-record].
++0.127 % relative to the 2.97 V current. With the proposed 6 V shunts and
+code 27, the [held-code record][held-code-record] gives 2.37497 to 2.37887 mA
+at the same `ss` / 125 °C endpoints, a rise of +0.165 %.
 
 ### R3 — Provisioning
 
@@ -290,6 +292,9 @@ reference code is simply re-measured after it.
   dead-state recovery and loop equilibrium still need M81 coverage on the
   revised netlist. The post-commit wait needs the start-up runs. The
   speed-change wait needs both loaded-MDI transitions over the grid.
+- The row 16 return-loss bench uses the `tt` reference code (18) at every
+  process corner. Results outside `tt` are diagnostic until the bench
+  applies each process case's calibrated code.
 - Not covered by this record: mismatch Monte Carlo of row 10 with the trimmed
   reference (the kit's resistor mismatch envelope, spec section 2.2), the
   extracted netlist, the fixture and guard-band derivation for the reference

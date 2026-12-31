@@ -58,6 +58,8 @@ import re
 import shutil
 import sys
 import uuid
+from collections import Counter
+from decimal import Decimal
 from pathlib import Path
 
 os.environ.setdefault("GF180_PDK_PATH", str(Path.home() / ".ciel" / "gf180mcuD"))
@@ -406,12 +408,83 @@ def grade_reference_sweep(res: dict, m: dict) -> None:
                           "code": best_rtrim(sweep), "i100_at_code": sweep[best_rtrim(sweep)]}
 
 
-def grade_amplitude_sweep(res: dict, m: dict) -> None:
-    """Set the unit's row 10 grade, or why it has none, from the scalars of a finished sweep."""
+def grade_amplitude_sweep(res: dict, m: dict, *, rounded: bool = False) -> None:
+    """Grade a complete sweep. Legacy rounded inputs must establish each verdict."""
     if res["experiment"] == TRIM_BENCHES["real"] and (late := not_ready(m, "100") + not_ready(m, "10")):
         res["trim_error"] = "reference not ready at TX enable: " + ", ".join(late)
-    else:
-        res["trim"] = {k: v.as_dict() for k, v in grade_trim(m).items()}
+        return
+    grades = grade_trim(m)
+    if rounded:
+        uncertain = rounded_trim_issues(res["experiment"], m, grades)
+        if uncertain:
+            res["trim_precision_errors"] = uncertain
+            grades = {mode: verdict for mode, verdict in grades.items() if mode not in uncertain}
+    res["trim"] = {mode: verdict.as_dict() for mode, verdict in grades.items()}
+
+
+def rounded_bounds(value: float) -> tuple[float, float]:
+    """Enclose inputs that the old record writer could round to ``value`` with .5g."""
+    if value == 0 or not math.isfinite(value):
+        return value, value
+    half = 0.5 * 10.0 ** (Decimal(str(value)).adjusted() - 4)
+    return math.nextafter(value - half, -math.inf), math.nextafter(value + half, math.inf)
+
+
+def magnitude_bounds(low: float, high: float) -> tuple[float, float]:
+    return (0.0 if low <= 0 <= high else min(abs(low), abs(high)), max(abs(low), abs(high)))
+
+
+def trim_precision_issue(m: dict, mode: str, verdict: tw.VerdictTrim) -> str | None:
+    """Can the legacy precision establish the replay's screen and provisioning code?"""
+    limits = verdict.limits
+    nominal, tolerance = limits.nominal(mode), limits.tolerance
+    peaks = {s: [rounded_bounds(abs(m[f"c{mode}_{c}_{s}"])) for c in range(64)] for s in ("pos", "neg")}
+    steps = []
+    for bounds in peaks.values():
+        for (lo_a, hi_a), (lo_b, hi_b) in zip(bounds, bounds[1:]):
+            if (lo_b < hi_a - tolerance) != (hi_b < lo_a - tolerance):
+                return "monotonicity"
+            steps.append(magnitude_bounds(lo_b - hi_a, hi_b - lo_a))
+    if (max(lo for lo, _ in steps) / nominal > limits.step_frac + tolerance) != (
+            max(hi for _, hi in steps) / nominal > limits.step_frac + tolerance):
+        return "largest step"
+    cutoff = limits.range_frac - tolerance
+    for end in (0, 63):
+        def passes(edge: int) -> bool:
+            ratios = [bounds[end][edge] / nominal for bounds in peaks.values()]
+            span = 1 - max(ratios) if end == 0 else min(ratios) - 1
+            return span >= cutoff
+
+        if passes(0) != passes(1):
+            return "correction range"
+
+    lo, hi = limits.window(mode)
+    guard = verdict.guard_frac * (hi - lo) / 2
+    lo, hi = lo + guard, hi - guard
+    possible = {}
+    for code, ((pl, ph), (nl, nh)) in enumerate(zip(peaks["pos"], peaks["neg"])):
+        if ph < lo or pl > hi or nh < lo or nl > hi:
+            continue
+        distance = magnitude_bounds((pl + nl) / 2 - nominal, (ph + nh) / 2 - nominal)
+        possible[code] = distance
+        if code == verdict.code and not (lo <= pl <= ph <= hi and lo <= nl <= nh <= hi):
+            return "provisioning window"
+    if verdict.code is None:
+        return "provisioning window" if possible else None
+    worst = (possible[verdict.code][1], verdict.code)
+    if any((best, code) < worst for code, (best, _) in possible.items() if code != verdict.code):
+        return "provisioning code selection"
+    return None
+
+
+def rounded_trim_issues(experiment: str, m: dict, grades: dict[str, tw.VerdictTrim]) -> dict[str, str]:
+    if experiment == TRIM_BENCHES["real"]:
+        ready = {k: rounded_bounds(v) for k, v in m.items() if k.startswith("ready")}
+        for edge in (0, 1):
+            bound = {k: v[edge] for k, v in ready.items()}
+            if not_ready(bound, "100") or not_ready(bound, "10"):
+                return dict.fromkeys(grades, "reference readiness")
+    return {mode: why for mode, v in grades.items() if (why := trim_precision_issue(m, mode, v))}
 
 
 def load_units() -> dict[str, dict]:
@@ -456,6 +529,7 @@ def load_units() -> dict[str, dict]:
             if error:
                 res["rx_error"] = error
         if m and exp in TRIM_BENCHES.values():
+            res["trim_scalars_full_precision"] = True
             if short := stopped_short(exp, m):
                 res["unfinished"] = res["trim_error"] = short
             elif why_not := incomplete(m, [f"c{mode}_{c}_{s}" for mode in ("100", "10") for c in range(64) for s in ("pos", "neg")]):
@@ -602,7 +676,7 @@ def codes_of(units: dict[str, dict]) -> dict:
     for bias, exp in TRIM_BENCHES.items():
         for u in units.values():
             p = u["point"]
-            if (u["experiment"] == exp and "trim" in u and p["temp_c"] == 27 and abs(p["vdd"] - 3.3) < 1e-9
+            if (u["experiment"] == exp and u.get("trim") and p["temp_c"] == 27 and abs(p["vdd"] - 3.3) < 1e-9
                     and counts_for_row10(u, references)):
                 codes.setdefault(bias, {})[p["corner"]] = {mode: v["code"] for mode, v in u["trim"].items()}
     return codes
@@ -630,7 +704,7 @@ def calibrated(units: dict[str, dict], codes: dict) -> list[dict]:
             for bias, exp in TRIM_BENCHES.items():
                 u = units.get(f"{exp}_{point.corner_id}", {})
                 code = codes.get(bias, {}).get(point.corner.name, {}).get(mode, "missing")
-                if "trim" not in u or code == "missing":
+                if mode not in u.get("trim", {}) or code == "missing":
                     row[bias] = {"result": "not run"}
                 elif code is None:
                     row[bias] = {"result": "FAIL", "why": "no code qualifies at 27 C / 3.30 V"}
@@ -897,34 +971,39 @@ def row10_lines(by, units: dict[str, dict]) -> list[str]:
     L = ["", "### Row 10 verdicts (monotonic, range >= 40 % each way, step <= 1.6 %)", "",
          "| corner | mode | real: pass / run | ideal: pass / run | real: worst range below / above, % | real: largest step, % | real misses | ideal misses |", "|---|---|---|---|---|---|---|---|"]
     references = verified_references(units)
-    graded = lambda exp: [u for u in by(exp) if "trim" in u]  # noqa: E731
+    graded = lambda exp: [u for u in by(exp) if u.get("trim")]  # noqa: E731
     counted = lambda exp: [u for u in graded(exp) if counts_for_row10(u, references)]  # noqa: E731
     for corner in [c.name for c in resolve_corners(["m81"])]:
         for mode in ("100", "10"):
             cells, miss = [], {bias: [] for bias in TRIM_BENCHES}
             for bias, exp in TRIM_BENCHES.items():
-                vs = [(u["point"], u["trim"][mode]) for u in counted(exp) if u["point"]["corner"] == corner]
+                vs = [(u["point"], u["trim"][mode]) for u in counted(exp)
+                      if u["point"]["corner"] == corner and mode in u["trim"]]
                 cells.append(f"{sum(v['passed'] for _, v in vs)} / {len(vs)}")
                 miss[bias] = [f"{pnt['temp_c']:g} C / {pnt['vdd']:g} V ({'; '.join(v['failures'])})"
                               for pnt, v in vs if not v["passed"]]
-            worst = [u["trim"][mode] for u in counted(TRIM_BENCHES["real"]) if u["point"]["corner"] == corner]
+            worst = [u["trim"][mode] for u in counted(TRIM_BENCHES["real"])
+                     if u["point"]["corner"] == corner and mode in u["trim"]]
             L.append(f"| {corner} | {mode} | {cells[0]} | {cells[1]} | "
                      + (f"{100 * min(v['range_low_frac'] for v in worst):.1f} / {100 * min(v['range_high_frac'] for v in worst):.1f} | {100 * max(v['largest_step_frac'] for v in worst):.2f} | " if worst else "n/a | n/a | ")
                      + " | ".join("; ".join(miss[b]) or ("none" if counted_n else "not run")
                                   for b, counted_n in zip(TRIM_BENCHES, (int(c.split(" / ")[1]) for c in cells))) + " |")
-    total = {b: (sum(u["trim"][m]["passed"] for u in counted(e) for m in ("100", "10")),
+    total = {b: (sum(v["passed"] for u in counted(e) for v in u["trim"].values()),
                  sum(len(u["trim"]) for u in counted(e))) for b, e in TRIM_BENCHES.items()}
     L += ["", f"Point-modes: real {total['real'][0]} of {total['real'][1]} pass, ideal {total['ideal'][0]} of {total['ideal'][1]} pass. The baseline misses stay in record 20261228-084333-d2f2dca: real 54 of 90, ideal 90 of 90, on TX DUT 49bcee59 with the untrimmed generator 0ebe47e0."]
     why = lambda u: ("local debug" if u["status"] == "local" else  # noqa: E731
                      "fleet, reference code unverified" if pinned(u) else "fleet, model set unverified")
     diagnostic = [f"| {bias} | {cid(u)} | {why(u)} | "
-                  + " | ".join("pass" if u["trim"][m]["passed"] else "FAIL" for m in ("100", "10")) + " |"
+                  + " | ".join(("pass" if u["trim"][m]["passed"] else "FAIL") if m in u["trim"] else "ungraded"
+                               for m in ("100", "10")) + " |"
                   for bias, exp in TRIM_BENCHES.items() for u in graded(exp) if not counts_for_row10(u, references)]
     if diagnostic:
         L += ["", "Row 10 sweeps outside the counts (diagnostic only; they neither count as coverage nor support a removal claim):", "",
               "| bias | point | source | 100 mode | 10 mode |", "|---|---|---|---|---|", *diagnostic]
     bad = [f"- Amplitude sweep not graded, {cid(u)} ({bias}): {u['trim_error']}."
            for bias, exp in TRIM_BENCHES.items() for u in by(exp) if "trim_error" in u]
+    bad += [f"- Amplitude sweep not regraded, {cid(u)} ({bias}, {mode}): archived scalar precision cannot establish {reason}."
+            for bias, exp in TRIM_BENCHES.items() for u in by(exp) for mode, reason in u.get("trim_precision_errors", {}).items()]
     return L + (["", *bad] if bad else [])
 
 
@@ -1288,8 +1367,8 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
         for mode in ("100", "10"):
             cell, mono = [], "n/a"
             for bias, exp in TRIM_BENCHES.items():
-                vs = [u["trim"][mode] for u in by(exp)
-                      if "trim" in u and u["point"]["corner"] == corner and counts_for_row10(u, references)]
+                vs = [u["trim"][mode] for u in by(exp) if mode in u.get("trim", {})
+                      and u["point"]["corner"] == corner and counts_for_row10(u, references)]
                 cell.append(f"{100 * min(v['range_low_frac'] for v in vs):.1f} / {100 * min(v['range_high_frac'] for v in vs):.1f}" if vs else "n/a")
                 if bias == "real" and vs:
                     mono = "yes" if all(v["monotonic"] for v in vs) else "NO"
@@ -1307,6 +1386,11 @@ def record_text(record_id: str, units: dict[str, dict], cal: list[dict], codes: 
     if len(empty) > 20:
         empty = [f"- {len(empty)} units; each is listed with its status in the JSON beside this record."]
     L += (empty or ["None."]) + [""]
+    rejected = Counter(reason for u in units.values() for reason in u.get("archive_rejections", ()))
+    if rejected:
+        L += ["## Rejected archived units", "",
+              *(f"- {count} units: {reason}" for reason, count in rejected.items()), "",
+              "The per-unit JSON retains these reasons alongside the current unit status and parameters.", ""]
     return "\n".join(L)
 
 
@@ -1419,12 +1503,12 @@ def rx_lines(units: dict[str, dict]) -> list[str]:
     return L
 
 
-def merge_units(units: dict[str, dict], incoming: dict[str, dict]) -> None:
+def merge_units(units: dict[str, dict], incoming: dict[str, dict], *, archived: bool = False) -> None:
     """Keep the union of plans and the best measurement for an overlapping unit."""
     def quality(unit: dict) -> tuple[int, bool]:
         if not unit["measurements"]:
             return (0, unit["status"] != "missing")
-        incomplete = any(key in unit for key in ("rtrim_sweep_error", "trim_error", "traffic_error", "rx_error"))
+        incomplete = any(key in unit for key in ("rtrim_sweep_error", "trim_error", "trim_precision_errors", "traffic_error", "rx_error"))
         return (1 if incomplete else 2, pinned(unit))
 
     for uid, unit in incoming.items():
@@ -1432,8 +1516,14 @@ def merge_units(units: dict[str, dict], incoming: dict[str, dict]) -> None:
         if previous is None:
             units[uid] = unit
             continue
-        if quality(unit) >= quality(previous):
-            units[uid] = unit
+        if archived:
+            # Pending and rejected archive entries represent history. Prefer
+            # current results at equal quality and keep the current plan.
+            best = unit if unit["measurements"] and quality(unit) > quality(previous) else previous
+        else:
+            best = unit if quality(unit) >= quality(previous) else previous
+        history = list(dict.fromkeys([*previous.get("archive_rejections", ()), *unit.get("archive_rejections", ())]))
+        units[uid] = {**best, "archive_rejections": history} if history else best
 
 
 #: What grades a measurement. A record keeps a sweep's scalars, so a sweep is
@@ -1459,8 +1549,8 @@ def measurement_inputs(experiment: str) -> list[str]:
 def units_from_record(path: Path) -> dict[str, dict]:
     """Reuse an earlier collection on the same DUT, including its calibration.
 
-    A unit whose bench or grading inputs differ from the record's commit keeps
-    its plan but loses its measurements, so it supplies no code and no coverage.
+    An archived unit must match the resolved PVT and its measurement inputs to
+    supply a code or coverage. A rejection is retained with its reason.
     """
     record = read_json(path)
     units = record.get("units")
@@ -1485,20 +1575,32 @@ def units_from_record(path: Path) -> dict[str, dict]:
             same[name] = blob is not None and (REPO / name).is_file() and blob == (REPO / name).read_bytes()
         return same[name]
 
+    expected = {point.corner_id: point.as_dict() for point in points()}
     for uid, unit in units.items():
-        stale = [name for name in measurement_inputs(unit["experiment"]) if not unchanged(name)]
-        if stale:
+        point = unit.get("point", {})
+        corner_id = point.get("corner_id")
+        if not corner_id or point != expected.get(corner_id) or not uid.endswith(f"_{corner_id}"):
+            reason = "process sections, temperature or supply do not match the resolved campaign point"
+        elif stale := [name for name in measurement_inputs(unit["experiment"]) if not unchanged(name)]:
+            reason = f"{', '.join(stale)} changed since the record"
+        else:
+            reason = None
+        if reason:
             kept = ("group", "experiment", "point", "params", "deck_sha256", "reference_inputs", "pdk_stamp")
             units[uid] = {**{k: unit[k] for k in kept if k in unit}, "measurements": {},
-                          "status": f"archived rejected: {', '.join(stale)} changed since the record"}
+                          "status": f"archived rejected: {reason}",
+                          "archive_rejections": list(dict.fromkeys([*unit.get("archive_rejections", ()), reason]))}
             continue
+        if not unit["measurements"] and unit["status"] != "missing" and not unit.get("archive_rejections"):
+            unit["archive_rejections"] = [f"original collection: {unit['status']}"]
         if "rtrim_sweep" in unit:
             del unit["rtrim_sweep"]
             grade_reference_sweep(unit, unit["measurements"])
-        # Saved scalars are rounded, so the saved grade stands while its rules do.
+        # Keep the original grade while its grading inputs still match.
         if "trim" in unit and not all(map(unchanged, TRIM_GRADING)):
-            del unit["trim"]
-            grade_amplitude_sweep(unit, unit["measurements"])
+            unit.pop("trim")
+            unit.pop("trim_precision_errors", None)
+            grade_amplitude_sweep(unit, unit["measurements"], rounded=unit.get("trim_scalars_full_precision") is not True)
         if unit["experiment"] in BIAS_BENCHES and unit.get("reference_inputs") == reference_inputs(inputs):
             # Earlier clean records pinned the consumer netlists by Git, without
             # repeating their digests in every operating-point unit.
@@ -1523,7 +1625,8 @@ def merge_builds(also: list[Path], from_record: Path | None = None) -> tuple[dic
             unit["expected_stamp"] = stamp  # replaces whatever a saved record carried
         return found
 
-    units = bind(units_from_record(from_record)) if from_record is not None else {}
+    archive = bind(units_from_record(from_record)) if from_record is not None else {}
+    units = {}
     launches = []
     try:
         for build in [main_build, *also]:
@@ -1538,6 +1641,7 @@ def merge_builds(also: list[Path], from_record: Path | None = None) -> tuple[dic
                              for g in GROUPS if (rep := current_launch(g)[0])]
     finally:
         BUILD, STAGE = main_build, main_stage
+    merge_units(units, archive, archived=True)
     return units, launches
 
 
@@ -1563,13 +1667,9 @@ def collect(note: str | None, also: list[Path] = (), from_record: Path | None = 
                            "worker_pdk": worker_pdk(rep), "shards": [
                 {"job_id": s.get("job_id"), "state": s.get("state")}
                 for s in remote.get("shards", [])]}
-    slim = {uid: dict(u) for uid, u in units.items()}
-    for u in slim.values():
-        if u["experiment"] in TRIM_BENCHES.values():
-            u["measurements"] = {k: float(f"{v:.5g}") for k, v in u["measurements"].items()}
     md.with_suffix(".json").write_text(json.dumps({"record_id": record_id, "git": git, "note": note, "jobs": jobs, "extra_builds": extra_launches,
                                                     "source_record": from_record.name if from_record is not None else None,
-                                                    "codes": codes, "calibrated": cal, "units": slim},
+                                                    "codes": codes, "calibrated": cal, "units": units},
                                                    separators=(",", ":"), default=str) + "\n")
     print(f"wrote {md}")
     return 0

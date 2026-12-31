@@ -18,7 +18,7 @@ NETLIST = REPO / "design/netlist/bias_gen.spice"
 
 sys.path.insert(0, str(SIM))
 sys.path.insert(0, str(REPO / "design"))
-from harness import testbench  # noqa: E402
+from harness import corners, testbench  # noqa: E402
 
 load = runpy.run_path(str(SIM / "bias-gen" / "gen_benches.py"))["load"]
 gen_benches = load("bias_gen_benches", SIM / "bias-gen" / "gen_benches.py")
@@ -1041,8 +1041,9 @@ def stage_archive_models(build: Path, archive: Path, stamp: str | None = None) -
 
 
 def archived_counts(units: dict) -> dict[str, int]:
+    references = campaign.verified_references(units)
     return {bias: sum(len(u["trim"]) for u in units.values()
-                      if u["experiment"] == exp and "trim" in u and campaign.counts_for_row10(u, campaign.verified_references(units)))
+                      if u["experiment"] == exp and "trim" in u and campaign.counts_for_row10(u, references))
             for bias, exp in campaign.TRIM_BENCHES.items()}
 
 
@@ -1076,7 +1077,90 @@ def test_a_changed_trim_limit_regrades_the_saved_sweeps(tmp_path, monkeypatch):
     assert campaign.merge_builds([], altered)[0][uid]["trim"]["100"]["code"] == 0
     monkeypatch.setattr(campaign.report, "git_blob",
                         lambda root, _, name: (root / name).read_bytes() + (b" " if name == "sim/limits/tx_trim.json" else b""))
-    assert campaign.merge_builds([], altered)[0][uid]["trim"]["100"]["code"] == 30
+    units, _ = campaign.merge_builds([], altered)
+    assert units[uid]["trim"]["100"]["code"] == 30
+    assert archived_counts(units) == {"real": 162, "ideal": 162}
+
+
+def test_archive_replay_rejects_only_the_corner_whose_sections_changed(tmp_path, monkeypatch):
+    archive = SIM / "bias-gen/records/20261231-082830-7f80942.json"
+    grid = campaign.points()
+    monkeypatch.setattr(campaign, "points", lambda: [corners.PvtPoint(corners.sabotage([p.corner])[0], p.temp_c, p.vdd)
+                        if p.corner.name == "ff" else p for p in grid])
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign.report, "git_blob", lambda root, _, name: (root / name).read_bytes())
+    stage_archive_models(tmp_path, archive)
+
+    units, _ = campaign.merge_builds([], archive)
+    for uid, unit in units.items():
+        if unit["point"]["corner"] == "ff":
+            assert not unit["measurements"], uid
+            assert "process sections" in unit["status"]
+    assert archived_counts(units) == {"real": 144, "ideal": 144}
+    assert set(campaign.rtrim_codes(units)) == {p.corner.name for p in grid} - {"ff"}
+    assert all("ff" not in codes and len(codes) == 8 for codes in campaign.codes_of(units).values())
+    with pytest.raises(SystemExit, match="calibration incomplete: 8"):
+        campaign.reference_calibration(units, campaign.campaign_models())
+
+
+@pytest.mark.parametrize(("key", "value"), [("temp_c", -40.0), ("vdd", 2.97)])
+def test_archive_replay_rejects_an_operating_point_under_the_wrong_unit_id(tmp_path, monkeypatch, key, value):
+    archive = SIM / "bias-gen/records/20261231-082830-7f80942.json"
+    record = json.loads(archive.read_text())
+    uid = "tx-driver-trim_ff_27c_3.30v"
+    record["units"][uid]["point"][key] = value
+    altered = tmp_path / "record.json"
+    altered.write_text(json.dumps(record))
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign.report, "git_blob", lambda root, _, name: (root / name).read_bytes())
+    stage_archive_models(tmp_path, archive)
+    units, _ = campaign.merge_builds([], altered)
+    assert not units[uid]["measurements"] and "temperature or supply" in units[uid]["status"]
+    assert archived_counts(units) == {"real": 162, "ideal": 160}
+
+
+def test_collect_preserves_an_exact_limit_crossing_and_withholds_a_rounded_regrade(tmp_path, monkeypatch):
+    archive = SIM / "bias-gen/records/20261231-082830-7f80942.json"
+    record = json.loads(archive.read_text())
+    uid = "bias-tx-trim_tt_27c_3.30v"
+    unit = record["units"][uid]
+    m = {**unit["measurements"], "c100_33_pos": 1.055, "c100_34_pos": 1.071004}
+    rounded = {name: float(f"{value:.5g}") for name, value in m.items()}
+    assert campaign.grade_trim(rounded)["100"].passed
+
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign, "RECORDS", tmp_path / "collected")
+    monkeypatch.setattr(campaign.report, "git_provenance", lambda _: {**record["git"], "short": "7f80942"})
+    stage_archive_models(tmp_path, archive)
+    stage = {k: unit[k] for k in ("group", "experiment", "point", "params")}
+    (tmp_path / "units.json").write_text(json.dumps({uid: {**stage, "inputs": {}}}))
+    local = tmp_path / f"local-{uid}"
+    local.mkdir()
+    (local / "report.json").write_text(json.dumps({"units": [{"id": uid}]}))
+    monkeypatch.setattr(campaign, "verified_scalars", lambda *_: "\n".join(f"m_{k} = {v}" for k, v in m.items()))
+
+    assert campaign.collect(None) == 0
+    (saved_path,) = campaign.RECORDS.glob("*.json")
+    saved = json.loads(saved_path.read_text())
+    assert saved["units"][uid]["measurements"] == m
+    legacy = tmp_path / "legacy.json"
+    unit["measurements"] = rounded  # Old records kept the original grade, with rounded scalars.
+    legacy.write_text(json.dumps(record))
+    monkeypatch.setattr(campaign.report, "git_blob",
+                        lambda root, _, name: (root / name).read_bytes() + (b" " if name == "sim/limits/tx_trim.json" else b""))
+    replayed = campaign.units_from_record(saved_path)[uid]
+    assert not replayed["trim"]["100"]["passed"]
+    assert replayed["trim"]["100"]["largest_step_frac"] == pytest.approx(0.016004)
+    units = campaign.units_from_record(legacy)
+    assert set(units[uid]["trim"]) == {"10"}
+    assert units[uid]["trim"]["10"]["passed"]
+    assert units[uid]["trim_precision_errors"] == {"100": "largest step"}
+    for u in units.values():
+        u["expected_stamp"] = unit["pdk_stamp"]
+    assert campaign.codes_of(units)["real"]["tt"] == {"10": 30}
+    assert archived_counts(units) == {"real": 161, "ideal": 162}
+    text = campaign.record_text("id", units, [], {}, record["git"], None)
+    assert "archived scalar precision cannot establish largest step" in text
 
 
 @pytest.mark.parametrize("stamp", [None, "another-model-set"])

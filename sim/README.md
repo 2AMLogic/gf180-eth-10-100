@@ -144,13 +144,17 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   leaves a complete earlier measurement in place. Each live build is
   verified against its own decks and receipts. The same commands accept
   `--from-record FILE` to carry forward verified results from an archived
-  JSON record pinned to the same netlists. A carried unit whose bench
-  manifest, fragment or subcircuits differ from the record's commit loses its
-  measurements (for traffic, so does a change to the grading code or limits);
-  changed trim grading inputs regrade the saved sweeps. Only fleet units
-  on the campaign's PDK stamp (the staged `bias.request.json`, else this
-  host's PDK) supply codes or counts, from any source; the rest are
-  diagnostics. When comparing transient recovery
+  JSON record pinned to the same netlists. A carried unit must match the
+  resolved model sections, temperature and supply for its grid point, and
+  the bench manifest, fragment and subcircuits at the record's commit.
+  Traffic also requires matching grading code and limits. The current stage
+  supplies the plan when an archived unit is rejected, and the record keeps
+  the rejection reason. Changed trim grading inputs regrade saved sweeps.
+  New records preserve the captured scalar precision. When replaying an
+  older sweep rounded to five significant digits, collection verifies that
+  the available precision establishes the trim screen and code for each mode.
+  Fleet units on the campaign's PDK stamp (the staged `bias.request.json`,
+  else this host's PDK) supply codes and counts. When comparing transient recovery
   with DC, collection requires the same PVT, bias and load netlists, worker
   PDK and applied reference code. DC sweep values supply the mode-100
   comparisons when the separate operating points used another code.
