@@ -1,14 +1,15 @@
 # DR-0006: TX current reference — a switched reference resistor provisioned per unit
 
 - **Status**: proposed. On the thick-oxide shunt netlist of this record
-  (`bias_gen.spice` sha256 `04669181`), the [partial held-code record](../../sim/bias-gen/records/20261231-061100-6c4e556-held-code-partial.md)
-  has the reference calibration over M81 (81 of 81 op units) and row 10 with
-  the real bias at the calibrated code for `ss` (9 of 81 points, both modes,
-  all passing). Row 10 at the other 72 points (`ff` at code 4 included), rows
-  9 and 14, the receive front end away from `tt` / 27 °C / 3.30 V, mismatch
-  Monte Carlo, extracted verification and receive-path qualification over the
-  grid at the reset code remain open. The initial thin-oxide measurements
-  (2026-12-29) are history, not evidence for this netlist.
+  (`bias_gen.spice` sha256 `04669181`), the [held-code record](../../sim/bias-gen/records/20261231-082830-7f80942.md)
+  has the nine nominal 32-code sweeps, the reference calibration over M81
+  (81 of 81 op units) and row 10 with the real bias at the calibrated code
+  over M81 on the fleet (162 of 162 point-modes pass, as do 162 ideal
+  controls). Loaded RX has 54 of 54 units at `ff` and 33 of 54 at `ss`. The
+  other 21 `ss` RX units, rows 9 and 14, start-up, dead-state and equilibrium,
+  mismatch Monte Carlo, extracted verification and receive-path qualification
+  over the grid at the reset code remain open. The initial thin-oxide
+  measurements (2026-12-29) are history, not evidence for this netlist.
 - **Date**: 2026-12-29
 - **Proposed in**: issue #155
 - **Related**: [DR-0001](DR-0001-target-spec.md) D8 (on-chip amplitude trim,
@@ -94,13 +95,13 @@ shunt netlist in the [#155 schematic record][trim-record].
   The schematic sweep at `tt` / 27 °C / 3.30 V measured 1.807 and 3.105 mA
   (0.753× and 1.294× nominal). Finite shunt on-resistance adds to the
   effective resistance at code 31. In the calibration sweeps on the
-  thick-oxide netlist ([record](../../sim/bias-gen/records/20261231-061100-6c4e556-held-code-partial.md)) `tt` selects code 18, `ff` and
+  thick-oxide netlist ([record](../../sim/bias-gen/records/20261231-082830-7f80942.md)) `tt` selects code 18, `ff` and
   `res_ff` both 4 (`ff` was 5 on the thin-oxide netlist), `ss` and `res_ss`
   27 and 28, leaving four steps down to 0 and three up to 31. Mismatch coverage is pending.
 - **Resolution.** The reference step varies by code and process. At `ss`,
-  codes 27 and 28 bracket 2.4 mA at 2.37993 and 2.43780 mA, a step of 2.41 %
+  codes 27 and 28 bracket 2.4 mA at 2.38280 and 2.44010 mA, a step of 2.39 %
   of the 2.4 mA target. Across the nine process sweeps at 27 °C / 3.30 V, the
-  selected codes give residuals of −0.836 % to +0.862 % relative to 2.4 mA.
+  selected codes give residuals of −0.717 % to +0.991 % relative to 2.4 mA.
   This is a schematic result for those sweeps. The step of the separate 6-bit
   TX amplitude ladder at nominal is pending for this driver: the
   [#155 record][trim-record] has no `tt` amplitude sweep. The baseline record
@@ -246,12 +247,13 @@ reference code is simply re-measured after it.
 
 - The [untrimmed bias record](../../sim/bias-gen/records/20261228-121401-f816ac9.md) measures 1.53× reference-current
   spread untrimmed. With held codes the thick-oxide netlist spans 1.027× over
-  M81 ([partial held-code record](../../sim/bias-gen/records/20261231-061100-6c4e556-held-code-partial.md)). Row 10 with the real bias has run
-  on that netlist at the calibrated code only at `ss` (18 of 18 point-modes
-  pass). Its four `ff` points ran at code 5, not the calibrated 4, and are
-  diagnostics. Of the misses in the baseline record
-  `20261228-084333-d2f2dca`, the `ss` points now all pass; the `ff` misses
-  remain open.
+  M81, read from each op unit's 32-code sweep
+  ([held-code record](../../sim/bias-gen/records/20261231-082830-7f80942.md)). Row 10 with the real bias passes all 162
+  point-modes at the calibrated codes, which includes the `ff` and `ss` points
+  missed in the baseline record `20261228-084333-d2f2dca`. The largest step is
+  1.561 % (`res_ss` / 27 °C / 3.63 V, 100BASE-TX) against the 1.6 % limit and
+  the smallest range on either side of nominal is 41.8 % against 40 %. These
+  are schematic runs without mismatch.
 - In the [#155 schematic record][trim-record], `iref10` and `irx` track `iref100` over the 81 operating
   points. They span 5.895 to 6.053 mA and 49.13 to 50.45 µA,
   respectively. The loaded RX equalizer tail spans 104.4 to 208.3 µA,
@@ -261,7 +263,10 @@ reference code is simply re-measured after it.
   terminal comparison at `tt` with the provisioned and reset codes.
   The revised netlist's [local corner diagnostics](../../sim/bias-gen/records/20261231-073800-2c44ec2-corner-debug.md)
   measured 202.94 µA at `ff` / 27 °C / 3.30 V and 104.39 µA at
-  `ss` / −40 °C / 2.97 V. Loaded-RX fleet runs at those corners remain open.
+  `ss` / −40 °C / 2.97 V. On the fleet ([held-code record](../../sim/bias-gen/records/20261231-082830-7f80942.md)) the
+  equalizer tail spans 197.2 to 205.6 µA over the nine `ff` points and 104.4 to
+  197.9 µA over the five `ss` points collected; four `ss` points are pending in
+  part or in full.
 - A third code to provision. The fixture step and the host record gain one
   field; the MDIO shadow register map (DR-0001 D8, row 10) must carry it. The
   reset default is the lowest current, so the receive path before

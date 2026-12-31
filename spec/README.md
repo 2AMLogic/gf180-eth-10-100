@@ -27,11 +27,12 @@
   per calibrated unit to bring the TX amplitude ladder of row 10 within its
   limits with the block's own reference. Measured so far on the thick-oxide
   shunt netlist (`bias_gen.spice` sha256 `04669181`, record
-  `20261231-061100-6c4e556-held-code-partial`): reference calibration over
-  M81, and 18 of 162 required real-bias point-modes at the calibrated code
-  (`ss`, all passed). `ff` at its calibrated code 4, the rest of the grid and
-  mismatch qualification are pending. Provisioning, reset behaviour and what
-  is still open are recorded there (proposed).
+  `20261231-082830-7f80942`): reference calibration over
+  M81, and 162 of 162 real-bias row 10 point-modes at the calibrated codes,
+  all passed (schematic, no mismatch). Loaded RX is complete at `ff` and
+  partial at `ss`; rows 9 and 14 and mismatch qualification are pending.
+  Provisioning, reset behaviour and what is still open are recorded there
+  (proposed).
 
 A decision record is required whenever a value or approach in the target
 table is set, changed or scoped. A ratified record is never rewritten or

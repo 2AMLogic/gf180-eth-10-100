@@ -249,7 +249,8 @@ def record_fleet_run(bias, group: str) -> None:
             "key": {"deck": f"{tree.name}.spice", "deck_sha256": digest, "includes": staged[tree.name]["includes"]},
             "output_sha256": {p.name: bias.file_sha256(p) for p in tree.iterdir() if p.suffix == ".txt"}, "result": unit}))
         units.append(unit)
-    (run / "report.json").write_text(json.dumps({"units": units}))
+    worker = {"worker_environment": {"pdk": {"stamp_sha256": "synthetic-stamp"}}}  # calibration needs one
+    (run / "report.json").write_text(json.dumps({"units": units, "environment": {"remote": worker}}))
 
 
 def test_the_bias_campaign_stages_and_collects_with_the_tx_campaign_script_absent(tmp_path, monkeypatch):

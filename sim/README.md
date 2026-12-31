@@ -134,6 +134,8 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   `traffic` group with the amplitude codes from `codes` and the reference
   codes from `rcodes`. The report counts fleet traffic toward held-code
   coverage when both settings match the nominal sweeps for that process case.
+  `collect --also DIR` (repeatable) merges a separately staged build into the
+  record, each verified against its own decks and receipts.
   The `rx` group compares the loaded front end against ideal current sources
   at all nine temperature/supply points each at `ff` and `ss`. It records
   tail currents, common mode, gain and slicer thresholds, plus terminal
