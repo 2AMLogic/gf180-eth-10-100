@@ -49,7 +49,8 @@ def reference_inputs(files: dict) -> dict:
 
 def calibration_issue(calibration: dict, files: dict, models: dict) -> str | None:
     """Explain why a reference calibration cannot qualify a real-bias run."""
-    if not isinstance(calibration.get("codes"), dict) or "inputs" not in calibration or "models" not in calibration:
+    if (not isinstance(calibration.get("codes"), dict) or not isinstance(calibration.get("sections"), dict)
+            or "inputs" not in calibration or "models" not in calibration):
         return "reference codes lack calibration provenance; regenerate with bias-gen/campaign.py rcodes"
     inputs = reference_inputs(files)
     if len(inputs) != len(REFERENCE_NETLISTS) or calibration["inputs"] != inputs:
@@ -57,6 +58,11 @@ def calibration_issue(calibration: dict, files: dict, models: dict) -> str | Non
     if not models.get("pdk_expect", {}).get("stamp_sha256") or calibration["models"] != models:
         return "reference calibration used a different or unverified PDK model set"
     return None
+
+
+def deck_sections(deck: str) -> list[str]:
+    """The model-library sections a composed deck selects, in deck order."""
+    return [line.split()[-1] for line in deck.splitlines() if line.lower().startswith(".lib ")]
 
 
 def reference_text(units: dict[str, dict]) -> str:

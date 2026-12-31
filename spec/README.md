@@ -32,7 +32,8 @@
   all passed (schematic, no mismatch). Loaded RX is complete at `ff` and
   partial at `ss`; rows 9 and 14 and mismatch qualification are pending.
   Provisioning, reset behaviour and what is still open are recorded there
-  (proposed).
+  (proposed). The bias netlist has since gained a series resistor at each
+  shunt gate; those fleet results have to be re-collected on it.
 
 A decision record is required whenever a value or approach in the target
 table is set, changed or scoped. A ratified record is never rewritten or

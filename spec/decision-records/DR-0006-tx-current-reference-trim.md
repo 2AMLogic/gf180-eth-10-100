@@ -1,6 +1,10 @@
 # DR-0006: TX current reference — a switched reference resistor provisioned per unit
 
-- **Status**: proposed. On the thick-oxide shunt netlist of this record
+- **Status**: proposed. The netlist of this record is now `dcd83129`, which adds a
+  series resistor at each shunt gate ([gate resistor record](../../sim/bias-gen/records/20261231-114500-4405c52-shunt-gate-resistor-debug.md)).
+  Only local single-point diagnostics exist on it; the fleet results below and
+  under Consequences are on the netlist before that change and have to be
+  re-collected. On the thick-oxide shunt netlist without the resistors
   (`bias_gen.spice` sha256 `04669181`), the [held-code record](../../sim/bias-gen/records/20261231-082830-7f80942.md)
   has the nine nominal 32-code sweeps, the reference calibration over M81
   (81 of 81 op units) and row 10 with the real bias at the calibrated code
@@ -77,7 +81,14 @@ resistance of `ppolyf_u` spans 280–420 Ω/□ (1.500×), of `npolyf_u` 250–3
 resizing or reweighting the specified six-bit driver ladder cannot cross it.
 DR-0001 D10 selects `ppolyf_u` and its 1 kΩ, 2 kΩ and 3 kΩ sheet variants for
 resistors; this trim uses `ppolyf_u`. The switched resistor
-adds six resistors and five NMOS shunts around the existing loop.
+adds six string resistors, five NMOS shunts and five gate resistors around the
+existing loop. Each gate resistor (`ppolyf_u_1k`, 1 µm × 20 µm) sits between
+an `rtrim` port and its shunt gate. Without it a fast edge on the port couples
+into the segment node and forward-biases the shunt junction: an 18 → 0 step
+with a 1 ps edge reached −1.00 V at `tt` / 27 °C / 3.63 V against the −0.30 V
+screen, and −0.14 V with the resistor
+([gate resistor record](../../sim/bias-gen/records/20261231-114500-4405c52-shunt-gate-resistor-debug.md)). The limit is thus
+met inside the block, with no minimum fall time asked of the driver.
 The shunts are `nfet_06v0`, a departure from the device table of DR-0001 D10,
 which lists the 6 V devices for the TX output switches and the RXP/RXN inputs
 only. The thin-oxide shunts exceeded the 3.63 V screen during a mode change
@@ -233,7 +244,7 @@ accounted for when selecting `rtrim` before selecting either amplitude code.
 
 The integration must hold all five shunt gates low throughout the analog
 supply ramp, including while the MDIO domain is off or in reset. The bias
-generator exposes bare gate inputs. The top level must provide the clamp
+generator's inputs reach the gates through series resistors only and have no clamp. The top level must provide the clamp
 and verify the handoff to a valid drive during power sequencing. Until
 then the reset-current measurements assume driven gates.
 

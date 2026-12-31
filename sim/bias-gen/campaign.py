@@ -659,8 +659,10 @@ def reference_calibration(units: dict[str, dict], models: dict) -> dict:
     sweeps = list(calibration_sweeps(units).values())
     inputs = sweeps[0].get("reference_inputs", {})
     stamp = models.get("pdk_expect", {}).get("stamp_sha256")
-    calibration = {"codes": codes, "inputs": inputs, "models": models}
-    if (calibration_issue(calibration, inputs, models)
+    sections = {u["point"]["corner"]: u["point"].get("corner_sections") for u in sweeps}
+    resolved = {c.name: list(c.sections) for c in resolve_corners(["m81"])}
+    calibration = {"codes": codes, "sections": sections, "inputs": inputs, "models": models}
+    if (calibration_issue(calibration, inputs, models) or sections != resolved
             or any(u["status"] != "pass" or u.get("pdk_stamp") != stamp
                    or u.get("reference_inputs") != inputs for u in sweeps)):
         print("note: reference codes lack a common verified fleet calibration and are diagnostic", file=sys.stderr)

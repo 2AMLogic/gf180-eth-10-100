@@ -289,7 +289,10 @@ each length, and every code fails at 100 m (their eyes differ).
   `ppolyf_u` base (2 um x 102 um) in series with five binary-weighted
   segments (437.5 ohm x 1 / 2 / 4 / 8 / 16, 2 um wide, 2.09 to 38.6 um
   long), each shorted by a `nfet_06v0` shunt (96 um / 0.7 um) on its bit of
-  the 5-bit code `rtrim`. A high bit shunts its segment. The 6 V gates
+  the 5-bit code `rtrim`. A high bit shunts its segment. Each gate is driven
+  through a `ppolyf_u_1k` series resistor (1 um x 20 um), which keeps a fast
+  port edge from forward-biasing the shunt junction
+  ([record](../sim/bias-gen/records/20261231-114500-4405c52-shunt-gate-resistor-debug.md)). The 6 V gates
   accommodate undershoot at the switch terminals during mode changes
   with the gate held at 3.63 V. The op bench selects the code nearest
   2.4 mA at 27 C / 3.30 V. `rtrim` resets to 0, the lowest current. The

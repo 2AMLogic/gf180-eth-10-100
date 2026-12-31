@@ -60,7 +60,9 @@ def test_the_reference_trim_shorts_each_segment_on_its_bit():
     assert set(gen.PORTS[:7]) == {"avdd", "vss", "vref", "mode10", "iref100", "iref10", "irx"}
     for k in range(5):
         r, m = top[f"XRRT{k}"], top[f"XMNrt{k}"]
-        assert {r[0], r[1]} == {m[0], m[2]} and m[1] == f"rtrim{k}" and m[3] == "vss"
+        assert {r[0], r[1]} == {m[0], m[2]} and m[1] == f"rg{k}" and m[3] == "vss"
+        # the gate is reached only through its series resistor
+        assert top[f"XRG{k}"][:2] == [f"rg{k}", f"rtrim{k}"]
         assert m[4] == "nfet_06v0", "a rail-driven gate can see below-ground segment voltages"
     lengths = {k: float(next(w for w in top[f"XRRT{k}"] if w.startswith("r_length="))[len("r_length="):-1]) for k in range(5)}
     assert all(lengths[k] < lengths[k + 1] for k in range(4)) and lengths[0] < 3 < 30 < lengths[4] < 40
@@ -97,7 +99,11 @@ def test_reference_export_requires_all_nine_nominal_sweeps_on_the_pinned_models(
                              "rtrim_sweep": {"code": 4, "monotonic": True}, "status": "pass",
                              "reference_inputs": inputs, "pdk_stamp": "test-stamp"} for p in nominal}
     codes = dict.fromkeys(units, 4)
-    assert campaign.reference_calibration(units, models) == {"codes": codes, "inputs": inputs, "models": models}
+    sections = {p.corner.name: list(p.corner.sections) for p in nominal}
+    assert campaign.reference_calibration(units, models) == {
+        "codes": codes, "sections": sections, "inputs": inputs, "models": models}
+    typical = {**units["ff"]["point"], "corner_sections": sections["tt"]}
+    assert campaign.reference_calibration({**units, "ff": {**units["ff"], "point": typical}}, models) == codes
     assert campaign.reference_calibration({**units, "ff": {**units["ff"], "status": "local"}}, models) == codes
     assert campaign.reference_calibration({**units, "ff": {**units["ff"], "pdk_stamp": "different"}}, models) == codes
     del units["ff"]
@@ -754,14 +760,15 @@ def test_a_failed_held_current_is_named_and_no_spread_is_drawn(value):
 def test_the_start_up_bench_holds_reset_through_the_ramp_then_commits():
     deck = (SIM / "bias-gen-startup/testbench/bias_gen_startup.spice").read_text()
     bits = [x for x in deck.splitlines() if x.startswith("Vrt")]
-    assert len(bits) == 5 and all("PWL(0 0 200u 0 200.01u {vdd_val*(floor(rtrim" in x for x in bits)
+    assert len(bits) == 5 and all("PWL(0 0 200u 0 200.000001u {vdd_val*(floor(rtrim" in x for x in bits)
     assert campaign.COMMIT_S == 200e-6
 
 
 def test_startup_measures_both_signed_extrema_for_every_shunt():
     tb = testbench.load(SIM / "bias-gen-startup/testbench")
-    assert "let rt4_vgd = v(rt4)-v(xb.rt4)" in tb.analyses
-    assert "let rt4_vgs = v(rt4)-v(xb.rt3)" in tb.analyses
+    # the gate behind its series resistor, not the driven port
+    assert "let rt4_vgd = v(xb.rg4)-v(xb.rt4)" in tb.analyses
+    assert "let rt4_vgs = v(xb.rg4)-v(xb.rt3)" in tb.analyses
     assert "let rt0_vsb = (0*time)-(0*time)" in tb.analyses
     assert tb.measure["transient_end"] == "vecmax(time)"
     for bit in range(5):
@@ -1000,8 +1007,16 @@ def test_separate_builds_keep_the_plan_and_export_the_merged_calibration(tmp_pat
 
 
 def test_the_archived_split_campaign_restages_30_30_18_at_nominal(tmp_path, monkeypatch):
-    archive = SIM / "bias-gen/records/20261231-082830-7f80942.json"
+    original = SIM / "bias-gen/records/20261231-082830-7f80942.json"
     monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    # The record predates the shunt gate resistors. Relabel its bias netlist
+    # digest to stand for an archive on the current DUT.
+    archived = json.loads(original.read_text())["units"][f"bias-gen-op_{campaign.typ_point().corner_id}"][
+        "reference_inputs"]["design/netlist/bias_gen.spice"]
+    assert archived.startswith("04669181")
+    archive = tmp_path / original.name
+    archive.write_text(original.read_text().replace(
+        archived, campaign.file_sha256(campaign.REPO / "design/netlist/bias_gen.spice")))
 
     stage_archive_models(tmp_path, archive)
 

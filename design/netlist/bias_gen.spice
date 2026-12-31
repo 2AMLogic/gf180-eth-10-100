@@ -32,19 +32,24 @@ XMPc vfb vcas nm avdd pfet_03v3 L=0.5u W=32u nf=1 ad='int((nf+1)/2) * W/nf * 0.1
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
 XRREF rt4 vfb vss ppolyf_u r_width=2u r_length=102u m=1
 XRRT4 rt3 rt4 vss ppolyf_u r_width=2u r_length=38.6u m=1
-XMNrt4 rt4 rtrim4 rt3 vss nfet_06v0 L=0.7u W=96u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
+XRG4 rg4 rtrim4 vss ppolyf_u_1k r_width=1u r_length=20u m=1
+XMNrt4 rt4 rg4 rt3 vss nfet_06v0 L=0.7u W=96u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
 XRRT3 rt2 rt3 vss ppolyf_u r_width=2u r_length=19.1u m=1
-XMNrt3 rt3 rtrim3 rt2 vss nfet_06v0 L=0.7u W=96u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
+XRG3 rg3 rtrim3 vss ppolyf_u_1k r_width=1u r_length=20u m=1
+XMNrt3 rt3 rg3 rt2 vss nfet_06v0 L=0.7u W=96u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
 XRRT2 rt1 rt2 vss ppolyf_u r_width=2u r_length=9.4u m=1
-XMNrt2 rt2 rtrim2 rt1 vss nfet_06v0 L=0.7u W=96u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
+XRG2 rg2 rtrim2 vss ppolyf_u_1k r_width=1u r_length=20u m=1
+XMNrt2 rt2 rg2 rt1 vss nfet_06v0 L=0.7u W=96u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
 XRRT1 rt0 rt1 vss ppolyf_u r_width=2u r_length=4.53u m=1
-XMNrt1 rt1 rtrim1 rt0 vss nfet_06v0 L=0.7u W=96u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
+XRG1 rg1 rtrim1 vss ppolyf_u_1k r_width=1u r_length=20u m=1
+XMNrt1 rt1 rg1 rt0 vss nfet_06v0 L=0.7u W=96u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
 XRRT0 vss rt0 vss ppolyf_u r_width=2u r_length=2.09u m=1
-XMNrt0 rt0 rtrim0 vss vss nfet_06v0 L=0.7u W=96u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
+XRG0 rg0 rtrim0 vss ppolyf_u_1k r_width=1u r_length=20u m=1
+XMNrt0 rt0 rg0 vss vss nfet_06v0 L=0.7u W=96u nf=1 ad='int((nf+1)/2) * W/nf * 0.18u' as='int((nf+2)/2) * W/nf * 0.18u' pd='2*int((nf+1)/2) * (W/nf + 0.18u)'
 + ps='2*int((nf+2)/2) * (W/nf + 0.18u)' nrd='0.18u / W' nrs='0.18u / W' sa=0 sb=0 sd=0 m=1
 VPRB vfb vsns 0
 XCCOMP avdd pbias cap_mim_2f0_m3m4_noshield c_width=60u c_length=60u m=1

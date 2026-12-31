@@ -25,6 +25,7 @@ is per phase and resumable, and keeps a launch record around that executor.
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import importlib.util
 import json
@@ -33,6 +34,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from harness.corners import sabotage
 
 SIM_DIR = Path(__file__).resolve().parents[1]
 CAMPAIGNS = ("tx-line-driver", "rx-front-end")
@@ -567,8 +569,9 @@ def test_tx_only_counts_real_sweeps_with_matching_calibration_and_worker_models(
     # Both records use these bias DUTs. A model-matching old calibration still
     # cannot qualify the four code-5 sweeps on the revised DUT.
     old_inputs = {**inputs, netlist: "0cc15c83534d167bd23fca2c0d3e391695e4cf55d72b94989065796c2bc8a689"}
-    stale = {"codes": old_codes, "inputs": old_inputs, "models": models}
-    current = {"codes": {**old_codes, "ff": 4}, "inputs": inputs, "models": models}
+    sections = {p.corner.name: list(p.corner.sections) for p in module.points()}
+    stale = {"codes": old_codes, "sections": sections, "inputs": old_inputs, "models": models}
+    current = {"codes": {**old_codes, "ff": 4}, "sections": sections, "inputs": inputs, "models": models}
     report_path = module.BUILD / "fleet-report-trim_real.json"
 
     def load(calibration, worker_stamp):
@@ -593,6 +596,13 @@ def test_tx_only_counts_real_sweeps_with_matching_calibration_and_worker_models(
     assert all(unit["graded"] and not module.eligible(unit) and "did not attest" in unit["reference_issue"]
                for unit in load(current, "worker-model-drift"))
     assert all(module.eligible(unit) and unit["params"]["rtrim"] == 4 for unit in load(current, stamp))
+    # The harness's negative control: typical sections under the same case names.
+    points = module.points()
+    typical = {c.name: c for c in sabotage([p.corner for p in points])}
+    monkeypatch.setattr(module, "points",
+                        lambda: [dataclasses.replace(p, corner=typical[p.corner.name]) for p in points])
+    assert all(unit["graded"] and not module.eligible(unit) and "process sections differ" in unit["reference_issue"]
+               for unit in load(current, stamp))
 
 
 def test_tx_missing_code_pair_never_stages_enabled_traffic(monkeypatch, tmp_path):

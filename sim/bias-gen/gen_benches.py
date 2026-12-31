@@ -181,7 +181,8 @@ def generator_benches(sim: Path) -> None:
         name, node, gnd, value = line.split(" ", 3)
         pwl, held = ["0 0"], "0"
         for at, level in [(200, value)] + [(at, "{vdd_val}" if code else "0") for at, code, _, _ in RECOMMITS]:
-            pwl.append(f"{at}u {held} {at}.01u {level}")
+            # a 1 ps edge from an ideal source bounds any driver on the port
+            pwl.append(f"{at}u {held} {at}.000001u {level}")
             held = level
         commit.append(f"{name} {node} {gnd} PWL({' '.join(pwl)})")
     analyses = ["set measdgt=9", f"tran 0.1u {STARTUP_END_US}u",
@@ -214,12 +215,13 @@ def generator_benches(sim: Path) -> None:
     measure["transient_end"] = "vecmax(time)"
     checks = {"transient_end": {"min": STARTUP_END_US * 1e-6 - 1e-12}}
     # Signed extrema throughout the ramp, both speed changes and all commits.
-    # rt<k> is the driven gate outside Xb and the segment's high node inside Xb.
+    # Inside Xb, rg<k> is the shunt gate behind its series resistor and rt<k>
+    # the segment's high node.
     for k in range(RT_BITS):
         # A grounded pin is a zero-valued vector so even VSB of MNrt0
         # has a sample at every transient time.
         ground = "(0*time)"
-        pins = {"g": f"v(rt{k})", "d": f"v(xb.rt{k})",
+        pins = {"g": f"v(xb.rg{k})", "d": f"v(xb.rt{k})",
                 "s": f"v(xb.rt{k - 1})" if k else ground, "b": ground}
         for term, (lo, hi) in SHUNT_VOLTAGE_LIMITS.items():
             _, positive, negative = term

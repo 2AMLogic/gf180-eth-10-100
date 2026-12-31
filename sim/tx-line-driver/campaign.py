@@ -77,7 +77,7 @@ from harness import batch  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import report, runner, testbench as tb_mod  # noqa: E402
 from harness.corners import PvtPoint, default_pvt_grid  # noqa: E402
-from measure.reference_trim import calibration_issue, read_rcodes, reference_text, rtrim_of  # noqa: E402
+from measure.reference_trim import calibration_issue, deck_sections, read_rcodes, reference_text, rtrim_of  # noqa: E402
 from measure.tx_grade import GUARD_FRAC, STARTUP_NS, T_PATTERN, UI, grade_trim, grade_unit
 from measure.tx_grade import switch_times as pattern_switch_times
 from measure import tx_waveform as tw  # noqa: E402
@@ -431,10 +431,14 @@ def reference_issue(meta: dict, inputs: dict, models: dict, worker_stamp: str | 
     calibration = inputs.get("reference_calibration") or {}
     if issue := calibration_issue(calibration, inputs["files"], models):
         return issue
-    code = calibration["codes"].get(meta["point"]["corner"])
-    if (type(code) is not int or meta["params"]["rtrim"] != code
-            or f".param rtrim={code}" not in deck.read_text().splitlines()):
+    corner = meta["point"]["corner"]
+    code = calibration["codes"].get(corner)
+    text = deck.read_text()
+    if type(code) is not int or meta["params"]["rtrim"] != code or f".param rtrim={code}" not in text.splitlines():
         return "staged reference code differs from calibration"
+    sections = calibration["sections"].get(corner)
+    if not sections or meta["point"].get("corner_sections") != sections or deck_sections(text) != sections:
+        return "staged process sections differ from calibration"
     if worker_stamp != models["pdk_expect"]["stamp_sha256"]:
         return "the run did not attest to the calibration's fleet PDK stamp"
     return None

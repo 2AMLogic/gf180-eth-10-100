@@ -232,6 +232,22 @@ C {devices/lab_pin.sym} 900 760 0 0 {name=p_M sig_type=std_logic lab=rt3}
 N 880 700 850 700 {
 lab=vss}
 C {devices/lab_pin.sym} 850 700 0 0 {name=p_B sig_type=std_logic lab=vss}
+C {symbols/ppolyf_u_1k.sym} 1300 700 0 0 {name=RG4
+model=ppolyf_u_1k
+spiceprefix=X
+W=1u
+L=20u
+m=1
+}
+N 1300 670 1300 640 {
+lab=rtrim4}
+C {devices/lab_pin.sym} 1300 640 0 0 {name=p_P sig_type=std_logic lab=rtrim4}
+N 1300 730 1300 760 {
+lab=rg4}
+C {devices/lab_pin.sym} 1300 760 0 0 {name=p_M sig_type=std_logic lab=rg4}
+N 1280 700 1250 700 {
+lab=vss}
+C {devices/lab_pin.sym} 1250 700 0 0 {name=p_B sig_type=std_logic lab=vss}
 C {symbols/nfet_06v0.sym} 1100 700 0 0 {name=MNrt4
 L=0.7u
 W=96u
@@ -241,8 +257,8 @@ model=nfet_06v0
 spiceprefix=X
 }
 N 1080 700 1050 700 {
-lab=rtrim4}
-C {devices/lab_pin.sym} 1050 700 0 0 {name=p0 sig_type=std_logic lab=rtrim4}
+lab=rg4}
+C {devices/lab_pin.sym} 1050 700 0 0 {name=p0 sig_type=std_logic lab=rg4}
 N 1120 670 1120 640 {
 lab=rt4}
 C {devices/lab_pin.sym} 1120 640 0 0 {name=p1 sig_type=std_logic lab=rt4}
@@ -268,6 +284,22 @@ C {devices/lab_pin.sym} 900 960 0 0 {name=p_M sig_type=std_logic lab=rt2}
 N 880 900 850 900 {
 lab=vss}
 C {devices/lab_pin.sym} 850 900 0 0 {name=p_B sig_type=std_logic lab=vss}
+C {symbols/ppolyf_u_1k.sym} 1300 900 0 0 {name=RG3
+model=ppolyf_u_1k
+spiceprefix=X
+W=1u
+L=20u
+m=1
+}
+N 1300 870 1300 840 {
+lab=rtrim3}
+C {devices/lab_pin.sym} 1300 840 0 0 {name=p_P sig_type=std_logic lab=rtrim3}
+N 1300 930 1300 960 {
+lab=rg3}
+C {devices/lab_pin.sym} 1300 960 0 0 {name=p_M sig_type=std_logic lab=rg3}
+N 1280 900 1250 900 {
+lab=vss}
+C {devices/lab_pin.sym} 1250 900 0 0 {name=p_B sig_type=std_logic lab=vss}
 C {symbols/nfet_06v0.sym} 1100 900 0 0 {name=MNrt3
 L=0.7u
 W=96u
@@ -277,8 +309,8 @@ model=nfet_06v0
 spiceprefix=X
 }
 N 1080 900 1050 900 {
-lab=rtrim3}
-C {devices/lab_pin.sym} 1050 900 0 0 {name=p0 sig_type=std_logic lab=rtrim3}
+lab=rg3}
+C {devices/lab_pin.sym} 1050 900 0 0 {name=p0 sig_type=std_logic lab=rg3}
 N 1120 870 1120 840 {
 lab=rt3}
 C {devices/lab_pin.sym} 1120 840 0 0 {name=p1 sig_type=std_logic lab=rt3}
@@ -304,6 +336,22 @@ C {devices/lab_pin.sym} 900 1160 0 0 {name=p_M sig_type=std_logic lab=rt1}
 N 880 1100 850 1100 {
 lab=vss}
 C {devices/lab_pin.sym} 850 1100 0 0 {name=p_B sig_type=std_logic lab=vss}
+C {symbols/ppolyf_u_1k.sym} 1300 1100 0 0 {name=RG2
+model=ppolyf_u_1k
+spiceprefix=X
+W=1u
+L=20u
+m=1
+}
+N 1300 1070 1300 1040 {
+lab=rtrim2}
+C {devices/lab_pin.sym} 1300 1040 0 0 {name=p_P sig_type=std_logic lab=rtrim2}
+N 1300 1130 1300 1160 {
+lab=rg2}
+C {devices/lab_pin.sym} 1300 1160 0 0 {name=p_M sig_type=std_logic lab=rg2}
+N 1280 1100 1250 1100 {
+lab=vss}
+C {devices/lab_pin.sym} 1250 1100 0 0 {name=p_B sig_type=std_logic lab=vss}
 C {symbols/nfet_06v0.sym} 1100 1100 0 0 {name=MNrt2
 L=0.7u
 W=96u
@@ -313,8 +361,8 @@ model=nfet_06v0
 spiceprefix=X
 }
 N 1080 1100 1050 1100 {
-lab=rtrim2}
-C {devices/lab_pin.sym} 1050 1100 0 0 {name=p0 sig_type=std_logic lab=rtrim2}
+lab=rg2}
+C {devices/lab_pin.sym} 1050 1100 0 0 {name=p0 sig_type=std_logic lab=rg2}
 N 1120 1070 1120 1040 {
 lab=rt2}
 C {devices/lab_pin.sym} 1120 1040 0 0 {name=p1 sig_type=std_logic lab=rt2}
@@ -340,6 +388,22 @@ C {devices/lab_pin.sym} 900 1360 0 0 {name=p_M sig_type=std_logic lab=rt0}
 N 880 1300 850 1300 {
 lab=vss}
 C {devices/lab_pin.sym} 850 1300 0 0 {name=p_B sig_type=std_logic lab=vss}
+C {symbols/ppolyf_u_1k.sym} 1300 1300 0 0 {name=RG1
+model=ppolyf_u_1k
+spiceprefix=X
+W=1u
+L=20u
+m=1
+}
+N 1300 1270 1300 1240 {
+lab=rtrim1}
+C {devices/lab_pin.sym} 1300 1240 0 0 {name=p_P sig_type=std_logic lab=rtrim1}
+N 1300 1330 1300 1360 {
+lab=rg1}
+C {devices/lab_pin.sym} 1300 1360 0 0 {name=p_M sig_type=std_logic lab=rg1}
+N 1280 1300 1250 1300 {
+lab=vss}
+C {devices/lab_pin.sym} 1250 1300 0 0 {name=p_B sig_type=std_logic lab=vss}
 C {symbols/nfet_06v0.sym} 1100 1300 0 0 {name=MNrt1
 L=0.7u
 W=96u
@@ -349,8 +413,8 @@ model=nfet_06v0
 spiceprefix=X
 }
 N 1080 1300 1050 1300 {
-lab=rtrim1}
-C {devices/lab_pin.sym} 1050 1300 0 0 {name=p0 sig_type=std_logic lab=rtrim1}
+lab=rg1}
+C {devices/lab_pin.sym} 1050 1300 0 0 {name=p0 sig_type=std_logic lab=rg1}
 N 1120 1270 1120 1240 {
 lab=rt1}
 C {devices/lab_pin.sym} 1120 1240 0 0 {name=p1 sig_type=std_logic lab=rt1}
@@ -376,6 +440,22 @@ C {devices/lab_pin.sym} 900 1560 0 0 {name=p_M sig_type=std_logic lab=vss}
 N 880 1500 850 1500 {
 lab=vss}
 C {devices/lab_pin.sym} 850 1500 0 0 {name=p_B sig_type=std_logic lab=vss}
+C {symbols/ppolyf_u_1k.sym} 1300 1500 0 0 {name=RG0
+model=ppolyf_u_1k
+spiceprefix=X
+W=1u
+L=20u
+m=1
+}
+N 1300 1470 1300 1440 {
+lab=rtrim0}
+C {devices/lab_pin.sym} 1300 1440 0 0 {name=p_P sig_type=std_logic lab=rtrim0}
+N 1300 1530 1300 1560 {
+lab=rg0}
+C {devices/lab_pin.sym} 1300 1560 0 0 {name=p_M sig_type=std_logic lab=rg0}
+N 1280 1500 1250 1500 {
+lab=vss}
+C {devices/lab_pin.sym} 1250 1500 0 0 {name=p_B sig_type=std_logic lab=vss}
 C {symbols/nfet_06v0.sym} 1100 1500 0 0 {name=MNrt0
 L=0.7u
 W=96u
@@ -385,8 +465,8 @@ model=nfet_06v0
 spiceprefix=X
 }
 N 1080 1500 1050 1500 {
-lab=rtrim0}
-C {devices/lab_pin.sym} 1050 1500 0 0 {name=p0 sig_type=std_logic lab=rtrim0}
+lab=rg0}
+C {devices/lab_pin.sym} 1050 1500 0 0 {name=p0 sig_type=std_logic lab=rg0}
 N 1120 1470 1120 1440 {
 lab=rt0}
 C {devices/lab_pin.sym} 1120 1440 0 0 {name=p1 sig_type=std_logic lab=rt0}
