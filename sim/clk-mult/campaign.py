@@ -74,8 +74,6 @@ REALIZATIONS = 4
 POINT_REALIZATIONS = {"ff_-40c_3.63v": 16}
 #: Decks per job: one worker per deck on an 8-core instance, so a job is one wave.
 UNITS_PER_JOB = {"noise": 4, "lock": 6, "jitter": 7}
-PDKT = {"tt": "typical", "ff": "ff", "ss": "ss", "res_ff": "typical", "res_ss": "typical",
-        "mimcap_ff": "typical", "mimcap_ss": "typical"}
 #: The committed check of the injected spectrum (noise_check.py).
 INJECTION_RECORD = "20261229-040524-21a9cce-injection"
 #: The jitter record the comparison section reads (the total density, injected as white).
@@ -96,10 +94,6 @@ JITTER_RELTOL = {"ss": gen_tb.RELTOL_FINE}
 T975 = (12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
         2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086,
         2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042)
-
-
-def lock_point_uid(point: tuple) -> str:
-    return point[3]
 
 
 def lock_units() -> list[tuple[str, PvtPoint, dict]]:
