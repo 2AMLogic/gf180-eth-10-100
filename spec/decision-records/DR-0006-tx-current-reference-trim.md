@@ -3,8 +3,14 @@
 - **Status**: proposed. The netlist of this record is now `29b0838c`, which adds a
   6 V-area series resistor at each shunt gate ([gate resistor record](../../sim/bias-gen/records/20261231-124000-9c7f88c-gate-resistor-6v-area-debug.md)).
   Only local single-point diagnostics exist on it; the fleet results below and
-  under Consequences are on the netlist before that change and have to be
-  re-collected. On the thick-oxide shunt netlist without the resistors
+  under Consequences are on the netlist before that change. The added
+  resistors are in series with MOS gates and carry no dc current, so the
+  static results (32-code sweeps, selected codes, residuals, the held span and
+  row 10's ladder levels with `rtrim` held) are expected to carry; that is an
+  argument, not a re-simulation. Results that depend on edges or frequency
+  response (start-up, shunt terminal stress, speed changes and traffic, loop
+  stability, RX ac) do not carry. The shunt and gate-resistor device choice of
+  R1 is scoping only until the stress and start-up benches run over M81. On the thick-oxide shunt netlist without the resistors
   (`bias_gen.spice` sha256 `04669181`), the [held-code record](../../sim/bias-gen/records/20261231-082830-7f80942.md)
   has the nine nominal 32-code sweeps, the reference calibration over M81
   (81 of 81 op units) and row 10 with the real bias at the calibrated code
@@ -62,10 +68,10 @@ spec change.
 
 | # | Decision | Rows |
 |---|---|---|
-| R1 | The reference resistor is trimmed on chip. An 18.4 kΩ `ppolyf_u` base is in series with five binary-weighted segments (437.5 Ω × 1 / 2 / 4 / 8 / 16), each shunted by a 6 V NMOS controlled by one bit of `rtrim[4:0]`. | 9, 10, 14 |
+| R1 | The reference resistor is trimmed on chip. An 18.4 kΩ `ppolyf_u` base is in series with five binary-weighted segments (437.5 Ω × 1 / 2 / 4 / 8 / 16), each shunted by a 6 V NMOS controlled by one bit of `rtrim[4:0]`. The shunt and gate-resistor device choice is scoping only, pending M81 stress and start-up runs. | 9, 10, 14 |
 | R2 | One reference code per calibrated unit (in the bench: process case, mismatch draw and assembled magnetics case), selected at 27 °C / 3.30 V as the code whose `iref100` is nearest 2.4 mA (the lower code when two are equally near) and held over temperature and supply, as section 6.3 holds the amplitude codes | 9, 10, 14 |
 | R3 | The reference code is factory-measured with the two amplitude codes, written to a vendor MDIO shadow field, read back and committed with them. TX and auto-negotiation require valid provisioning and settling. TX is inhibited through every subsequent speed change and its settling interval. | 7, 9, 10, 14 |
-| R4 | `rtrim` resets to 0: every segment in, the lowest current (0.63× to 0.94× nominal over the resistor corners at 27 °C / 3.30 V). The receive front end runs at that bias until a valid three-field commit. The line driver and auto-negotiation stay disabled through settling. | — |
+| R4 | `rtrim` resets to 0: with the shunt gates held low (a top-level clamp, not yet implemented), every segment in, the lowest current (0.63× to 0.94× nominal over the resistor corners at 27 °C / 3.30 V). The receive front end runs at that bias until a valid three-field commit. The line driver and auto-negotiation stay disabled through settling. | — |
 | R5 | The bandgap keeps its own trim at code 32 (untrimmed); the reference code absorbs its ±2 % spread, which the trim range reserves | — |
 | R6 | Row 10's limits (monotonic, ≥ 40 % range each way, step ≤ 1.6 %) and its `grade_trim` screen are unchanged | 10 |
 
@@ -132,6 +138,21 @@ the peak was +3.630842 V against the 6.0 V gate limit. The
 speed changes and the recommits. The revised shunt resistance contributes
 to effective resistance, so select new reference and amplitude codes before
 qualifying the revised DUT over the grid.
+
+**Scoping only.** The `nfet_06v0` shunts and the `ppolyf_u_1k_6p0` gate
+resistors are not qualified devices. On the netlist with the gate resistors
+(`29b0838c`) there are only local single-point replays and one start-up point;
+the shunt stress and start-up benches have not run over M81. The choice stands
+for further evaluation and may change on those results.
+
+The gate resistor is also not sized against a physical edge rate. The 1 ps
+edge is an idealised stimulus, and the records give no excursion without the
+resistor at a standard-cell edge of about 1 ns, so its necessity there is not
+shown.
+
+The 5-bit range is provisional too. It rests on corner evidence with no
+mismatch Monte Carlo, with three codes of margin at `res_ss`; mismatch may
+require a different range.
 
 ### R2 — One code per unit, held
 
@@ -302,6 +323,12 @@ reference code is simply re-measured after it.
   equalizer tail spans 197.2 to 205.6 µA over the nine `ff` points and 104.4 to
   197.9 µA over the five `ss` points collected; four `ss` points are pending in
   part or in full.
+- Supply power against D11 (about 1 mW for reference and bias): the
+  [held-code record][held-code-record] tallies it only at reset code 0, where
+  the total, delivered reference currents included, is 9.18× (100BASE-TX) and
+  21.6× (10BASE-T) that figure at its maximum, with 0.367 to 0.771 mW left after
+  subtracting those currents. It has not been tallied at the calibrated codes,
+  where slow cases deliver more current, so the D11 and row 23 effect is open.
 - A third code to provision. The fixture step and the host record gain one
   field; the MDIO shadow register map (DR-0001 D8, row 10) must carry it. The
   reset default is the lowest current, so the receive path before

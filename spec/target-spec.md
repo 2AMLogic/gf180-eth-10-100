@@ -427,12 +427,25 @@ and then its amplitude codes at that `rtrim`. A code is never shared
 between draws of a process case. Under the §2.2 resistor-ratio envelope,
 each envelope case is a unit too: the ratios are perturbed before both
 selections and stay perturbed for every held point. The nine codes in the
-initial thin-oxide schematic record are corner-only measurements, one per
-process case without mismatch. On reset `rtrim` is 0, every segment in:
-the lowest current.
+[held-code schematic record](../sim/bias-gen/records/20261231-082830-7f80942.md)
+are corner-only measurements, one per process case without mismatch.
+
+The record reads the reference current through an internal probe. How the
+fixture measures that current, or a calibrated proxy, on the isolated board
+and how its uncertainty enters the code selection are open (DR-0006 R3).
+
+`rtrim` resets to 0. With the five shunt gates held low, every segment is
+in and the current is at its lowest, which biases the receive front end
+below its provisioned range. That holds only for driven gates: the bias
+generator has no clamp on them. The top level must hold all five low
+throughout the analog supply ramp, including while the MDIO domain is off
+or in reset, and hand over to a valid drive (DR-0006 R4). Neither the clamp
+nor the handoff is implemented or verified, and the reset current with
+undriven gates is not established.
+
 Until the commit the line driver is disabled and auto-negotiation stays
-off, because the receive front end is then biased below its
-provisioned range. Reset clears the valid state with the amplitude codes'.
+off, so an unprovisioned part reports no link. Reset clears the valid state
+with the amplitude codes'.
 
 ### 6.4 Digital rows (5, 6, 7, 21, 22)
 
