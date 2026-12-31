@@ -167,7 +167,7 @@ def test_record_labels_typical_local_traffic_and_reads_reset_current_from_the_op
 
 
 #: What a fleet unit carries when it can be matched to its calibration.
-VERIFIED = {"pdk_stamp": "test-stamp", "reference_inputs": dict.fromkeys(campaign.REFERENCE_NETLISTS, "digest")}
+VERIFIED = {"pdk_stamp": "test-stamp", "expected_stamp": "test-stamp", "reference_inputs": dict.fromkeys(campaign.REFERENCE_NETLISTS, "digest")}
 
 
 def test_held_traffic_requires_a_measured_amplitude_pair_and_the_selected_reference():
@@ -568,7 +568,7 @@ def test_the_row_10_diagnosis_needs_the_resistor_to_carry_the_spread_in_both_mod
 @pytest.mark.parametrize("with_op, said", [(True, "1 of 1 graded points"), (False, "0 of 0 graded points")])
 def test_a_dead_start_without_an_operating_point_is_ungraded(monkeypatch, with_op, said):
     monkeypatch.setattr(campaign, "library_matches", lambda _: False)
-    op = {**op_unit("tt", 2.4e-3), "params": {"rtrim": 18}, "pdk_stamp": "worker",
+    op = {**op_unit("tt", 2.4e-3), "params": {"rtrim": 18}, "pdk_stamp": "worker", "expected_stamp": "worker",
           "bias_dc_inputs": dict.fromkeys(campaign.BIAS_DC_NETLISTS, "digest")}
     dead = {**op, "experiment": "bias-gen-dead", "measurements": {"f100": 2.4e-3}}
     units = {"d": dead, **({"o": op} if with_op else {})}
@@ -581,7 +581,7 @@ def test_a_dead_start_without_an_operating_point_is_ungraded(monkeypatch, with_o
 def test_recovery_uses_the_matching_code_of_a_separately_staged_op_sweep(monkeypatch, mismatch):
     monkeypatch.setattr(campaign, "library_matches", lambda _: False)
     held = 2.391955e-3
-    op = {**op_unit("tt", 1.807445e-3), "params": {"rtrim": 0}, "pdk_stamp": "worker",
+    op = {**op_unit("tt", 1.807445e-3), "params": {"rtrim": 0}, "pdk_stamp": "worker", "expected_stamp": "worker",
           "bias_dc_inputs": dict.fromkeys(campaign.BIAS_DC_NETLISTS, "digest")}
     op["measurements"].update(r100_18=held, rrx_18=held / 48)
     dead = {**op, "experiment": "bias-gen-dead", "params": {"rtrim": 18}, "measurements": {"f100": held}}
@@ -602,7 +602,7 @@ def test_recovery_uses_the_matching_code_of_a_separately_staged_op_sweep(monkeyp
 
 
 def test_only_exact_dc_reference_compares_startup_in_mode_10():
-    dc = {**op_unit("tt", 2.4e-3), "params": {"rtrim": 18}, "pdk_stamp": "worker",
+    dc = {**op_unit("tt", 2.4e-3), "params": {"rtrim": 18}, "pdk_stamp": "worker", "expected_stamp": "worker",
           "bias_dc_inputs": dict.fromkeys(campaign.BIAS_DC_NETLISTS, "digest")}
     startup = {**dc, "measurements": {"f10": 6e-3}}
     samples = {"f10": ("i10_m10", None)}
@@ -897,6 +897,7 @@ def test_ideal_bias_row10_misses_are_listed():
     verdict = {"passed": False, "failures": ["largest step 2.00 % > 1.6 %"], "monotonic": True,
                "range_low_frac": 0.44, "range_high_frac": 0.44, "largest_step_frac": 0.02}
     unit = {"point": point, "experiment": campaign.TRIM_BENCHES["ideal"], "status": "pass",
+            "pdk_stamp": "test-stamp", "expected_stamp": "test-stamp",
             "trim": {m: verdict for m in ("100", "10")}}
     lines = campaign.row10_lines(lambda exp: [unit] if exp == unit["experiment"] else [], {"u": unit})
     row = next(x for x in lines if x.startswith("| tt | 100 |"))
@@ -1002,6 +1003,8 @@ def test_the_archived_split_campaign_restages_30_30_18_at_nominal(tmp_path, monk
     archive = SIM / "bias-gen/records/20261231-082830-7f80942.json"
     monkeypatch.setattr(campaign, "BUILD", tmp_path)
 
+    stage_archive_models(tmp_path, archive)
+
     def archived_blob(repo_root, commit, name):
         assert commit == "7f809429baa848fc52227bbd4edff2290f8b8a1d"
         return (repo_root / name).read_bytes()
@@ -1028,6 +1031,80 @@ def test_the_archived_split_campaign_restages_30_30_18_at_nominal(tmp_path, monk
     assert "rx: 87 of 108 returned measurements" in text
     assert "| 10 → 100 | 2100 | 0 / 0 / 81 |" in text
     assert "| 100 → 10 | 2100 | 0 / 0 / 81 |" in text
+
+
+def stage_archive_models(build: Path, archive: Path, stamp: str | None = None) -> None:
+    """The campaign's expected PDK stamp: the archive's own unless given (CI has no PDK)."""
+    stamp = stamp or json.loads(archive.read_text())["jobs"]["trim"]["worker_pdk"]["stamp_sha256"]
+    models = {"pdk": "gf180mcuD", "pdk_expect": {"stamp_sha256": stamp}}
+    (build / "bias.request.json").write_text(json.dumps({"models": models}))
+
+
+def archived_counts(units: dict) -> dict[str, int]:
+    return {bias: sum(len(u["trim"]) for u in units.values()
+                      if u["experiment"] == exp and "trim" in u and campaign.counts_for_row10(u, campaign.verified_references(units)))
+            for bias, exp in campaign.TRIM_BENCHES.items()}
+
+
+def test_a_changed_trim_fixture_drops_its_calibration_and_keeps_the_reference_sweep(tmp_path, monkeypatch):
+    archive = SIM / "bias-gen/records/20261231-082830-7f80942.json"
+    fixture = "sim/bias-tx-trim/testbench/bias_tx_trim.spice"
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    stage_archive_models(tmp_path, archive)
+    # The archive's commit held another load than this checkout does.
+    monkeypatch.setattr(campaign.report, "git_blob",
+                        lambda root, _, name: (root / name).read_bytes() + (b"Xload 101\n" if name == fixture else b""))
+    units, _ = campaign.merge_builds([], archive)
+    assert "real" not in campaign.codes_of(units)
+    assert campaign.codes_of(units)["ideal"]["tt"]
+    assert campaign.rtrim_codes(units)["tt"] == 18 and len(campaign.verified_references(units)) == 9
+    assert archived_counts(units) == {"real": 0, "ideal": 162}
+    stale = units[f"bias-tx-trim_{campaign.typ_point().corner_id}"]
+    assert stale["measurements"] == {} and fixture in stale["status"]
+
+
+def test_a_changed_trim_limit_regrades_the_saved_sweeps(tmp_path, monkeypatch):
+    archive = SIM / "bias-gen/records/20261231-082830-7f80942.json"
+    record = json.loads(archive.read_text())
+    uid = f"bias-tx-trim_{campaign.typ_point().corner_id}"
+    record["units"][uid]["trim"]["100"]["code"] = 0  # not what the saved scalars grade to
+    altered = tmp_path / "record.json"
+    altered.write_text(json.dumps(record))
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    stage_archive_models(tmp_path, archive)
+    monkeypatch.setattr(campaign.report, "git_blob", lambda root, _, name: (root / name).read_bytes())
+    assert campaign.merge_builds([], altered)[0][uid]["trim"]["100"]["code"] == 0
+    monkeypatch.setattr(campaign.report, "git_blob",
+                        lambda root, _, name: (root / name).read_bytes() + (b" " if name == "sim/limits/tx_trim.json" else b""))
+    assert campaign.merge_builds([], altered)[0][uid]["trim"]["100"]["code"] == 30
+
+
+@pytest.mark.parametrize("stamp", [None, "another-model-set"])
+def test_one_unit_off_the_campaign_model_set_is_a_diagnostic(tmp_path, monkeypatch, stamp):
+    archive = SIM / "bias-gen/records/20261231-082830-7f80942.json"
+    record = json.loads(archive.read_text())
+    uid = next(k for k, u in record["units"].items() if u["experiment"] == "tx-driver-trim"
+               and (u["point"]["corner"], u["point"]["temp_c"], u["point"]["vdd"]) == ("ff", 27, 3.3))
+    record["units"][uid]["pdk_stamp"] = stamp
+    altered = tmp_path / "record.json"
+    altered.write_text(json.dumps(record))
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    stage_archive_models(tmp_path, archive)
+    monkeypatch.setattr(campaign.report, "git_blob", lambda root, _, name: (root / name).read_bytes())
+    units, _ = campaign.merge_builds([], altered)
+    assert "ff" not in campaign.codes_of(units)["ideal"]
+    assert archived_counts(units) == {"real": 162, "ideal": 160}
+    assert units[uid]["measurements"] and "trim" in units[uid]
+
+
+def test_a_campaign_on_other_models_counts_nothing_from_a_record(tmp_path, monkeypatch):
+    archive = SIM / "bias-gen/records/20261231-082830-7f80942.json"
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    stage_archive_models(tmp_path, archive, "another-model-set")
+    monkeypatch.setattr(campaign.report, "git_blob", lambda root, _, name: (root / name).read_bytes())
+    units, _ = campaign.merge_builds([], archive)
+    assert campaign.codes_of(units) == {}
+    assert archived_counts(units) == {"real": 0, "ideal": 0}
 
 
 @pytest.mark.parametrize("blob", [None, b"changed since the archive"])

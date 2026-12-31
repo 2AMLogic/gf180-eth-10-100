@@ -395,6 +395,25 @@ def unit_stamp(report_: dict, uid: str) -> str | None:
     return (pdk or {}).get("stamp_sha256")
 
 
+def grade_reference_sweep(res: dict, m: dict) -> None:
+    """Set the unit's 32-code reference sweep, or why it has none, from its scalars."""
+    if why_not := incomplete(m, [f"{k}_{c}" for k in ("r100", "rrx") for c in range(2 ** RT_BITS)]):
+        res["rtrim_sweep_error"] = why_not
+        return
+    sweep = [m[f"r100_{c}"] for c in range(2 ** RT_BITS)]
+    res["rtrim_sweep"] = {"i100": sweep, "irx": [m[f"rrx_{c}"] for c in range(2 ** RT_BITS)],
+                          "monotonic": all(a < b for a, b in zip(sweep, sweep[1:])),
+                          "code": best_rtrim(sweep), "i100_at_code": sweep[best_rtrim(sweep)]}
+
+
+def grade_amplitude_sweep(res: dict, m: dict) -> None:
+    """Set the unit's row 10 grade, or why it has none, from the scalars of a finished sweep."""
+    if res["experiment"] == TRIM_BENCHES["real"] and (late := not_ready(m, "100") + not_ready(m, "10")):
+        res["trim_error"] = "reference not ready at TX enable: " + ", ".join(late)
+    else:
+        res["trim"] = {k: v.as_dict() for k, v in grade_trim(m).items()}
+
+
 def load_units() -> dict[str, dict]:
     launches = {group: current_launch(group) for group in GROUPS}
     units = {}
@@ -425,13 +444,8 @@ def load_units() -> dict[str, dict]:
         exp = meta["experiment"]
         if exp in BIAS_BENCHES:
             res["bias_dc_inputs"] = {name: meta["inputs"][name] for name in BIAS_DC_NETLISTS if name in meta["inputs"]}
-        if m and exp == "bias-gen-op" and (why_not := incomplete(m, [f"{k}_{c}" for k in ("r100", "rrx") for c in range(2 ** RT_BITS)])):
-            res["rtrim_sweep_error"] = why_not
-        elif m and exp == "bias-gen-op":
-            sweep = [m[f"r100_{c}"] for c in range(2 ** RT_BITS)]
-            res["rtrim_sweep"] = {"i100": sweep, "irx": [m[f"rrx_{c}"] for c in range(2 ** RT_BITS)],
-                                  "monotonic": all(a < b for a, b in zip(sweep, sweep[1:])),
-                                  "code": best_rtrim(sweep), "i100_at_code": sweep[best_rtrim(sweep)]}
+        if m and exp == "bias-gen-op":
+            grade_reference_sweep(res, m)
         if m and exp == "bias-gen-eq" and (where / "eq.txt").exists():
             res["equilibria_v"] = equilibria(where / "eq.txt")
         if m and meta["group"] == "rx":
@@ -446,10 +460,8 @@ def load_units() -> dict[str, dict]:
                 res["unfinished"] = res["trim_error"] = short
             elif why_not := incomplete(m, [f"c{mode}_{c}_{s}" for mode in ("100", "10") for c in range(64) for s in ("pos", "neg")]):
                 res["trim_error"] = why_not
-            elif exp == TRIM_BENCHES["real"] and (late := not_ready(m, "100") + not_ready(m, "10")):
-                res["trim_error"] = "reference not ready at TX enable: " + ", ".join(late)
             else:
-                res["trim"] = {k: v.as_dict() for k, v in grade_trim(m).items()}
+                grade_amplitude_sweep(res, m)
         for bench, pair in TRAFFIC.items():
             bias = next((b for b, e in pair.items() if e == exp), None)
             if bias and m:
@@ -530,17 +542,27 @@ def rtrim_codes(units: dict[str, dict]) -> dict:
             if u["rtrim_sweep"]["monotonic"]}
 
 
+def pinned(unit: dict) -> bool:
+    """A fleet unit on the model set the campaign expects (``merge_builds`` records it).
+
+    Anything else, an unknown stamp included, is a diagnostic: it supplies no
+    code and no count.
+    """
+    stamp = unit.get("pdk_stamp")
+    return bool(unit.get("status") == "pass" and stamp and stamp == unit.get("expected_stamp"))
+
+
 def verified_references(units: dict[str, dict]) -> dict[str, dict]:
     """The calibration each process case can qualify a real-bias run with.
 
-    Only a monotonic fleet sweep with a worker PDK stamp and both reference
+    Only a monotonic fleet sweep on the campaign's PDK stamp with both reference
     netlist digests qualifies. ``rtrim_codes`` also selects codes from local or
     unstamped sweeps; those may be tabulated but never counted.
     """
     out = {}
     for corner, op in calibration_sweeps(units).items():
         inputs = op.get("reference_inputs") or {}
-        if (op["rtrim_sweep"]["monotonic"] and op.get("status") == "pass" and op.get("pdk_stamp")
+        if (op["rtrim_sweep"]["monotonic"] and pinned(op)
                 and len(inputs) == len(REFERENCE_NETLISTS)):
             out[corner] = {"code": op["rtrim_sweep"]["code"], "source": cid(op),
                            "pdk_stamp": op["pdk_stamp"], "inputs": inputs}
@@ -810,8 +832,9 @@ def removal_claim(units: dict[str, dict], ratio: float, mono: bool) -> str:
 
 
 def counts_for_row10(unit: dict, references: dict) -> bool:
-    """A fleet unit and, with the real bias, one that matches its process case's verified calibration."""
-    if unit.get("status") != "pass":
+    """A fleet unit on the campaign's model set and, with the real bias, one that
+    matches its process case's verified calibration."""
+    if not pinned(unit):
         return False
     if unit["experiment"] != TRIM_BENCHES["real"]:
         return True
@@ -892,7 +915,9 @@ def row10_lines(by, units: dict[str, dict]) -> list[str]:
     total = {b: (sum(u["trim"][m]["passed"] for u in counted(e) for m in ("100", "10")),
                  sum(len(u["trim"]) for u in counted(e))) for b, e in TRIM_BENCHES.items()}
     L += ["", f"Point-modes: real {total['real'][0]} of {total['real'][1]} pass, ideal {total['ideal'][0]} of {total['ideal'][1]} pass. The baseline misses stay in record 20261228-084333-d2f2dca: real 54 of 90, ideal 90 of 90, on TX DUT 49bcee59 with the untrimmed generator 0ebe47e0."]
-    diagnostic = [f"| {bias} | {cid(u)} | {'local debug' if u['status'] == 'local' else 'fleet, reference code unverified'} | "
+    why = lambda u: ("local debug" if u["status"] == "local" else  # noqa: E731
+                     "fleet, reference code unverified" if pinned(u) else "fleet, model set unverified")
+    diagnostic = [f"| {bias} | {cid(u)} | {why(u)} | "
                   + " | ".join("pass" if u["trim"][m]["passed"] else "FAIL" for m in ("100", "10")) + " |"
                   for bias, exp in TRIM_BENCHES.items() for u in graded(exp) if not counts_for_row10(u, references)]
     if diagnostic:
@@ -1109,11 +1134,11 @@ def shunt_lines(startup: list[dict]) -> list[str]:
 
 
 def final_current_errors(unit: dict, op: list[dict], samples: dict[str, tuple[str, str | None]]) -> dict[str, float]:
-    """Relative errors against the same PVT, DC loads, PDK and applied code."""
+    """Relative errors against the same PVT, DC loads, pinned PDK and applied code."""
     inputs = unit.get("bias_dc_inputs", {})
     stamp = unit.get("pdk_stamp")
     code = unit.get("params", {}).get("rtrim")
-    if (set(inputs) != set(BIAS_DC_NETLISTS) or not all(inputs.values()) or not stamp
+    if (set(inputs) != set(BIAS_DC_NETLISTS) or not all(inputs.values()) or not stamp or stamp != unit.get("expected_stamp")
             or type(code) is not int or not 0 <= code < 2 ** RT_BITS):
         return {}
     matching = [u for u in op if u["point"] == unit["point"] and u.get("pdk_stamp") == stamp
@@ -1371,7 +1396,6 @@ def rx_lines(units: dict[str, dict]) -> list[str]:
             continue
         corner = unit["point"]["corner"]
         code = unit["params"].get("rtrim")
-        stamp = unit.get("pdk_stamp")
         calibrated = reference_matches(unit, references)
         source = "local debug" if unit["status"] == "local" else "fleet"
         if code is not None and not calibrated:
@@ -1380,7 +1404,7 @@ def rx_lines(units: dict[str, dict]) -> list[str]:
         if "rx_error" in unit:
             L.append(f"| {uid} | {setup}, incomplete: {unit['rx_error']} | — | — | — | — | — |")
             continue
-        if unit["status"] == "pass" and stamp and (code is None or calibrated):
+        if pinned(unit) and (code is None or calibrated):
             coverage[corner] += 1
         m = unit["measurements"]
         if unit["experiment"].startswith("bias-rx-ac"):
@@ -1401,7 +1425,7 @@ def merge_units(units: dict[str, dict], incoming: dict[str, dict]) -> None:
         if not unit["measurements"]:
             return (0, unit["status"] != "missing")
         incomplete = any(key in unit for key in ("rtrim_sweep_error", "trim_error", "traffic_error", "rx_error"))
-        return (1 if incomplete else 2, unit["status"] == "pass")
+        return (1 if incomplete else 2, pinned(unit))
 
     for uid, unit in incoming.items():
         previous = units.get(uid)
@@ -1412,8 +1436,32 @@ def merge_units(units: dict[str, dict], incoming: dict[str, dict]) -> None:
             units[uid] = unit
 
 
+#: What grades a measurement. A record keeps a sweep's scalars, so a sweep is
+#: graded again when these change; it does not keep a traffic run's waveform.
+GRADING = ("sim/measure/tx_grade.py", "sim/measure/tx_waveform.py", "sim/measure/reference_trim.py")
+TRIM_GRADING = (*GRADING, "sim/limits/tx_trim.json")
+TRAFFIC_GRADING = (*GRADING, "sim/limits/tx_waveform.json", "sim/limits/tx_10baset.json",
+                   "sim/limits/tx_10baset_timing.json")
+
+
+def measurement_inputs(experiment: str) -> list[str]:
+    """The repo files that decide what a saved measurement of ``experiment`` means:
+    its manifest, fragment and subcircuits, and for traffic its grading inputs."""
+    bench = SIM / experiment / "testbench"
+    manifest = read_json(bench / "tb.json")
+    paths = [bench / "tb.json", *(bench / p for p in (manifest.get("netlist"), *manifest.get("subckts", [])) if p)]
+    names = [os.path.relpath(os.path.normpath(p), REPO) for p in paths]
+    if experiment in (e for pair in TRAFFIC.values() for e in pair.values()):
+        names += TRAFFIC_GRADING
+    return names
+
+
 def units_from_record(path: Path) -> dict[str, dict]:
-    """Reuse an earlier collection on the same DUT, including its calibration."""
+    """Reuse an earlier collection on the same DUT, including its calibration.
+
+    A unit whose bench or grading inputs differ from the record's commit keeps
+    its plan but loses its measurements, so it supplies no code and no coverage.
+    """
     record = read_json(path)
     units = record.get("units")
     if not isinstance(units, dict) or not units:
@@ -1429,7 +1477,28 @@ def units_from_record(path: Path) -> dict[str, dict]:
             raise SystemExit(f"{path}: archived DUT input {name} is unavailable or has changed")
         if name in BIAS_DC_NETLISTS:
             inputs[name] = hashlib.sha256(blob).hexdigest()
-    for unit in units.values():
+    same: dict[str, bool] = {}
+
+    def unchanged(name: str) -> bool:
+        if name not in same:
+            blob = report.git_blob(REPO, commit, name)
+            same[name] = blob is not None and (REPO / name).is_file() and blob == (REPO / name).read_bytes()
+        return same[name]
+
+    for uid, unit in units.items():
+        stale = [name for name in measurement_inputs(unit["experiment"]) if not unchanged(name)]
+        if stale:
+            kept = ("group", "experiment", "point", "params", "deck_sha256", "reference_inputs", "pdk_stamp")
+            units[uid] = {**{k: unit[k] for k in kept if k in unit}, "measurements": {},
+                          "status": f"archived rejected: {', '.join(stale)} changed since the record"}
+            continue
+        if "rtrim_sweep" in unit:
+            del unit["rtrim_sweep"]
+            grade_reference_sweep(unit, unit["measurements"])
+        # Saved scalars are rounded, so the saved grade stands while its rules do.
+        if "trim" in unit and not all(map(unchanged, TRIM_GRADING)):
+            del unit["trim"]
+            grade_amplitude_sweep(unit, unit["measurements"])
         if unit["experiment"] in BIAS_BENCHES and unit.get("reference_inputs") == reference_inputs(inputs):
             # Earlier clean records pinned the consumer netlists by Git, without
             # repeating their digests in every operating-point unit.
@@ -1437,11 +1506,24 @@ def units_from_record(path: Path) -> dict[str, dict]:
     return units
 
 
+def campaign_models() -> dict:
+    """The models the main build staged; with none staged (a saved record alone),
+    those of this host's PDK."""
+    return read_json(BUILD / "bias.request.json").get("models") or batch.request_models(pdk_mod.find_pdk(SIM))
+
+
 def merge_builds(also: list[Path], from_record: Path | None = None) -> tuple[dict[str, dict], list[dict]]:
     """Merge a saved record and staged builds, each checked against its own receipts at collection."""
     global BUILD, STAGE
     main_build, main_stage = BUILD, STAGE
-    units = units_from_record(from_record) if from_record is not None else {}
+    stamp = campaign_models().get("pdk_expect", {}).get("stamp_sha256")
+
+    def bind(found: dict[str, dict]) -> dict[str, dict]:
+        for unit in found.values():
+            unit["expected_stamp"] = stamp  # replaces whatever a saved record carried
+        return found
+
+    units = bind(units_from_record(from_record)) if from_record is not None else {}
     launches = []
     try:
         for build in [main_build, *also]:
@@ -1449,7 +1531,7 @@ def merge_builds(also: list[Path], from_record: Path | None = None) -> tuple[dic
             STAGE = BUILD / "stage"
             if from_record is not None and build == main_build and not (BUILD / "units.json").is_file():
                 continue
-            merge_units(units, load_units())
+            merge_units(units, bind(load_units()))
             if build != main_build:
                 launches += [{"build": build.name, "group": g, "worker_pdk": worker_pdk(rep),
                               "remote": rep.get("environment", {}).get("remote", {})}
@@ -1514,12 +1596,9 @@ def main() -> int:
         return 0
     if args.command == "rcodes":
         units, _ = merge_builds(args.also, args.from_record)
-        # Exports for a saved record attest to the current local model set
+        # Exports for a saved record attest to the campaign's model set
         # only if every selected fleet unit carries that same model stamp.
-        models = read_json(BUILD / "bias.request.json").get("models", {})
-        if not models and args.from_record is not None:
-            models = batch.request_models(pdk_mod.find_pdk(SIM))
-        rcodes = reference_calibration(units, models)
+        rcodes = reference_calibration(units, campaign_models())
         (BUILD / "rcodes.json").write_text(json.dumps(rcodes, indent=1) + "\n")
         print(rcodes)
         return 0

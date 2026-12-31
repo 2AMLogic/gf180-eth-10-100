@@ -278,7 +278,8 @@ def record_fleet_run(bias, group: str) -> None:
             "key": {"deck": f"{tree.name}.spice", "deck_sha256": digest, "includes": staged[tree.name]["includes"]},
             "output_sha256": {p.name: bias.file_sha256(p) for p in tree.iterdir() if p.suffix == ".txt"}, "result": unit}))
         units.append(unit)
-    worker = {"worker_environment": {"pdk": {"stamp_sha256": "synthetic-stamp"}}}  # calibration needs one
+    stamp = json.loads(request.read_text())["models"]["pdk_expect"]["stamp_sha256"]  # as require_pdk_match holds it
+    worker = {"worker_environment": {"pdk": {"stamp_sha256": stamp}}}
     (run / "report.json").write_text(json.dumps({"units": units, "environment": {"remote": worker}}))
 
 
