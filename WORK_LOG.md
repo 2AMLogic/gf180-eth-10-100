@@ -12,6 +12,12 @@ _None yet._
 
 ### 2026-12-30
 
+- **PR #185**: Fail the row 15 encoder bench on an unread payload, and accept long paths
+- **PR #182**: Drop the unused testbench manifest allowlist override
+- **PR #181**: Drop the implicit RMII detector fallback in cocotb CI
+- **Issue #183** (closed): Row 15 Icarus testbench silently drops payloads from long paths
+- **Issue #115** (closed): Drop the unused testbench manifest allowlist override
+- **Issue #151** (closed): Drop the implicit RMII detector fallback in cocotb CI
 - **PR #177**: Close 125 MHz line-clock timing at the GF180 slow corner
 - **Issue #166** (closed): Close 125 MHz line_clk timing at the slow corner
 
