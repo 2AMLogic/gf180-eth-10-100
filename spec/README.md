@@ -25,9 +25,11 @@
   [`DR-0006-tx-current-reference-trim.md`](decision-records/DR-0006-tx-current-reference-trim.md)
   trims the bias generator's reference resistor on chip with a 5-bit code
   per calibrated unit to bring the TX amplitude ladder of row 10 within its
-  limits with the block's own reference. Measured so far: 56 of 162 required
-  real-bias point-modes ran and all passed (ideal bias: 52 ran, all passed).
-  Neither `ff` nor `ss` contributed a TX sweep, and the rest of the grid and
+  limits with the block's own reference. Measured so far on the thick-oxide
+  shunt netlist (`bias_gen.spice` sha256 `04669181`, record
+  `20261231-061100-6c4e556-held-code-partial`): reference calibration over
+  M81, and 18 of 162 required real-bias point-modes at the calibrated code
+  (`ss`, all passed). `ff` at its calibrated code 4, the rest of the grid and
   mismatch qualification are pending. Provisioning, reset behaviour and what
   is still open are recorded there (proposed).
 

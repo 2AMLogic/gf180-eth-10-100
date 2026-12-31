@@ -298,8 +298,10 @@ each length, and every code fails at 100 m (their eyes differ).
   documents the thin-oxide failure and the replay with thick-oxide shunts.
   The initial [thin-oxide schematic record](../sim/bias-gen/records/20261229-084701-0b8c5d8.md)
   measured monotonic trim in nine process sweeps and 2.358 to 2.421 mA
-  over M81 with the selected codes held. Recalibration and M81 measurements
-  on the thick-oxide DUT are pending.
+  over M81 with the selected codes held. On the thick-oxide DUT the
+  [partial held-code record](../sim/bias-gen/records/20261231-061100-6c4e556-held-code-partial.md)
+  has the recalibration over M81 and row 10 at the calibrated code for `ss`
+  only; the other 72 points are pending.
 - Regenerate with `python3 gen_bias_gen.py`, then the `klt netlist` commands
   above on `bias_gen.sch`, output `netlist/bias_gen.spice`.
 - Evidence: `sim/bias-gen/records/` (benches `sim/bias-*/`, run with

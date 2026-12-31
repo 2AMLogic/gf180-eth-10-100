@@ -1,10 +1,14 @@
 # DR-0006: TX current reference — a switched reference resistor provisioned per unit
 
-- **Status**: proposed. Issue #155 has schematic measurements of the
-  initial trimmed generator (2026-12-29) and single-point debug checks of
-  the thick-oxide shunt revision. Recalibration and held-code verification
-  of that revision over M81, mismatch Monte Carlo, extracted verification
-  and receive-path qualification at the reset code remain open.
+- **Status**: proposed. On the thick-oxide shunt netlist of this record
+  (`bias_gen.spice` sha256 `04669181`), the [partial held-code record](../../sim/bias-gen/records/20261231-061100-6c4e556-held-code-partial.md)
+  has the reference calibration over M81 (81 of 81 op units) and row 10 with
+  the real bias at the calibrated code for `ss` (9 of 81 points, both modes,
+  all passing). Row 10 at the other 72 points (`ff` at code 4 included), rows
+  9 and 14, the receive front end away from `tt` / 27 °C / 3.30 V, mismatch
+  Monte Carlo, extracted verification and receive-path qualification over the
+  grid at the reset code remain open. The initial thin-oxide measurements
+  (2026-12-29) are history, not evidence for this netlist.
 - **Date**: 2026-12-29
 - **Proposed in**: issue #155
 - **Related**: [DR-0001](DR-0001-target-spec.md) D8 (on-chip amplitude trim,
@@ -73,6 +77,10 @@ resizing or reweighting the specified six-bit driver ladder cannot cross it.
 DR-0001 D10 selects `ppolyf_u` and its 1 kΩ, 2 kΩ and 3 kΩ sheet variants for
 resistors; this trim uses `ppolyf_u`. The switched resistor
 adds six resistors and five NMOS shunts around the existing loop.
+The shunts are `nfet_06v0`, a departure from the device table of DR-0001 D10,
+which lists the 6 V devices for the TX output switches and the RXP/RXN inputs
+only. The thin-oxide shunts exceeded the 3.63 V screen during a mode change
+([debug record](../../sim/bias-gen/records/20261230-044700-b4e1d60-rtrim-shunts.md)).
 
 The range and resolution measurements below are from the initial thin-oxide
 shunt netlist in the [#155 schematic record][trim-record].
@@ -85,9 +93,10 @@ shunt netlist in the [#155 schematic record][trim-record].
   0.751× to 1.304× of 2.4 mA at a 1.2 V reference and a 48:1 mirror ratio.
   The schematic sweep at `tt` / 27 °C / 3.30 V measured 1.807 and 3.105 mA
   (0.753× and 1.294× nominal). Finite shunt on-resistance adds to the
-  effective resistance at code 31. In the calibration sweeps `tt` selects code
-  18, `ff` and `res_ff` at 5 and 4, `ss` and `res_ss` at 27 and 28, leaving
-  four steps down to 0 and three up to 31. Mismatch coverage is pending.
+  effective resistance at code 31. In the calibration sweeps on the
+  thick-oxide netlist ([record](../../sim/bias-gen/records/20261231-061100-6c4e556-held-code-partial.md)) `tt` selects code 18, `ff` and
+  `res_ff` both 4 (`ff` was 5 on the thin-oxide netlist), `ss` and `res_ss`
+  27 and 28, leaving four steps down to 0 and three up to 31. Mismatch coverage is pending.
 - **Resolution.** The reference step varies by code and process. At `ss`,
   codes 27 and 28 bracket 2.4 mA at 2.37993 and 2.43780 mA, a step of 2.41 %
   of the 2.4 mA target. Across the nine process sweeps at 27 °C / 3.30 V, the
@@ -236,12 +245,14 @@ reference code is simply re-measured after it.
 ## Consequences
 
 - The [#155 schematic record][trim-record] measures 1.53× reference-current
-  spread untrimmed and 1.027× with held codes on the thin-oxide shunt DUT.
-  It reports 56 passing real-bias
-  row 10 point-modes out of 56 measured. The `tt`, `ff`, `ss`, `res_ff`
-  and `mimcap_ss` sweeps remain pending, including the `ff` and `ss` misses
-  from the baseline record `20261228-084333-d2f2dca`.
-- In that record, `iref10` and `irx` track `iref100` over the 81 operating
+  spread untrimmed. With held codes the thick-oxide netlist spans 1.027× over
+  M81 ([partial held-code record](../../sim/bias-gen/records/20261231-061100-6c4e556-held-code-partial.md)). Row 10 with the real bias has run
+  on that netlist at the calibrated code only at `ss` (18 of 18 point-modes
+  pass). Its four `ff` points ran at code 5, not the calibrated 4, and are
+  diagnostics. Of the misses in the baseline record
+  `20261228-084333-d2f2dca`, the `ss` points now all pass; the `ff` misses
+  remain open.
+- In the [#155 schematic record][trim-record], `iref10` and `irx` track `iref100` over the 81 operating
   points. They span 5.895 to 6.053 mA and 49.13 to 50.45 µA,
   respectively. The loaded RX equalizer tail spans 104.4 to 208.3 µA,
   including 104.4 µA at `ss` / −40 °C / 2.97 V versus 199.2 µA at
