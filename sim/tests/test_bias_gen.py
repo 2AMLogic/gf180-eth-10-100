@@ -173,13 +173,17 @@ def test_record_labels_typical_local_traffic_and_reads_reset_current_from_the_op
     assert "| irx from the op bench's sweep, uA | 37.66 | 49.80 |" in reset
 
 
+#: What a fleet unit carries when it can be matched to its calibration.
+VERIFIED = {"pdk_stamp": "test-stamp", "reference_inputs": dict.fromkeys(campaign.REFERENCE_NETLISTS, "digest")}
+
+
 def test_held_traffic_requires_a_measured_amplitude_pair_and_the_selected_reference():
     point = campaign.typ_point().as_dict()
-    op = {"point": point, "experiment": "bias-gen-op", "status": "pass",
+    op = {"point": point, "experiment": "bias-gen-op", "status": "pass", **VERIFIED,
           "rtrim_sweep": {"monotonic": True, "code": 18}}
-    trim = {"point": point, "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 18},
+    trim = {"point": point, "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 18}, **VERIFIED,
             "trim": {"100": {"code": 32}, "10": {"code": 29}}}
-    traffic = {"point": point, "experiment": "bias-tx-mlt3", "status": "pass",
+    traffic = {"point": point, "experiment": "bias-tx-mlt3", "status": "pass", **VERIFIED,
                "params": {"code100": 32, "code10": 29, "rtrim": 18}, "measurements": {"ready": 1},
                "row9": {"passed": True, "failures": []}}
     units = {"op": op, f"bias-tx-trim_{point['corner_id']}": trim, "traffic": traffic}
@@ -200,7 +204,7 @@ def test_held_traffic_requires_a_measured_amplitude_pair_and_the_selected_refere
 
     # a board with no qualified code for the parked speed stays disabled: nothing counts
     codes = {"real": {"tt": {"100": 32, "10": None}}}
-    assert not campaign.traffic_codes_match(traffic, "100", "real", codes, {"tt": 18})
+    assert not campaign.traffic_codes_match(traffic, "100", "real", codes, {"tt": {"code": 18, **VERIFIED}})
 
     trim["params"]["rtrim"] = 0
     assert counts() == "| mlt3 | tt | row9 | 0 / 0 | none |"
@@ -209,11 +213,12 @@ def test_held_traffic_requires_a_measured_amplitude_pair_and_the_selected_refere
 def test_row10_removal_is_claimed_only_when_the_real_bias_ff_and_ss_sweeps_ran_and_passed():
     at = sorted({(p.temp_c, p.vdd) for p in campaign.points()})
     sweep = {"monotonic": True, "code": 5, "i100_at_code": 2.4e-3}
-    cal = {c: {"experiment": "bias-gen-op", "status": "ok", "point": {"corner": c, "temp_c": campaign.TYP[1], "vdd": campaign.TYP[2]},
+    cal = {c: {"experiment": "bias-gen-op", "status": "pass", **VERIFIED,
+               "point": {"corner": c, "corner_id": c, "temp_c": campaign.TYP[1], "vdd": campaign.TYP[2]},
                "rtrim_sweep": sweep} for c in ("ff", "ss")}
 
     def trim(corner, temp, vdd, ok=True, code=5):
-        return {"experiment": campaign.TRIM_BENCHES["real"], "status": "pass",
+        return {"experiment": campaign.TRIM_BENCHES["real"], "status": "pass", **VERIFIED,
                 "point": {"corner": corner, "temp_c": temp, "vdd": vdd},
                 "params": {"rtrim": code}, "trim": {m: {"passed": ok} for m in ("100", "10")}}
 
@@ -595,8 +600,8 @@ def test_local_and_unheld_row10_sweeps_are_shown_apart_from_the_counts():
     point = campaign.typ_point().as_dict()
     verdict = {"passed": True, "failures": [], "range_low_frac": 0.44, "range_high_frac": 0.45,
                "largest_step_frac": 0.015, "monotonic": True}
-    op = {"point": point, "experiment": "bias-gen-op", "status": "pass", "rtrim_sweep": {"monotonic": True, "code": 18}}
-    trim = {"point": point, "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 18},
+    op = {"point": point, "experiment": "bias-gen-op", "status": "pass", **VERIFIED, "rtrim_sweep": {"monotonic": True, "code": 18}}
+    trim = {"point": point, "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 18}, **VERIFIED,
             "trim": {"100": verdict, "10": verdict}}
     for change, counted in (({}, 1), ({"status": "local"}, 0), ({"params": {"rtrim": 0}}, 0)):
         units = {"op": op, "trim": {**trim, **change}}
@@ -679,7 +684,7 @@ def test_the_row_26_screen_and_the_reason_survive_an_ungraded_sweep(tmp_path, mo
     lines = campaign.row10_lines(lambda exp: [u for u in units.values() if u["experiment"] == exp], units)
     assert any("not graded" in x and "not ready" in x for x in lines)
     row = next(x for x in campaign.terminal_lines(units) if x.startswith("| fs | real |"))
-    assert "not the selected code" in row and "not run" not in row
+    assert "calibration unverified" in row and "not run" not in row
 
 
 @pytest.mark.parametrize("value", [0.0, -1e-15, float("nan")])
@@ -740,10 +745,10 @@ def test_shunt_record_reports_voltage_misses_and_does_not_grade_short_transients
 
 def test_a_sweep_off_the_selected_reference_supplies_no_code_and_no_count():
     point = campaign.typ_point()
-    op = {"point": point.as_dict(), "experiment": "bias-gen-op", "status": "pass",
+    op = {"point": point.as_dict(), "experiment": "bias-gen-op", "status": "pass", **VERIFIED,
           "rtrim_sweep": {"monotonic": True, "code": 18}}
     meas = {f"c{m}_30_{s}": v for m, v in (("100", 1.0), ("10", 2.5)) for s in ("pos", "neg")}
-    trim = {"point": point.as_dict(), "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 18},
+    trim = {"point": point.as_dict(), "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 18}, **VERIFIED,
             "trim": {m: {"code": 30} for m in ("100", "10")}, "measurements": meas}
     units = {"op": op, f"bias-tx-trim_{point.corner_id}": trim}
 
@@ -764,10 +769,10 @@ def test_a_sweep_off_the_selected_reference_supplies_no_code_and_no_count():
 @pytest.mark.parametrize("missing", ["100", "10"])
 def test_a_board_without_both_codes_has_no_provisioned_peak_pass(missing):
     point = campaign.typ_point()
-    op = {"point": point.as_dict(), "experiment": "bias-gen-op", "status": "pass",
+    op = {"point": point.as_dict(), "experiment": "bias-gen-op", "status": "pass", **VERIFIED,
           "rtrim_sweep": {"monotonic": True, "code": 18}}
     meas = {f"c{m}_30_{s}": v for m, v in (("100", 1.0), ("10", 2.5)) for s in ("pos", "neg")}
-    trim = {"point": point.as_dict(), "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 18},
+    trim = {"point": point.as_dict(), "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 18}, **VERIFIED,
             "trim": {m: {"code": None if m == missing else 30} for m in ("100", "10")}, "measurements": meas}
     units = {"op": op, f"bias-tx-trim_{point.corner_id}": trim}
     rows = {r["mode"]: r["real"] for r in campaign.calibrated(units, campaign.codes_of(units))
@@ -846,3 +851,33 @@ def test_ideal_bias_row10_misses_are_listed():
     lines = campaign.row10_lines(lambda exp: [unit] if exp == unit["experiment"] else [], {"u": unit})
     row = next(x for x in lines if x.startswith("| tt | 100 |"))
     assert "27 C / 3.3 V (largest step 2.00 % > 1.6 %)" in row and "| not run |" in row
+
+
+@pytest.mark.parametrize("side, change", [
+    ("op", {"pdk_stamp": None}), ("op", {"status": "local"}), ("op", {"reference_inputs": {}}),
+    ("run", {"pdk_stamp": None}), ("run", {"pdk_stamp": "another-stamp"}),
+    ("run", {"reference_inputs": dict.fromkeys(campaign.REFERENCE_NETLISTS, "other")}),
+])
+def test_an_unverified_calibration_leaves_every_real_bias_measurement_diagnostic(side, change):
+    """Matching integers are not enough: row 10, the code export and held traffic all need provenance."""
+    point = campaign.typ_point().as_dict()
+    verdict = {"passed": True, "failures": [], "code": 30}
+    op = {"point": point, "experiment": "bias-gen-op", "status": "pass", **VERIFIED,
+          "rtrim_sweep": {"monotonic": True, "code": 18}}
+    meas = {f"c{m}_30_{s}": v for m, v in (("100", 1.0), ("10", 2.5)) for s in ("pos", "neg")}
+    trim = {"point": point, "experiment": "bias-tx-trim", "status": "pass", "params": {"rtrim": 18}, **VERIFIED,
+            "trim": {"100": verdict, "10": verdict}, "measurements": meas}
+    traffic = {"point": point, "experiment": "bias-tx-mlt3", "status": "pass", **VERIFIED,
+               "params": {"code100": 30, "code10": 30, "rtrim": 18}, "measurements": {"ready": 1},
+               "row9": {"passed": True, "failures": []}}
+    codes = {"real": {"tt": {"100": 30, "10": 30}}}
+    for unit in ((op,) if side == "op" else (trim, traffic)):
+        unit.update(change)
+    units = {"op": op, f"bias-tx-trim_{point['corner_id']}": trim, "traffic": traffic}
+
+    references = campaign.verified_references(units)
+    assert not campaign.counts_for_row10(trim, references)
+    assert not campaign.codes_of(units)
+    lines = campaign.traffic_lines(units, codes, campaign.traffic_reference_codes(units))
+    assert "| mlt3 | tt | row9 | 0 / 0 | none |" in lines
+    assert {r["real"]["result"] for r in campaign.calibrated(units, codes)} == {"diagnostic", "not run"}

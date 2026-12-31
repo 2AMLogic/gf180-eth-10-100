@@ -76,7 +76,7 @@ from harness.corners import PvtPoint, default_pvt_grid, resolve_corners  # noqa:
 from measure import tx_waveform as tw  # noqa: E402
 from measure.reference_trim import (  # noqa: E402
     RECOMMITS, RT_BITS, RTRIM_RESET, SHUNT_VOLTAGE_LIMITS, STARTUP_END_US,
-    calibration_issue, read_rcodes, reference_inputs, reference_text, rtrim_of,
+    REFERENCE_NETLISTS, calibration_issue, read_rcodes, reference_inputs, reference_text, rtrim_of,
 )
 from measure.tx_grade import grade_trim, grade_unit, not_ready  # noqa: E402
 
@@ -406,13 +406,13 @@ def load_units() -> dict[str, dict]:
             if not is_local:
                 stamp = (worker_pdk(report_) or {}).get("stamp_sha256")
             break
-        res = {**{k: v for k, v in meta.items() if k not in ("inputs", "includes")}, "status": status, "pdk_stamp": stamp, "measurements": m}
+        res = {**{k: v for k, v in meta.items() if k not in ("inputs", "includes")}, "status": status, "pdk_stamp": stamp, "measurements": m,
+               "reference_inputs": reference_inputs(meta["inputs"])}
         exp = meta["experiment"]
         if m and exp == "bias-gen-op" and (why_not := incomplete(m, [f"{k}_{c}" for k in ("r100", "rrx") for c in range(2 ** RT_BITS)])):
             res["rtrim_sweep_error"] = why_not
         elif m and exp == "bias-gen-op":
             sweep = [m[f"r100_{c}"] for c in range(2 ** RT_BITS)]
-            res["reference_inputs"] = reference_inputs(meta["inputs"])
             res["rtrim_sweep"] = {"i100": sweep, "irx": [m[f"rrx_{c}"] for c in range(2 ** RT_BITS)],
                                   "monotonic": all(a < b for a, b in zip(sweep, sweep[1:])),
                                   "code": best_rtrim(sweep), "i100_at_code": sweep[best_rtrim(sweep)]}
@@ -514,6 +514,31 @@ def rtrim_codes(units: dict[str, dict]) -> dict:
             if u["rtrim_sweep"]["monotonic"]}
 
 
+def verified_references(units: dict[str, dict]) -> dict[str, dict]:
+    """The calibration each process case can qualify a real-bias run with.
+
+    Only a monotonic fleet sweep with a worker PDK stamp and both reference
+    netlist digests qualifies. ``rtrim_codes`` also selects codes from local or
+    unstamped sweeps; those may be tabulated but never counted.
+    """
+    out = {}
+    for corner, op in calibration_sweeps(units).items():
+        inputs = op.get("reference_inputs") or {}
+        if (op["rtrim_sweep"]["monotonic"] and op.get("status") == "pass" and op.get("pdk_stamp")
+                and len(inputs) == len(REFERENCE_NETLISTS)):
+            out[corner] = {"code": op["rtrim_sweep"]["code"], "source": cid(op),
+                           "pdk_stamp": op["pdk_stamp"], "inputs": inputs}
+    return out
+
+
+def reference_matches(unit: dict, references: dict[str, dict]) -> bool:
+    """The unit ran the calibrated code, netlists and worker PDK of its process case."""
+    ref = references.get(unit["point"]["corner"])
+    return bool(ref and unit.get("params", {}).get("rtrim") == ref["code"]
+                and unit.get("pdk_stamp") == ref["pdk_stamp"]
+                and unit.get("reference_inputs") == ref["inputs"])
+
+
 def reference_calibration(units: dict[str, dict], models: dict) -> dict:
     """Export provenance only when all nominal sweeps attest to the same inputs."""
     codes = rtrim_codes(units)
@@ -535,7 +560,7 @@ def codes_of(units: dict[str, dict]) -> dict:
     """{"real"|"ideal": {corner: {"100": code, "10": code}}} from the 27 C / 3.30 V
     fleet sweeps; a real-bias sweep must be at the selected reference code."""
     codes: dict = {}
-    references = rtrim_codes(units)
+    references = verified_references(units)
     for bias, exp in TRIM_BENCHES.items():
         for u in units.values():
             p = u["point"]
@@ -559,7 +584,7 @@ def calibrated(units: dict[str, dict], codes: dict) -> list[dict]:
     stays disabled (spec section 6.3), so there is no provisioned pass.
     """
     out = []
-    references = rtrim_codes(units)
+    references = verified_references(units)
     win = windows()
     for point in points():
         for mode in ("100", "10"):
@@ -752,7 +777,7 @@ def removal_claim(units: dict[str, dict], ratio: float, mono: bool) -> str:
     inside = f"That is inside the {LADDER_SPREAD_MAX:.4g}x the 64-code ladder admits"
     if not mono:
         return f"{inside}, but not every process case selects a code, so no removal of the row 10 misses is claimed."
-    codes, pending, failed = rtrim_codes(units), [], []
+    codes, pending, failed = verified_references(units), [], []
     for corner in ("ff", "ss"):
         ran = [u for u in units.values() if u["experiment"] == TRIM_BENCHES["real"] and u["point"]["corner"] == corner
                and "trim" in u and counts_for_row10(u, codes)]
@@ -769,13 +794,12 @@ def removal_claim(units: dict[str, dict], ratio: float, mono: bool) -> str:
 
 
 def counts_for_row10(unit: dict, references: dict) -> bool:
-    """A fleet unit and, with the real bias, one at its process case's selected reference code."""
+    """A fleet unit and, with the real bias, one that matches its process case's verified calibration."""
     if unit.get("status") != "pass":
         return False
     if unit["experiment"] != TRIM_BENCHES["real"]:
         return True
-    corner = unit["point"]["corner"]
-    return corner in references and unit.get("params", {}).get("rtrim") == references[corner]
+    return reference_matches(unit, references)
 
 
 def rtrim_lines(op: list[dict], units: dict[str, dict]) -> list[str]:
@@ -833,7 +857,7 @@ def row10_lines(by, units: dict[str, dict]) -> list[str]:
     """Row 10 verdicts, real against ideal: per corner the points that pass and every miss with its size."""
     L = ["", "### Row 10 verdicts (monotonic, range >= 40 % each way, step <= 1.6 %)", "",
          "| corner | mode | real: pass / run | ideal: pass / run | real: worst range below / above, % | real: largest step, % | real misses | ideal misses |", "|---|---|---|---|---|---|---|---|"]
-    references = rtrim_codes(units)
+    references = verified_references(units)
     graded = lambda exp: [u for u in by(exp) if "trim" in u]  # noqa: E731
     counted = lambda exp: [u for u in graded(exp) if counts_for_row10(u, references)]  # noqa: E731
     for corner in [c.name for c in resolve_corners(["m81"])]:
@@ -886,15 +910,15 @@ def terminal_lines(units: dict[str, dict]) -> list[str]:
          f"Per corner and setup, the point with the lowest sink VGD over the sweep: that minimum, the code that first takes a sink beyond the {GATE_CEILING_V:g} V gate ceiling (`none` when no code does; the ceiling itself is allowed; `incomplete` when no sweep ran to its requested end with every scalar, so nothing is cleared), and VGD at codes "
          + ", ".join(str(c) for c in EXTREME_CODES) + " of each mode's sweep. Each value is the lowest of all four output sinks, the parked bank included. `setup` names the source of the units and, for real bias, their reference code.", "",
          "| corner | bias | setup | worst point | VGD min over the sweep, V | first code beyond | 100 mode: VGD at codes 0 / 32 / 63, V | 10 mode: VGD at codes 0 / 32 / 63, V |", "|---|---|---|---|---|---|---|---|"]
-    references = rtrim_codes(units)
+    references = verified_references(units)
 
     def setup(u: dict) -> str:
         source = "local debug" if u.get("status") == "local" else "fleet"
         if u["experiment"] != TRIM_BENCHES["real"]:
             return source
         code = u.get("params", {}).get("rtrim")
-        held = code is not None and references.get(u["point"]["corner"]) == code
-        return f"{source}, rtrim {'unavailable' if code is None else code} ({'selected code' if held else 'not the selected code'})"
+        held = reference_matches(u, references)
+        return f"{source}, rtrim {'unavailable' if code is None else code} ({'verified calibration' if held else 'calibration unverified'})"
 
     def worst(u: dict, mode: str) -> list[float]:
         return [min(u["measurements"][f"vgd{mode}_{tag}_c{c}"] for tag in SINK_TAGS) for c in range(64)]
@@ -933,15 +957,11 @@ def terminal_lines(units: dict[str, dict]) -> list[str]:
     return L + (["", *bad] if bad else [])
 
 
-def traffic_reference_codes(units: dict[str, dict]) -> dict[str, int]:
-    """Selected reference codes also used in the real-bias nominal amplitude sweep."""
-    references = {}
-    for corner, op in calibration_sweeps(units).items():
-        sweep = op["rtrim_sweep"]
-        trim = units.get(f"{TRIM_BENCHES['real']}_{cid(op)}", {})
-        if sweep["monotonic"] and trim.get("params", {}).get("rtrim") == sweep["code"]:
-            references[corner] = sweep["code"]
-    return references
+def traffic_reference_codes(units: dict[str, dict]) -> dict[str, dict]:
+    """Verified calibrations that the real-bias nominal amplitude sweep also matches."""
+    verified = verified_references(units)
+    return {corner: ref for corner, ref in verified.items()
+            if reference_matches(units.get(f"{TRIM_BENCHES['real']}_{ref['source']}", {"point": {"corner": corner}}), verified)}
 
 
 def traffic_codes_match(unit: dict, mode: str, bias: str, codes: dict, references: dict) -> bool:
@@ -950,7 +970,7 @@ def traffic_codes_match(unit: dict, mode: str, bias: str, codes: dict, reference
     pair = calibrated_pair(codes, bias, corner)
     params = unit.get("params", {})
     return (pair is not None and all(params.get(k) == v for k, v in pair.items())
-            and (bias == "ideal" or (corner in references and params.get("rtrim") == references[corner])))
+            and (bias == "ideal" or reference_matches(unit, references)))
 
 
 def traffic_setup(unit: dict, mode: str, bias: str, codes: dict, references: dict) -> str:
@@ -1274,17 +1294,14 @@ def rx_lines(units: dict[str, dict]) -> list[str]:
          "| point | setup | follower / EQ / slicer tails, µA | EQ tail / output CM, V | code 11 gain at 62.5 MHz, dB | slicer thresholds, V | RX pin min / EQ tail min / max, V |",
          "|---|---|---|---|---|---|---|"]
     coverage = dict.fromkeys(RX_CORNERS, 0)
-    references = calibration_sweeps(units)
+    references = verified_references(units)
     for uid, unit in units.items():
         if unit["group"] != "rx" or not unit.get("measurements"):
             continue
         corner = unit["point"]["corner"]
         code = unit["params"].get("rtrim")
-        reference = references.get(corner, {})
-        sweep = reference.get("rtrim_sweep", {})
         stamp = unit.get("pdk_stamp")
-        calibrated = (sweep.get("monotonic") and code == sweep["code"]
-                      and stamp and stamp == reference.get("pdk_stamp"))
+        calibrated = reference_matches(unit, references)
         source = "local debug" if unit["status"] == "local" else "fleet"
         if code is not None and not calibrated:
             source += ", reference code unverified"
@@ -1307,8 +1324,28 @@ def rx_lines(units: dict[str, dict]) -> list[str]:
     return L
 
 
-def collect(note: str | None) -> int:
-    units = load_units()
+def merge_builds(also: list[Path]) -> tuple[dict[str, dict], list[dict]]:
+    """Units of the main build, replaced by those a later separately staged build measured.
+
+    Each build is verified against its own staged decks and receipts.
+    """
+    global BUILD, STAGE
+    main_build, main_stage = BUILD, STAGE
+    units, launches = load_units(), []
+    try:
+        for extra in also:
+            BUILD, STAGE = extra.resolve(), extra.resolve() / "stage"
+            units.update({uid: u for uid, u in load_units().items() if u["measurements"]})
+            launches += [{"build": extra.name, "group": g, "worker_pdk": worker_pdk(rep),
+                          "remote": rep.get("environment", {}).get("remote", {})}
+                         for g in GROUPS if (rep := current_launch(g)[0])]
+    finally:
+        BUILD, STAGE = main_build, main_stage
+    return units, launches
+
+
+def collect(note: str | None, also: list[Path] = ()) -> int:
+    units, extra_launches = merge_builds(list(also))
     codes = codes_of(units)
     cal = calibrated(units, codes)
     git = report.git_provenance(REPO)
@@ -1331,7 +1368,7 @@ def collect(note: str | None) -> int:
     for u in slim.values():
         if u["experiment"] in TRIM_BENCHES.values():
             u["measurements"] = {k: float(f"{v:.5g}") for k, v in u["measurements"].items()}
-    md.with_suffix(".json").write_text(json.dumps({"record_id": record_id, "git": git, "note": note, "jobs": jobs,
+    md.with_suffix(".json").write_text(json.dumps({"record_id": record_id, "git": git, "note": note, "jobs": jobs, "extra_builds": extra_launches,
                                                     "codes": codes, "calibrated": cal, "units": slim},
                                                    separators=(",", ":"), default=str) + "\n")
     print(f"wrote {md}")
@@ -1347,6 +1384,8 @@ def main() -> int:
     ap.add_argument("--only", help="submit: launch only these experiments of the group (comma-separated)")
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--note")
+    ap.add_argument("--also", type=Path, action="append", default=[],
+                    help="collect: a separately staged build directory whose measured units replace this build's (repeatable)")
     args = ap.parse_args()
     BUILD.mkdir(parents=True, exist_ok=True)
     if args.command == "stage":
@@ -1371,7 +1410,7 @@ def main() -> int:
         (BUILD / "codes.json").write_text(json.dumps(codes, indent=1) + "\n")
         print(codes)
         return 0
-    return collect(args.note)
+    return collect(args.note, args.also)
 
 
 if __name__ == "__main__":
