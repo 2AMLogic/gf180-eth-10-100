@@ -154,6 +154,18 @@ def block(sym: str, name: str, x: int, y: int, nets: dict[str, str], pins: dict[
     return out
 
 
+def isrc(name: str, x: int, y: int, p: str, m: str, value: str) -> list[str]:
+    """One ideal current source (devices/isource.sym): p at (x, y-30), m at (x, y+30).
+
+    SPICE `I p m value` draws `value` from p into m, so p is the sink node.
+    """
+    out = [f"C {{devices/isource.sym}} {x} {y} 0 0 {{name={name}\nvalue={value}\n}}"]
+    for px, py, lx, ly, net in ((x, y - 30, x, y - 60, p), (x, y + 30, x, y + 60, m)):
+        out.append(f"N {px} {py} {lx} {ly} {{\nlab={net}}}")
+        out.append(f"C {{devices/lab_pin.sym}} {lx} {ly} 0 0 {{name=p_{net} sig_type=std_logic lab={net}}}")
+    return out
+
+
 def header() -> str:
     return "v {xschem version=3.1.0 file_version=1.2}\n\n}\nG {}\nK {}\nV {}\nS {}\nE {}\n"
 
