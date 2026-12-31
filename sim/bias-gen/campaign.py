@@ -385,6 +385,20 @@ def verified_scalars(uid: str, meta: dict, tree: Path, reported: dict) -> str:
         raise ValueError(f"no usable receipt: {type(exc).__name__}: {exc}") from exc
 
 
+def unit_stamp(report_: dict, uid: str) -> str | None:
+    """The worker PDK stamp of the job that ran ``uid``.
+
+    A sharded launch with a lost shard has no stamp common to the report, so a
+    collected unit takes its own shard's.
+    """
+    pdk = worker_pdk(report_)
+    if not pdk:
+        for shard in ((report_.get("environment") or {}).get("remote") or {}).get("shards") or []:
+            if uid in (shard.get("unit_ids") or []):
+                pdk = worker_pdk({"environment": {"remote": shard.get("remote") or shard}})
+    return (pdk or {}).get("stamp_sha256")
+
+
 def load_units() -> dict[str, dict]:
     launches = {group: current_launch(group) for group in GROUPS}
     units = {}
@@ -404,7 +418,7 @@ def load_units() -> dict[str, dict]:
                 continue
             where, status = tree, "local" if is_local else "pass"
             if not is_local:
-                stamp = (worker_pdk(report_) or {}).get("stamp_sha256")
+                stamp = unit_stamp(report_, uid)
             break
         res = {**{k: v for k, v in meta.items() if k not in ("inputs", "includes")}, "status": status, "pdk_stamp": stamp, "measurements": m,
                "reference_inputs": reference_inputs(meta["inputs"])}
