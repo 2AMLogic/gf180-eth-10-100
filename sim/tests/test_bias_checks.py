@@ -19,6 +19,9 @@ with pytest.MonkeyPatch.context() as imports:
     eq_check = import_module("bias-gen.eq_check")
     recommit10_check = import_module("bias-gen.recommit10_check")
     row10_report = import_module("bias-gen.row10_report")
+    imports.setitem(sys.modules, "recommit10_check", recommit10_check)
+    imports.setitem(sys.modules, "row10_report", row10_report)
+    signed = import_module("bias-gen.signed_vgd")
 
 
 def bench(experiment: str, name: str) -> str:
@@ -890,3 +893,61 @@ def test_absent_archived_stamp_is_reported(archived_units, monkeypatch):
     table = row10_report.text({"record_id": "legacy", "units": units})
     assert "missing archived expected PDK stamp" in table and "real 0 of 0 pass" in table
     assert "0 of 2 sweeps are verified" in table
+
+
+def test_signed_vgd_uses_same_side_for_every_cell_and_direct_fixed_extrema(archived_units):
+    m = dict(archived_units["bias-tx-trim_tt_27c_3.30v"]["measurements"])
+    m.update(vdb10n_min=0.25, vdb10n_max=5.0, vdb10p_min=-1, vgd10n_min=-5.5, vgd10n_max=0.9)
+    for bit in range(6):
+        m[f"cell10n{bit}_vdb_min"] = -bit * 0.01
+        m[f"cell10n{bit}_vdb_max"] = 1.0 + bit * 0.1
+    limits = signed.limits(m, "10n")
+    assert limits.pop("Moff10n") == (-5.5, 0.9)
+    for bit in range(6):
+        assert limits.pop(f"B10n{bit}.Mbank") == pytest.approx((-5.0 - bit * 0.01, 0.75 + bit * 0.1))
+    assert not limits
+    assert signed.upper(0.850305) == "+0.8504"
+    assert signed.upper(-0.850305) == "-0.8503"
+    for bad in (None, float("inf"), -1):
+        with pytest.raises(ValueError):
+            signed.limits({**m, "cell10n2_vdb_max": bad}, "10n")
+
+
+def test_signed_vgd_reports_device_bounds_and_each_high_code(archived_units):
+    assert campaign.file_sha256(signed.SOURCE) == signed.SHA256
+    data = {(bias, p.corner_id): archived_units[f"{exp}_{p.corner_id}"]["measurements"]
+            for bias, exp in campaign.TRIM_BENCHES.items() for p in campaign.points()}
+    table = signed.report(data, "digest", "stamp")
+    assert "4536 device-sweeps" in table
+    assert "+0.8538 (B10n4.Mbank, res_ss_-40c_2.97v)" in table
+    assert "+0.8504 (B10n4.Mbank, mimcap_ff_-40c_2.97v)" in table
+    assert "-5.5656 (100n, ff_125c_3.63v)" in table and "-5.5786 (100n, ff_125c_3.63v)" in table
+    for bias in ("real", "ideal"):
+        for temp in (-40, 27, 125):
+            for code in range(60, 64):
+                assert f"| {bias} | ff_{temp}c_3.63v | {code} |" in table
+    key = "ideal", "ff_27c_3.63v"
+    data[key] = {**data[key], "cell100n3_vdb_max": 9, "vgd10p_max": 6.01, "vgd10_100n_c62": -6.01}
+    table = signed.report(data, "digest", "stamp")
+    assert "ideal, ff_27c_3.63v, B100n3.Mbank, whole sweep, inconclusive bound" in table
+    assert "ideal, ff_27c_3.63v, Moff10p, whole sweep, measured excursion" in table
+    assert "ideal, ff_27c_3.63v, mode 10, code 62, 100n group minimum" in table
+
+
+def test_signed_vgd_requires_a_complete_calibrated_deck(archived_units):
+    point = campaign.typ_point()
+    exp = "bias-tx-trim"
+    unit = archived_units[f"{exp}_{point.corner_id}"]
+    refs = campaign.verified_references(archived_units)
+    tb = campaign.tb_mod.load(SIM / exp / "testbench")
+    pdk = campaign.pinned_pdk()
+
+    def check(**change):
+        return signed.checked_sweep({**unit, **change}, exp, point, refs, tb, pdk)
+
+    m = check()
+    for change in ({"params": {"rtrim": 0}}, {"pdk_stamp": "other"}, {"status": "local"},
+                   {"deck_sha256": "other"}, {"measurements": {**m, "transient_end": 1e-6}},
+                   {"measurements": {**m, "vgd10_100p_c0": float("nan")}}):
+        with pytest.raises(ValueError):
+            check(**change)

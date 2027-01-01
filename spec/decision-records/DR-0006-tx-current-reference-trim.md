@@ -122,7 +122,17 @@ These results establish no safe skew threshold. A local debug replay at 10 ns to
 skew missed when bits 3 and 4 fell together. Grouped and uneven releases
 remain open over M81. On 31 → 0 the ripple from bit 0 to bit 4 over 10 ns
 reaches −0.267 V. The present gate resistor remains unqualified at the
-maximum supply. Junction current and duration are not recorded.
+maximum supply.
+
+The [direct-release diagnostics][release-check] measure diode currents and
+duration at two points in both modes. On 28 → 0 at `sf` / 125 °C / 3.63 V,
+with 1 ps edges, releasing bit 2 first and bits 3 and 4 together 10 ns
+later reaches −0.315 V. The largest peak is 56.93 nA and the longest time
+below −0.30 V is 1.332 ns. Separating the last two edges by 0.5 ns still
+misses. Reversing either order stays inside. This rules out treating total
+skew alone as protection. Both relative tolerances and both maximum
+timesteps show the same classification. These local DC-start diagnostics
+set no safe driver timing or injection limit. Fleet convergence remains open.
 Whether the answer is an edge-rate requirement on the driver, a larger gate
 resistor or a junction-current qualification is open.
 The shunts are `nfet_06v0`, a departure from the device table of DR-0001 D10,
@@ -165,8 +175,8 @@ qualifying the revised DUT over the grid.
 **Scoping only.** The `nfet_06v0` shunts and the `ppolyf_u_1k_6p0` gate
 resistors are not qualified devices. On the netlist with the gate resistors
 (`29b0838c`) the start-up and shunt-voltage benches have run over M81 (schematic record
-`20270101-002943-56f239b`); junction current, duration, mismatch
-and layout are not covered. The choice stands for further evaluation.
+`20270101-002943-56f239b`). Junction current and duration have only the
+[two-point diagnostics][release-check]. Mismatch and layout remain open. The choice stands for further evaluation.
 
 The gate resistor is also not sized against a physical edge rate. The 1 ps
 edge is an idealised stimulus, and the records give no excursion without the
@@ -384,7 +394,11 @@ reference code is simply re-measured after it.
   - row 10: 162 of 162 point-modes pass with the real bias and 162 of 162 with
     the ideal bias over M81. At all 64 codes in both modes, including parked
     sinks, the signed VGD minima stay above −6 V (−5.5656 V real and
-    −5.5786 V ideal). The positive VGD extreme remains unmeasured;
+    −5.5786 V ideal). The [signed screen][signed-vgd] bounds the maxima at
+    +0.8538 V real and +0.8504 V ideal using the same runs. Each bank
+    sink shares its gate with a selector drain and its drain with the
+    fixed sink. The difference between maximum gate and minimum drain
+    voltage gives a conservative bound over both modes and all codes.
   - loaded RX with the held code: 54 of 54 `ff` and 51 of 54 `ss` units (three
     `ss` / 27 C DC/AC benches timed out). The equalizer tail current is as low
     as about 104 µA at `ss` / -40 C / 2.97 V, about half its `ff` value, with
@@ -427,7 +441,8 @@ reference code is simply re-measured after it.
   missed the junction screen across 25 of the 27 points at 3.63 V (lowest
   −0.3203 V, 28 to 0 at `sf` / 125 °C / 3.63 V). The [sensitivity
   check][solver-sensitivity] leaves the exact affected set open pending
-  fleet convergence checks (R1).
+  fleet convergence checks (R1). The [direct-release checks][release-check]
+  add local current, duration and release-order comparisons for 28 → 0.
 - Still open on that netlist: the DC/AC units above, reset-code RX over M81,
   the junction-screen misses at 3.63 V, and the first permitted loaded-MDI
   emission measured against a commit. The length of the post-commit wait is
@@ -445,3 +460,5 @@ reference code is simply re-measured after it.
 [shunt-record]: ../../sim/bias-gen/records/20261230-044700-b4e1d60-rtrim-shunts.md
 [skew-correction]: ../../sim/bias-gen/records/20270101-092425-b0ed219-transitions-corrected.md
 [solver-sensitivity]: ../../sim/bias-gen/records/20270101-092425-b0ed219-transitions-sensitivity.md
+[release-check]: ../../sim/bias-gen/records/20270101-123635-f9dee39-shunt-debug.md
+[signed-vgd]: ../../sim/bias-gen/records/20270101-123635-f9dee39-signed-vgd.md

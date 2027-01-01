@@ -302,9 +302,7 @@ def expected_units(stamp: str, *, sim_dir: Path | None = None) -> tuple[str, dic
     source = sim_dir / "bias-gen" / "records" / r10.SOURCE.name if sim_dir else r10.SOURCE
     sim_dir = sim_dir or c.SIM
     digest, refs = r10.calibration(stamp, source=source)
-    config = c.read_json(sim_dir / "pdk.json")
-    pdk = c.pdk_mod.Pdk(config["name"], Path("/pinned") / c.PDK_VARIANT, c.PDK_VARIANT, "pinned",
-                        config["model_lib"], config["design_include"], sources_snapshot=toolchain.load_pins(sim_dir)["pdk_version"])
+    pdk = c.pinned_pdk(sim_dir)
     return digest, plan(pdk, digest, refs, sim_dir=sim_dir)
 
 

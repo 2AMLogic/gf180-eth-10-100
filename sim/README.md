@@ -226,6 +226,22 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   Later revisions need the recorded commit available locally. See the
   [solver sensitivity note](bias-gen/records/20270101-092425-b0ed219-transitions-sensitivity.md)
   before using the junction-screen counts.
+  `bias-gen/shunt_check.py` isolates releases from 24, 25, 26 and 28 to 0.
+  `stage` writes 1,296 decks under `bias-gen/_build/shunts`. Each M81 point
+  runs both speed modes at two relative tolerances, with each release
+  repeated at 40 and 10 ps maximum timestep. The [diagnostic record](bias-gen/records/20270101-123635-f9dee39-shunt-debug.md)
+  defines the grouped and uneven shapes. `local <unit-id>` runs one diagnostic.
+  `submit` launches the fleet plan. `collect` checks each receipt against
+  the rebuilt deck and includes and keeps the output table in the JSON.
+  `recheck <record.json>` reproduces the plan and Markdown at the recording
+  revision. Only releases with all four solver settings enter the comparison.
+  Direct steps start at DC with TX disabled and need the same settled current
+  to within 1% as the checksum-pinned pairs walk.
+  `python3 sim/bias-gen/signed_vgd.py` prints the [signed output-sink
+  screen](bias-gen/records/20270101-123635-f9dee39-signed-vgd.md) from the
+  archived trim sweeps. It needs the original Git history and matching
+  inputs. It bounds each bank sink from the selector drain and the shared
+  TX pin in the same transient, without rerunning the fleet.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the
