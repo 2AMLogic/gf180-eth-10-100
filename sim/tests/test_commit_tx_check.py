@@ -332,3 +332,14 @@ def test_the_first_m81_record_rereads_and_smallest_passing_wait_is_500_ns():
     # Every lobe is scored by its magnitude inside its window; the least margin at 250 ns is under 1 mV.
     worst = min((l["margin"], uid) for uid, u in units.items() for l in u["grade"]["lobes"].values())
     assert worst[1] == "ct-first-100-w250_ss_125c_2.97v" and worst[0] == pytest.approx(0.0008809)
+
+
+def test_the_coverage_index_cites_the_first_emission_only_for_what_it_read():
+    index = (campaign.SIM / "spec-coverage.md").read_text()
+    rows = {int(m[1]): m[0] for m in re.finditer(r"(?m)^\| (\d+) \|.*$", index)}
+    original, restated = (f"bias-gen/records/{path.stem}.md" for path in (RECORD, RESTATED))
+    # The MLT-3 lobes were not read at the section 2.4 point: a row that cites them links the correction.
+    for n in (9, 10):
+        assert original in rows[n] and restated in rows[n] and "as read" in rows[n]
+    # The check grades no symmetry.
+    assert original not in rows[11] and restated not in rows[11]

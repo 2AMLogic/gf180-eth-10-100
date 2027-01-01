@@ -293,12 +293,17 @@ lie inside the row 9 and row 14 windows at all three waits, with at least
 the entering edge as spec section 2.4 asks (at two debug points, 14.8 and
 17.0 ns for the first + lobe, 18.8 and 21.0 ns for the first − lobe), and
 nothing bounds the difference. Their section 2.4
-reading is open, and the 0.9 mV at 250 ns supports no claim there. With TX
-enabled, the reference enters
-its final ±1 % band within 393.4 ns of a first commit and 302.8 ns of a
-recommit from 31. The walk's slowest steps, 0 to 31 and the skewed commits
-to 0.5401 µs, were not run with TX enabled, and nothing between 500 and
-1000 ns was. The wait is not fixed here.
+reading is open, and the 0.9 mV at 250 ns supports no claim there. The
+10BASE-TX lobes were also read at fixed times, 25 ns after the scheduled
+half-bit boundary and 50 ns after the scheduled pulse start, so the line
+delay puts them earlier in each lobe than section 2.4 asks. That difference
+is not measured; the least margin as read is 150.8 mV at 250 ns and
+211.6 mV at 500 and 1000 ns.
+
+With TX enabled, the reference enters its final ±1 % band within 393.4 ns of
+a first commit and 302.8 ns of a recommit from 31. The walk's slowest steps,
+0 to 31 and the skewed commits to 0.5401 µs, were not run with TX enabled,
+and nothing between 500 and 1000 ns was. The wait is not fixed here.
 
 A later speed change activates the parked TX current mirror even when the
 committed reference code and both amplitude codes stay fixed. The speed
