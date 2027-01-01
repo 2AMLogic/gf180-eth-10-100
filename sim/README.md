@@ -201,6 +201,19 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   the operating point's `vref` and compares the rest with `held`.
   `bias-gen/recommit10_check.py` is the start-up bench with the 0 to 31
   recommit in 10BASE-T, tabulated per point with every shunt's signed extrema.
+  `bias-gen/transition_check.py` times every reference-code transition
+  (issue #155). It keeps the start-up bench's circuit, holds the speed mode
+  from the supply ramp, commits the process case's code from reset at 200 us
+  and then steps the code every 5 us. Two walks run per mode and M81 point,
+  324 units in all. `pairs` takes each of the 992 ordered pairs of codes once,
+  all bits together on a 1 ps edge. `edges` repeats four pairs with 1 ns and
+  10 ns edges and with the bits skewed by 1, 10 and 100 ns. Each transition
+  gets a row in the unit's `transitions.txt`: time from the commit edge to the
+  last entry into +/-1 % of the settled current, that current, the current's
+  maximum and minimum, and the lowest voltage on any shunt's drain or source.
+  The record adds the shunts' signed extrema over each whole waveform. It has
+  `stage`, `submit [--resume]`, `collect [--note TEXT]`, `recheck
+  <record.json>` and `local <unit-id>` for one debug unit on this host.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the
