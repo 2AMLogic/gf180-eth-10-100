@@ -185,6 +185,22 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   steps the bench's sequence does not take, such as selected to reset.
   Collection rejects a live or archived unit unless its point and its staged
   deck's model sections, temperature and supply match the resolved grid point.
+  Two follow-up checks stage their own requests from a campaign record
+  (issue #155), each with `stage`, `submit [--resume]`, `attach <job-id>`,
+  `collect [--note TEXT]` and `recheck <record.json>`. `attach` collects a job
+  the fleet already ran for that stage and launches nothing. `collect` counts a
+  unit only on the worker's receipt of the staged deck, and keeps that
+  receipt and the output text in the record, so `recheck` repeats the match
+  and the derivation from a committed record alone.
+  `bias-gen/eq_check.py` reruns the forced-vfb sweep at the points that counted
+  other than one equilibrium: with the bandgap (`bg`), with `vref` held at the
+  operating point's value (`held`), and with the bandgap and a 500 us
+  transient-op window (`settled`). ngspice substitutes the end of a 10 us
+  transient run where its DC stepping fails. The record counts those
+  substitutions, sets aside the samples outside the solver's voltage test of
+  the operating point's `vref` and compares the rest with `held`.
+  `bias-gen/recommit10_check.py` is the start-up bench with the 0 to 31
+  recommit in 10BASE-T, tabulated per point with every shunt's signed extrema.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the
