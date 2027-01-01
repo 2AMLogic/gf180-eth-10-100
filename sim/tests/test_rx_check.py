@@ -743,3 +743,29 @@ def test_corrected_fleet_ranges_exclude_every_ramp_with_fallback(archive):
     row = next(line for line in index.splitlines() if line.startswith("| 17 |"))
     assert CORRECTION.with_suffix(".md").name in row
     assert "both terminal modes over M81 only at reset" in row
+
+
+REPLACEMENT = RECORD.with_name("20270101-211737-742af76-rx-reset.json")
+
+
+def test_the_replacement_ramps_ran_on_the_fleet_and_recheck():
+    assert rx.recheck(REPLACEMENT) == []
+    record = json.loads(REPLACEMENT.read_text())
+    units = record["units"]
+    ramps = {uid: u for uid, u in units.items() if u["group"] in ("reset-ramp", "prov-ramp", "ideal-ramp")}
+    assert len(units) == 166 and set(units) == set(ramps)
+    # Every replacement ramp is a completed fleet execution of the corrected deck with a zero input at both operating points.
+    assert all(u["status"] == "pass" and u["execution"]["job_id"].startswith("klt-sim-") for u in ramps.values())
+    assert all(u["measurements"]["vd_before_ac"] == 0 and u["measurements"]["vd_final_op"] == 0 for u in ramps.values())
+    assert all(u["measurements"]["vd_min"] == -0.5 and u["measurements"]["vd_max"] == 0.5 for u in ramps.values())
+    # The sweeps and terminal units are the original launch's, carried by the original archive's digest.
+    assert record["carried_sha256"] == hashlib.sha256(RECORD.read_bytes()).hexdigest()
+    summary = REPLACEMENT.with_suffix(".md").read_text()
+    assert "395 of 413 verified" in summary and "This record supersedes the ramp results of" in summary
+    # Where DC stepping fails the corrected deck starts from the settled 500 us transient; the eleven cases of the
+    # zero-input correction are among them, now on the fleet.
+    fallback = {uid for uid, u in ramps.items() if u["group"] != "ideal-ramp" and u["transient_ops"] > 0}
+    assert len(fallback) == 11 and all(u["point"]["temp_c"] == 27.0 for u in (ramps[uid] for uid in fallback))
+    assert {"reset-ramp_ss_27c_2.97v", "reset-ramp_res_ff_27c_3.63v", "prov-ramp_ss_27c_3.63v"} <= fallback
+    ss = ramps["prov-ramp_ss_27c_2.97v"]["measurements"]
+    assert 49.6e-6 < ss["irx_a"] < 49.7e-6 and 117e-6 < ss["i_tail_eq"] < 118e-6 and abs(ss["eq_out_cm_v"] - 1.979) < 0.001
