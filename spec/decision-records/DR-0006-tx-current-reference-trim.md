@@ -202,15 +202,17 @@ The startup bench commits the process case's code from reset in 100BASE-TX,
 then recommits the string's end codes. In 10BASE-T the transitions are the
 selected code to 31 (27 to 31 at `ss`) and 31 to 0. In 100BASE-TX they are 0 to
 31, 31 to 0 and 0 to 31. That bench does not exercise 0 to 31 in 10BASE-T;
-the [separate M81 recommit check](../../sim/bias-gen/records/20270101-040954-69e45d2-followup-checks.md)
-awaits fleet receipt verification. It times each recommit into the
+the [separate M81 recommit check](../../sim/bias-gen/records/20270101-070534-2d702f7-recommit10.md)
+does, verified against its fleet receipts. Both time each recommit into the
 ±1 % band of the live output. At
 `ss` / 27 °C / 3.30 V, a local single-point run (debug, not evidence) settles
-every recommit within 0.42 µs. The M81 runs of the bench are listed under
+every recommit within 0.42 µs. The M81 runs are listed under
 Consequences.
 The steps between 0 and 31 are the largest permitted transitions, but they do not
-prove a bound for every pair of codes. The bench times the current only, not the
-first emission against the commit time.
+prove a bound for every pair of codes. They move all five shunts the same way.
+A step between interior codes such as 15 to 16 moves them in opposite
+directions and is not timed, nor is the commit from reset in 10BASE-T. The
+benches time the current only, not the first emission against the commit time.
 
 A later speed change activates the parked TX current mirror even when the
 committed reference code and both amplitude codes stay fixed. The speed
@@ -356,20 +358,33 @@ reference code is simply re-measured after it.
     this is a receive qualification gap, not a pass;
   - reset code 0 at tt / 27 C / 3.30 V only; its comparison DC/AC bench at the
     provisioned code timed out. The reset code over M81 is not run.
-- The [equilibrium and recommit review](../../sim/bias-gen/records/20270101-040954-69e45d2-followup-checks.md)
-  leaves both fleet checks provisional pending verification of the original receipts.
-  With vref held, the saved summaries report one crossing at each of the 12
-  ambiguous points. At FF / −40 °C / 3.30 V, a single-point bandgap replay
-  reproduces four sign changes between adjacent nominal-vref samples. Five
-  excluded samples separate opposite signs at 1.815 and 1.845 V. Whether the
-  off-nominal samples represent a solver artefact or a second bandgap state
-  remains open.
-- For the 0 to 31 10BASE-T recommit, the archived reference-current scalars
-  give a maximum settling time of 0.4536 µs and the shunt extrema fall within
-  the D10 screens. Attribution to the 81 PVT points awaits the same receipt check.
+- Both follow-up fleet checks are verified against the original jobs' receipts
+  ([summary](../../sim/bias-gen/records/20270101-072925-2894678-followup-verified.md)):
+  24 of 24 forced-vfb units and 81 of 81 recommit units, none rejected. The
+  [review](../../sim/bias-gen/records/20270101-040954-69e45d2-followup-checks.md)
+  had left them provisional because the archives held neither receipts nor
+  outputs. The records now keep both.
+- Equilibria at the 12 points that had counted more than one
+  ([record](../../sim/bias-gen/records/20270101-072712-e3f2abf-eq-vref-check.md)):
+  with vref held, exactly one crossing at each. With the bandgap in the sweep,
+  every extra crossing sits at a sample where ngspice's DC stepping failed and
+  it substituted the end of a 10 µs transient run, which the bandgap's start-up
+  outlasts: 101 such samples against 101 transient ops in the logs. With those
+  set aside, or with a 500 µs window that lets the substitute settle, each
+  sweep has exactly one crossing, within 24.60 nA of the held sweep at every
+  sample. At `ff` / −40 °C / 3.30 V this accounts for the four crossings and
+  the 1.815 to 1.845 V bracket of the earlier 10 mV classification. Not
+  established: whether the pinned bandgap has another DC state, which a
+  forced-vfb sweep does not search.
+- For the 0 to 31 10BASE-T recommit
+  ([record](../../sim/bias-gen/records/20270101-070534-2d702f7-recommit10.md)),
+  the reference current enters its final ±1 % band within 0.4536 µs at 81 of
+  81 points, with 0.28 % to 0.58 % overshoot. Every shunt terminal stays
+  within the D10 screen over the whole waveform (smallest margin 0.2139 V).
 - Still open on that netlist: the DC/AC units above, reset-code RX over M81,
-  and the first permitted loaded-MDI emission measured against a commit. The
-  length of the post-commit wait is still not fixed here.
+  the code transitions no bench times, and the first permitted loaded-MDI
+  emission measured against a commit. The length of the post-commit wait is
+  still not fixed here.
 - The row 16 return-loss bench uses the `tt` reference code (18) at every
   process corner. Results outside `tt` are diagnostic until the bench
   applies each process case's calibrated code.

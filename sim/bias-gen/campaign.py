@@ -471,6 +471,98 @@ def unit_shard(report_: dict, uid: str) -> dict:
     return matches[0] if len(matches) == 1 else {}
 
 
+def unit_job(report_: dict, uid: str) -> str | None:
+    """The fleet job that ran this unit, by the same shard rule as its stamp."""
+    remote = (report_.get("environment") or {}).get("remote") or {}
+    if "shards" in remote or remote.get("split"):
+        remote = unit_shard(report_, uid)
+    return remote.get("job_id")
+
+
+#: What a worker's receipt records of one execution, and the stamp klt adds on collection.
+RECEIPT_FIELDS = ("key", "result", "output_sha256", "worker_pdk")
+STREAMS = ("stdout.bin", "stderr.bin")
+
+
+def stream_text(path: Path) -> str | None:
+    """A collected solver log as text, or ``None`` when there is none to read as such."""
+    try:
+        return path.read_bytes().decode()
+    except (OSError, ValueError):
+        return None
+
+
+def execution_evidence(uid: str, found: dict, build: Path, data: dict[str, bytes], *, keep_streams: bool = False) -> dict:
+    """Keep what ties a verified follow-up unit to one fleet execution.
+
+    ``data`` is what :func:`verified_check_outputs` returned. The receipt
+    hashes the deck, the includes and each output, so with the output text
+    beside it a committed record can be rechecked without the fleet
+    (:func:`archived_execution_issue`). This runner's receipt does not hash
+    the two streams: their digests are of the collected copies only, and
+    ``keep_streams`` keeps that text for a check that reads the solver's log.
+    """
+    tree = build / "out" / uid
+    receipt = read_json(tree / "unit.json")
+    job = unit_job(found, uid)
+    if not job:
+        raise ValueError("the report does not name the fleet job of this unit")
+    streams = {name: file_sha256(tree / name) if (tree / name).is_file() else None for name in STREAMS}
+    return {"job_id": job, "receipt": {k: receipt[k] for k in RECEIPT_FIELDS if k in receipt},
+            "collected_streams_sha256": streams,
+            **({"streams": {name: stream_text(tree / name) for name in STREAMS}} if keep_streams else {}),
+            "outputs": {name: raw.decode() for name, raw in data.items()}}
+
+
+def archived_execution_issue(uid: str, unit: dict, stamp: str, outputs: list[str]) -> str | None:
+    """Why an archived unit's receipt does not cover its archived outputs and deck, or ``None``."""
+    try:
+        execution = unit["execution"]
+        receipt, texts = execution["receipt"], execution["outputs"]
+        key, result = receipt["key"], receipt["result"]
+        status, why = batch.unit_verdict(result)
+        if status != "ok" or result["missing_outputs"] != [] or result["id"] != uid:
+            return why or "the receipt is not of a completed run of this unit"
+        if not re.fullmatch(r"klt-sim-[0-9a-f]+", str(execution["job_id"])):
+            return "no fleet job"
+        if not sorted(texts) == sorted(key["outputs"]) == sorted(result["outputs"]) == sorted(receipt["output_sha256"]) == sorted(outputs):
+            return "the receipt and the archive do not hold the same outputs"
+        if {unit["deck_sha256"], key["deck_sha256"], result["deck_sha256"]} != {unit["deck_sha256"]} or key["deck"] != f"{uid}.spice":
+            return "the receipt is not of the recorded deck"
+        if key["includes"] != unit["includes"]:
+            return "the receipt is not of the recorded includes"
+        if any(hashlib.sha256(text.encode()).hexdigest() != receipt["output_sha256"][name] for name, text in texts.items()):
+            return "an archived output does not match the receipt's digest"
+        if not stamp or worker_stamp(receipt.get("worker_pdk")) != stamp:
+            return f"the receipt's worker is not {PDK_VARIANT} at the recorded model stamp"
+        for name, text in execution.get("streams", {}).items():
+            if text is not None and hashlib.sha256(text.encode()).hexdigest() != execution["collected_streams_sha256"][name]:
+                return "an archived solver log does not match its collected digest"
+        expected = {point.corner_id: point.as_dict() for point in points()}
+        return point_issue(uid, unit["point"], expected)
+    except (KeyError, TypeError, AttributeError) as exc:
+        return f"no usable archived receipt: {type(exc).__name__}: {exc}"
+
+
+def attach_followup(request: Path, build: Path, job: str, max_units: int) -> int:
+    """Collect a finished fleet job of a staged follow-up request. Launches nothing.
+
+    Without the submit's own receipt klt compares the job's deck ids with the
+    request's and nothing of their content, so this alone does not tie a
+    result to a staged deck: ``collect`` does, through the worker's receipt.
+    An existing tree is kept, never overlaid with another execution's files.
+    """
+    if not re.fullmatch(r"klt-sim-[0-9a-f]+", job):
+        raise SystemExit("attach needs the fleet job id, klt-sim-<hex>")
+    if (build / "out").exists() or (build / "report.json").exists():
+        raise SystemExit(f"refusing to attach over an existing run: move {build / 'out'} and {build / 'report.json'} aside first")
+    code, _ = batch.run_fleet(
+        request, REPO, outdir=build / "out", report_path=build / "report.json",
+        transcript=build / "transcript.log", stdout_path=build / "stdout.json",
+        job_flags=("--max-units-per-job", str(max_units), "--attach", job), append=True)
+    return code
+
+
 def unit_stamp(report_: dict, uid: str) -> str | None:
     """Only the worker that ran this unit can attest its model set.
 

@@ -96,6 +96,9 @@ def followup_unit(tmp_path, monkeypatch, check, variant="bg", trace=None):
     return uid, meta, found, tree
 
 
+JOB = "klt-sim-0123456789ab"
+
+
 def deliver(tree, meta, stamp, trace=None):
     uid = tree.name
     tree.mkdir(parents=True)
@@ -111,7 +114,10 @@ def deliver(tree, meta, stamp, trace=None):
     receipt = {"result": entry, "key": key, "output_sha256": {p.name: campaign.file_sha256(p) for p in tree.iterdir()}}
     (tree / "unit.json").write_text(json.dumps(receipt))
     worker = {"pdk": {"variant": "gf180mcuD", "stamp_sha256": stamp}}
-    return {"units": [entry], "environment": {"remote": {"worker_environment": worker}}}
+    # klt adds the collecting worker's stamp to the receipt it downloads.
+    receipt["worker_pdk"] = {"variant": "gf180mcuD", "stamp_sha256": stamp}
+    (tree / "unit.json").write_text(json.dumps(receipt))
+    return {"units": [entry], "environment": {"remote": {"job_id": JOB, "worker_environment": worker}}}
 
 
 @pytest.mark.parametrize("check", [eq_check, recommit10_check])
@@ -121,8 +127,9 @@ def test_followup_requires_the_units_worker_variant_and_stamp(tmp_path, monkeypa
     env = found["environment"]
     worker = env["remote"]["worker_environment"]["pdk"]
     if split:
-        env["remote"] = {"shards": [{"unit_ids": [uid], "remote": env["remote"]},
-                                    {"unit_ids": ["other"], "worker_environment": {"pdk": dict(worker)}}]}
+        env["remote"] = {"shards": [{"unit_ids": [uid], "job_id": JOB, "remote": env["remote"]},
+                                    {"unit_ids": ["other"], "job_id": "klt-sim-ffffffffffff",
+                                     "worker_environment": {"pdk": dict(worker)}}]}
     assert check.read_unit(uid, meta, found, "stamp")
     with pytest.raises(ValueError, match="worker PDK"):
         check.read_unit(uid, meta, found, "another stamp")
@@ -174,7 +181,7 @@ def test_only_new_results_use_the_current_workers_stamp(tmp_path, monkeypatch, c
     with pytest.raises(ValueError, match="worker PDK"):
         check.read_unit(uid, meta, found, "stamp")
     env["resume"] = {"resumed_ids": ["cached"]}
-    shard = {"unit_ids": ["ff"], "remote": env["remote"]}
+    shard = {"unit_ids": ["ff"], "job_id": JOB, "remote": env["remote"]}
     env["remote"] = {"shards": [shard]}
     with pytest.raises(ValueError, match="worker PDK"):
         check.read_unit(uid, meta, found, "stamp")
@@ -200,6 +207,116 @@ def test_stepping_diagnostics_require_both_streams(tmp_path, monkeypatch):
     assert eq_check.read_unit(uid, meta, found, "stamp")["stepping_failures"] == 258
     (tree / "stderr.bin").write_bytes(b"")
     assert eq_check.read_unit(uid, meta, found, "stamp")["stepping_failures"] == 0
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+@pytest.mark.parametrize("split", [False, True])
+def test_counted_units_keep_the_receipt_and_outputs_of_their_job(tmp_path, monkeypatch, check, split):
+    uid, meta, found, tree = followup_unit(tmp_path, monkeypatch, check)
+    remote = found["environment"]["remote"]
+    if split:
+        found["environment"]["remote"] = {"shards": [{"unit_ids": [uid], "job_id": JOB, "remote": remote}]}
+    execution = check.read_unit(uid, meta, found, "stamp")["execution"]
+    assert execution["job_id"] == JOB
+    assert execution["receipt"] == campaign.read_json(tree / "unit.json")
+    assert {name: (tree / name).read_text() for name in check.OUTPUTS} == execution["outputs"]
+    assert execution["collected_streams_sha256"] == {"stdout.bin": None, "stderr.bin": None}
+    (tree / "stderr.bin").write_bytes(b"")
+    streams = check.read_unit(uid, meta, found, "stamp")["execution"]["collected_streams_sha256"]
+    assert streams == {"stdout.bin": None, "stderr.bin": campaign.hashlib.sha256(b"").hexdigest()}
+    assert campaign.archived_execution_issue(uid, {**meta, "execution": execution}, "stamp", check.OUTPUTS) is None
+    (remote if not split else found["environment"]["remote"]["shards"][0]).pop("job_id")
+    with pytest.raises(ValueError, match="fleet job"):
+        check.read_unit(uid, meta, found, "stamp")
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+def test_an_output_that_is_not_text_is_not_counted(tmp_path, monkeypatch, check):
+    uid, meta, found, tree = followup_unit(tmp_path, monkeypatch, check)
+    (tree / "scalars.txt").write_bytes((tree / "scalars.txt").read_bytes() + b"\xff")
+    receipt = campaign.read_json(tree / "unit.json")
+    receipt["output_sha256"]["scalars.txt"] = campaign.file_sha256(tree / "scalars.txt")
+    (tree / "unit.json").write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match="decode"):
+        check.read_unit(uid, meta, found, "stamp")
+
+
+def archived(tmp_path, monkeypatch, check):
+    uid, meta, found, _ = followup_unit(tmp_path, monkeypatch, check)
+    return uid, {**meta, **check.read_unit(uid, meta, found, "stamp")}
+
+
+def edit(unit, path, value):
+    *parents, last = path
+    for key in parents:
+        unit = unit[key]
+    if value is None:
+        del unit[last]
+    else:
+        unit[last] = value
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+@pytest.mark.parametrize(("path", "value", "why"), [
+    (("execution", "outputs", "scalars.txt"), "m_rf = 2\n", "digest"),
+    (("execution", "receipt", "output_sha256", "scalars.txt"), "0" * 64, "digest"),
+    (("execution", "outputs", "extra.txt"), "", "same outputs"),
+    (("execution", "receipt", "key", "outputs"), [], "same outputs"),
+    (("deck_sha256",), "another-deck", "recorded deck"),
+    (("execution", "receipt", "key", "deck_sha256"), "another-deck", "recorded deck"),
+    (("execution", "receipt", "result", "deck_sha256"), "another-deck", "recorded deck"),
+    (("execution", "receipt", "key", "deck"), "another.spice", "recorded deck"),
+    (("includes",), {"bias_gen.spice": "another"}, "recorded includes"),
+    (("execution", "receipt", "result", "id"), "recommit10_ss_27c_3.30v", "completed run of this unit"),
+    (("execution", "receipt", "result", "status"), "error", "unit status"),
+    (("execution", "receipt", "result", "exit_code"), 1, "exit code"),
+    (("execution", "receipt", "result", "timed_out"), True, "timed out"),
+    (("execution", "receipt", "result", "missing_outputs"), ["scalars.txt"], "completed run of this unit"),
+    (("execution", "receipt", "worker_pdk", "stamp_sha256"), "another stamp", "model stamp"),
+    (("execution", "receipt", "worker_pdk", "variant"), "gf180mcuC", "model stamp"),
+    (("execution", "receipt", "worker_pdk"), None, "model stamp"),
+    (("execution", "job_id"), "", "fleet job"),
+    (("point", "vdd"), 3.63, "campaign point"),
+    (("execution", "receipt"), None, "no usable archived receipt"),
+    (("execution",), None, "no usable archived receipt"),
+])
+def test_an_archived_unit_is_bound_to_its_receipt(tmp_path, monkeypatch, check, path, value, why):
+    uid, unit = archived(tmp_path, monkeypatch, check)
+    assert campaign.archived_execution_issue(uid, unit, "stamp", check.OUTPUTS) is None
+    edit(unit, path, value)
+    assert why in campaign.archived_execution_issue(uid, unit, "stamp", check.OUTPUTS)
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+def test_an_archived_unit_needs_the_records_stamp_and_its_own_name(tmp_path, monkeypatch, check):
+    uid, unit = archived(tmp_path, monkeypatch, check)
+    assert "model stamp" in campaign.archived_execution_issue(uid, unit, "another stamp", check.OUTPUTS)
+    assert "model stamp" in campaign.archived_execution_issue(uid, unit, None, check.OUTPUTS)
+    other = uid.replace("tt_27c_3.30v", "ss_27c_3.30v")
+    assert campaign.archived_execution_issue(other, unit, "stamp", check.OUTPUTS)
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+def test_attach_collects_a_named_job_and_never_overlays_a_run(tmp_path, monkeypatch, check):
+    monkeypatch.setattr(check, "BUILD", tmp_path)
+    calls = []
+    monkeypatch.setattr(campaign.batch, "run_fleet", lambda request, cwd, **kw: calls.append((request, kw)) or (0, ""))
+    assert check.attach(JOB) == 0
+    (request, kw), = calls
+    assert request.parent == tmp_path and request.name.endswith(".request.json")
+    assert kw["job_flags"] == ("--max-units-per-job", str(check.MAX_UNITS), "--attach", JOB)
+    assert "--resume" not in kw["job_flags"]
+    assert (kw["outdir"], kw["report_path"]) == (tmp_path / "out", tmp_path / "report.json")
+    for job in ("", "--resume", "sim/bias-gen/_build/batch-shards.json"):
+        with pytest.raises(SystemExit, match="job id"):
+            check.attach(job)
+    for name in ("out", "report.json"):
+        path = tmp_path / name
+        path.mkdir()
+        with pytest.raises(SystemExit, match="existing run"):
+            check.attach(JOB)
+        path.rmdir()
+    assert len(calls) == 1
 
 
 def followup_build(tmp_path, monkeypatch, check, variant="gf180mcuD"):
@@ -250,14 +367,14 @@ def test_followup_rejects_a_bias_source_from_another_variant(tmp_path, job):
 
 
 FF = "ff_-40c_3.30v"
-BG, HELD = f"eq-bg_{FF}", f"eq-held_{FF}"
+BG, HELD, SETTLED = f"eq-bg_{FF}", f"eq-held_{FF}", f"eq-settled_{FF}"
 
 
 def equilibrium_pair(tmp_path, monkeypatch, *, held_vref=None):
     source = followup_build(tmp_path, monkeypatch, eq_check)
     eq_check.stage()
     units = campaign.read_json(eq_check.BUILD / "units.json")
-    assert len(units) == 24
+    assert len(units) == 36
     op = source["units"][f"bias-gen-op_{FF}"]
     stamp = op["expected_stamp"]
     trace = (eq_check.SOURCE.parent / "20270101-040954-69e45d2-ff-vfb.txt").read_text().splitlines()
@@ -296,6 +413,192 @@ def test_both_sweeps_use_the_verified_operating_point(tmp_path, monkeypatch):
         assert unit["source_sha256"] == record["source_sha256"]
     bg = record["units"][BG]
     assert len(bg["equilibria_vref_nominal_v"]) == 4 and len(bg["vref_off"]) == 84
+    text = path.with_suffix(".md").read_text()
+    assert "2 of 36 verified" in text
+    assert f"- **Not verified**: {SETTLED}: rejected: ValueError: expected exactly one report entry for the unit" in text
+    assert text.count("- **Not verified**: ") == 34
+    assert eq_check.recheck(path) == []
+    for uid, change in ((BG, lambda u: u["equilibria_vref_nominal_v"].pop()),
+                        (HELD, lambda u: u.update(vref_v=u["vref_v"] + 0.02)),
+                        (BG, lambda u: u["execution"]["outputs"].update({"eq.txt": u["execution"]["outputs"]["eq.txt"][1:]})),
+                        (HELD, lambda u: u["execution"]["receipt"]["key"].update(deck_sha256="another-deck"))):
+        damaged = json.loads(path.read_text())
+        change(damaged["units"][uid])
+        copy = tmp_path / "damaged.json"
+        copy.write_text(json.dumps(damaged))
+        problem, = eq_check.recheck(copy)
+        assert problem.startswith(f"{uid}: ")
+
+
+def test_settled_differs_from_bg_only_in_the_transient_op_window(tmp_path, monkeypatch):
+    followup_build(tmp_path, monkeypatch, eq_check)
+    eq_check.stage()
+    units = campaign.read_json(eq_check.BUILD / "units.json")
+    assert [uid.split("_")[0] for uid in units][:3] == ["eq-bg", "eq-held", "eq-settled"]
+    bg, settled = ((eq_check.STAGE / f"{uid}.spice").read_text().splitlines() for uid in (BG, SETTLED))
+    at = settled.index("  optran 1 1 1 100n 500u 0")
+    assert settled[at + 1] == "  dc Vf 0 2.0 0.005" and settled[:at] + settled[at + 1:] == bg
+    assert units[SETTLED]["includes"] == units[BG]["includes"] and units[SETTLED]["params"] == units[BG]["params"]
+    for uid in (BG, HELD, SETTLED):
+        eq_check.check_deck(uid, units[uid])
+    # The window is part of what a unit is: neither deck can stand in for the other.
+    for uid, other in ((BG, SETTLED), (SETTLED, BG), (HELD, SETTLED)):
+        with pytest.raises(ValueError, match="deck does not match"):
+            eq_check.check_deck(uid, {**units[uid], "variant": units[other]["variant"]})
+    deck = eq_check.STAGE / f"{SETTLED}.spice"
+    deck.write_text(deck.read_text().replace("100n 500u", "100n 10u"))
+    with pytest.raises(ValueError, match="deck does not match"):
+        eq_check.check_deck(SETTLED, units[SETTLED])
+
+
+def converged_rows(off=()):
+    # One crossing at 0.5025 V. A sample in `off` has the other sign and a vref away from 1.2 V.
+    return [f"{i / 200} {(-1 if i > 100 else 1) * (-1 if i in off else 1)} {i / 200} {dict(off).get(i, 1.2) if off else 1.2}"
+            for i in range(401)]
+
+
+def test_converged_samples_are_those_within_the_solvers_voltage_test():
+    tolerance = 1e-3 * 1.2 + 1e-6
+    off = {150: 1.2 + 1.01 * tolerance, 151: 0.9, 300: 1.2 - 1.01 * tolerance, 320: 1.2 + 0.99 * tolerance}
+    trace = "\n".join(f"{i / 200} {(-1 if i > 100 else 1) * (-1 if i in off else 1)} {i / 200} {off.get(i, 1.2)}" for i in range(401))
+    found = eq_check.converged_evidence(trace, 1.2)
+    assert found["vref_tolerance_v"] == pytest.approx(tolerance)
+    assert found["excluded_vfb_v"] == pytest.approx([0.75, 0.755, 1.5])
+    assert found["vref_residual_v"] == pytest.approx(0.99 * tolerance)
+    # 320 stays in: within the solver's test, so its two sign changes are measured crossings.
+    assert found["equilibria_v"] == pytest.approx([0.5025, 1.5975, 1.6025]) and found["gap_brackets"] == []
+    assert "held_max_abs_di_a" not in found
+    # The 10 mV rule of the earlier records counts 150 and 300 as nominal too.
+    earlier = eq_check.sweep_evidence(trace, 1.2)
+    assert earlier["equilibria_vref_nominal_v"] == pytest.approx([0.5025, 0.7475, 1.4975, 1.5025, 1.5975, 1.6025])
+    assert earlier["vref_gap_brackets"] == [{"from_v": 0.75, "to_v": 0.76, "excluded_samples": 1}]
+    held = "\n".join(f"{i / 200} {-1.5 if i > 100 else 1} {i / 200} 1.2" for i in range(401))
+    against = eq_check.converged_evidence(trace, 1.2, held)
+    assert against["held_max_abs_di_a"] == pytest.approx(2.5) and against["held_sign_differences"] == 1
+    assert {k: v for k, v in against.items() if not k.startswith("held_")} == found
+
+
+def test_a_sign_change_across_set_aside_samples_is_not_a_crossing():
+    trace = "\n".join(f"{i / 200} {-1 if i > 100 else 1} {i / 200} {0.9 if 98 < i < 104 else 1.2}" for i in range(401))
+    found = eq_check.converged_evidence(trace, 1.2)
+    assert found["equilibria_v"] == [] and len(found["excluded_vfb_v"]) == 5
+    assert found["gap_brackets"] == [{"from_v": 0.49, "to_v": 0.52, "excluded_samples": 5}]
+
+
+def test_a_sweep_with_every_sample_set_aside_is_reported_as_such():
+    away = "\n".join(f"{i / 200} {-1 if i > 100 else 1} {i / 200} 0.9" for i in range(401))
+    found = eq_check.converged_evidence(away, 1.2, away)
+    assert len(found["excluded_vfb_v"]) == 401 and found["equilibria_v"] == [] and found["gap_brackets"] == []
+    assert found["vref_residual_v"] is None and found["held_max_abs_di_a"] is None and found["held_sign_differences"] == 0
+    point = {"corner_id": "tt_27c_3.30v", "corner_sections": ["typical"], "temp_c": 27.0, "vdd": 3.3}
+    units = {f"eq-{v}_tt_27c_3.30v": {"point": point, "variant": v, "status": "pass", "params": {}, "transient_ops": None,
+                                       "equilibria_v": [], "converged": found} for v in eq_check.VARIANTS}
+    text = "\n".join(eq_check.converged_lines(units))
+    assert text.count("| tt_27c_3.30v | unknown | 401 | no sample left | 0 | 0 | no verified held sweep |  |") == 2
+    assert "where both logs are available" in text and "no converged sample shows" not in text
+    assert "Not established: whether the samples away from the operating point's vref are a solver artefact" in text
+
+
+def test_solver_counts_need_both_logs():
+    log = "Warning: source stepping failed\nNote: Transient op started\nNote: Transient op finished successfully\n"
+    assert eq_check.solver_counts({"stdout.bin": "", "stderr.bin": log * 3}) == {"stepping_failures": 3, "transient_ops": 3}
+    assert eq_check.solver_counts({"stdout.bin": log, "stderr.bin": ""}) == {"stepping_failures": 1, "transient_ops": 1}
+    assert eq_check.solver_counts({"stdout.bin": None, "stderr.bin": log}) == {"stepping_failures": None, "transient_ops": None}
+    # A transient op that started and did not finish substituted nothing.
+    assert eq_check.solver_counts({"stdout.bin": "", "stderr.bin": "Note: Transient op started\n"})["transient_ops"] == 0
+
+
+def equilibrium_triple(tmp_path, monkeypatch, *, bg_ops=86):
+    """The archived ff trace as bg, with a held and a settled sweep that follow its converged samples."""
+    source = followup_build(tmp_path, monkeypatch, eq_check)
+    eq_check.stage()
+    units = campaign.read_json(eq_check.BUILD / "units.json")
+    op = source["units"][f"bias-gen-op_{FF}"]
+    stamp, vref = op["expected_stamp"], op["measurements"]["vref_m100"]
+    bg = (eq_check.SOURCE.parent / "20270101-040954-69e45d2-ff-vfb.txt").read_text().splitlines()
+    rows = [line.split() for line in bg]
+    kept = [abs(float(row[3]) - vref) <= 1e-3 * vref + 1e-6 for row in rows]
+    assert kept.count(False) == 86
+    # Every set-aside sample lies above the crossing, where the generator sinks current.
+    current = [row[1] if ok else "-5e-05" for row, ok in zip(rows, kept)]
+    ops = "Note: Transient op started\nNote: Transient op finished successfully\n"
+    found = {"units": []}
+    for uid, trace, log in ((BG, bg, ops * bg_ops), (HELD, [f"{row[0]} {i} {row[0]} {vref}" for row, i in zip(rows, current)], ops),
+                            (SETTLED, [f"{row[0]} {i} {row[0]} {vref + 14e-6}" for row, i in zip(rows, current)], ops)):
+        tree = eq_check.BUILD / "out" / uid
+        delivered = deliver(tree, units[uid], stamp, trace)
+        (tree / "stdout.bin").write_text("")
+        (tree / "stderr.bin").write_text(log)
+        found["units"].extend(delivered["units"])
+        found["environment"] = delivered["environment"]
+    (eq_check.BUILD / "report.json").write_text(json.dumps(found))
+
+
+def test_substituted_samples_are_set_aside_and_the_rest_compared_with_held(tmp_path, monkeypatch):
+    equilibrium_triple(tmp_path, monkeypatch)
+    assert eq_check.collect() == 0
+    path, = campaign.RECORDS.glob("*.json")
+    units = campaign.read_json(path)["units"]
+    bg, held, settled = (units[uid] for uid in (BG, HELD, SETTLED))
+    assert (bg["transient_ops"], held["transient_ops"], settled["transient_ops"]) == (86, 1, 1)
+    assert len(bg["converged"]["excluded_vfb_v"]) == 86 and bg["converged"]["vref_residual_v"] < 15e-6
+    # Under the 10 mV rule of the earlier records the same trace gives four crossings and one bracket.
+    assert len(bg["equilibria_vref_nominal_v"]) == 4 and len(bg["vref_gap_brackets"]) == 1
+    for unit in (bg, settled):
+        assert unit["converged"]["equilibria_v"] == pytest.approx([1.20473], abs=1e-5) and unit["converged"]["gap_brackets"] == []
+        assert unit["converged"]["held_max_abs_di_a"] == 0 and unit["converged"]["held_sign_differences"] == 0
+    assert settled["converged"]["excluded_vfb_v"] == [] and "held_max_abs_di_a" not in held["converged"]
+    assert bg["execution"]["streams"]["stderr.bin"].count("Transient op finished successfully") == 86
+    text = path.with_suffix(".md").read_text()
+    assert f"| {FF} | 86 | 86 | 14.13 | 1 | 0 | 0.00 | 0 |" in text and f"| {FF} | 1 | 0 | 14.00 | 1 | 0 | 0.00 | 0 |" in text
+    assert f"| {FF} | 1 | 1 | 1.20473 |" in text
+    assert ("- `bg`: 86 samples set aside, at 1 of 1 verified points, against 86 transient ops in those sweeps' logs. "
+            "A sweep has exactly as many of each at 1 of 1 points, and no more samples set aside than transient ops at 1 of 1.") in text
+    # A transient op that settled substitutes a sample that stays in.
+    assert ("- `settled`: 0 samples set aside, at 0 of 1 verified points, against 1 transient ops in those sweeps' logs. "
+            "A sweep has exactly as many of each at 0 of 1 points, and no more samples set aside than transient ops at 1 of 1.") in text
+    assert "no converged sample shows the bandgap in another state" in text
+    assert "Not established: whether the bandgap has a DC state other than the one these sweeps show." in text
+    assert eq_check.recheck(path) == []
+    for uid, change, why in (
+            (BG, lambda u: u["converged"].update(equilibria_v=[]), "converged samples"),
+            (BG, lambda u: u.update(transient_ops=85), "recorded counts"),
+            (SETTLED, lambda u: u["execution"]["streams"].update({"stderr.bin": ""}), "solver log does not match"),
+            (HELD, lambda u: u["execution"]["outputs"].update({"eq.txt": u["execution"]["outputs"]["eq.txt"].replace("-5e-05", "5e-05", 1)}), "digest")):
+        damaged = json.loads(path.read_text())
+        change(damaged["units"][uid])
+        copy = tmp_path / "damaged.json"
+        copy.write_text(json.dumps(damaged))
+        assert any(problem.startswith(f"{uid}: ") and why in problem for problem in eq_check.recheck(copy))
+
+
+def test_an_unmatched_sample_leaves_the_second_state_open(tmp_path, monkeypatch):
+    equilibrium_triple(tmp_path, monkeypatch, bg_ops=85)
+    assert eq_check.collect() == 0
+    md, = campaign.RECORDS.glob("*.md")
+    text = md.read_text()
+    assert ("against 85 transient ops in those sweeps' logs. A sweep has exactly as many of each at 0 of 1 points, "
+            "and no more samples set aside than transient ops at 0 of 1.") in text
+    assert "no converged sample shows" not in text
+    assert "Not established: whether the samples away from the operating point's vref are a solver artefact or a second bandgap operating state." in text
+
+
+def test_capacitor_only_groups_need_every_other_section_and_setting_equal():
+    def sweep(sections, temp=-40.0, vdd=3.3, rtrim=18):
+        return {"point": {"corner_sections": sections, "temp_c": temp, "vdd": vdd}, "params": {"rtrim": rtrim}}
+    tt, ff, ss = (sweep(["typical", "res_typical", f"mimcap_{x}"]) for x in ("typical", "ff", "ss"))
+    others = [sweep(["typical", "res_ss", "mimcap_ff"]), sweep(["typical", "res_typical", "mimcap_ff"], temp=27.0),
+              sweep(["typical", "res_typical", "mimcap_ff"], vdd=3.63), sweep(["typical", "res_typical", "mimcap_ff"], rtrim=4)]
+    assert eq_check.capacitor_only_groups([tt, *others, ff, ss]) == [[tt, ff, ss]]
+    assert eq_check.capacitor_only_groups([tt, *others]) == []
+
+
+def test_equilibrium_collect_carries_a_note(tmp_path, monkeypatch):
+    equilibrium_pair(tmp_path, monkeypatch)
+    assert eq_check.collect("Collected again from the original job.") == 0
+    md, = campaign.RECORDS.glob("*.md")
+    assert "- **Note**: Collected again from the original job." in md.read_text()
+    assert campaign.read_json(md.with_suffix(".json"))["note"] == "Collected again from the original job."
 
 
 @pytest.mark.parametrize(("uid", "change"), [
@@ -388,6 +691,27 @@ def test_recommit_uses_and_records_the_verified_calibration(tmp_path, monkeypatc
     assert saved["units"][uid]["status"] == "pass"
     for point in ("27c_3.63v", "27c_2.97v", "125c_3.30v"):
         assert "does not match the calibration" in saved["units"][f"recommit10_tt_{point}"]["status"]
+    # The one counted point has its own row and each shunt's extrema. The rest are named with their cause.
+    text = path.with_suffix(".md").read_text()
+    assert "1 of 81 verified" in text and text.count("| tt_27c_3.30v | ") == 1 + recommit10_check.RT_BITS
+    assert "| tt_27c_3.30v | 18 | " in text and "### MNrt4: signed minimum / maximum" in text
+    assert text.count("\n- recommit10_") == 80 and "- recommit10_tt_27c_3.63v: rejected: ValueError" in text
+    assert check.recheck(path) == []
+    saved["units"][uid]["measurements"]["rc"] = 0.0007
+    path.write_text(json.dumps(saved))
+    assert check.recheck(path) == [f"{uid}: the archived scalars do not give the recorded measurements"]
+    saved["units"][uid]["execution"]["outputs"]["scalars.txt"] = "m_rf = 1\n"
+    path.write_text(json.dumps(saved))
+    assert check.recheck(path) == [f"{uid}: an archived output does not match the receipt's digest"]
+
+
+def test_recommit_margin_is_the_smallest_distance_from_a_d10_limit():
+    m = {name: 0.0 for name in recommit10_check.EXTREMA}
+    assert recommit10_check.margin(m)[0] == pytest.approx(0.3)  # vdb and vsb may go 0.3 V below the body
+    m.update(rt3_vgd_min=-5.9, rt2_vsb_min=-0.25)
+    assert recommit10_check.margin(m) == (pytest.approx(0.05), "rt2_vsb_min")
+    m["rt4_vgs_max"] = 6.5
+    assert recommit10_check.margin(m) == (pytest.approx(-0.5), "rt4_vgs_max")
 
 
 def test_recommit_rejects_a_code_inconsistent_with_the_source_measurements(tmp_path, monkeypatch):
@@ -426,6 +750,54 @@ def test_record_reservations_preserve_partial_and_concurrent_pairs(tmp_path, mon
     for rid, bundle, md in reservations:
         assert md.read_text() == campaign.read_json(md.with_suffix(".json"))["record_id"] == rid
         assert not (bundle / campaign.report.INCOMPLETE_MARKER).exists()
+
+
+SETTLED_RECORD = "20270101-072712-e3f2abf-eq-vref-check.json"
+
+
+@pytest.mark.parametrize(("check", "name", "job", "count"), [
+    (eq_check, "20270101-070416-ee5d7fb-eq-vref-check.json", "klt-sim-1139ecc26d4e", 24),
+    (eq_check, SETTLED_RECORD, "klt-sim-ed7c34a4e686", 36),
+    (recommit10_check, "20270101-070534-2d702f7-recommit10.json", "klt-sim-84e5876358ac", 81),
+])
+def test_committed_followup_records_recheck_from_their_receipts(tmp_path, check, name, job, count):
+    path = campaign.RECORDS / name
+    record = json.loads(path.read_text())
+    units = record["units"]
+    assert len(units) == count and all(unit["status"] == "pass" for unit in units.values())
+    assert {unit["execution"]["job_id"] for unit in units.values()} == {job}
+    assert record["pdk_variant"] == "gf180mcuD" and not record["git"]["dirty"]
+    assert record["source_sha256"] == campaign.file_sha256(check.SOURCE)
+    assert check.recheck(path) == []
+    # One changed character of one archived output is found, at its unit.
+    uid = sorted(units)[count // 2]
+    outputs = units[uid]["execution"]["outputs"]
+    outputs["scalars.txt"] = outputs["scalars.txt"].replace("1", "2", 1)
+    (tmp_path / name).write_text(json.dumps(record))
+    assert check.recheck(tmp_path / name) == [f"{uid}: an archived output does not match the receipt's digest"]
+
+
+def test_committed_sweeps_have_one_equilibrium_once_substituted_samples_are_set_aside():
+    units = json.loads((campaign.RECORDS / SETTLED_RECORD).read_text())["units"]
+    by = {variant: [u for u in units.values() if u["variant"] == variant] for variant in eq_check.VARIANTS}
+    assert [len(sweeps) for sweeps in by.values()] == [12, 12, 12]
+    aside = {variant: [len(u["converged"]["excluded_vfb_v"]) for u in sweeps] for variant, sweeps in by.items()}
+    # Every sample away from the operating point's vref is one of the log's substituted transient ops.
+    assert aside["bg"] == [u["transient_ops"] for u in by["bg"]] and sum(aside["bg"]) == 101 and max(aside["bg"]) == 86
+    assert sum(aside["settled"]) == sum(aside["held"]) == 0 and [u["transient_ops"] for u in by["settled"]] == [1] * 12
+    for variant in ("bg", "settled"):
+        for unit in by[variant]:
+            found = unit["converged"]
+            assert len(found["equilibria_v"]) == 1 and found["gap_brackets"] == [] and found["vref_residual_v"] < 25e-6
+            assert found["held_sign_differences"] == 0 and found["held_max_abs_di_a"] < 25e-9
+            held = units[f"eq-held_{unit['point']['corner_id']}"]
+            assert held["equilibria_v"] == pytest.approx(found["equilibria_v"], abs=1e-6)
+    assert all(len(u["equilibria_v"]) == 1 for u in by["held"] + by["settled"])
+    # The rerun repeats the original job's traces byte for byte.
+    first = json.loads((campaign.RECORDS / "20270101-070416-ee5d7fb-eq-vref-check.json").read_text())["units"]
+    assert all(units[uid]["execution"]["receipt"]["output_sha256"] == unit["execution"]["receipt"]["output_sha256"]
+               and units[uid]["deck_sha256"] == unit["deck_sha256"] for uid, unit in first.items())
+    assert {u["execution"]["job_id"] for u in first.values()}.isdisjoint(u["execution"]["job_id"] for u in units.values())
 
 
 RECORD = campaign.RECORDS / "20270101-033940-702f662.json"

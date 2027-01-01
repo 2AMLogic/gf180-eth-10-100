@@ -11,7 +11,14 @@ sweeps in 20270101-002943-56f239b.json, independent of local rcodes exports.
 
   python3 sim/bias-gen/recommit10_check.py stage
   python3 sim/bias-gen/recommit10_check.py submit [--resume]
-  python3 sim/bias-gen/recommit10_check.py collect
+  python3 sim/bias-gen/recommit10_check.py attach <job-id>
+  python3 sim/bias-gen/recommit10_check.py collect [--note TEXT]
+  python3 sim/bias-gen/recommit10_check.py recheck <record.json>
+
+``attach`` collects a job the fleet already ran for this stage, launching
+nothing. ``collect`` keeps each counted unit's receipt and scalars in the
+record, and ``recheck`` repeats the receipt match and the parse from a
+committed record alone.
 """
 
 from __future__ import annotations
@@ -37,6 +44,8 @@ MINE = "bias_gen_recommit10.spice"
 STEP_US, END_US = 700, 800
 EXTREMA = [f"rt{k}_{term}_{b}" for k in range(RT_BITS) for term in SHUNT_VOLTAGE_LIMITS for b in ("min", "max")]
 SCALAR_NAMES = ["rf", "rc", "rp", "rn", "vp", "transient_end"]
+OUTPUTS = [batch.SCALARS]
+MAX_UNITS = 81
 
 
 def fragment(text: str) -> str:
@@ -134,14 +143,17 @@ def submit(resume: bool) -> int:
     code, _ = batch.run_fleet(
         BUILD / "recommit10.request.json", c.REPO, outdir=BUILD / "out", report_path=BUILD / "report.json",
         transcript=BUILD / "transcript.log", stdout_path=BUILD / "stdout.json",
-        job_flags=("--max-units-per-job", "81", *(["--resume"] if resume else [])), append=True)
+        job_flags=("--max-units-per-job", str(MAX_UNITS), *(["--resume"] if resume else [])), append=True)
     return code
 
 
-def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
-    """The scalars of one verified fleet unit, or ``ValueError``."""
-    data = c.verified_check_outputs(uid, meta, found, stamp, BUILD, [batch.SCALARS])
-    m = runner.parse_measurements(data[batch.SCALARS].decode(errors="replace"))
+def attach(job: str) -> int:
+    return c.attach_followup(BUILD / "recommit10.request.json", BUILD, job, MAX_UNITS)
+
+
+def scalars(text: str) -> dict:
+    """Every required scalar of a transient that ran to its end, or ``ValueError``."""
+    m = runner.parse_measurements(text)
     if why_not := c.incomplete(m, [*SCALAR_NAMES, *EXTREMA]):
         raise ValueError(why_not)
     if m["transient_end"] < END_US * 1e-6 - 1e-12:
@@ -149,12 +161,68 @@ def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
     return m
 
 
+def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
+    """The scalars and execution of one verified fleet unit, or ``ValueError``."""
+    data = c.verified_check_outputs(uid, meta, found, stamp, BUILD, OUTPUTS)
+    execution = c.execution_evidence(uid, found, BUILD, data)
+    return {"measurements": scalars(execution["outputs"][batch.SCALARS]), "execution": execution}
+
+
+def recheck(path: Path) -> list[str]:
+    """Problems with a committed record's counted units, from its archived receipts and scalars alone."""
+    record = json.loads(path.read_text())
+    problems = []
+    for uid, unit in record["units"].items():
+        if unit.get("status") != "pass":
+            continue
+        issue = c.archived_execution_issue(uid, unit, record.get("stamp_sha256"), OUTPUTS)
+        if not issue:
+            try:
+                if scalars(unit["execution"]["outputs"][batch.SCALARS]) != unit["measurements"]:
+                    issue = "the archived scalars do not give the recorded measurements"
+            except (ValueError, KeyError, TypeError) as exc:
+                issue = f"{type(exc).__name__}: {exc}"
+        if issue:
+            problems.append(f"{uid}: {issue}")
+    return problems
+
+
 def misses(m: dict) -> list[str]:
     return [f"{n} = {m[n]:+.7f} V" for n in EXTREMA
             for lo, hi in [SHUNT_VOLTAGE_LIMITS[n.split("_")[1]]] if not lo <= m[n] <= hi]
 
 
-def collect() -> int:
+def margin(m: dict) -> tuple[float, str]:
+    """The smallest distance of any shunt terminal extreme from its D10 limit, and that scalar."""
+    return min((min(m[n] - lo, hi - m[n]), n) for n in EXTREMA for lo, hi in [SHUNT_VOLTAGE_LIMITS[n.split("_")[1]]])
+
+
+def point_lines(good: dict) -> list[str]:
+    """Every verified point: the 0 to 31 step, then each shunt's signed extrema."""
+    lines = ["", "## Per point", "",
+             "The step is 0 to 31 at 700 us, and times are from it. The first commit's code is the process case's, applied at 200 us. "
+             "Overshoot is the iref10 maximum over its settled value. The minimum is taken from the step, so it is at or below the "
+             "code 0 level. The margin is the smallest distance of any of the 60 shunt extrema from its D10 limit, over the whole waveform.", "",
+             "| point | first commit's code | settle into +/-1 %, us | settled iref10, mA | iref10 max, mA | overshoot, % | iref10 min, mA | vfb max, V | smallest D10 margin, V (at) |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    for uid, unit in good.items():
+        m = unit["measurements"]
+        least, name = margin(m)
+        lines.append(
+            f"| {unit['point']['corner_id']} | {unit['params']['rtrim']} | {1e6 * m['rc'] - STEP_US:.4f} | {1e3 * m['rf']:.4f} | "
+            f"{1e3 * m['rp']:.4f} | {100 * (m['rp'] / m['rf'] - 1):.3f} | {1e3 * m['rn']:.4f} | {m['vp']:.4f} | {least:.4f} ({name}) |")
+    for k in range(RT_BITS):
+        lines += ["", f"### MNrt{k}: signed minimum / maximum over the whole waveform, V", "",
+                  "| point | " + " | ".join(t.upper() for t in SHUNT_VOLTAGE_LIMITS) + " |",
+                  "|---|" + "---|" * len(SHUNT_VOLTAGE_LIMITS)]
+        for unit in good.values():
+            m = unit["measurements"]
+            lines.append(f"| {unit['point']['corner_id']} | " + " | ".join(
+                f"{m[f'rt{k}_{t}_min']:+.4f} / {m[f'rt{k}_{t}_max']:+.4f}" for t in SHUNT_VOLTAGE_LIMITS) + " |")
+    return lines
+
+
+def collect(note: str | None = None) -> int:
     found = c.read_json(BUILD / "report.json")
     units = json.loads((BUILD / "units.json").read_text())
     stamp = c.followup_stamp(BUILD / "recommit10.request.json")
@@ -162,7 +230,7 @@ def collect() -> int:
     for uid, meta in units.items():
         try:
             check_calibration(uid, meta, digest, refs)
-            meta.update(status="pass", measurements=read_unit(uid, meta, found, stamp))
+            meta.update(status="pass", **read_unit(uid, meta, found, stamp))
         except (ValueError, KeyError, TypeError, OSError) as exc:
             meta.update(status=f"rejected: {type(exc).__name__}: {exc}", measurements={})
     git = report.git_provenance(c.REPO)
@@ -177,7 +245,10 @@ def collect() -> int:
         f"Each counted unit matched worker PDK `{c.PDK_VARIANT}` and model stamp `{stamp[:16]}`.",
         "- **Inputs** (sha256): " + "; ".join(f"{n} {d[:16]}" for n, d in sorted(inputs.items())) + ".",
         "- **Fleet jobs**: " + ", ".join(str(s.get("job_id")) for s in remote.get("shards") or [remote]) + ".",
-        f"- **Units**: {len(good)} of {len(units)} verified.",
+        f"- **Units**: {len(good)} of {len(units)} verified: the report row, the worker's receipt and the scalars are of one "
+        "completed run of the staged deck and includes at the unit's PVT point. The JSON keeps each receipt and the scalars' text "
+        "(`recommit10_check.py recheck`).",
+        *([f"- **Note**: {note}"] if note else []),
         f"- The initial reference codes come from [`{SOURCE.name}`]({SOURCE.name}) (SHA-256 `{digest}`).", ""]
     rejected = [f"- {u}: {v['status']}" for u, v in units.items() if u not in good]
     if good:
@@ -201,22 +272,29 @@ def collect() -> int:
                 f"{min(v['measurements'][f'rt{k}_{t}_min'] for v in good.values()):+.4f} / "
                 f"{max(v['measurements'][f'rt{k}_{t}_max'] for v in good.values()):+.4f}" for t in SHUNT_VOLTAGE_LIMITS) + " |")
         bad = [f"- {u}: {', '.join(x)}" for u, v in good.items() if (x := misses(v["measurements"]))]
-        lines += ["", f"Within the screen: {len(good) - len(bad)} of {len(good)} verified points.", *bad]
+        lines += ["", "D10 limits, V: " + "; ".join(f"{t.upper()} {lo:+g} to {hi:+g}" for t, (lo, hi) in SHUNT_VOLTAGE_LIMITS.items()) + ".",
+                  "", f"Within the screen: {len(good) - len(bad)} of {len(good)} verified points.", *bad, *point_lines(good)]
     if rejected:
         lines += ["", "## Not verified", "", *rejected]
     c.publish_record(bundle, md, "\n".join(lines) + "\n",
-                     {"record_id": record_id, "git": git, "source_record": SOURCE.name,
+                     {"record_id": record_id, "git": git, "note": note, "source_record": SOURCE.name,
                       "source_sha256": digest, "pdk_variant": c.PDK_VARIANT, "stamp_sha256": stamp, "units": units})
     return 0
 
 
 if __name__ == "__main__":
-    command = sys.argv[1] if len(sys.argv) > 1 else ""
-    if command == "stage":
+    command, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
+    if command == "stage" and not args:
         stage()
-    elif command == "submit":
-        sys.exit(submit("--resume" in sys.argv))
-    elif command == "collect":
-        sys.exit(collect())
+    elif command == "submit" and args in ([], ["--resume"]):
+        sys.exit(submit(bool(args)))
+    elif command == "attach" and len(args) == 1:
+        sys.exit(attach(args[0]))
+    elif command == "collect" and (not args or (len(args) == 2 and args[0] == "--note")):
+        sys.exit(collect(*args[1:]))
+    elif command == "recheck" and len(args) == 1:
+        problems = recheck(Path(args[0]))
+        print("\n".join(problems) or f"{args[0]}: every unit rechecks")
+        sys.exit(1 if problems else 0)
     else:
         sys.exit(__doc__)
