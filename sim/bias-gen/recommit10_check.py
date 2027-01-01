@@ -71,9 +71,10 @@ def bench(tb):
     return dataclasses.replace(tb, analyses=analyses, measure=measure, checks={})
 
 
-def calibration(stamp: str) -> tuple[str, dict]:
+def calibration(stamp: str, *, source: Path | None = None) -> tuple[str, dict]:
     """Recompute each nominal code and check the cited fleet sweep and model set."""
-    digest, units = c.followup_source(SOURCE, stamp)
+    source = source or SOURCE
+    digest, units = c.followup_source(source, stamp)
     refs = c.verified_references(units)
     for corner in c.resolve_corners(["m81"]):
         point = c.PvtPoint(corner, *c.TYP[1:])
@@ -84,14 +85,15 @@ def calibration(stamp: str) -> tuple[str, dict]:
         if (not ref or ref["source"] != point.corner_id or op.get("point") != point.as_dict()
                 or ref["pdk_stamp"] != stamp or set(ref["inputs"]) != set(c.REFERENCE_NETLISTS)
                 or grade.get("rtrim_sweep") != op.get("rtrim_sweep")):
-            raise SystemExit(f"{SOURCE}: no matching verified calibration for {corner.name}")
+            raise SystemExit(f"{source}: no matching verified calibration for {corner.name}")
     return digest, refs
 
 
-def check_calibration(uid: str, meta: dict, digest: str, refs: dict) -> None:
+def check_calibration(uid: str, meta: dict, digest: str, refs: dict, *, deck: str | None = None) -> None:
     """Bind the first commit in the actual deck to the source of the shunt measurement."""
     ref = refs[meta["point"]["corner"]]
-    deck = (STAGE / f"{uid}.spice").read_text()
+    if deck is None:
+        deck = (STAGE / f"{uid}.spice").read_text()
     if (meta.get("source_sha256") != digest or meta.get("source_unit") != f"bias-gen-op_{ref['source']}"
             or meta["params"]["rtrim"] != ref["code"]
             or re.findall(r"(?im)^\.param rtrim=(.*)$", deck) != [str(ref["code"])]
