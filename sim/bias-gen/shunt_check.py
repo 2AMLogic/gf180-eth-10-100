@@ -29,12 +29,16 @@ import transition_check as tc
 from harness import batch, report, runner, testbench
 from measure.reference_trim import RT_BITS, SHUNT_VOLTAGE_LIMITS
 
-BUILD = c.BUILD / "shunts"
+BUILD = c.BUILD / "shunts-settled"
 REQUEST = "shunts.request.json"
 TABLE = "shunts.txt"
 PAIRS = c.RECORDS / f"{tc.SLOT_TIMED_RECORD}-transitions.json"
 CODES = (24, 25, 26, 28)
 TOLS = ("1e-3", "1e-5")
+#: At 1e-5 ngspice's DC stepping fails at many points and it substitutes the end of a 10 us transient op,
+#: which has not settled. Those units start each transient from a 500 us transient op without the DC
+#: attempts. The command sets the circuit's own options, so it follows `reset`.
+SETTLED = {"1e-5": ["optran 0 0 0 100n 500u 0"]}
 STEPS_PS = (40, 10)
 START_PS, STOP_PS = 10000, 40000
 BITS = range(RT_BITS)
@@ -85,8 +89,8 @@ def measurements(mode: str) -> dict[str, str]:
     return data
 
 
-def analyses(mode: str, code: int) -> list[str]:
-    """One row per fresh operating point and release. No resampling."""
+def analyses(mode: str, code: int, start: list[str] = ()) -> list[str]:
+    """One row per fresh operating point and release. No resampling. ``start`` precedes each transient."""
     saved = [tc.LIVE[mode]]
     for k in BITS:
         saved += [f"v(rt{k})", f"v(xb.rt{k})", f"v(xb.rg{k})", f"@m.xb.xmnrt{k}.m0[ibd]", f"@m.xb.xmnrt{k}.m0[ibs]"]
@@ -97,7 +101,7 @@ def analyses(mode: str, code: int) -> list[str]:
         lines += ["end"]
     # reset clears saves. Without an explicit save ngspice can return just
     # the final device current, even though the voltages are full vectors.
-    lines += ["reset", "foreach step " + " ".join(f"{ps}p" for ps in STEPS_PS),
+    lines += ["reset", "foreach step " + " ".join(f"{ps}p" for ps in STEPS_PS), *start,
               "save " + " ".join(saved), f"tran 40p {STOP_PS}p 0 $step",
               "let stop = vecmax(time)", "let lastpt = length(time)-1", "let dt = time[1,lastpt]-time[0,lastpt-1]"]
     for k in BITS:
@@ -154,9 +158,9 @@ def plan(pdk, stage: Path | None = None) -> tuple[str, dict]:
                 (stage / name).write_bytes(blob)
             hashes = {**includes, name: hashlib.sha256(blob).hexdigest()}
             params = {"rtrim": code, "edge": "1p", **{f"at{k}": f"{START_PS}p" for k in BITS}}
-            variant = dataclasses.replace(tb, params=params, analyses=analyses(mode, code), measure={}, checks={})
             for tol in TOLS:
-                bench = dataclasses.replace(variant, options=[*tb.options, f"reltol={tol}"])
+                bench = dataclasses.replace(tb, params=params, analyses=analyses(mode, code, SETTLED.get(tol, [])),
+                                            measure={}, checks={}, options=[*tb.options, f"reltol={tol}"])
                 for point in c.points():
                     uid = f"shunt-{mode}-{code}-{tol}_{point.corner_id}"
                     deck, included = batch.relocate(runner.compose_deck(bench, pdk, point, num_threads=1), pdk, files)
@@ -179,7 +183,8 @@ def stage():
     stamp, units = plan(pdk, target)
     if models["pdk_expect"]["stamp_sha256"] != stamp:
         raise ValueError("the staged PDK differs from the reference walk")
-    decks = [{"id": uid, "deck": f"stage/{uid}.spice", "outputs": [TABLE], "timeout_s": 600} for uid in units]
+    decks = [{"id": uid, "deck": f"stage/{uid}.spice", "outputs": [TABLE], "timeout_s": 600}
+             for uid, meta in units.items() if meta["reltol"] in SETTLED]
     request = {"backend": "batch", "models": models, "decks": decks,
                "options": {"timeout_s": 600, "max_workers": c.POOL, "require_pdk_match": True},
                "batch": {"job_timeout_s": c.JOB_TIMEOUT_S}}

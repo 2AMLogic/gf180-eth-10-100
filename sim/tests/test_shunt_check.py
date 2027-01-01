@@ -44,7 +44,10 @@ def test_plan_covers_m81_both_modes_and_tolerances(tmp_path, monkeypatch):
         deck = path.read_text()
         assert f".options reltol={meta['reltol']}" in deck
         assert "foreach step 40p 10p" in deck and "tran 40p 40000p 0 $step" in deck
-        assert deck.index("reset") < deck.index("save ") < deck.index("tran ")
+        assert deck.index("reset") < deck.index("save ") < deck.index("  tran ")
+        # Only the tighter tolerance starts from the longer transient operating point, set after each reset.
+        start = "foreach step 40p 10p\n  optran 0 0 0 100n 500u 0\n  save "
+        assert deck.count("optran") == deck.count(start) == (meta["reltol"] == "1e-5")
         for bit in range(5):
             for j in ("d", "s"):
                 assert f"@m.xb.xmnrt{bit}.m0[ib{j}]" in deck.split("save ")[1].splitlines()[0]
