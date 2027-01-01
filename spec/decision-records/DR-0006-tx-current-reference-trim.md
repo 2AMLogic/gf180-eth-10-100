@@ -96,9 +96,19 @@ level and 3.75 V on an 18 → 31 step
 ([6 V-area record](../../sim/bias-gen/records/20261231-124000-9c7f88c-gate-resistor-6v-area-debug.md)).
 The junction screen has been checked only for the transitions listed in that
 record (18 → 0, 31 → 0, 0 → 31 and 18 → 31 at `tt` / 27 °C / 3.63 V; 18 → 0 at
-`ff` / −40 °C / 3.63 V), with all bits switched together. Whether the driver
-needs an edge-rate requirement is open until the permitted transitions, bit
-skew and PVT are bounded.
+`ff` / −40 °C / 3.63 V), with all bits switched together. The
+[transition record](../../sim/bias-gen/records/20270101-092744-b0ed219-transition-summary.md)
+has since taken all 992 ordered pairs of codes over M81 on a 1 ps edge. At 25
+of the 27 points at 3.63 V, recommits from 24, 25, 26 or 28 to 0 take a shunt
+drain or source to between −0.300 and −0.320 V. No transition does at 3.30 V
+(lowest −0.286 V) or 2.97 V (−0.252 V), and no first commit from reset does.
+On 28 → 0 a 1 ns edge still misses at 16 points and a 10 ns edge reaches
+−0.180 V. Bits skewed by 10 ns or more avoid the miss on that step but bring
+31 → 0 to −0.267 V. So the gate resistor as sized does not hold the screen for
+every permitted transition at the maximum supply. Junction current and
+duration are not recorded. Whether the answer is an edge-rate requirement on
+the driver, a larger gate resistor or a junction-current qualification is
+open.
 The shunts are `nfet_06v0`, a departure from the device table of DR-0001 D10,
 which lists the 6 V devices for the TX output switches and the RXP/RXN inputs
 only. The thin-oxide shunts exceeded the 3.63 V screen during a mode change
@@ -208,11 +218,17 @@ does, verified against its fleet receipts. Both time each recommit into the
 `ss` / 27 °C / 3.30 V, a local single-point run (debug, not evidence) settles
 every recommit within 0.42 µs. The M81 runs are listed under
 Consequences.
-The steps between 0 and 31 are the largest permitted transitions, but they do not
-prove a bound for every pair of codes. They move all five shunts the same way.
-A step between interior codes such as 15 to 16 moves them in opposite
-directions and is not timed, nor is the commit from reset in 10BASE-T. The
-benches time the current only, not the first emission against the commit time.
+The [transition record](../../sim/bias-gen/records/20270101-092744-b0ed219-transition-summary.md)
+times the first commit from reset in each mode and every ordered pair of
+codes over M81, with all bits together on a 1 ps edge. The longest time into
+±1 % is 0.4810 µs (0 to 31 in 100BASE-TX at `ss` / 125 °C / 2.97 V). The first
+commit from reset takes at most 0.4207 µs in 100BASE-TX and 0.3867 µs in
+10BASE-T. Steps that move the shunts in opposite directions are not slower:
+15 to 16 and back settle within 0.1010 µs. On four pairs run both ways with
+slower edges and skewed bits, edges and skews up to 10 ns give at most
+0.4972 µs from the first bit's edge and a 100 ns skew 0.5401 µs. Slower edges
+and skew on the other pairs are argued from those, not measured. The benches
+time the current only, not the first emission against the commit time.
 
 A later speed change activates the parked TX current mirror even when the
 committed reference code and both amplitude codes stay fixed. The speed
@@ -381,8 +397,18 @@ reference code is simply re-measured after it.
   the reference current enters its final ±1 % band within 0.4536 µs at 81 of
   81 points, with 0.28 % to 0.58 % overshoot. Every shunt terminal stays
   within the D10 screen over the whole waveform (smallest margin 0.2139 V).
+- Every reference-code transition is timed over M81 in both modes
+  ([summary](../../sim/bias-gen/records/20270101-092744-b0ed219-transition-summary.md),
+  [record](../../sim/bias-gen/records/20270101-092425-b0ed219-transitions.md)):
+  324 of 324 fleet units verified. With all bits together the reference
+  current is inside ±1 % within 0.4810 µs for the first commit from reset and
+  all 992 recommits, and goes at most 2.8 % beyond its start and settled
+  values. Gate and drain-source terminals of the shunts keep at least 2.139 V
+  of margin. The junction screen is missed at 25 of the 27 points at 3.63 V
+  by four recommits to code 0 (lowest −0.3203 V, 28 to 0 at `sf` / 125 °C /
+  3.63 V). See R1.
 - Still open on that netlist: the DC/AC units above, reset-code RX over M81,
-  the code transitions no bench times, and the first permitted loaded-MDI
+  the junction-screen misses at 3.63 V, and the first permitted loaded-MDI
   emission measured against a commit. The length of the post-commit wait is
   still not fixed here.
 - The row 16 return-loss bench uses the `tt` reference code (18) at every

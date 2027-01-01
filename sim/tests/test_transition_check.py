@@ -16,6 +16,7 @@ with pytest.MonkeyPatch.context() as imports:
     tc = import_module("bias-gen.transition_check")
 
 JOB = "klt-sim-0123456789ab"
+RECORD = "20270101-092425-b0ed219-transitions.json"
 
 
 def startup_fragment() -> str:
@@ -331,3 +332,36 @@ def test_pairs_are_split_by_whether_bits_move_both_ways():
     pairs = [(a, b) for a in range(32) for b in range(32) if a != b]
     assert sum(tc.opposing(a, b) for a, b in pairs) == 570
     assert tc.opposing(15, 16) and tc.opposing(10, 21) and not tc.opposing(0, 31) and not tc.opposing(18, 19)
+
+
+def test_the_committed_record_rechecks_from_its_receipts(tmp_path):
+    path = campaign.RECORDS / RECORD
+    record = json.loads(path.read_text())
+    units = record["units"]
+    assert len(units) == 324 and all(unit["status"] == "pass" for unit in units.values())
+    assert len({unit["execution"]["job_id"] for unit in units.values()}) == 12
+    assert record["pdk_variant"] == "gf180mcuD" and not record["git"]["dirty"]
+    assert record["source_sha256"] == campaign.file_sha256(recommit10_check.SOURCE)
+    assert tc.recheck(path) == []
+    # One changed character of one archived table is found, at its unit.
+    uid = sorted(units)[len(units) // 2]
+    outputs = units[uid]["execution"]["outputs"]
+    outputs[tc.TABLE] = outputs[tc.TABLE].replace("1", "2", 1)
+    (tmp_path / RECORD).write_text(json.dumps(record))
+    assert tc.recheck(tmp_path / RECORD) == [f"{uid}: an archived output does not match the receipt's digest"]
+
+
+def test_the_committed_records_rows_are_the_steps_of_the_walk_that_ran():
+    # A row is read as the step the generator puts at its place. The receipt hashes the
+    # walk each unit ran, so the generator must still write that walk, byte for byte.
+    units = json.loads((campaign.RECORDS / RECORD).read_text())["units"]
+    walks = {}
+    for unit in units.values():
+        name, = (n for n in unit["includes"] if n.startswith("tr_"))
+        key = (unit["kind"], unit["mode"], unit["params"]["rtrim"])
+        assert name == f"tr_{key[0]}_{key[1]}_c{key[2]}.spice"
+        walks.setdefault(key, set()).add(unit["includes"][name])
+    assert len(walks) == 16
+    for (kind, mode, code), digests in walks.items():
+        text = tc.fragment(startup_fragment(), mode, tc.STEPS[kind](code))
+        assert digests == {campaign.hashlib.sha256(text.encode()).hexdigest()}
