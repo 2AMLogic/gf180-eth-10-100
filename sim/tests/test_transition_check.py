@@ -1,6 +1,8 @@
 """The reference-code transition walks, their bench and their record (issue #155). No simulator."""
 
+import hashlib
 import json
+import math
 import sys
 from importlib import import_module
 from pathlib import Path
@@ -92,6 +94,36 @@ def test_sources_hold_reset_then_place_each_bits_edge_at_its_delay():
     assert tc.sources([tc.Step(0)]) == [line for k in range(5) for line in (f"Vrt{k} rt{k} 0 PWL(0 0", "+ )")]
 
 
+def test_ripple_labels_and_both_time_origins_follow_the_emitted_edges():
+    steps = tc.edge_steps(18)
+    bits = source_lines(steps)
+    meta = {**meta_of("edges"), "point": {"corner_id": "test"}}
+    # The bench subtracts the start of the segment. Set every raw time to 500 ns.
+    results = tc.derive(meta, outputs(meta, [row(500e-9)] * len(steps)))
+    lines = tc.edges_lines({"unit": {**meta, "results": results}}, "100")
+    seen = set()
+    for at, step, s in zip(tc.times_us(steps), steps, results["steps"], strict=True):
+        if {s["from"], s["to"]} != {0, 28} or not s["varied"]:
+            continue
+        # Every source starts at (0, 0), followed by pairs of edge endpoints.
+        starts = sorted((round((t - at) * 1000, 6), k) for k, points in bits.items()
+                        for t, _ in points[1::2] if at <= t < at + tc.SEGMENT_US)
+        (first, i), (middle, j), (last, k) = starts
+        if last == first:
+            continue
+        assert [i, j, k] in ([2, 3, 4], [4, 3, 2]) and middle == (first + last) / 2
+        skew = last - first
+        assert step.first_edge_s == pytest.approx(first * 1e-9)
+        assert step.last_edge_s == pytest.approx(last * 1e-9)
+        seen.add((s["from"], i, skew))
+        label = f"bit {i} first, bit {k} {skew:g} ns late"
+        assert s["label"] == label and s["last_edge_s"] == pytest.approx(skew * 1e-9)
+        assert s["settle_s"] == pytest.approx((500 - first) * 1e-9)
+        prefix = f"| {tc.pair(s)} | {label} | {(500 - first) / 1000:.4f} (test) | {(500 - last) / 1000:.4f} |"
+        assert any(line.startswith(prefix) for line in lines)
+    assert seen == {(a, bit, ns) for a in (0, 28) for bit in (2, 4) for ns in (0.5, 5, 50)}
+
+
 def test_a_long_walk_is_written_on_continuation_lines():
     lines = tc.sources(tc.pair_steps(18))
     assert max(map(len, lines)) < 400 and sum(line.startswith("Vrt") for line in lines) == 5
@@ -143,7 +175,8 @@ def test_the_table_needs_one_complete_row_per_step():
     good = "\n".join([row(), row(2e-7, 3e-3, 3.1e-3, 1.9e-3, -0.05)]) + "\n"
     assert tc.table(good, 2)[1] == {"settle_s": 2e-7, "settled_a": 3e-3, "max_a": 3.1e-3, "min_a": 1.9e-3, "node_min_v": -0.05}
     for text, why in ((good, "2 table rows for 3 steps"), (good.replace("2.00000e-07", "-9.00000e+00"), "did not run"),
-                      (good.replace("2.00000e-07", "nan"), "five finite values"), (good.replace(" 0.00000e+00", ""), "five finite values")):
+                      (good.replace("2.00000e-07", "nan"), "five finite values"), (good.replace(" 0.00000e+00", ""), "five finite values"),
+                      (row(settled=-1e-3), "step 0 needs a positive settled_a")):
         with pytest.raises(ValueError, match=why):
             tc.table(text, 3 if "3 steps" in why else 2)
 
@@ -154,8 +187,8 @@ def outputs(meta, rows=None, **scalars) -> dict[str, str]:
                                                "transient_end": (200 + 5 * len(steps)) * 1e-6} | scalars
     # a current set by the code alone, settling faster the smaller the step
     level = lambda code: 1.5e-3 + 3e-5 * code  # noqa: E731
-    rows = rows or [row(1e-9 * abs(b - a), level(b), max(level(a), level(b)), min(level(a), level(b)), -0.001 * abs(b - a))
-                    for a, b in tc.transitions(steps)]
+    rows = rows or [row(s.first_edge_s + 1e-9 * abs(b - a), level(b), max(level(a), level(b)), min(level(a), level(b)), -0.001 * abs(b - a))
+                    for (a, b), s in zip(tc.transitions(steps), steps, strict=True)]
     return {"scalars.txt": "".join(f"m_{k} = {v!r}\n" for k, v in values.items()), tc.TABLE: "\n".join(rows) + "\n"}
 
 
@@ -182,7 +215,7 @@ def test_overshoot_is_beyond_both_the_start_and_the_settled_value():
 
 @pytest.mark.parametrize(("change", "why"), [
     ({"transient_end": 5e-4}, "stopped short"), ({"f0_early": 1.4e-3}, "had not settled"), ({"rtpre": 3.3}, "had not settled"),
-    ({"rt4_vdb_min": float("nan")}, "missing or not finite")])
+    ({"f0_early": -0.0015, "f0": -0.0015}, "f0_early must be positive"), ({"rt4_vdb_min": float("nan")}, "missing or not finite")])
 def test_a_unit_needs_a_finished_walk_from_a_settled_reset(change, why):
     with pytest.raises(ValueError, match=why):
         tc.derive(meta_of("edges"), outputs(meta_of("edges"), **change))
@@ -196,54 +229,149 @@ def test_a_settled_value_that_depends_on_its_origin_shows_as_arrival_spread():
     assert tc.derive(meta, outputs(meta, rows))["arrival_spread"] == pytest.approx(1e-3, rel=1e-2)
 
 
-def deliver(tmp_path, monkeypatch, kind="edges", mode="10"):
-    monkeypatch.setattr(tc, "BUILD", tmp_path)
-    monkeypatch.setattr(tc, "STAGE", tmp_path / "stage")
-    point = campaign.typ_point()
-    uid = tc.unit_id(kind, mode, point.corner_id)
-    tc.STAGE.mkdir(exist_ok=True)
-    deck = tc.STAGE / f"{uid}.spice"
-    deck.write_text("\n".join([f".temp {point.temp_c!r}", f".param temp_c={point.temp_c!r}", f".param vdd_val={point.vdd!r}",
-                               *(f'.lib "models" {section}' for section in point.corner.sections)]))
-    meta = {**meta_of(kind, mode), "deck_sha256": campaign.file_sha256(deck), "point": point.as_dict(), "includes": {}}
-    tree = tmp_path / "out" / uid
-    tree.mkdir(parents=True)
-    for name, text in outputs(meta).items():
-        (tree / name).write_text(text)
-    entry = {"id": uid, "deck_sha256": meta["deck_sha256"], "status": "pass", "exit_code": 0, "duration_s": 2,
-             "outputs": list(tc.OUTPUTS), "missing_outputs": []}
-    receipt = {"result": entry, "key": {"deck_sha256": meta["deck_sha256"], "deck": f"{uid}.spice", "includes": {}, "outputs": sorted(tc.OUTPUTS)},
-               "output_sha256": {name: campaign.file_sha256(tree / name) for name in tc.OUTPUTS},
-               "worker_pdk": {"variant": "gf180mcuD", "stamp_sha256": "stamp"}}
-    (tree / "unit.json").write_text(json.dumps(receipt))
-    worker = {"pdk": {"variant": "gf180mcuD", "stamp_sha256": "stamp"}}
-    return uid, meta, {"units": [entry], "environment": {"remote": {"job_id": JOB, "worker_environment": worker}}}, tree
+def stage_sample(tmp_path, monkeypatch, ids):
+    """Stage the same points as a small subset of the committed receipt archive."""
+    record = campaign.read_json(campaign.RECORDS / RECORD)
+    record["units"] = {uid: record["units"][uid] for uid in ids}
+    points = [p for p in campaign.points() if any(uid.endswith("_" + p.corner_id) for uid in ids)]
+    monkeypatch.setattr(campaign, "points", lambda: points)
+    build(tmp_path, monkeypatch)
+    tc.stage()
+    return record
+
+
+def deliver(record):
+    """Present the sample's receipts and outputs to collect, with matching report entries."""
+    rows, shards = [], []
+    for uid, unit in record["units"].items():
+        tree = tc.BUILD / "out" / uid
+        tree.mkdir(parents=True)
+        run = unit["execution"]
+        receipt = run["receipt"]
+        for name, text in run["outputs"].items():
+            (tree / name).write_text(text)
+        (tree / "unit.json").write_text(json.dumps(receipt))
+        rows.append(receipt["result"])
+        shards.append({"unit_ids": [uid], "job_id": run["job_id"], "remote": {"worker_environment": {"pdk": receipt["worker_pdk"]}}})
+    found = {"units": rows, "environment": {"remote": {"shards": shards}}}
+    (tc.BUILD / "report.json").write_text(json.dumps(found))
+    return found
 
 
 def test_a_counted_unit_is_the_receipts_run_and_rechecks_from_its_archive(tmp_path, monkeypatch):
-    uid, meta, found, tree = deliver(tmp_path, monkeypatch)
-    read = tc.read_unit(uid, meta, found, "stamp")
-    assert read["execution"]["job_id"] == JOB and set(read["execution"]["outputs"]) == set(tc.OUTPUTS)
+    uid = "tr-edges-10_tt_27c_3.30v"
+    record = stage_sample(tmp_path, monkeypatch, [uid])
+    stamp = record["stamp_sha256"]
+    found = deliver(record)
+    expected = campaign.read_json(tc.BUILD / "units.json")
+    meta = expected[uid]
+    read = tc.read_unit(uid, meta, found, stamp, expected)
+    assert read["execution"]["receipt"] == record["units"][uid]["execution"]["receipt"]
+    assert read["execution"]["job_id"] == record["units"][uid]["execution"]["job_id"]
+    assert set(read["execution"]["outputs"]) == set(tc.OUTPUTS)
     with pytest.raises(ValueError, match="worker PDK"):
-        tc.read_unit(uid, meta, found, "another stamp")
-    unit = {**meta, "status": "pass", "summary": tc.summary(read["results"]), "execution": read["execution"]}
+        tc.read_unit(uid, meta, found, "another stamp", expected)
     path = tmp_path / "record.json"
 
-    def problems(change=None):
-        record = json.loads(json.dumps({"stamp_sha256": "stamp", "units": {uid: unit}}))
-        if change:
-            change(record["units"][uid])
-        path.write_text(json.dumps(record))
+    def problems(change):
+        copy = json.loads(json.dumps(record))
+        change(copy["units"][uid])
+        path.write_text(json.dumps(copy))
         return tc.recheck(path)
 
-    assert problems() == []
     assert problems(lambda u: u["summary"]["slowest"].update(settle_s=1.0)) == [f"{uid}: the archived outputs do not give the recorded summary"]
     assert problems(lambda u: u["execution"]["outputs"].update({tc.TABLE: "0 0 0 0 0\n"})) == [f"{uid}: an archived output does not match the receipt's digest"]
     assert problems(lambda u: u["execution"]["receipt"]["key"].update(deck_sha256="another")) == [f"{uid}: the receipt is not of the recorded deck"]
+    record["source_sha256"] = "another"
+    path.write_text(json.dumps(record))
+    assert tc.recheck(path) == ["the record does not match the calibration source"]
     # an altered table is not the run the receipt hashed
-    (tree / tc.TABLE).write_text(row() + "\n")
+    (tc.BUILD / "out" / uid / tc.TABLE).write_text(row() + "\n")
     with pytest.raises(ValueError, match="recorded digest"):
-        tc.read_unit(uid, meta, found, "stamp")
+        tc.read_unit(uid, meta, found, stamp, expected)
+
+
+def check_rejections(tmp_path, record, reasons, good):
+    """Both readers must reject the same bad units and continue to the good one."""
+    deliver(record)
+    archive = tmp_path / "archive.json"
+    archive.write_text(json.dumps(record))
+    problems = tc.recheck(archive)
+    assert len(problems) == len(reasons)
+    for uid, why in reasons.items():
+        assert any(p.startswith(uid + ":") and why in p for p in problems), problems
+    assert tc.collect() == 0
+    path, = campaign.RECORDS.glob("*-transitions.json")
+    units = campaign.read_json(path)["units"]
+    assert [u for u, v in units.items() if v["status"] == "pass"] == [good]
+    assert units[good]["summary"] == tc.summary(tc.derive(units[good], units[good]["execution"]["outputs"]))
+    for uid, why in reasons.items():
+        status = units[uid]["status"]
+        assert status.startswith("rejected: ValueError:") and why in status
+    assert tc.recheck(path) == []
+
+
+def test_collect_and_recheck_bind_metadata_and_receipts_to_the_calibrated_walk(tmp_path, monkeypatch):
+    a, b = "tr-edges-100_sf_125c_3.63v", "tr-edges-10_sf_125c_3.63v"
+    kind, source = "tr-pairs-100_sf_125c_3.63v", "tr-pairs-10_sf_125c_3.63v"
+    digest, code = "tr-edges-100_tt_27c_3.30v", "tr-edges-10_tt_27c_3.30v"
+    walk, deck = "tr-pairs-100_tt_27c_3.30v", "tr-pairs-10_tt_27c_3.30v"
+    original, renamed = "tr-edges-100_ss_27c_2.97v", "tr-other-100_ss_27c_2.97v"
+    good = "tr-edges-10_ss_27c_2.97v"  # one of the 13 summaries whose slowest step changes
+    reasons = {a: "mode", b: "mode", kind: "kind", source: "source_unit", digest: "source_sha256",
+               code: "params", walk: "includes", deck: "deck_sha256"}
+    record = stage_sample(tmp_path, monkeypatch, [*reasons, original, good])
+    units = record["units"]
+    units[a]["mode"], units[b]["mode"] = units[b]["mode"], units[a]["mode"]
+    units[kind]["kind"] = "edges"
+    units[source]["source_unit"] = units[digest]["source_unit"]  # same code, wrong process
+    units[digest]["source_sha256"] = "0" * 64
+    units[code]["params"]["rtrim"] += 1
+
+    # Even a consistent receipt and staged file must be the expected walk and live current.
+    name = "tr_pairs_100_c18.spice"
+    path = tc.STAGE / name
+    path.write_bytes((tc.STAGE / "tr_pairs_10_c18.spice").read_bytes())
+    units[walk]["includes"][name] = campaign.file_sha256(path)
+    units[walk]["execution"]["receipt"]["key"]["includes"][name] = campaign.file_sha256(path)
+    path = tc.STAGE / f"{deck}.spice"
+    path.write_text(path.read_text().replace("let c = i(vi10)", "let c = i(vi100)"))
+    units[deck]["deck_sha256"] = campaign.file_sha256(path)
+    for field in ("result", "key"):
+        units[deck]["execution"]["receipt"][field]["deck_sha256"] = campaign.file_sha256(path)
+
+    staged = campaign.read_json(tc.BUILD / "units.json")
+    for uid, field in reasons.items():
+        staged[uid][field] = units[uid][field]
+    # A matching PVT suffix, result ID and deck basename alone cannot qualify a new ID.
+    for mapping in (units, staged):
+        mapping[renamed] = mapping.pop(original)
+    receipt = units[renamed]["execution"]["receipt"]
+    receipt["result"]["id"] = renamed
+    receipt["key"]["deck"] = receipt["result"]["deck"] = f"{renamed}.spice"
+    (tc.STAGE / f"{original}.spice").rename(tc.STAGE / f"{renamed}.spice")
+    reasons[renamed] = "unexpected transition unit ID"
+    (tc.BUILD / "units.json").write_text(json.dumps(staged))
+    check_rejections(tmp_path, record, reasons, good)
+
+
+def test_bad_denominators_are_rejected_per_unit_even_with_matching_output_digests(tmp_path, monkeypatch):
+    early, settled, good = "tr-edges-100_tt_27c_3.30v", "tr-pairs-10_tt_27c_3.30v", "tr-edges-10_tt_27c_3.30v"
+    record = stage_sample(tmp_path, monkeypatch, [early, settled, good])
+    for uid, name in ((early, "scalars.txt"), (settled, tc.TABLE)):
+        execution = record["units"][uid]["execution"]
+        lines = execution["outputs"][name].splitlines()
+        if uid == early:
+            i = next(i for i, line in enumerate(lines) if line.startswith("m_f0_early ="))
+            lines[i] = "m_f0_early = 0"
+        else:
+            cells = lines[3].split()
+            cells[1] = "0"
+            lines[3] = " ".join(cells)
+        text = "\n".join(lines) + "\n"
+        execution["outputs"][name] = text
+        execution["receipt"]["output_sha256"][name] = hashlib.sha256(text.encode()).hexdigest()
+    check_rejections(tmp_path, record, {early: "f0_early", settled: "step 3 needs a positive settled_a"}, good)
 
 
 def build(tmp_path, monkeypatch):
@@ -253,7 +381,9 @@ def build(tmp_path, monkeypatch):
     monkeypatch.setattr(tc, "STAGE", tmp_path / "transitions" / "stage")
     source = campaign.read_json(recommit10_check.SOURCE)
     snapshot = source["extra_builds"][0]["worker_pdk"]["stamp_text"]
-    pdk = campaign.pdk_mod.Pdk("gf180", tmp_path / "gf180mcuD", "gf180mcuD", "test", "models.lib", sources_snapshot=snapshot)
+    config = campaign.read_json(SIM / "pdk.json")
+    pdk = campaign.pdk_mod.Pdk("gf180", tmp_path / "gf180mcuD", "gf180mcuD", "test",
+                               config["model_lib"], config["design_include"], sources_snapshot=snapshot)
     monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda _: pdk)
     return source
 
@@ -365,3 +495,26 @@ def test_the_committed_records_rows_are_the_steps_of_the_walk_that_ran():
     for (kind, mode, code), digests in walks.items():
         text = tc.fragment(startup_fragment(), mode, tc.STEPS[kind](code))
         assert digests == {campaign.hashlib.sha256(text.encode()).hexdigest()}
+
+
+def test_skew_correction_reproduces_the_rows_and_summary_from_the_archived_tables():
+    archive = campaign.read_json(campaign.RECORDS / RECORD)
+    correction = (campaign.RECORDS / RECORD.replace(".json", "-corrected.md")).read_text()
+    edges = {u: v for u, v in archive["units"].items() if v["kind"] == "edges"}
+    changed = []
+    for uid, unit in edges.items():
+        unit["results"] = tc.derive(unit, unit["execution"]["outputs"])
+        slow = tc.summary(unit["results"])["slowest"]
+        if slow != unit["summary"]["slowest"]:
+            changed.append(f"| `{uid}` | {tc.pair(slow)} | {slow['label']} | {tc.us(slow['settle_s'])} |")
+    assert len(changed) == 13 and "\n".join(changed) in correction
+    for mode in tc.MODES:
+        rows = [line for line in tc.edges_lines(edges, mode) if line.startswith(("| 0 to 28 | bit", "| 28 to 0 | bit"))]
+        assert len(rows) == 12 and "\n".join(rows) in correction
+    for ns in (0.5, 1, 5, 10, 50, 100):
+        group = [(v["mode"], s) for v in edges.values() for s in v["results"]["steps"]
+                 if s["varied"] and math.isclose(s["last_edge_s"], ns * 1e-9)]
+        assert len(group) == 2 * 81 * 2 * (2 if ns in (0.5, 5, 50) else 6)
+        tx, ten = (tc.us(max(s["settle_s"] for m, s in group if m == mode)) for mode in ("100", "10"))
+        over, under = (100 * max(s[k] for _, s in group) for k in ("over", "under"))
+        assert f"| {ns} ns | {tx} | {ten} | {over:.2f} / {under:.2f} |" in correction

@@ -11,7 +11,7 @@ every 5 us. Two walks per mode and PVT point:
   edges  the first commit, then 0 <-> 31, 15 <-> 16, 10 <-> 21 and 0 <-> 28
          with slower edges and with the bits skewed against each other.
 
-Per transition it records the time from the commit edge to the last entry into
+Per transition it reports the time from the first switching bit to the last entry into
 +/-1 % of the live output's settled value (iref100 or iref10), that value, the
 current's maximum and minimum, and the lowest voltage any shunt's drain or
 source reaches. Per unit it records the signed extrema of every shunt terminal
@@ -26,13 +26,14 @@ The first commit's code is from the verified calibration sweeps in
   python3 sim/bias-gen/transition_check.py local <unit-id>
 
 ``collect`` keeps each counted unit's receipt and outputs in the record, and
-``recheck`` repeats the receipt match and the derivation from a committed
-record alone. ``local`` runs one staged unit on this host (a debug point).
+``recheck`` repeats the receipt match and the derivation using the committed
+bench and calibration. ``local`` runs one staged unit on this host (a debug point).
 """
 
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import math
 import re
@@ -43,7 +44,7 @@ from pathlib import Path
 
 import campaign as c
 import recommit10_check as r10
-from harness import batch, report, runner
+from harness import batch, report, runner, toolchain
 from harness import testbench as tb_mod
 from measure.reference_trim import RT_BITS, SHUNT_VOLTAGE_LIMITS
 
@@ -64,6 +65,7 @@ LIVE = {"100": "i(vi100)", "10": "i(vi10)"}
 KINDS = ("pairs", "edges")
 FAST_EDGE_S = 1e-12
 EDGES_S = (1e-9, 10e-9)
+# Span of the five bit slots. Only slots whose bit switches produce an edge.
 SKEWS_S = (1e-9, 10e-9, 100e-9)
 #: Walked both ways with every variant: all five bits one way, the carry into
 #: the top bit (four bits against one), alternate bits against each other, and
@@ -80,6 +82,8 @@ EXTREMA = r10.EXTREMA
 SCALAR_NAMES = ["f0", "f0_early", "rtpre", "transient_end"]
 UNIT_TIMEOUT_S = 900
 MAX_UNITS = 27
+# Its immutable summaries rank times from slot zero, even when that bit did not switch.
+SLOT_TIMED_RECORD = "20270101-092425-b0ed219"
 #: Earlier records of the same netlist that timed one of these transitions
 #: over 100 us segments: (record, unit prefix, scalar, step time in s, mode, kind of transition).
 EARLIER = (("20270101-002943-56f239b.json", "bias-gen-startup_", "tc100", 200e-6, "100", "first"),
@@ -88,17 +92,23 @@ EARLIER = (("20270101-002943-56f239b.json", "bias-gen-startup_", "tc100", 200e-6
 
 @dataclasses.dataclass(frozen=True)
 class Step:
-    """One commit: the code, the edge of each bit that changes and how late each bit is."""
+    """The PWL delays are measured from the segment start, including any idle slots."""
     code: int
     edge_s: float = FAST_EDGE_S
     delays_s: tuple[float, ...] = (0.0,) * RT_BITS
     label: str = "1 ps edge"
     #: One of the `edges` walk's variants, not a step that only moves to the next pair.
     varied: bool = False
+    #: First and last switching bit in a ripple. Other stimuli start at the segment boundary.
+    ripple_bits: tuple[int, int] | None = None
+
+    @property
+    def first_edge_s(self) -> float:
+        return self.delays_s[self.ripple_bits[0]] if self.ripple_bits else 0.0
 
     @property
     def last_edge_s(self) -> float:
-        return max(self.delays_s)
+        return self.delays_s[self.ripple_bits[1]] if self.ripple_bits else max(self.delays_s)
 
 
 def closed_walk() -> list[int]:
@@ -120,6 +130,14 @@ def pair_steps(code: int) -> list[Step]:
     return [Step(code), *(Step(b) for b in [*walk[at + 1:], *walk[:at + 1]])]
 
 
+def ripple(b: int, slots: tuple[float, ...], bits: list[int] | range) -> Step:
+    """Keep the fleet's PWL slots, but time and name only the edges that occur."""
+    first, last = min(bits, key=slots.__getitem__), max(bits, key=slots.__getitem__)
+    skew = slots[last] - slots[first]
+    label = f"bit {first} first, bit {last} {1e9 * skew:g} ns late"
+    return Step(b, delays_s=slots, ripple_bits=(first, last), label=label, varied=True)
+
+
 def variants(a: int, b: int) -> list[Step]:
     """The step from ``a`` to ``b`` on each edge and each skew."""
     rising = [k for k in range(RT_BITS) if not a >> k & 1 and b >> k & 1]
@@ -132,9 +150,9 @@ def variants(a: int, b: int) -> list[Step]:
             steps += [Step(b, delays_s=tuple(skew if k in late else 0.0 for k in range(RT_BITS)), label=label, varied=True)
                       for label, late in orders]
         else:
-            steps += [Step(b, delays_s=tuple(k * skew / (RT_BITS - 1) for k in range(RT_BITS)), label=f"bit 0 first, bit 4 {ns} late", varied=True),
-                      Step(b, delays_s=tuple((RT_BITS - 1 - k) * skew / (RT_BITS - 1) for k in range(RT_BITS)), label=f"bit 4 first, bit 0 {ns} late",
-                           varied=True)]
+            slots = tuple(k * skew / (RT_BITS - 1) for k in range(RT_BITS))
+            bits = rising or falling
+            steps += [ripple(b, slots, bits), ripple(b, slots[::-1], bits)]
     return steps
 
 
@@ -232,6 +250,68 @@ def unit_id(kind: str, mode: str, corner_id: str) -> str:
     return f"tr-{kind}-{mode}_{corner_id}"
 
 
+def plan(pdk, digest: str, refs: dict, stage: Path | None = None) -> dict:
+    """Compose the expected units independently of units.json, optionally writing their inputs."""
+    tb = tb_mod.load(c.SIM / EXPERIMENT / "testbench")
+    source = tb.captured_netlist().decode()
+    files = {str(path): path.name for path in (tb.netlist, *tb.subckts)}
+    hashes = {}
+    for path, data in zip(tb.subckts, tb.captured_subckts(), strict=True):
+        hashes[path.name] = hashlib.sha256(data).hexdigest()
+        if stage is not None:
+            (stage / path.name).write_bytes(data)
+    units, variants_by_name = {}, {}
+    for point in c.points():
+        ref = refs[point.corner.name]
+        params = {"rtrim": ref["code"]}
+        # pairs and edges alternate so every fleet shard gets the same mix of long and short decks
+        for mode in MODES:
+            for kind in KINDS:
+                mine = f"tr_{kind}_{mode}_c{ref['code']}.spice"
+                if mine not in variants_by_name:
+                    steps = STEPS[kind](ref["code"])
+                    walk = fragment(source, mode, steps).encode()
+                    hashes[mine] = hashlib.sha256(walk).hexdigest()
+                    if stage is not None:
+                        (stage / mine).write_bytes(walk)
+                    variants_by_name[mine] = bench(tb, mode, steps)
+                variant = variants_by_name[mine]
+                name = unit_id(kind, mode, point.corner_id)
+                deck, included = batch.relocate(batch.with_scalars(runner.compose_deck(
+                    dataclasses.replace(variant, params={**variant.params, **params}), pdk, point, num_threads=1),
+                    variant.measure), pdk, files)
+                if deck.count(f'"{FRAGMENT}"') != 1:
+                    raise SystemExit("the composed deck no longer includes the bench fragment as expected")
+                deck = deck.replace(f'"{FRAGMENT}"', f'"{mine}"')
+                if stage is not None:
+                    (stage / f"{name}.spice").write_text(deck)
+                included = [mine if x == FRAGMENT else x for x in included]
+                units[name] = {"point": point.as_dict(), "params": params, "kind": kind, "mode": mode,
+                               "source_sha256": digest, "source_unit": f"bias-gen-op_{ref['source']}",
+                               "deck_sha256": hashlib.sha256(deck.encode()).hexdigest(),
+                               "includes": {x: hashes[x] for x in included}}
+                r10.check_calibration(name, units[name], digest, refs, deck=deck)
+    return units
+
+
+def expected_units(stamp: str) -> tuple[str, dict]:
+    """Rebuild the receipt keys offline. Relocation removes the local PDK path."""
+    digest, refs = r10.calibration(stamp)
+    config = c.read_json(c.SIM / "pdk.json")
+    pdk = c.pdk_mod.Pdk(config["name"], Path("/pinned") / c.PDK_VARIANT, c.PDK_VARIANT, "pinned",
+                        config["model_lib"], config["design_include"], sources_snapshot=toolchain.load_pins()["pdk_version"])
+    return digest, plan(pdk, digest, refs)
+
+
+def check_inputs(uid: str, meta: dict, expected: dict) -> None:
+    """The deck selects the live current and the walk. Neither can be relabelled."""
+    if uid not in expected:
+        raise ValueError("unexpected transition unit ID")
+    for key, value in expected[uid].items():
+        if meta.get(key) != value:
+            raise ValueError(f"{key} differs from the calibrated transition plan")
+
+
 def stage() -> None:
     pdk = c.staging_pdk()
     models = batch.request_models(pdk)
@@ -239,38 +319,8 @@ def stage() -> None:
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
-    tb = tb_mod.load(c.SIM / EXPERIMENT / "testbench")
-    files = {}
-    for path, data in zip((tb.netlist, *tb.subckts), (tb.captured_netlist(), *tb.captured_subckts()), strict=True):
-        (STAGE / path.name).write_bytes(data)
-        files[str(path)] = path.name
-    source = (STAGE / FRAGMENT).read_text()
-    units, decks = {}, []
-    for point in c.points():
-        ref = refs[point.corner.name]
-        params = {"rtrim": ref["code"]}
-        # pairs and edges alternate so every fleet shard gets the same mix of long and short decks
-        for mode in MODES:
-            for kind in KINDS:
-                steps = STEPS[kind](ref["code"])
-                mine = f"tr_{kind}_{mode}_c{ref['code']}.spice"
-                (STAGE / mine).write_text(fragment(source, mode, steps))
-                variant = bench(tb, mode, steps)
-                name = unit_id(kind, mode, point.corner_id)
-                deck, included = batch.relocate(batch.with_scalars(runner.compose_deck(
-                    dataclasses.replace(variant, params={**variant.params, **params}), pdk, point, num_threads=1),
-                    variant.measure), pdk, files)
-                if deck.count(f'"{FRAGMENT}"') != 1:
-                    raise SystemExit("the composed deck no longer includes the bench fragment as expected")
-                (STAGE / f"{name}.spice").write_text(deck.replace(f'"{FRAGMENT}"', f'"{mine}"'))
-                included = [mine if x == FRAGMENT else x for x in included]
-                units[name] = {"point": point.as_dict(), "params": params, "kind": kind, "mode": mode,
-                               "source_sha256": digest, "source_unit": f"bias-gen-op_{ref['source']}",
-                               "deck_sha256": c.file_sha256(STAGE / f"{name}.spice"),
-                               "includes": {x: c.file_sha256(STAGE / x) for x in included}}
-                r10.check_calibration(name, units[name], digest, refs, STAGE)
-                decks.append({"id": name, "deck": f"stage/{name}.spice", "outputs": OUTPUTS, "timeout_s": UNIT_TIMEOUT_S})
-    (STAGE / FRAGMENT).unlink()
+    units = plan(pdk, digest, refs, STAGE)
+    decks = [{"id": name, "deck": f"stage/{name}.spice", "outputs": OUTPUTS, "timeout_s": UNIT_TIMEOUT_S} for name in units]
     request = {"backend": "batch", "models": models, "decks": decks,
                "options": {"timeout_s": UNIT_TIMEOUT_S, "max_workers": c.POOL, "require_pdk_match": True},
                "batch": {"job_timeout_s": c.JOB_TIMEOUT_S}}
@@ -302,7 +352,10 @@ def table(text: str, rows: int) -> list[dict]:
                 raise ValueError("a table row is not five finite values")
             if MISSING in cells:
                 raise ValueError(f"step {len(out)} has a measurement that did not run")
-            out.append(dict(zip(COLUMNS, cells, strict=True)))
+            row = dict(zip(COLUMNS, cells, strict=True))
+            if row["settled_a"] <= 0:
+                raise ValueError(f"step {len(out)} needs a positive settled_a")
+            out.append(row)
     if len(out) != rows:
         raise ValueError(f"{len(out)} table rows for {rows} steps")
     return out
@@ -315,6 +368,8 @@ def scalars(text: str, steps: list[Step]) -> dict:
         raise ValueError(why_not)
     if m["transient_end"] < (COMMIT_US + SEGMENT_US * len(steps)) * 1e-6 - 1e-12:
         raise ValueError("transient stopped short")
+    if m["f0_early"] <= 0:
+        raise ValueError("the reset current f0_early must be positive")
     if m["rtpre"] > 1e-6 or abs(m["f0"] / m["f0_early"] - 1) > 1e-4:
         raise ValueError("the reset state had not settled at code 0 before the first commit")
     return m
@@ -326,44 +381,66 @@ def overshoot(row: dict, start_a: float) -> tuple[float, float]:
             (min(start_a, row["settled_a"]) - row["min_a"]) / row["settled_a"])
 
 
-def derive(meta: dict, outputs: dict[str, str]) -> dict:
+def derive(meta: dict, outputs: dict[str, str], *, legacy_slots: bool = False) -> dict:
     """What the record reports of one unit, from its two output texts."""
     steps = STEPS[meta["kind"]](meta["params"]["rtrim"])
+    if legacy_slots:
+        # Only for comparing the original archive's summaries. Its renderer
+        # treated even the unused slots as edges, with the same PWL sources.
+        steps = [ripple(s.code, s.delays_s, range(RT_BITS)) if s.ripple_bits else s for s in steps]
     m = scalars(outputs[batch.SCALARS], steps)
     rows = table(outputs[TABLE], len(steps))
     start = [m["f0"], *(row["settled_a"] for row in rows)]
     arrivals: dict[int, list[float]] = {}
     for step, row in zip(steps, rows, strict=True):
+        # wrdata subtracts the segment boundary, even if the first slots were idle.
+        # In the report both the crossing and the last edge are relative to the first edge.
+        row["settle_s"] -= step.first_edge_s
+        row["last_edge_s"] = step.last_edge_s - step.first_edge_s
         arrivals.setdefault(step.code, []).append(row["settled_a"])
     least, where = r10.margin(m)
     return {"f0_a": m["f0"], "extrema": {n: m[n] for n in EXTREMA}, "d10_margin_v": least, "d10_margin_at": where,
             "d10_misses": r10.misses(m),
             # the same code reached from every other one: how much the settled value depends on where it came from
             "arrival_spread": max(max(v) / min(v) - 1 for v in arrivals.values()),
-            "steps": [{"from": a, "to": b, "label": step.label, "varied": step.varied, "last_edge_s": step.last_edge_s, **row,
+            "steps": [{"from": a, "to": b, "label": step.label, "varied": step.varied, **row,
                        "over": over, "under": under}
                       for (a, b), step, row, begin in zip(transitions(steps), steps, rows, start)
                       for over, under in [overshoot(row, begin)]]}
 
 
-def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
+def read_unit(uid: str, meta: dict, found: dict, stamp: str, expected: dict) -> dict:
     """The derived results and execution of one verified fleet unit, or ``ValueError``."""
+    check_inputs(uid, meta, expected)
     data = c.verified_check_outputs(uid, meta, found, stamp, BUILD, OUTPUTS)
     execution = c.execution_evidence(uid, found, BUILD, data)
+    if issue := c.archived_execution_issue(uid, {**meta, "execution": execution}, stamp, OUTPUTS):
+        raise ValueError(issue)
     return {"results": derive(meta, execution["outputs"]), "execution": execution}
 
 
 def recheck(path: Path) -> list[str]:
-    """Problems with a committed record's counted units, from its archived receipts and outputs alone."""
+    """Match archived executions to the calibrated plan and reproduce the summaries as filed."""
     record = json.loads(path.read_text())
+    stamp = record.get("stamp_sha256")
+    try:
+        digest, expected = expected_units(stamp)
+    except (ValueError, OSError, SystemExit) as exc:
+        return [f"cannot verify calibration: {exc}"]
+    if record.get("source_record") != r10.SOURCE.name or record.get("source_sha256") != digest:
+        return ["the record does not match the calibration source"]
+    if record.get("pdk_variant") != c.PDK_VARIANT:
+        return [f"expected {c.PDK_VARIANT} as the recorded PDK variant"]
+    legacy = record.get("record_id") == SLOT_TIMED_RECORD
     problems = []
     for uid, unit in record["units"].items():
         if unit.get("status") != "pass":
             continue
-        issue = c.archived_execution_issue(uid, unit, record.get("stamp_sha256"), OUTPUTS)
+        issue = c.archived_execution_issue(uid, unit, stamp, OUTPUTS)
         if not issue:
             try:
-                if summary(derive(unit, unit["execution"]["outputs"])) != unit["summary"]:
+                check_inputs(uid, unit, expected)
+                if summary(derive(unit, unit["execution"]["outputs"], legacy_slots=legacy)) != unit["summary"]:
                     issue = "the archived outputs do not give the recorded summary"
             except (ValueError, KeyError, TypeError) as exc:
                 issue = f"{type(exc).__name__}: {exc}"
@@ -569,8 +646,8 @@ def point_lines(good: dict) -> list[str]:
 
 def record_text(record_id: str, units: dict, git: dict, stamp: str, digest: str, jobs: list[str], note: str | None) -> str:
     good = {u: v for u, v in units.items() if v["status"] == "pass"}
-    inputs = {n: d for v in units.values() for n, d in v["includes"].items() if not n.startswith("tr_")}
-    walks = len({n for v in units.values() for n in v["includes"] if n.startswith("tr_")})
+    inputs = {n: d for v in good.values() for n, d in v["includes"].items() if not n.startswith("tr_")}
+    walks = len({n for v in good.values() for n in v["includes"] if n.startswith("tr_")})
     lines = [
         f"# Bias generator -- every reference-code transition in both modes ({record_id})", "",
         "- **Issue**: #155. **Evidence class**: schematic; reference current and shunt terminals only, not the MDI; scores no spec row.",
@@ -586,8 +663,9 @@ def record_text(record_id: str, units: dict, git: dict, stamp: str, digest: str,
         "## The bench", "",
         f"The start-up bench's circuit and loads. The supply ramps in 10 us with every code bit low and the speed mode held from the ramp "
         f"(the mode pin low for 100BASE-TX, following the supply for 10BASE-T). The first commit is at {COMMIT_US} us and a further "
-        f"transition follows every {SEGMENT_US} us. Each is timed from its commit edge to the last entry into +/-1 % of the live output's "
-        f"value {SETTLED_US} us after it. The `pairs` walk takes each of the 992 ordered pairs of codes once, every bit switching together "
+        f"transition follows every {SEGMENT_US} us. The raw table times from the segment start. We report time from the first changing "
+        f"bit's edge to the last entry into +/-1 % of the live output's value {SETTLED_US} us into the segment. The `pairs` walk "
+        f"takes each of the 992 ordered pairs of codes once, every bit switching together "
         f"on a 1 ps edge from an ideal source. The `edges` walk repeats {len(VARIED)} pairs with slower edges and with skewed bits.", ""]
     for mode, name in (("100", "100BASE-TX (iref100)"), ("10", "10BASE-T (iref10)")):
         lines += [f"## {name}: every pair of codes", "", *pairs_lines(good, mode), ""]
@@ -615,11 +693,10 @@ def collect(note: str | None = None) -> int:
     found = c.read_json(BUILD / "report.json")
     units = json.loads((BUILD / "units.json").read_text())
     stamp = c.followup_stamp(BUILD / REQUEST)
-    digest, refs = r10.calibration(stamp)
+    digest, expected = expected_units(stamp)
     for uid, meta in units.items():
         try:
-            r10.check_calibration(uid, meta, digest, refs, STAGE)
-            meta.update(status="pass", **read_unit(uid, meta, found, stamp))
+            meta.update(status="pass", **read_unit(uid, meta, found, stamp, expected))
             meta["summary"] = summary(meta["results"])
         except (ValueError, KeyError, TypeError, OSError) as exc:
             meta.update(status=f"rejected: {type(exc).__name__}: {exc}")

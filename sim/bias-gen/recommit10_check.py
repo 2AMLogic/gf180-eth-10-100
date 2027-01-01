@@ -88,10 +88,11 @@ def calibration(stamp: str) -> tuple[str, dict]:
     return digest, refs
 
 
-def check_calibration(uid: str, meta: dict, digest: str, refs: dict, stage: Path | None = None) -> None:
+def check_calibration(uid: str, meta: dict, digest: str, refs: dict, *, deck: str | None = None) -> None:
     """Bind the first commit in the actual deck to the source of the shunt measurement."""
     ref = refs[meta["point"]["corner"]]
-    deck = ((stage or STAGE) / f"{uid}.spice").read_text()
+    if deck is None:
+        deck = (STAGE / f"{uid}.spice").read_text()
     if (meta.get("source_sha256") != digest or meta.get("source_unit") != f"bias-gen-op_{ref['source']}"
             or meta["params"]["rtrim"] != ref["code"]
             or re.findall(r"(?im)^\.param rtrim=(.*)$", deck) != [str(ref["code"])]

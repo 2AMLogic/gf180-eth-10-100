@@ -94,17 +94,23 @@ screen, and −0.14 V with the resistor
 drawn under Dualgate in layout, because its terminals reach the 3.63 V port
 level and 3.75 V on an 18 → 31 step
 ([6 V-area record](../../sim/bias-gen/records/20261231-124000-9c7f88c-gate-resistor-6v-area-debug.md)).
-The junction screen has been checked only for the transitions listed in that
-record (18 → 0, 31 → 0, 0 → 31 and 18 → 31 at `tt` / 27 °C / 3.63 V; 18 → 0 at
-`ff` / −40 °C / 3.63 V), with all bits switched together. The
+That record checked the junction screen with all bits switched together on
+18 → 0, 31 → 0, 0 → 31 and 18 → 31 at `tt` / 27 °C / 3.63 V and on 18 → 0 at
+`ff` / −40 °C / 3.63 V. The
 [transition record](../../sim/bias-gen/records/20270101-092744-b0ed219-transition-summary.md)
 has since taken all 992 ordered pairs of codes over M81 on a 1 ps edge. At 25
 of the 27 points at 3.63 V, recommits from 24, 25, 26 or 28 to 0 take a shunt
 drain or source to between −0.300 and −0.320 V. No transition does at 3.30 V
 (lowest −0.286 V) or 2.97 V (−0.252 V), and no first commit from reset does.
+
 On 28 → 0 a 1 ns edge still misses at 16 points and a 10 ns edge reaches
-−0.180 V. Bits skewed by 10 ns or more avoid the miss on that step but bring
-31 → 0 to −0.267 V. So the gate resistor as sized does not hold the screen for
+−0.180 V. With 1 ps edges, the [corrected ripple results][skew-correction]
+cover bits 2 → 3 → 4 and 4 → 3 → 2 at equal spacing. A total skew of 0.5 ns
+misses at 20 and 19 points respectively. Neither order misses at 5 or 50 ns.
+These results establish no safe skew threshold. A local debug replay at 10 ns total
+skew missed when bits 3 and 4 fell together. Grouped and uneven releases
+remain open over M81. On 31 → 0 the ripple from bit 0 to bit 4 over 10 ns
+reaches −0.267 V. The gate resistor as sized does not hold the screen for
 every permitted transition at the maximum supply. Junction current and
 duration are not recorded. Whether the answer is an edge-rate requirement on
 the driver, a larger gate resistor or a junction-current qualification is
@@ -224,11 +230,13 @@ codes over M81, with all bits together on a 1 ps edge. The longest time into
 ±1 % is 0.4810 µs (0 to 31 in 100BASE-TX at `ss` / 125 °C / 2.97 V). The first
 commit from reset takes at most 0.4207 µs in 100BASE-TX and 0.3867 µs in
 10BASE-T. Steps that move the shunts in opposite directions are not slower:
-15 to 16 and back settle within 0.1010 µs. On four pairs run both ways with
-slower edges and skewed bits, edges and skews up to 10 ns give at most
-0.4972 µs from the first bit's edge and a 100 ns skew 0.5401 µs. Slower edges
-and skew on the other pairs are argued from those, not measured. The benches
-time the current only, not the first emission against the commit time.
+15 to 16 and back settle within 0.1010 µs. The [corrected skew tables][skew-correction]
+time both directions of 0 ↔ 31, 15 ↔ 16 and 10 ↔ 21 at 1, 10 and 100 ns
+of skew and 0 ↔ 28 at 0.5, 5 and 50 ns. From the first changing bit's edge,
+the longest measured times are 0.4972 µs for edges and skews through 10 ns,
+0.4575 µs at 50 ns and 0.5401 µs at 100 ns. The other 984 ordered pairs
+have only simultaneous 1 ps measurements. The benches time the current
+only. The wait to first emission remains open.
 
 A later speed change activates the parked TX current mirror even when the
 committed reference code and both amplitude codes stay fixed. The speed
@@ -399,8 +407,9 @@ reference code is simply re-measured after it.
   within the D10 screen over the whole waveform (smallest margin 0.2139 V).
 - Every reference-code transition is timed over M81 in both modes
   ([summary](../../sim/bias-gen/records/20270101-092744-b0ed219-transition-summary.md),
-  [record](../../sim/bias-gen/records/20270101-092425-b0ed219-transitions.md)):
-  324 of 324 fleet units verified. With all bits together the reference
+  [record](../../sim/bias-gen/records/20270101-092425-b0ed219-transitions.md),
+  [skew correction][skew-correction]).
+  All 324 fleet units verified. With all bits together the reference
   current is inside ±1 % within 0.4810 µs for the first commit from reset and
   all 992 recommits, and goes at most 2.8 % beyond its start and settled
   values. Gate and drain-source terminals of the shunts keep at least 2.139 V
@@ -422,3 +431,4 @@ reference code is simply re-measured after it.
 [held-code-record]: ../../sim/bias-gen/records/20261231-082830-7f80942.md
 [trim-record]: ../../sim/bias-gen/records/20261229-084701-0b8c5d8.md
 [shunt-record]: ../../sim/bias-gen/records/20261230-044700-b4e1d60-rtrim-shunts.md
+[skew-correction]: ../../sim/bias-gen/records/20270101-092425-b0ed219-transitions-corrected.md

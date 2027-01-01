@@ -207,13 +207,19 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   and then steps the code every 5 us. Two walks run per mode and M81 point,
   324 units in all. `pairs` takes each of the 992 ordered pairs of codes once,
   all bits together on a 1 ps edge. `edges` repeats four pairs with 1 ns and
-  10 ns edges and with the bits skewed by 1, 10 and 100 ns. Each transition
-  gets a row in the unit's `transitions.txt`: time from the commit edge to the
+  10 ns edges. Actual skews are 1, 10 and 100 ns on 0 ↔ 31, 15 ↔ 16 and
+  10 ↔ 21, and 0.5, 5 and 50 ns on 0 ↔ 28, where only bits 2 to 4 switch.
+  Each row of `transitions.txt` gives the time from the segment start to the
   last entry into +/-1 % of the settled current, that current, the current's
   maximum and minimum, and the lowest voltage on any shunt's drain or source.
+  The report measures settling from the first and last switching edges
+  ([correction to the original tables](bias-gen/records/20270101-092425-b0ed219-transitions-corrected.md)).
   The record adds the shunts' signed extrema over each whole waveform. It has
   `stage`, `submit [--resume]`, `collect [--note TEXT]`, `recheck
   <record.json>` and `local <unit-id>` for one debug unit on this host.
+  Collection and replay rebuild the expected decks and walks from the
+  committed bench, PDK pins and calibration. Replay checks each summary
+  as originally filed, including the segment timing in the first archive.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the
