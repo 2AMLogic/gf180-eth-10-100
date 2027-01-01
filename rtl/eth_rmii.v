@@ -897,7 +897,10 @@ module eth_rmii_fifo #(
   // first (issue #166): full is a distance of DEPTH, which in Gray code is
   // the other pointer with its top two bits inverted.
   localparam [AW:0] FULL_GRAY = CAPACITY | (CAPACITY >> 1);
-  assign full  = ((wgray ^ rgray_s2) == FULL_GRAY);
+  // When wseen is low the same reset edge cleared wbin and wgray. The
+  // FIFO cannot be full then. Qualify the comparison once instead of
+  // masking every synchronized bit on the RAM and pointer enable paths.
+  assign full  = wseen && ((wgray ^ rgray_s2_q) == FULL_GRAY);
   // Sized to the pointers, so the distance wraps with them.
   localparam [AW:0] CROWDED_ABOVE = DEPTH - 3;
   wire [AW:0] wr_count = wbin - bin_of(rgray_s2);
@@ -928,8 +931,8 @@ module eth_rmii_fifo #(
   // each lap. This avoids a shared full-to-RAM write-enable path.
   generate for (addr = 0; addr < DEPTH; addr = addr+1) begin : ram_write
     localparam [AW:0] ROW = addr;
-    wire blocked = wbin[AW] ? (rgray_s2 == gray_of(ROW))
-                            : (rgray_s2 == gray_of(ROW ^ CAPACITY));
+    wire blocked = wseen && (rgray_s2_q == (wbin[AW] ? gray_of(ROW)
+                                                    : gray_of(ROW ^ CAPACITY)));
     always @(posedge wclk)
       if (wrst_n && push && (wbin[AW-1:0] == ROW[AW-1:0]) && !blocked)
         mem[addr] <= din;

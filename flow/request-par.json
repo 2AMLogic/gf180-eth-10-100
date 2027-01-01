@@ -5,7 +5,7 @@
   "hdl_toplevel": "eth_10_100_top",
   "pdk": {
     "cell_library": "gf180mcu_fd_sc_mcu9t5v0",
-    "corner": "tt_025C_3v30",
+    "corner": "ss_125C_3v00",
     "sweep_corners": [
       "tt_025C_3v30",
       "ff_n40C_3v60",
@@ -14,9 +14,22 @@
       "ss_125C_3v00"
     ]
   },
+  "library": {
+    "dont_use": [
+      "gf180mcu_fd_sc_mcu9t5v0__buf_20",
+      "gf180mcu_fd_sc_mcu9t5v0__clkbuf_20",
+      "gf180mcu_fd_sc_mcu9t5v0__dlyc_*",
+      "gf180mcu_fd_sc_mcu9t5v0__dlyd_*"
+    ],
+    "wire_rc": {
+      "resistance_ohm_per_um": 0.32,
+      "capacitance_pf_per_um": 0.00021
+    },
+    "cts_buffer": "gf180mcu_fd_sc_mcu9t5v0__buf_12"
+  },
   "floorplan": {
     "method": "utilization",
-    "utilization_pct": 35,
+    "utilization_pct": 50,
     "aspect_ratio": 1,
     "core_margin_um": 4,
     "site": "GF018hv5v_green_sc9"
@@ -66,6 +79,8 @@
     ]
   },
   "constraints": {
+    "setup_margin_ns": 0.6,
+    "hold_margin_ns": 0.35,
     "clocks": [
       {
         "port": "ref_clk",
@@ -133,5 +148,6 @@
   },
   "seed": 1,
   "target_stage": "route",
-  "portable_paths": true
+  "portable_paths": true,
+  "placement_density": 0.73
 }

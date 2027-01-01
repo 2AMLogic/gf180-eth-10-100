@@ -89,7 +89,7 @@ def test_the_request_matches_the_committed_rtl_and_the_flow_readme():
     assert Path(doc["netlist"]).name.startswith("eth_10_100_top_")
     rtl = (REPO_ROOT / "rtl" / "eth_10_100_top.v").read_text()
     assert re.search(rf"^module {doc['hdl_toplevel']} #?\(", rtl, re.M)
-    assert doc["pdk"] == {"cell_library": "gf180mcu_fd_sc_mcu9t5v0", "corner": "tt_025C_3v30",
+    assert doc["pdk"] == {"cell_library": "gf180mcu_fd_sc_mcu9t5v0", "corner": "ss_125C_3v00",
                           "sweep_corners": list(vr.CORNERS_3V3)}
     # Every clock the top takes, at its period, each asynchronous to the
     # others (rtl/eth_10_100_top.v's header); the MDC at its fastest.
@@ -138,7 +138,8 @@ def test_the_netlist_is_the_one_the_synthesis_request_writes():
     assert directory.startswith(".klt/synthesize/") and ".." not in directory
     assert starter["netlist"] == f"{directory}/{starter['hdl_toplevel']}_synth.v"
     assert synthesis["pdk"]["cell_library"] == starter["pdk"]["cell_library"]
-    assert synthesis["pdk"]["corner"] == starter["pdk"]["corner"]
+    assert synthesis["pdk"]["corner"] == "tt_025C_3v30"
+    assert starter["pdk"]["corner"] == "ss_125C_3v00"
     assert all((FLOW / source).is_file() for source in synthesis["sources"]), "a synthesis source is missing"
     assert (FLOW / synthesis["sources"][0]).name == f"{starter['hdl_toplevel']}.v"
 
@@ -191,8 +192,10 @@ def test_the_openrcx_request_extracts_the_spef_the_sta_requests_read():
     doc = vr.load(FLOW / "request-openrcx.json")
     assert doc["schema"] == "klt.extract.request/1" and doc["engine"] == "openrcx"
     assert doc["file"] == route_artifact(".def")
-    assert set(doc["corners"]) == {"nom", "max"}
-    for corner in doc["corners"].values():
+    assert set(doc["corners"]) == {"nom", "max", "min"}
+    for name, corner in doc["corners"].items():
+        assert corner["tech_lef"].endswith(f"__{name}.tlef")
+        assert corner["rules"].endswith(f".{name}")
         assert set(corner) == {"tech_lef", "rules"}
         assert "gf180mcuD" in corner["tech_lef"] and f"rules.openrcx.gf180mcuD" in corner["rules"]
     assert all(f"{committed()['pdk']['cell_library']}" in lef for lef in doc["lefs"])
@@ -201,6 +204,13 @@ def test_the_openrcx_request_extracts_the_spef_the_sta_requests_read():
         sta = vr.load(FLOW / f"request-sta-postroute-{clock}.json")
         assert sta["spef"] == f".klt/openrcx/{stem}.max.spef"
         assert sta["def"] == doc["file"]
+
+
+def test_postroute_sta_reports_both_checks_on_every_constrained_rmii_port():
+    constraints = vr.load(FLOW / "request-sta-postroute-ref-clk.json")["constraints"]
+    ports = set(constraints["input_delays"]) | set(constraints["output_delays"])
+    assert len(ports) == 7
+    assert set(constraints["report_ports"]) == ports
 
 
 @pytest.mark.parametrize("clock", ["ref-clk", "line-clk", "ten-clk", "mdc"])

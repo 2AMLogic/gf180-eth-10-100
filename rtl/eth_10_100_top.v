@@ -511,10 +511,11 @@ module eth_10_100_top #(
   wire [1:0] rxd_q;
   wire       crs_dv_q, rx_er_q;
 `ifdef GF180_RMII_OUTPUT_DELAY
-  gf180mcu_fd_sc_mcu9t5v0__dlyd_4 u_rxd0_delay (.I(rxd_q[0]), .Z(rxd[0]));
-  gf180mcu_fd_sc_mcu9t5v0__dlyd_4 u_rxd1_delay (.I(rxd_q[1]), .Z(rxd[1]));
-  gf180mcu_fd_sc_mcu9t5v0__dlyd_4 u_crs_delay  (.I(crs_dv_q), .Z(crs_dv));
-  gf180mcu_fd_sc_mcu9t5v0__dlyd_4 u_err_delay  (.I(rx_er_q),  .Z(rx_er));
+  // Clock insertion delay also counts toward the 14 ns upper bound.
+  gf180mcu_fd_sc_mcu9t5v0__dlyc_4 u_rxd0_delay (.I(rxd_q[0]), .Z(rxd[0]));
+  gf180mcu_fd_sc_mcu9t5v0__dlyc_4 u_rxd1_delay (.I(rxd_q[1]), .Z(rxd[1]));
+  gf180mcu_fd_sc_mcu9t5v0__dlyc_4 u_crs_delay  (.I(crs_dv_q), .Z(crs_dv));
+  gf180mcu_fd_sc_mcu9t5v0__dlyc_4 u_err_delay  (.I(rx_er_q),  .Z(rx_er));
 `else
   // Functional RTL without the standard-cell library.
   assign {rxd, crs_dv, rx_er} = {rxd_q, crs_dv_q, rx_er_q};

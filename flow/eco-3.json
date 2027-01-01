@@ -1,0 +1,8 @@
+{
+  "def": ".klt/pre-eco-3/eth_10_100_top.def",
+  "guides": ".klt/pre-eco-3/eth_10_100_top_route.guide",
+  "spef": ".klt/openrcx/eth_10_100_top.max.spef",
+  "edits": [
+    {"op": "resize", "instance": "u_cdr/receiver/_1408_", "cell": "gf180mcu_fd_sc_mcu9t5v0__aoi221_1"}
+  ]
+}

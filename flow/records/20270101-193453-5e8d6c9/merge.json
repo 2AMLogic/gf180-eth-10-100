@@ -1,0 +1,165 @@
+{
+  "schema_version": 1,
+  "status": "ok",
+  "hdl_toplevel": "eth_10_100_top",
+  "stage_reached": "merge",
+  "power": {
+    "evidence": "def",
+    "pdn": true,
+    "power_net": "VDD",
+    "ground_net": "VSS",
+    "tapcell_master": "gf180mcu_fd_sc_mcu9t5v0__filltie",
+    "tapless": false,
+    "endcap_master": "gf180mcu_fd_sc_mcu9t5v0__endcap",
+    "straps": [
+      {
+        "layer": "Metal5"
+      },
+      {
+        "layer": "Metal4"
+      }
+    ],
+    "placed": {
+      "evidence": "def",
+      "def_path": {
+        "path": "flow/.klt/place-and-route/eth_10_100_top.def",
+        "scope": "repo"
+      },
+      "unavailable_reason": null,
+      "status": "complete",
+      "missing": [],
+      "components": 34126,
+      "tapcells": 4930,
+      "endcaps": 336,
+      "fillers": 17451,
+      "special_nets": [
+        {
+          "name": "VDD",
+          "use": "POWER",
+          "followpin_segments": 84,
+          "stripe_segments": 4987,
+          "other_segments": 0,
+          "stripe_layers": [
+            "Metal5",
+            "Metal4",
+            "Metal3",
+            "Metal2",
+            "Metal1"
+          ],
+          "vias": 4959
+        },
+        {
+          "name": "VSS",
+          "use": "GROUND",
+          "followpin_segments": 85,
+          "stripe_segments": 5044,
+          "other_segments": 0,
+          "stripe_layers": [
+            "Metal5",
+            "Metal4",
+            "Metal3",
+            "Metal2",
+            "Metal1"
+          ],
+          "vias": 5016
+        }
+      ],
+      "tapcells_in_blockage": 0,
+      "endcaps_in_blockage": 0
+    }
+  },
+  "from_def": {
+    "def_path": {
+      "path": "flow/.klt/place-and-route/eth_10_100_top.def",
+      "scope": "repo"
+    },
+    "def_content_hash": "sha256:4b42cc2ba78c27a92d0a3933f99db6b4b637763f99c24ed032e3283d6f91219a",
+    "tech_lef": "$PDK_ROOT/ciel/gf180mcu/versions/f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu9t5v0/techlef/gf180mcu_fd_sc_mcu9t5v0__nom.tlef",
+    "cell_lef": "$PDK_ROOT/ciel/gf180mcu/versions/f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu9t5v0/lef/gf180mcu_fd_sc_mcu9t5v0.lef",
+    "cell_gds": "$PDK_ROOT/ciel/gf180mcu/versions/f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu9t5v0/gds/gf180mcu_fd_sc_mcu9t5v0.gds",
+    "macro_lefs": [],
+    "macro_gds": []
+  },
+  "def_path": {
+    "path": "flow/.klt/place-and-route/eth_10_100_top.def",
+    "scope": "repo"
+  },
+  "gds_path": {
+    "path": "flow/.klt/place-and-route/eth_10_100_top_from_def.gds",
+    "scope": "repo"
+  },
+  "gds_dbu_um": 0.001,
+  "layer_map": {
+    "path": "$PDK_ROOT/ciel/gf180mcu/versions/f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7/gf180mcuD/libs.tech/klayout/tech/gf180mcu.map",
+    "resolution": "family"
+  },
+  "def_net_names": {
+    "single_pin_markers": 74,
+    "unresolved_single_pin_nets": []
+  },
+  "min_area_repair": {
+    "status": "skipped",
+    "reason": "the curated deck for PDK variant 'gf180mcuD' carries no plain minimum-area rule on any routed-net layer",
+    "patches": 0,
+    "repaired": 0,
+    "remaining": 0,
+    "rules": [],
+    "unrepaired": []
+  },
+  "via_pad_trim": {
+    "status": "skipped",
+    "reason": "PDK family of 'gf180mcuD' is not ASAP7; no-op",
+    "cells_touched": 0,
+    "pads_trimmed": 0,
+    "pads_shrunk": 0,
+    "pads_left": 0,
+    "layers": [],
+    "tip_check": {
+      "status": "skipped",
+      "reason": "PDK family of 'gf180mcuD' is not ASAP7; no-op",
+      "violations": 0,
+      "via_pad_violations": 0,
+      "router_fill_violations": 0,
+      "rules": [],
+      "router_fill_scan": null
+    }
+  },
+  "power_stack_repair": {
+    "status": "skipped",
+    "reason": "PDK family of 'gf180mcuD' is not ASAP7; no-op",
+    "patches": 0,
+    "v4_m4_enclosure": {
+      "targets": 0,
+      "repaired": 0,
+      "left": 0
+    },
+    "v4_m5_enclosure": {
+      "targets": 0,
+      "repaired": 0,
+      "left": 0
+    },
+    "m3_stub_spacing": {
+      "targets": 0,
+      "repaired": 0,
+      "left": 0
+    }
+  },
+  "m4_grid_repair": {
+    "status": "skipped",
+    "reason": "PDK family of 'gf180mcuD' is not ASAP7; no-op",
+    "patches": 0,
+    "targets": 0,
+    "repaired": 0,
+    "left": 0
+  },
+  "pin_conductor": {
+    "status": "unchanged",
+    "layers": []
+  },
+  "gds_view_rounding": {
+    "status": "exact",
+    "grid_um": 0.0005,
+    "views": []
+  },
+  "warnings": []
+}

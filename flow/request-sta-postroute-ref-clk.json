@@ -12,6 +12,7 @@
     "clock_port": "ref_clk",
     "clock_period_ns": 20.0,
     "propagated_clock": true,
+    "report_ports": ["txd[0]", "txd[1]", "tx_en", "rxd[0]", "rxd[1]", "crs_dv", "rx_er"],
     "input_delays": {
       "txd[0]": {
         "min_ns": 2.0,

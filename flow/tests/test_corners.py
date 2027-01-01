@@ -144,7 +144,7 @@ def test_the_starters_1v80_corner_fails_the_corner_test(tmp_path, capsys):
     """The starter as the scaffold left it -- ``tt_025C_1v80`` -- is
     refused by the offline validator and by its command line (exit 1)."""
     doc = vr.load(REQUEST_PAR)
-    assert doc["pdk"]["corner"] == "tt_025C_3v30" and doc["pdk"]["cell_library"] == vr.LIBRARY_3V3
+    assert doc["pdk"]["corner"] == "ss_125C_3v00" and doc["pdk"]["cell_library"] == vr.LIBRARY_3V3
     doc["pdk"]["corner"] = "tt_025C_1v80"
     problems = vr.validate(doc, "request")
     assert refused("tt_025C_1v80", "request.pdk") in problems, problems
