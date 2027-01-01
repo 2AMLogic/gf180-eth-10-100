@@ -485,6 +485,20 @@ def test_a_sign_change_across_set_aside_samples_is_not_a_crossing():
     assert found["gap_brackets"] == [{"from_v": 0.49, "to_v": 0.52, "excluded_samples": 5}]
 
 
+def test_a_sweep_with_every_sample_set_aside_is_reported_as_such():
+    away = "\n".join(f"{i / 200} {-1 if i > 100 else 1} {i / 200} 0.9" for i in range(401))
+    found = eq_check.converged_evidence(away, 1.2, away)
+    assert len(found["excluded_vfb_v"]) == 401 and found["equilibria_v"] == [] and found["gap_brackets"] == []
+    assert found["vref_residual_v"] is None and found["held_max_abs_di_a"] is None and found["held_sign_differences"] == 0
+    point = {"corner_id": "tt_27c_3.30v", "corner_sections": ["typical"], "temp_c": 27.0, "vdd": 3.3}
+    units = {f"eq-{v}_tt_27c_3.30v": {"point": point, "variant": v, "status": "pass", "params": {}, "transient_ops": None,
+                                       "equilibria_v": [], "converged": found} for v in eq_check.VARIANTS}
+    text = "\n".join(eq_check.converged_lines(units))
+    assert text.count("| tt_27c_3.30v | unknown | 401 | no sample left | 0 | 0 | no verified held sweep |  |") == 2
+    assert "where both logs are available" in text and "no converged sample shows" not in text
+    assert "Not established: whether the samples away from the operating point's vref are a solver artefact" in text
+
+
 def test_solver_counts_need_both_logs():
     log = "Warning: source stepping failed\nNote: Transient op started\nNote: Transient op finished successfully\n"
     assert eq_check.solver_counts({"stdout.bin": "", "stderr.bin": log * 3}) == {"stepping_failures": 3, "transient_ops": 3}

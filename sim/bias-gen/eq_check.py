@@ -359,9 +359,10 @@ def converged_lines(units: dict) -> list[str]:
             cv = unit["converged"]
             against = (f"{1e9 * cv['held_max_abs_di_a']:.2f} | {cv['held_sign_differences']}" if cv.get("held_max_abs_di_a") is not None
                        else "no verified held sweep | ")
+            residual = "no sample left" if cv["vref_residual_v"] is None else f"{1e6 * cv['vref_residual_v']:.2f}"
             lines.append(
                 f"| {pid} | {stepping_count({'stepping_failures': unit['transient_ops']})} | {len(cv['excluded_vfb_v'])} | "
-                f"{1e6 * cv['vref_residual_v']:.2f} | {len(cv['equilibria_v'])} | {len(cv['gap_brackets'])} | {against} |")
+                f"{residual} | {len(cv['equilibria_v'])} | {len(cv['gap_brackets'])} | {against} |")
         lines.append("")
     lines += ["### `held`", "", "| point | transient ops | crossings | equilibrium, V |", "|---|---|---|---|"]
     for pid in points:
