@@ -88,7 +88,7 @@ WORDS_SHA256 = "081019b71befdb33bd852ea3350eb94f0710e0dd1cc92f248412bf39d179dab5
 #: Row 9 and row 14 peak windows at the MDI (sim/limits), proposed.
 WINDOW = {"100": (0.95, 1.05), "10": (2.2, 2.8)}
 #: The first record. Its 10BASE-TX decks are unchanged here; its 100BASE-TX decks sampled the MLT-3
-#: lobes at fixed times, the first + lobe a UI early, and are superseded.
+#: lobes at fixed times, the first + lobe 3 to 5 ns early, and are superseded.
 CARRIED = c.RECORDS / "20270101-223827-5c29a57-commit-tx.json"
 CARRIED_SHA256 = "b2ea82d9d0f0733d3e94368b5fc1b884d74cb2c35f7856faca416332f674a904"
 UI_NS = 8.0
@@ -472,8 +472,8 @@ def provenance(units: dict, git: dict) -> list[str]:
         L += [f"- **Carried forward**: {len(kept)} units whose decks and includes did not change, with their receipts, from "
               f"[{CARRIED.stem}]({CARRIED.with_suffix('.md').name}) (JSON SHA-256 `{CARRIED_SHA256}`; jobs {', '.join(jobs[False])})."]
     return [*L, f"- **Supersedes** the 100BASE-TX lobe readings of [{CARRIED.stem}]({CARRIED.with_suffix('.md').name}). That record sampled "
-            "the MLT-3 lobes at fixed times from the scheduled pattern: the first + lobe about 15 ns after its 50 % entry, in its "
-            "second UI, and the first − lobe 24 ns after its scheduled edge against 20 ns for the late one. Its statement that the plateau extrema "
+            "the MLT-3 lobes at fixed times from the scheduled pattern: the first + lobe 20 ns after its scheduled edge, short of "
+            "the section 2.4 point by the line delay, and the first − lobe 24 ns after its scheduled edge against 20 ns for the late one. Its statement that the plateau extrema "
             "bound the difference was wrong (they held only the largest magnitude), and its column \"First + lobe against its late "
             "value\" held the worse of both polarities. Here each MLT-3 lobe is read 2.5 UI after its own measured entering edge.", ""]
 
@@ -737,8 +737,9 @@ def restated(git: dict) -> str:
          "- Schematic evidence. No spec row scored.", "", "## What was wrong", "",
          "- **The 100BASE-TX lobes were not read at the spec section 2.4 point.** That point is 20 ns (2.5 UI) after the entering "
          "edge's 50 % crossing. The samples were at fixed times from the scheduled edge, 24 ns for the first − lobe and 20 ns for "
-         "the first +, late + and late − lobes, and the line follows its schedule by about 5 ns. The first + lobe was therefore read about "
-         "15 ns into its hold, in its second UI, and the first − lobe about 19 ns into its hold. The archive does not hold the 50 % crossings.",
+         "the first +, late + and late − lobes, and the line follows its schedule by the driver's and the magnetics' delay. The archive does not hold the 50 % crossings. Two local debug "
+         "runs of the corrected deck, which count nothing, put that delay at 5.2 ns (`ct-first-100-w250_ss_125c_2.97v`) and 3.0 ns "
+         "(`ct-first-100-w1000_ff_-40c_3.63v`): there the first + lobe was read 14.8 and 17.0 ns into its hold, and the first − lobe 18.8 and 21.0 ns.",
          "- **Nothing bounds the difference.** The record said the plateau extrema do. They hold only the largest magnitude; the "
          "tight margin at 250 ns is on the low side.",
          "- **One timing column was mislabelled.** \"First + lobe against its late value\" held the worse of both polarities. "
