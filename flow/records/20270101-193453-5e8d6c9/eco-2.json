@@ -1,0 +1,1110 @@
+{
+  "schema_version": 1,
+  "engine": "openroad",
+  "engine_version": "27Q1",
+  "hdl_toplevel": "eth_10_100_top",
+  "corner": "ss_125C_3v00",
+  "status": "ok",
+  "odb_path": {
+    "path": null,
+    "scope": "external"
+  },
+  "odb_content_hash": "sha256:0d7016ec06f7425f4a7ec5d6de584822cfd41c95e4615a12f13fd86f02e5289e",
+  "def_path": {
+    "path": null,
+    "scope": "external"
+  },
+  "def_content_hash": "sha256:1648d39cc1fe95aa244c624880c32db4aa8dd4776eb9a3e340778b8ad7e6ef96",
+  "verilog_path": {
+    "path": null,
+    "scope": "external"
+  },
+  "eco": {
+    "edits": {
+      "requested_count": 31,
+      "resize_count": 31,
+      "buffer_count": 0,
+      "targeted_nets": [
+        "clknet_leaf_0_line_clk",
+        "clknet_leaf_14_line_clk",
+        "clknet_leaf_1_line_clk",
+        "clknet_leaf_2_line_clk",
+        "clknet_leaf_4_line_clk",
+        "clknet_leaf_9_line_clk",
+        "rx_carrier",
+        "rx_nibble[1]",
+        "u_cdr/_003_",
+        "u_cdr/_017_",
+        "u_cdr/_020_",
+        "u_cdr/_050_",
+        "u_cdr/_051_",
+        "u_cdr/_055_",
+        "u_cdr/_114_",
+        "u_cdr/_264_",
+        "u_cdr/_265_",
+        "u_cdr/_267_",
+        "u_cdr/_311_",
+        "u_cdr/_312_",
+        "u_cdr/_313_",
+        "u_cdr/_314_",
+        "u_cdr/_315_",
+        "u_cdr/_316_",
+        "u_cdr/_328_",
+        "u_cdr/_352_",
+        "u_cdr/error_q[2]",
+        "u_cdr/net1030",
+        "u_cdr/net786",
+        "u_cdr/net931",
+        "u_cdr/phase[4]",
+        "u_cdr/phase[7]",
+        "u_cdr/receiver/_0036_",
+        "u_cdr/receiver/_0072_",
+        "u_cdr/receiver/_0083_",
+        "u_cdr/receiver/_0084_",
+        "u_cdr/receiver/_0183_",
+        "u_cdr/receiver/_0191_",
+        "u_cdr/receiver/_0195_",
+        "u_cdr/receiver/_0196_",
+        "u_cdr/receiver/_0313_",
+        "u_cdr/receiver/_0318_",
+        "u_cdr/receiver/_0343_",
+        "u_cdr/receiver/_0384_",
+        "u_cdr/receiver/_0385_",
+        "u_cdr/receiver/_0386_",
+        "u_cdr/receiver/_0387_",
+        "u_cdr/receiver/_0623_",
+        "u_cdr/receiver/_0625_",
+        "u_cdr/receiver/group_q[0]",
+        "u_cdr/receiver/lfsr_q[10]",
+        "u_cdr/receiver/lfsr_q[1]",
+        "u_cdr/receiver/lfsr_q[8]",
+        "u_cdr/receiver/net1001",
+        "u_cdr/receiver/net1014",
+        "u_cdr/receiver/net1015",
+        "u_cdr/receiver/net1107",
+        "u_cdr/receiver/net1148",
+        "u_cdr/receiver/net1159",
+        "u_cdr/receiver/net615",
+        "u_cdr/receiver/net688",
+        "u_cdr/receiver/run_q[3]",
+        "u_rmii/u_rx100/_063_",
+        "u_rmii/u_rx100/_064_",
+        "u_rmii/u_rx100/_210_",
+        "u_rmii/u_rx100/_267_",
+        "u_rmii/u_rx100/_279_",
+        "u_rmii/u_rx100/_291_",
+        "u_rmii/u_rx100/_342_",
+        "u_rmii/u_rx100/_354_",
+        "u_rmii/u_rx100/_355_",
+        "u_rmii/u_rx100/_358_",
+        "u_rmii/u_rx100/_359_",
+        "u_rmii/u_rx100/_405_",
+        "u_rmii/u_rx100/mem\\[1\\][1]",
+        "u_rmii/u_rx100/mem\\[1\\][2]",
+        "u_rmii/u_rx100/net",
+        "u_rmii/u_rx100/net581",
+        "u_rmii/u_rx100/net811",
+        "u_rmii/u_rx100/net957",
+        "u_rmii/u_rx100/rgray_s2_q[1]",
+        "u_rmii/u_rx100/rgray_s2_q[3]"
+      ],
+      "inserted_buffers": [],
+      "resized_instances": [
+        {
+          "instance": "u_rmii/u_rx100/split",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__buf_4",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__buf_8",
+          "x_um": 610.4,
+          "y_um": 529.2,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__buf_8"
+        },
+        {
+          "instance": "u_rmii/u_rx100/_760_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__nor2_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__nor2_4",
+          "x_um": 602.56,
+          "y_um": 539.28,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__nor2_4"
+        },
+        {
+          "instance": "u_cdr/_725_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__dffq_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__dffq_4",
+          "x_um": 340.48,
+          "y_um": 781.2,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__dffq_4"
+        },
+        {
+          "instance": "u_cdr/_369_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__inv_1",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__inv_2",
+          "x_um": 274.4,
+          "y_um": 776.16,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__inv_2"
+        },
+        {
+          "instance": "u_cdr/_654_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__nand2_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__nand2_4",
+          "x_um": 299.6,
+          "y_um": 831.6,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_4"
+        },
+        {
+          "instance": "u_cdr/_433_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__nand3_1",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__nand3_2",
+          "x_um": 307.44,
+          "y_um": 826.56,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__nand3_2"
+        },
+        {
+          "instance": "u_cdr/_718_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__dffq_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__dffq_4",
+          "x_um": 296.8,
+          "y_um": 786.24,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__dffq_4"
+        },
+        {
+          "instance": "u_cdr/receiver/_1866_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__oai21_1",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__oai21_2",
+          "x_um": 212.8,
+          "y_um": 705.6,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__oai21_2"
+        },
+        {
+          "instance": "u_cdr/receiver/_1995_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__dffq_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__dffq_4",
+          "x_um": 199.36,
+          "y_um": 720.72,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__dffq_4"
+        },
+        {
+          "instance": "u_cdr/_708_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__aoi21_1",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__aoi21_2",
+          "x_um": 332.08,
+          "y_um": 826.56,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__aoi21_2"
+        },
+        {
+          "instance": "u_cdr/_721_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__dffq_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__dffq_4",
+          "x_um": 319.76,
+          "y_um": 811.44,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__dffq_4"
+        },
+        {
+          "instance": "u_cdr/_710_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__nand2_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__nand2_4",
+          "x_um": 296.8,
+          "y_um": 836.64,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_4"
+        },
+        {
+          "instance": "u_cdr/_711_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__nand2_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__nand2_4",
+          "x_um": 311.36,
+          "y_um": 846.72,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_4"
+        },
+        {
+          "instance": "u_cdr/_712_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__oai21_4",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__oai21_2",
+          "x_um": 318.08,
+          "y_um": 831.6,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__oai21_2"
+        },
+        {
+          "instance": "u_cdr/receiver/_2004_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__dffq_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__dffq_1",
+          "x_um": 63.84,
+          "y_um": 735.84,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__dffq_1"
+        },
+        {
+          "instance": "u_cdr/receiver/place689",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__buf_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__buf_4",
+          "x_um": 160.16,
+          "y_um": 826.56,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__buf_4"
+        },
+        {
+          "instance": "u_cdr/receiver/_1880_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__nand2_1",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__nand2_2",
+          "x_um": 138.88,
+          "y_um": 826.56,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_2"
+        },
+        {
+          "instance": "u_cdr/receiver/_1954_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__dffq_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__dffq_4",
+          "x_um": 122.08,
+          "y_um": 816.48,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__dffq_4"
+        },
+        {
+          "instance": "u_rmii/u_rx100/_871_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__dffq_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__dffq_4",
+          "x_um": 610.96,
+          "y_um": 680.4,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__dffq_4"
+        },
+        {
+          "instance": "u_cdr/receiver/_1364_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__nand2_1",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__nand2_2",
+          "x_um": 150.08,
+          "y_um": 630.0,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_2"
+        },
+        {
+          "instance": "u_cdr/receiver/_1988_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__dffq_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__dffq_4",
+          "x_um": 130.48,
+          "y_um": 614.88,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__dffq_4"
+        },
+        {
+          "instance": "u_rmii/u_rx100/_870_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__dffq_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__dffq_4",
+          "x_um": 602.56,
+          "y_um": 660.24,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__dffq_4"
+        },
+        {
+          "instance": "u_rmii/u_rx100/_815_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__nand2_1",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__nand2_2",
+          "x_um": 571.76,
+          "y_um": 584.64,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_2"
+        },
+        {
+          "instance": "u_cdr/receiver/_1114_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__oai21_1",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__oai21_2",
+          "x_um": 126.0,
+          "y_um": 730.8,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__oai21_2"
+        },
+        {
+          "instance": "u_rmii/u_rx100/_671_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__nand2_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__nand2_4",
+          "x_um": 599.76,
+          "y_um": 594.72,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_4"
+        },
+        {
+          "instance": "u_cdr/receiver/_1040_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__nand2_4",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__nand2_2",
+          "x_um": 91.84,
+          "y_um": 801.36,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_2"
+        },
+        {
+          "instance": "u_cdr/receiver/_1116_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__nand2_2",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__nand2_1",
+          "x_um": 128.8,
+          "y_um": 740.88,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_1"
+        },
+        {
+          "instance": "u_cdr/receiver/rebuffer1149",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__buf_4",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__buf_1",
+          "x_um": 120.4,
+          "y_um": 730.8,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__buf_1"
+        },
+        {
+          "instance": "u_rmii/u_rx100/_748_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__nand2_4",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__nand2_2",
+          "x_um": 562.8,
+          "y_um": 554.4,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_2"
+        },
+        {
+          "instance": "u_rmii/u_rx100/_765_",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__nand2_1",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__nand2_2",
+          "x_um": 551.04,
+          "y_um": 544.32,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_2"
+        },
+        {
+          "instance": "u_cdr/receiver/place1108",
+          "from": "gf180mcu_fd_sc_mcu9t5v0__buf_4",
+          "to": "gf180mcu_fd_sc_mcu9t5v0__buf_2",
+          "x_um": 143.36,
+          "y_um": 700.56,
+          "cell": "gf180mcu_fd_sc_mcu9t5v0__buf_2"
+        }
+      ]
+    },
+    "placement": {
+      "moved_instance_count": 43,
+      "moved_instances": [
+        {
+          "instance": "u_cdr/_369_",
+          "from_um": [
+            271.04,
+            771.12
+          ],
+          "to_um": [
+            274.4,
+            776.16
+          ]
+        },
+        {
+          "instance": "u_cdr/_387_",
+          "from_um": [
+            295.12,
+            821.52
+          ],
+          "to_um": [
+            293.44,
+            821.52
+          ]
+        },
+        {
+          "instance": "u_cdr/_393_",
+          "from_um": [
+            301.28,
+            831.6
+          ],
+          "to_um": [
+            298.48,
+            826.56
+          ]
+        },
+        {
+          "instance": "u_cdr/_395_",
+          "from_um": [
+            284.48,
+            826.56
+          ],
+          "to_um": [
+            281.12,
+            826.56
+          ]
+        },
+        {
+          "instance": "u_cdr/_403_",
+          "from_um": [
+            304.64,
+            826.56
+          ],
+          "to_um": [
+            305.76,
+            836.64
+          ]
+        },
+        {
+          "instance": "u_cdr/_419_",
+          "from_um": [
+            296.8,
+            826.56
+          ],
+          "to_um": [
+            288.4,
+            826.56
+          ]
+        },
+        {
+          "instance": "u_cdr/_433_",
+          "from_um": [
+            310.24,
+            826.56
+          ],
+          "to_um": [
+            307.44,
+            826.56
+          ]
+        },
+        {
+          "instance": "u_cdr/_497_",
+          "from_um": [
+            338.8,
+            826.56
+          ],
+          "to_um": [
+            340.48,
+            831.6
+          ]
+        },
+        {
+          "instance": "u_cdr/_646_",
+          "from_um": [
+            362.32,
+            781.2
+          ],
+          "to_um": [
+            362.88,
+            781.2
+          ]
+        },
+        {
+          "instance": "u_cdr/_653_",
+          "from_um": [
+            314.72,
+            826.56
+          ],
+          "to_um": [
+            315.28,
+            826.56
+          ]
+        },
+        {
+          "instance": "u_cdr/_654_",
+          "from_um": [
+            304.08,
+            836.64
+          ],
+          "to_um": [
+            299.6,
+            831.6
+          ]
+        },
+        {
+          "instance": "u_cdr/_657_",
+          "from_um": [
+            313.04,
+            846.72
+          ],
+          "to_um": [
+            313.04,
+            841.68
+          ]
+        },
+        {
+          "instance": "u_cdr/_659_",
+          "from_um": [
+            315.84,
+            846.72
+          ],
+          "to_um": [
+            322.0,
+            846.72
+          ]
+        },
+        {
+          "instance": "u_cdr/_684_",
+          "from_um": [
+            357.28,
+            781.2
+          ],
+          "to_um": [
+            360.08,
+            781.2
+          ]
+        },
+        {
+          "instance": "u_cdr/_690_",
+          "from_um": [
+            313.6,
+            786.24
+          ],
+          "to_um": [
+            311.36,
+            781.2
+          ]
+        },
+        {
+          "instance": "u_cdr/_710_",
+          "from_um": [
+            299.04,
+            836.64
+          ],
+          "to_um": [
+            296.8,
+            836.64
+          ]
+        },
+        {
+          "instance": "u_cdr/_711_",
+          "from_um": [
+            311.36,
+            841.68
+          ],
+          "to_um": [
+            311.36,
+            846.72
+          ]
+        },
+        {
+          "instance": "u_cdr/_721_",
+          "from_um": [
+            320.88,
+            811.44
+          ],
+          "to_um": [
+            319.76,
+            811.44
+          ]
+        },
+        {
+          "instance": "u_cdr/place785",
+          "from_um": [
+            318.64,
+            846.72
+          ],
+          "to_um": [
+            325.92,
+            846.72
+          ]
+        },
+        {
+          "instance": "u_cdr/receiver/_1114_",
+          "from_um": [
+            126.0,
+            745.92
+          ],
+          "to_um": [
+            126.0,
+            730.8
+          ]
+        },
+        {
+          "instance": "u_cdr/receiver/_1364_",
+          "from_um": [
+            151.2,
+            630.0
+          ],
+          "to_um": [
+            150.08,
+            630.0
+          ]
+        },
+        {
+          "instance": "u_cdr/receiver/_1367_",
+          "from_um": [
+            154.0,
+            630.0
+          ],
+          "to_um": [
+            155.12,
+            630.0
+          ]
+        },
+        {
+          "instance": "u_cdr/receiver/_1582_",
+          "from_um": [
+            129.36,
+            614.88
+          ],
+          "to_um": [
+            129.36,
+            609.84
+          ]
+        },
+        {
+          "instance": "u_cdr/receiver/_1614_",
+          "from_um": [
+            138.88,
+            816.48
+          ],
+          "to_um": [
+            141.68,
+            816.48
+          ]
+        },
+        {
+          "instance": "u_cdr/receiver/_1617_",
+          "from_um": [
+            169.68,
+            826.56
+          ],
+          "to_um": [
+            171.92,
+            816.48
+          ]
+        },
+        {
+          "instance": "u_cdr/receiver/_1872_",
+          "from_um": [
+            147.28,
+            816.48
+          ],
+          "to_um": [
+            151.2,
+            816.48
+          ]
+        },
+        {
+          "instance": "u_cdr/receiver/_1880_",
+          "from_um": [
+            132.72,
+            821.52
+          ],
+          "to_um": [
+            138.88,
+            826.56
+          ]
+        },
+        {
+          "instance": "u_cdr/receiver/_1898_",
+          "from_um": [
+            165.76,
+            826.56
+          ],
+          "to_um": [
+            168.0,
+            826.56
+          ]
+        },
+        {
+          "instance": "u_cdr/receiver/_1988_",
+          "from_um": [
+            133.28,
+            614.88
+          ],
+          "to_um": [
+            130.48,
+            614.88
+          ]
+        },
+        {
+          "instance": "u_rmii/_1570_",
+          "from_um": [
+            619.36,
+            529.2
+          ],
+          "to_um": [
+            617.12,
+            534.24
+          ]
+        },
+        {
+          "instance": "u_rmii/_1896_",
+          "from_um": [
+            623.84,
+            529.2
+          ],
+          "to_um": [
+            635.6,
+            529.2
+          ]
+        },
+        {
+          "instance": "u_rmii/_1901_",
+          "from_um": [
+            608.72,
+            519.12
+          ],
+          "to_um": [
+            606.48,
+            529.2
+          ]
+        },
+        {
+          "instance": "u_rmii/_1902_",
+          "from_um": [
+            606.48,
+            519.12
+          ],
+          "to_um": [
+            607.04,
+            509.04
+          ]
+        },
+        {
+          "instance": "u_rmii/u_rx100/_571_",
+          "from_um": [
+            602.56,
+            529.2
+          ],
+          "to_um": [
+            602.56,
+            519.12
+          ]
+        },
+        {
+          "instance": "u_rmii/u_rx100/_617_",
+          "from_um": [
+            610.4,
+            534.24
+          ],
+          "to_um": [
+            611.52,
+            534.24
+          ]
+        },
+        {
+          "instance": "u_rmii/u_rx100/_671_",
+          "from_um": [
+            610.4,
+            604.8
+          ],
+          "to_um": [
+            599.76,
+            594.72
+          ]
+        },
+        {
+          "instance": "u_rmii/u_rx100/_751_",
+          "from_um": [
+            555.52,
+            544.32
+          ],
+          "to_um": [
+            563.92,
+            544.32
+          ]
+        },
+        {
+          "instance": "u_rmii/u_rx100/_765_",
+          "from_um": [
+            558.88,
+            544.32
+          ],
+          "to_um": [
+            551.04,
+            544.32
+          ]
+        },
+        {
+          "instance": "u_rmii/u_rx100/_784_",
+          "from_um": [
+            553.28,
+            544.32
+          ],
+          "to_um": [
+            546.56,
+            549.36
+          ]
+        },
+        {
+          "instance": "u_rmii/u_rx100/_785_",
+          "from_um": [
+            561.68,
+            544.32
+          ],
+          "to_um": [
+            558.88,
+            544.32
+          ]
+        },
+        {
+          "instance": "u_rmii/u_rx100/_815_",
+          "from_um": [
+            574.0,
+            584.64
+          ],
+          "to_um": [
+            571.76,
+            584.64
+          ]
+        },
+        {
+          "instance": "u_rmii/u_rx100/_871_",
+          "from_um": [
+            612.64,
+            680.4
+          ],
+          "to_um": [
+            610.96,
+            680.4
+          ]
+        },
+        {
+          "instance": "u_rmii/u_rx100/split",
+          "from_um": [
+            610.4,
+            539.28
+          ],
+          "to_um": [
+            610.4,
+            529.2
+          ]
+        }
+      ],
+      "filler_count": 17449
+    },
+    "electrical_checks": {
+      "before": {
+        "global_routing_estimate": {
+          "parasitic_basis": "global_routing_estimate",
+          "max_transition": {
+            "coverage": "checked",
+            "unit": "ns",
+            "violation_count": 0
+          },
+          "max_capacitance": {
+            "coverage": "checked",
+            "unit": "pF",
+            "violation_count": 0
+          }
+        },
+        "input_spef": {
+          "parasitic_basis": "input_spef",
+          "max_transition": {
+            "coverage": "checked",
+            "unit": "ns",
+            "violation_count": 0
+          },
+          "max_capacitance": {
+            "coverage": "checked",
+            "unit": "pF",
+            "violation_count": 0
+          }
+        }
+      },
+      "after": {
+        "parasitic_basis": "global_routing_estimate",
+        "max_transition": {
+          "coverage": "checked",
+          "unit": "ns",
+          "violation_count": 0
+        },
+        "max_capacitance": {
+          "coverage": "checked",
+          "unit": "pF",
+          "violation_count": 0
+        }
+      },
+      "after_parasitic_basis": "global_routing_estimate",
+      "input_spef_times_the_edited_design": false
+    },
+    "guide_changes": {
+      "basis": "gcell_coverage",
+      "compared_net_count": 11280,
+      "changed_net_count": 78,
+      "targeted_changed_net_count": 27,
+      "untargeted_changed_net_count": 51,
+      "untargeted_changed_nets": [
+        "_062_",
+        "u_cdr/_009_",
+        "u_cdr/_014_",
+        "u_cdr/_015_",
+        "u_cdr/_027_",
+        "u_cdr/_034_",
+        "u_cdr/_041_",
+        "u_cdr/_042_",
+        "u_cdr/_099_",
+        "u_cdr/_112_",
+        "u_cdr/_263_",
+        "u_cdr/_266_",
+        "u_cdr/_268_",
+        "u_cdr/_269_",
+        "u_cdr/_277_",
+        "u_cdr/_347_",
+        "u_cdr/_348_",
+        "u_cdr/_349_",
+        "u_cdr/_351_",
+        "u_cdr/_354_"
+      ],
+      "untargeted_changed_nets_sampled": true,
+      "new_nets": [],
+      "removed_nets": []
+    },
+    "routing": {
+      "design_is_routed": true,
+      "route_drc_violation_count": 0,
+      "unrouted_net_count": 0,
+      "signal_net_count": 11167,
+      "drc_report_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "guides_before_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "guides_path": {
+        "path": null,
+        "scope": "external"
+      }
+    },
+    "antenna_checks": {
+      "before": {
+        "antenna_violation_count": 0,
+        "antenna_violations": [],
+        "antenna_violation_entry_count": 0,
+        "antenna_report_path": {
+          "path": null,
+          "scope": "external"
+        }
+      },
+      "after": {
+        "antenna_violation_count": 0,
+        "antenna_violations": [],
+        "antenna_violation_entry_count": 0,
+        "antenna_report_path": {
+          "path": null,
+          "scope": "external"
+        }
+      },
+      "new_violating_nets": [],
+      "fixed_violating_nets": [],
+      "persisting_violating_nets": []
+    },
+    "input": {
+      "kind": "def",
+      "path": {
+        "path": null,
+        "scope": "external"
+      },
+      "content_hash": "sha256:96d615ce93bbd4d9ba904218cfe91413267d31d692f513104da77b1141d98197",
+      "guides_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "guides_content_hash": "sha256:1a6755497967dd1db92ddc28bf22d71a3a9aa29f0b0e8b5f9d5c3c5831c04ed7",
+      "spef_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "spef_content_hash": "sha256:4cab0bb10991448219d9ba8712655791dede963b24ed42fb54f408d9a4ba2633"
+    }
+  },
+  "engine_logs": [
+    {
+      "invocation_id": "935bb2e3bc85463f9b26789212bd849c",
+      "script_name": "eth_10_100_top_eco.tcl",
+      "script_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "script_sha256": "0cf1f725107d9197728d38e979288ede40bf48f3b7b2c36c1f5c3a72847d422f",
+      "metrics_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "argv": [
+        "openroad",
+        "-no_init",
+        "-exit",
+        "-threads",
+        "1",
+        "-metrics",
+        "<external>",
+        "<external>"
+      ],
+      "env_overrides": {
+        "KLT_OPENROAD_INVOCATION_ID": "935bb2e3bc85463f9b26789212bd849c",
+        "KLT_OPENROAD_CIDFILE": "<external>"
+      },
+      "outcome": "exited",
+      "returncode": 0,
+      "container_id": null,
+      "directory": {
+        "path": null,
+        "scope": "external"
+      },
+      "stdout_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "stderr_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "metadata_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "retention_errors": []
+    },
+    {
+      "invocation_id": "3fc326399cec4f6abf11d2cd7bbee708",
+      "script_name": "eth_10_100_top_eco_after.tcl",
+      "script_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "script_sha256": "9ac6c83a28d1c37f596992a0926eee450162ff2e8787e3f1b825f3645e209f9b",
+      "metrics_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "argv": [
+        "openroad",
+        "-no_init",
+        "-exit",
+        "-threads",
+        "1",
+        "-metrics",
+        "<external>",
+        "<external>"
+      ],
+      "env_overrides": {
+        "KLT_OPENROAD_INVOCATION_ID": "3fc326399cec4f6abf11d2cd7bbee708",
+        "KLT_OPENROAD_CIDFILE": "<external>"
+      },
+      "outcome": "exited",
+      "returncode": 0,
+      "container_id": null,
+      "directory": {
+        "path": null,
+        "scope": "external"
+      },
+      "stdout_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "stderr_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "metadata_path": {
+        "path": null,
+        "scope": "external"
+      },
+      "retention_errors": []
+    }
+  ],
+  "warnings": [
+    "legalization moved 43 unedited, non-filler instance(s): u_cdr/_369_, u_cdr/_387_, u_cdr/_393_, u_cdr/_395_, u_cdr/_403_",
+    "51 net(s) outside the edit set changed route guides"
+  ],
+  "provenance": {
+    "klt_version": "0.10.19.dev89+g06bb4cc12fd0",
+    "klt_git_commit": "06bb4cc12fd01971cc89b779c90e9310501f7488",
+    "klt_reinstall_spec": "klayout-tools @ git+https://github.com/2AMLogic/klayout-tools@06bb4cc12fd01971cc89b779c90e9310501f7488",
+    "klayout_version": "0.30.14",
+    "pdk": {
+      "name": "gf180mcuD",
+      "source": "search root: ~/.ciel",
+      "version": "open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+      "install": {
+        "sha256": "307fa030469edc6d1f7b3b8fa42d10dc41d19525bad49cb26a8572bf45fa4918",
+        "version": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+        "via": "artifact-broker",
+        "synced": "2026-12-26T06:20:08Z"
+      },
+      "store_layout": "manager_family"
+    },
+    "deck": {
+      "name": "gf180mcu_fd_sc_mcu9t5v0__ss_125C_3v00",
+      "content_hash": "sha256:d83917f827021eadb159f6011905bf20de632533b2953abba89266a88c2b24af",
+      "released": false,
+      "path": {
+        "path": null,
+        "scope": "external"
+      }
+    },
+    "input": {
+      "content_hash": "sha256:96d615ce93bbd4d9ba904218cfe91413267d31d692f513104da77b1141d98197",
+      "role": "layout"
+    }
+  }
+}

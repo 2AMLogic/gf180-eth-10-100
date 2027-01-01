@@ -1,0 +1,235 @@
+{
+  "schema_version": 8,
+  "engine": "openrcx",
+  "engine_version": "27Q1",
+  "design": "eth_10_100_top",
+  "def": {
+    "path": null,
+    "scope": "external",
+    "sha256": "sha256:1648d39cc1fe95aa244c624880c32db4aa8dd4776eb9a3e340778b8ad7e6ef96"
+  },
+  "lefs": [
+    {
+      "path": null,
+      "scope": "external",
+      "sha256": "sha256:38afbef95529165e1d8999d5b5613c4aec9869df8c1ce6b5555e74586ba4c826"
+    }
+  ],
+  "merge_via_res": true,
+  "def_net_count": 11354,
+  "corners": {
+    "min": {
+      "spef": {
+        "path": "flow/.klt/openrcx/eth_10_100_top.min.spef",
+        "scope": "repo",
+        "sha256": "sha256:b85cf2bf80cb1c98247f5ad39ecc023b15fd9b16609f5a8ab23a821f7d533420"
+      },
+      "rules": {
+        "path": null,
+        "scope": "external",
+        "sha256": "sha256:5cf275c985ffd49096407d22891910fea34aff5a915db8a5b9a7c1e04b737e00"
+      },
+      "tech_lef": {
+        "path": null,
+        "scope": "external",
+        "sha256": "sha256:e90dd7e1bee6da1047753796a6fef7b1ac33dd85a502ab637fa1f3f9a4ed5c23"
+      },
+      "net_count": 11280,
+      "engine_version": "27Q1",
+      "engine_log": {
+        "invocation_id": "2528b2159cb942f6bd3cebd15890a836",
+        "script_name": "openrcx_eth_10_100_top_min.tcl",
+        "script_path": {
+          "path": "flow/.klt/openrcx/openrcx_eth_10_100_top_min.tcl",
+          "scope": "repo"
+        },
+        "script_sha256": "267972d157ac7587ba5534c16feff1f6ea213878865c2e46a1ed4dc583751073",
+        "metrics_path": {
+          "path": "flow/.klt/openrcx/openrcx_eth_10_100_top_min.metrics.json",
+          "scope": "repo"
+        },
+        "argv": [
+          "openroad",
+          "-no_init",
+          "-exit",
+          "-metrics",
+          "flow/.klt/openrcx/openrcx_eth_10_100_top_min.metrics.json",
+          "flow/.klt/openrcx/openrcx_eth_10_100_top_min.tcl"
+        ],
+        "env_overrides": {
+          "KLT_OPENROAD_INVOCATION_ID": "2528b2159cb942f6bd3cebd15890a836",
+          "KLT_OPENROAD_CIDFILE": "flow/.klt/openrcx/openroad-logs/2528b2159cb942f6bd3cebd15890a836/container.cid"
+        },
+        "outcome": "exited",
+        "returncode": 0,
+        "container_id": null,
+        "directory": {
+          "path": "flow/.klt/openrcx/openroad-logs/2528b2159cb942f6bd3cebd15890a836",
+          "scope": "repo"
+        },
+        "stdout_path": {
+          "path": "flow/.klt/openrcx/openroad-logs/2528b2159cb942f6bd3cebd15890a836/stdout.log",
+          "scope": "repo"
+        },
+        "stderr_path": {
+          "path": "flow/.klt/openrcx/openroad-logs/2528b2159cb942f6bd3cebd15890a836/stderr.log",
+          "scope": "repo"
+        },
+        "metadata_path": {
+          "path": "flow/.klt/openrcx/openroad-logs/2528b2159cb942f6bd3cebd15890a836/invocation.json",
+          "scope": "repo"
+        },
+        "retention_errors": []
+      }
+    },
+    "nom": {
+      "spef": {
+        "path": "flow/.klt/openrcx/eth_10_100_top.nom.spef",
+        "scope": "repo",
+        "sha256": "sha256:8d0c6e934b3b0b33ad46b57a9d75cf9cd148ec30497021bcc4b93e22007161fe"
+      },
+      "rules": {
+        "path": null,
+        "scope": "external",
+        "sha256": "sha256:d83a04ea28af9b74a097fb479bbab9ed52859a1e3428b33d3151cb5afae62ddf"
+      },
+      "tech_lef": {
+        "path": null,
+        "scope": "external",
+        "sha256": "sha256:80bf186e7fcc2c4b1bae9b8ee0e67100acf4f643e71a58daadc3f354f0836508"
+      },
+      "net_count": 11280,
+      "engine_version": "27Q1",
+      "engine_log": {
+        "invocation_id": "2ea5b1e1101e4a1096b1b9fbff9a241d",
+        "script_name": "openrcx_eth_10_100_top_nom.tcl",
+        "script_path": {
+          "path": "flow/.klt/openrcx/openrcx_eth_10_100_top_nom.tcl",
+          "scope": "repo"
+        },
+        "script_sha256": "f7570d1e75940fc31728ee7fb4503e94a4067853baff6e9094df07ca76f6f2f2",
+        "metrics_path": {
+          "path": "flow/.klt/openrcx/openrcx_eth_10_100_top_nom.metrics.json",
+          "scope": "repo"
+        },
+        "argv": [
+          "openroad",
+          "-no_init",
+          "-exit",
+          "-metrics",
+          "flow/.klt/openrcx/openrcx_eth_10_100_top_nom.metrics.json",
+          "flow/.klt/openrcx/openrcx_eth_10_100_top_nom.tcl"
+        ],
+        "env_overrides": {
+          "KLT_OPENROAD_INVOCATION_ID": "2ea5b1e1101e4a1096b1b9fbff9a241d",
+          "KLT_OPENROAD_CIDFILE": "flow/.klt/openrcx/openroad-logs/2ea5b1e1101e4a1096b1b9fbff9a241d/container.cid"
+        },
+        "outcome": "exited",
+        "returncode": 0,
+        "container_id": null,
+        "directory": {
+          "path": "flow/.klt/openrcx/openroad-logs/2ea5b1e1101e4a1096b1b9fbff9a241d",
+          "scope": "repo"
+        },
+        "stdout_path": {
+          "path": "flow/.klt/openrcx/openroad-logs/2ea5b1e1101e4a1096b1b9fbff9a241d/stdout.log",
+          "scope": "repo"
+        },
+        "stderr_path": {
+          "path": "flow/.klt/openrcx/openroad-logs/2ea5b1e1101e4a1096b1b9fbff9a241d/stderr.log",
+          "scope": "repo"
+        },
+        "metadata_path": {
+          "path": "flow/.klt/openrcx/openroad-logs/2ea5b1e1101e4a1096b1b9fbff9a241d/invocation.json",
+          "scope": "repo"
+        },
+        "retention_errors": []
+      }
+    },
+    "max": {
+      "spef": {
+        "path": "flow/.klt/openrcx/eth_10_100_top.max.spef",
+        "scope": "repo",
+        "sha256": "sha256:0557d3321fdf37cfc94e594c94cae82d968a81ae3d388f361bbba5ca11bfb891"
+      },
+      "rules": {
+        "path": null,
+        "scope": "external",
+        "sha256": "sha256:0ee103cf2108f2fd945087551b6dd1eaf4ee55af60571de2983878c8a271515f"
+      },
+      "tech_lef": {
+        "path": null,
+        "scope": "external",
+        "sha256": "sha256:635993bc720b71e09fd583b605f7ca74cfdb501b241d0bd472b03986cb029448"
+      },
+      "net_count": 11280,
+      "engine_version": "27Q1",
+      "engine_log": {
+        "invocation_id": "7ab79f41773540ffa0c6f8e19476e507",
+        "script_name": "openrcx_eth_10_100_top_max.tcl",
+        "script_path": {
+          "path": "flow/.klt/openrcx/openrcx_eth_10_100_top_max.tcl",
+          "scope": "repo"
+        },
+        "script_sha256": "d53e67b5acc7d097292ebed7cde49c2f9b10ce2ea037acf0fd804d0c4847d1ca",
+        "metrics_path": {
+          "path": "flow/.klt/openrcx/openrcx_eth_10_100_top_max.metrics.json",
+          "scope": "repo"
+        },
+        "argv": [
+          "openroad",
+          "-no_init",
+          "-exit",
+          "-metrics",
+          "flow/.klt/openrcx/openrcx_eth_10_100_top_max.metrics.json",
+          "flow/.klt/openrcx/openrcx_eth_10_100_top_max.tcl"
+        ],
+        "env_overrides": {
+          "KLT_OPENROAD_INVOCATION_ID": "7ab79f41773540ffa0c6f8e19476e507",
+          "KLT_OPENROAD_CIDFILE": "flow/.klt/openrcx/openroad-logs/7ab79f41773540ffa0c6f8e19476e507/container.cid"
+        },
+        "outcome": "exited",
+        "returncode": 0,
+        "container_id": null,
+        "directory": {
+          "path": "flow/.klt/openrcx/openroad-logs/7ab79f41773540ffa0c6f8e19476e507",
+          "scope": "repo"
+        },
+        "stdout_path": {
+          "path": "flow/.klt/openrcx/openroad-logs/7ab79f41773540ffa0c6f8e19476e507/stdout.log",
+          "scope": "repo"
+        },
+        "stderr_path": {
+          "path": "flow/.klt/openrcx/openroad-logs/7ab79f41773540ffa0c6f8e19476e507/stderr.log",
+          "scope": "repo"
+        },
+        "metadata_path": {
+          "path": "flow/.klt/openrcx/openroad-logs/7ab79f41773540ffa0c6f8e19476e507/invocation.json",
+          "scope": "repo"
+        },
+        "retention_errors": []
+      }
+    }
+  },
+  "warnings": [
+    "min: the SPEF has 11280 nets but the DEF declares 11354; the others have no parasitics",
+    "nom: the SPEF has 11280 nets but the DEF declares 11354; the others have no parasitics",
+    "max: the SPEF has 11280 nets but the DEF declares 11354; the others have no parasitics"
+  ],
+  "provenance": {
+    "klt_version": "0.10.19.dev89+g06bb4cc12fd0",
+    "klt_git_commit": "06bb4cc12fd01971cc89b779c90e9310501f7488",
+    "klt_reinstall_spec": "klayout-tools @ git+https://github.com/2AMLogic/klayout-tools@06bb4cc12fd01971cc89b779c90e9310501f7488",
+    "klayout_version": "0.30.14",
+    "pdk": null,
+    "deck": null,
+    "input": {
+      "content_hash": "sha256:1648d39cc1fe95aa244c624880c32db4aa8dd4776eb9a3e340778b8ad7e6ef96",
+      "role": "layout"
+    },
+    "engine": {
+      "name": "openroad",
+      "version": "27Q1"
+    }
+  }
+}

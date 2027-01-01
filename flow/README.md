@@ -60,6 +60,14 @@ spec).
 
 ## Slow-corner repair of `eth_10_100_top` (issue #213)
 
+The [repair record](records/20270101-193453-5e8d6c9-route.md) compares the first
+route, the netlist on `main` at `4d87581` and the repaired design. At
+`ss_125C_3v00` with max RC, all four clocks have zero setup and hold
+violations. The smallest margins are +0.050 ns setup on `line_clk` and
++1.041 ns hold on `ten_clk`. The fast/min-RC hold check also passes.
+The repaired GDS passes all three power gates and the curated DRC deck
+with zero violations across 92 checked rules.
+
 Synthesis still maps at `tt_025C_3v30`. Placement, CTS and repair now target
 `ss_125C_3v00`. The five-corner sweep reports timing. Only the slow, hot
 3.00 V corner drives repair. The request uses a 50 % floorplan, estimated

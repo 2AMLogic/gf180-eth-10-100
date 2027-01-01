@@ -1,0 +1,45 @@
+INPUT max txd[0] 3 1.436080
+INPUT max txd[1] 3 0.640442
+INPUT max tx_en 8 1.543649
+INPUT min txd[0] 3 -0.544356
+INPUT min txd[1] 3 4.246852
+INPUT min tx_en 8 -1.566550
+UNTIMED ref_clk _119_/D ten_link_up_s[0]
+UNTIMED ref_clk _121_/D cdr_locked_s[0]
+UNTIMED ref_clk _124_/D ref_ready_s[0]
+UNTIMED ref_clk u_mdio/_1760_/D u_mdio/write_sync[0]
+UNTIMED ref_clk u_mdio/_1764_/D u_mdio/loss_ack_sync[0]
+UNTIMED ref_clk u_rmii/_1950_/D u_rmii/rx100_pending_s[0]
+UNTIMED ref_clk u_rmii/_1992_/D u_rmii/rx10_pending_s[0]
+UNTIMED ref_clk u_rmii/_2029_/D u_rmii/tx100_uf_s[0]
+UNTIMED ref_clk u_rmii/_2037_/D u_rmii/rx10_overflow_s[0]
+UNTIMED ref_clk u_rmii/_2039_/D u_rmii/rx100_overflow_s[0]
+UNTIMED ref_clk u_rmii/_2060_/D u_rmii/rx10_carrier_s[0]
+UNTIMED ref_clk u_rmii/_2066_/D u_rmii/rx100_carrier_s[0]
+UNTIMED ref_clk u_rmii/_2068_/D u_rmii/rx100_false_s[0]
+UNTIMED ref_clk u_rmii/u_rx10/_3328_/D u_rmii/u_rx10/wgray_s1[0]
+UNTIMED ref_clk u_rmii/u_rx10/_3329_/D u_rmii/u_rx10/wgray_s1[1]
+UNTIMED ref_clk u_rmii/u_rx10/_3330_/D u_rmii/u_rx10/wgray_s1[2]
+UNTIMED ref_clk u_rmii/u_rx10/_3331_/D u_rmii/u_rx10/wgray_s1[3]
+UNTIMED ref_clk u_rmii/u_rx10/_3332_/D u_rmii/u_rx10/wgray_s1[4]
+UNTIMED ref_clk u_rmii/u_rx10/_3333_/D u_rmii/u_rx10/wgray_s1[5]
+UNTIMED ref_clk u_rmii/u_rx10/_3334_/D u_rmii/u_rx10/wgray_s1[6]
+UNTIMED ref_clk u_rmii/u_rx10/_3416_/D u_rmii/u_rx10/rseen
+UNTIMED ref_clk u_rmii/u_rx100/_1034_/D u_rmii/u_rx100/wgray_s1[0]
+UNTIMED ref_clk u_rmii/u_rx100/_1035_/D u_rmii/u_rx100/wgray_s1[1]
+UNTIMED ref_clk u_rmii/u_rx100/_1036_/D u_rmii/u_rx100/wgray_s1[2]
+UNTIMED ref_clk u_rmii/u_rx100/_1037_/D u_rmii/u_rx100/wgray_s1[3]
+UNTIMED ref_clk u_rmii/u_rx100/_1090_/D u_rmii/u_rx100/rseen
+UNTIMED ref_clk u_rmii/u_tx10/_1079_/D u_rmii/u_tx10/rgray_s1[0]
+UNTIMED ref_clk u_rmii/u_tx10/_1080_/D u_rmii/u_tx10/rgray_s1[1]
+UNTIMED ref_clk u_rmii/u_tx10/_1081_/D u_rmii/u_tx10/rgray_s1[2]
+UNTIMED ref_clk u_rmii/u_tx10/_1082_/D u_rmii/u_tx10/rgray_s1[3]
+UNTIMED ref_clk u_rmii/u_tx10/_1083_/D u_rmii/u_tx10/rgray_s1[4]
+UNTIMED ref_clk u_rmii/u_tx10/_1113_/D u_rmii/u_tx10/wseen
+UNTIMED ref_clk u_rmii/u_tx100/_1036_/D u_rmii/u_tx100/rgray_s1[0]
+UNTIMED ref_clk u_rmii/u_tx100/_1037_/D u_rmii/u_tx100/rgray_s1[1]
+UNTIMED ref_clk u_rmii/u_tx100/_1038_/D u_rmii/u_tx100/rgray_s1[2]
+UNTIMED ref_clk u_rmii/u_tx100/_1039_/D u_rmii/u_tx100/rgray_s1[3]
+UNTIMED ref_clk u_rmii/u_tx100/_1044_/D u_rmii/u_tx100/wseen
+UNTIMED ref_clk u_sd/_138_/D u_sd/caught
+COVERAGE ref_clk data_pins=586 timed_including_ports=552

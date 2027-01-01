@@ -1,0 +1,447 @@
+{
+  "schema_version": 2,
+  "engine": "yosys",
+  "engine_version": "0.67+post",
+  "hdl_toplevel": "eth_10_100_top",
+  "parameters": {
+    "PHY_ADDR": 3,
+    "PHY_ID": 195936478
+  },
+  "defines": {
+    "GF180_RMII_OUTPUT_DELAY": null
+  },
+  "run_id": "eth_10_100_top",
+  "status": "ok",
+  "instance_count": 12085,
+  "area_um2": 365461.2864,
+  "sequential_area_um2": 152641.0368,
+  "modules": [
+    {
+      "module": "$paramod$08fea4d8318690c26008252f623b28ab67311eab\\eth_signal_detect",
+      "instances": 1,
+      "area_um2": 2760.3072,
+      "sequential_area_um2": 1366.0416,
+      "instance_count": 80
+    },
+    {
+      "module": "$paramod$224d46d9c085b79f6fb7588b9958f647c32288ac\\eth_rmii_fifo",
+      "instances": 1,
+      "area_um2": 17637.1776,
+      "sequential_area_um2": 6943.104,
+      "instance_count": 599
+    },
+    {
+      "module": "$paramod$376f65351a14372d27e0b251bdf6d9426d3b70c3\\eth_mdio",
+      "instances": 1,
+      "area_um2": 37004.4864,
+      "sequential_area_um2": 21100.2624,
+      "instance_count": 1040
+    },
+    {
+      "module": "$paramod$5002484374a0ffe7d701f426487508898ec36591\\eth_10baset",
+      "instances": 1,
+      "area_um2": 41706.6048,
+      "sequential_area_um2": 13547.52,
+      "instance_count": 1552
+    },
+    {
+      "module": "$paramod$6c67209d4b51a5bde0bf60741bae887e5da66689\\eth_autoneg",
+      "instances": 1,
+      "area_um2": 51494.688,
+      "sequential_area_um2": 18035.136,
+      "instance_count": 1962
+    },
+    {
+      "module": "$paramod$aba36f267666706eaa25e9b8bb9505002ef5e930\\eth_rmii_fifo",
+      "instances": 1,
+      "area_um2": 62682.6816,
+      "sequential_area_um2": 26587.008,
+      "instance_count": 1877
+    },
+    {
+      "module": "$paramod$d05b1c5015079b9df08226fdfc4c1a0b98cba7f1\\eth_rmii_fifo",
+      "instances": 1,
+      "area_um2": 16759.4112,
+      "sequential_area_um2": 6265.728,
+      "instance_count": 573
+    },
+    {
+      "module": "$paramod$ecb461281c792aa2e6b298478cd9df93d4b0d80b\\eth_rmii_fifo",
+      "instances": 1,
+      "area_um2": 18890.3232,
+      "sequential_area_um2": 7620.48,
+      "instance_count": 614
+    },
+    {
+      "module": "$paramod\\eth_100basetx_line\\TX_ONLY=s32'00000000000000000000000000000001",
+      "instances": 1,
+      "area_um2": 8769.1968,
+      "sequential_area_um2": 3725.568,
+      "instance_count": 268
+    },
+    {
+      "module": "$paramod\\eth_rmii\\TEN_CLK_PERIOD_NS=s32'00000000000000000000000000001010",
+      "instances": 1,
+      "area_um2": 150608.9088,
+      "sequential_area_um2": 62911.296,
+      "instance_count": 4803
+    },
+    {
+      "module": "eth_100basetx_cdr",
+      "instances": 1,
+      "area_um2": 36727.8912,
+      "sequential_area_um2": 10584.0,
+      "instance_count": 1458
+    },
+    {
+      "module": "eth_100basetx_rx",
+      "instances": 1,
+      "area_um2": 28348.1856,
+      "sequential_area_um2": 8721.216,
+      "instance_count": 1079
+    },
+    {
+      "module": "eth_10_100_top",
+      "instances": 1,
+      "area_um2": 365461.2864,
+      "sequential_area_um2": 152641.0368,
+      "instance_count": 12085
+    },
+    {
+      "module": "eth_10baset_squelch",
+      "instances": 1,
+      "area_um2": 17733.1392,
+      "sequential_area_um2": 10838.016,
+      "instance_count": 446
+    },
+    {
+      "module": "eth_tx_trim",
+      "instances": 1,
+      "area_um2": 14763.9744,
+      "sequential_area_um2": 8331.7248,
+      "instance_count": 381
+    }
+  ],
+  "instance_counts_by_type": {
+    "gf180mcu_fd_sc_mcu9t5v0__and2_1": 463,
+    "gf180mcu_fd_sc_mcu9t5v0__and2_2": 19,
+    "gf180mcu_fd_sc_mcu9t5v0__and2_4": 7,
+    "gf180mcu_fd_sc_mcu9t5v0__and3_1": 40,
+    "gf180mcu_fd_sc_mcu9t5v0__and3_2": 17,
+    "gf180mcu_fd_sc_mcu9t5v0__and3_4": 1,
+    "gf180mcu_fd_sc_mcu9t5v0__and4_1": 12,
+    "gf180mcu_fd_sc_mcu9t5v0__aoi211_1": 23,
+    "gf180mcu_fd_sc_mcu9t5v0__aoi211_2": 1,
+    "gf180mcu_fd_sc_mcu9t5v0__aoi21_1": 619,
+    "gf180mcu_fd_sc_mcu9t5v0__aoi21_2": 34,
+    "gf180mcu_fd_sc_mcu9t5v0__aoi21_4": 5,
+    "gf180mcu_fd_sc_mcu9t5v0__aoi221_1": 14,
+    "gf180mcu_fd_sc_mcu9t5v0__aoi221_2": 1,
+    "gf180mcu_fd_sc_mcu9t5v0__aoi22_1": 83,
+    "gf180mcu_fd_sc_mcu9t5v0__aoi22_4": 2,
+    "gf180mcu_fd_sc_mcu9t5v0__buf_2": 1380,
+    "gf180mcu_fd_sc_mcu9t5v0__buf_3": 3,
+    "gf180mcu_fd_sc_mcu9t5v0__buf_4": 108,
+    "gf180mcu_fd_sc_mcu9t5v0__buf_8": 16,
+    "gf180mcu_fd_sc_mcu9t5v0__dffnrnq_1": 23,
+    "gf180mcu_fd_sc_mcu9t5v0__dffq_2": 1467,
+    "gf180mcu_fd_sc_mcu9t5v0__dffrnq_1": 276,
+    "gf180mcu_fd_sc_mcu9t5v0__dffsnq_1": 14,
+    "gf180mcu_fd_sc_mcu9t5v0__dlyd_4": 4,
+    "gf180mcu_fd_sc_mcu9t5v0__inv_1": 1213,
+    "gf180mcu_fd_sc_mcu9t5v0__inv_2": 65,
+    "gf180mcu_fd_sc_mcu9t5v0__inv_3": 3,
+    "gf180mcu_fd_sc_mcu9t5v0__inv_4": 3,
+    "gf180mcu_fd_sc_mcu9t5v0__mux2_1": 330,
+    "gf180mcu_fd_sc_mcu9t5v0__mux2_2": 48,
+    "gf180mcu_fd_sc_mcu9t5v0__nand2_1": 2966,
+    "gf180mcu_fd_sc_mcu9t5v0__nand2_2": 228,
+    "gf180mcu_fd_sc_mcu9t5v0__nand2_4": 42,
+    "gf180mcu_fd_sc_mcu9t5v0__nand3_1": 676,
+    "gf180mcu_fd_sc_mcu9t5v0__nand3_2": 114,
+    "gf180mcu_fd_sc_mcu9t5v0__nand3_4": 22,
+    "gf180mcu_fd_sc_mcu9t5v0__nand4_1": 145,
+    "gf180mcu_fd_sc_mcu9t5v0__nand4_2": 2,
+    "gf180mcu_fd_sc_mcu9t5v0__nand4_4": 1,
+    "gf180mcu_fd_sc_mcu9t5v0__nor2_2": 472,
+    "gf180mcu_fd_sc_mcu9t5v0__nor2_4": 34,
+    "gf180mcu_fd_sc_mcu9t5v0__nor3_1": 261,
+    "gf180mcu_fd_sc_mcu9t5v0__nor3_2": 44,
+    "gf180mcu_fd_sc_mcu9t5v0__nor3_4": 7,
+    "gf180mcu_fd_sc_mcu9t5v0__nor4_1": 27,
+    "gf180mcu_fd_sc_mcu9t5v0__nor4_2": 3,
+    "gf180mcu_fd_sc_mcu9t5v0__oai211_1": 46,
+    "gf180mcu_fd_sc_mcu9t5v0__oai21_1": 415,
+    "gf180mcu_fd_sc_mcu9t5v0__oai21_2": 18,
+    "gf180mcu_fd_sc_mcu9t5v0__oai21_4": 4,
+    "gf180mcu_fd_sc_mcu9t5v0__oai221_1": 9,
+    "gf180mcu_fd_sc_mcu9t5v0__oai22_1": 50,
+    "gf180mcu_fd_sc_mcu9t5v0__oai22_2": 1,
+    "gf180mcu_fd_sc_mcu9t5v0__oai31_1": 8,
+    "gf180mcu_fd_sc_mcu9t5v0__oai32_1": 3,
+    "gf180mcu_fd_sc_mcu9t5v0__or2_1": 108,
+    "gf180mcu_fd_sc_mcu9t5v0__or2_2": 9,
+    "gf180mcu_fd_sc_mcu9t5v0__or2_4": 2,
+    "gf180mcu_fd_sc_mcu9t5v0__or3_2": 1,
+    "gf180mcu_fd_sc_mcu9t5v0__or4_1": 2,
+    "gf180mcu_fd_sc_mcu9t5v0__tiel": 64,
+    "gf180mcu_fd_sc_mcu9t5v0__xnor2_1": 1,
+    "gf180mcu_fd_sc_mcu9t5v0__xor2_1": 4,
+    "gf180mcu_fd_sc_mcu9t5v0__xor2_2": 1,
+    "gf180mcu_fd_sc_mcu9t5v0__xor3_1": 1
+  },
+  "macros": [],
+  "macro_instance_counts_by_type": {},
+  "macro_instance_count": 0,
+  "cells_without_area": [],
+  "leakage_power_nw": null,
+  "leakage_by_type_nw": null,
+  "timing": {
+    "source": "abc_stime",
+    "wire_load": null,
+    "critical_path_ps": 4155.97,
+    "delay_target_ps": 8000,
+    "regions": [
+      {
+        "module": "$paramod$08fea4d8318690c26008252f623b28ab67311eab\\eth_signal_detect",
+        "critical_path_ps": 1978.58
+      },
+      {
+        "module": "$paramod$6c67209d4b51a5bde0bf60741bae887e5da66689\\eth_autoneg",
+        "critical_path_ps": 4155.97
+      },
+      {
+        "module": "$paramod$376f65351a14372d27e0b251bdf6d9426d3b70c3\\eth_mdio",
+        "critical_path_ps": 3107.45
+      },
+      {
+        "module": "$paramod$d05b1c5015079b9df08226fdfc4c1a0b98cba7f1\\eth_rmii_fifo",
+        "critical_path_ps": 3050.91
+      },
+      {
+        "module": "eth_10baset_squelch",
+        "critical_path_ps": 2205.0
+      },
+      {
+        "module": "$paramod$224d46d9c085b79f6fb7588b9958f647c32288ac\\eth_rmii_fifo",
+        "critical_path_ps": 2988.87
+      },
+      {
+        "module": "eth_100basetx_cdr",
+        "critical_path_ps": 3024.6
+      },
+      {
+        "module": "eth_100basetx_rx",
+        "critical_path_ps": 3108.23
+      },
+      {
+        "module": "$paramod$ecb461281c792aa2e6b298478cd9df93d4b0d80b\\eth_rmii_fifo",
+        "critical_path_ps": 3446.28
+      },
+      {
+        "module": "$paramod$aba36f267666706eaa25e9b8bb9505002ef5e930\\eth_rmii_fifo",
+        "critical_path_ps": 4052.5
+      },
+      {
+        "module": "$paramod\\eth_rmii\\TEN_CLK_PERIOD_NS=s32",
+        "critical_path_ps": 2521.62
+      },
+      {
+        "module": "$paramod$5002484374a0ffe7d701f426487508898ec36591\\eth_10baset",
+        "critical_path_ps": 3412.96
+      },
+      {
+        "module": "$paramod\\eth_100basetx_line\\TX_ONLY=s32",
+        "critical_path_ps": 2324.73
+      },
+      {
+        "module": "eth_tx_trim",
+        "critical_path_ps": 2239.59
+      },
+      {
+        "module": "eth_10_100_top",
+        "critical_path_ps": 1274.54
+      }
+    ],
+    "scope": "region_local",
+    "scope_note": "ABC uses the configured output load in place of actual sink load across region boundaries. Design-wide timing closure requires a separate check even when every region meets the target.",
+    "wire_load_reported": true
+  },
+  "clock_targets": {
+    "clocks": [],
+    "delay_target_ps": 8000,
+    "delay_target_basis": "clock_period_ns",
+    "per_clock_enforced": false
+  },
+  "sta": null,
+  "sta_unavailable_reason": "the optional klt_statime_native extension is not installed (it is not shipped with the published klayout-tools package), so no gate-level static timing analysis was attempted -- from a repo checkout, run `uv sync --group statime` (or `maturin develop --release` inside native/statime/) and re-run to populate `sta`; from an installed package, `klt sta` with a `verilog` request gives a netlist-level timing estimate (needs OpenSTA)",
+  "structural": {
+    "latches": 0,
+    "expected_latches": 0,
+    "unexpected_latches": 0,
+    "comb_loops": 0,
+    "multi_driven": 0,
+    "open_input_pins": 0,
+    "undriven_nets": 0,
+    "unchecked_cells": [],
+    "open_inputs": [],
+    "has_critical": false
+  },
+  "cell_exclusions": {
+    "mode": "additive",
+    "requested": [
+      "gf180mcu_fd_sc_mcu9t5v0__dly*",
+      "gf180mcu_fd_sc_mcu9t5v0__dffq_1",
+      "gf180mcu_fd_sc_mcu9t5v0__clkbuf*",
+      "gf180mcu_fd_sc_mcu9t5v0__clkinv*",
+      "gf180mcu_fd_sc_mcu9t5v0__buf_1",
+      "gf180mcu_fd_sc_mcu9t5v0__nor2_1"
+    ],
+    "library_defaults": [
+      "gf180mcu_fd_sc_mcu9t5v0__dly*"
+    ],
+    "effective": [
+      "gf180mcu_fd_sc_mcu9t5v0__dly*",
+      "gf180mcu_fd_sc_mcu9t5v0__dffq_1",
+      "gf180mcu_fd_sc_mcu9t5v0__clkbuf*",
+      "gf180mcu_fd_sc_mcu9t5v0__clkinv*",
+      "gf180mcu_fd_sc_mcu9t5v0__buf_1",
+      "gf180mcu_fd_sc_mcu9t5v0__nor2_1"
+    ],
+    "validated": true,
+    "engine_supports_dont_use": true
+  },
+  "abc_constr": {
+    "source": "request",
+    "driving_cell": "gf180mcu_fd_sc_mcu9t5v0__inv_1",
+    "load_ff": 13.43
+  },
+  "warnings": {
+    "total": 9,
+    "by_category": {
+      "delay_cell_mapped": 1,
+      "other": 7,
+      "tri_state_drive": 1
+    },
+    "representatives": [
+      {
+        "category": "delay_cell_mapped",
+        "count": 1,
+        "text": "The netlist contains delay cells that the built-in gf180mcu_fd_sc_mcu9t5v0__dly* exclusion is meant to keep out: gf180mcu_fd_sc_mcu9t5v0__dlyd_4 (4). The source or request.latch_map instantiates them by name, and an exclusion only binds mapping."
+      },
+      {
+        "category": "other",
+        "count": 7,
+        "text": "Replacing memory \\rx100_history with list of registers. See flow/.klt/synthesize/eth_10_100_top/eth_10_100_top_sv2v.v:1603"
+      },
+      {
+        "category": "tri_state_drive",
+        "count": 1,
+        "text": "Yosys has only limited support for tri-state logic and may discard the high-impedance behaviour or output enable of a tri-state drive (a `z`-valued conditional such as `assign bus = oe ? data : 8'bz;`, or a `bufif`/`notif` primitive), so the mapped netlist can drive the net unconditionally (`assign bus = data;` with no `oe` control). A successful synthesis does not mean the enable survived, and the written netlist may contain no `z` literal at all; standard-cell mapping does not restore it. Synthesize the logic below the tri-state wrapper and keep the external tri-state driver in the wrapper, outside this synthesis run."
+      }
+    ]
+  },
+  "sources_unused": [],
+  "memory_mapping": {
+    "status": "lowered_to_logic",
+    "reason": null,
+    "modules": [
+      {
+        "module": "$paramod\\eth_100basetx_line\\TX_ONLY=s32'00000000000000000000000000000001",
+        "status": "lowered_to_logic",
+        "elaborated_memories": 2,
+        "elaborated_memory_bits": 160,
+        "pre_lowering_memories": 2,
+        "final_memories": 0
+      },
+      {
+        "module": "eth_100basetx_rx",
+        "status": "lowered_to_logic",
+        "elaborated_memories": 2,
+        "elaborated_memory_bits": 320,
+        "pre_lowering_memories": 2,
+        "final_memories": 0
+      }
+    ],
+    "script_path": {
+      "path": "flow/.klt/synthesize/eth_10_100_top/eth_10_100_top_memory_evidence.ys",
+      "scope": "repo"
+    }
+  },
+  "blackbox_modules": [],
+  "netlist_path": {
+    "path": "flow/.klt/synthesize/eth_10_100_top/eth_10_100_top_synth.v",
+    "scope": "repo"
+  },
+  "netlist_sha256": "aa319a0eec2756ab071f8a48354459753ca0783f7643abf1875332a4c47d5762",
+  "netlist_sha256_banner_normalised": "6d7e48fb576f82570094ada27015772e4e47ce172f85b049f8d16ac56d4f48da",
+  "script_path": {
+    "path": "flow/.klt/synthesize/eth_10_100_top/synth_eth_10_100_top.ys",
+    "scope": "repo"
+  },
+  "run_script_path": {
+    "path": "flow/.klt/synthesize/eth_10_100_top/synth_eth_10_100_top.run.ys",
+    "scope": "repo"
+  },
+  "fsm_encoding_path": {
+    "path": "flow/.klt/synthesize/eth_10_100_top/eth_10_100_top_fsm.enc",
+    "scope": "repo"
+  },
+  "provenance": {
+    "klt_version": "0.10.19.dev89+g06bb4cc12fd0",
+    "klt_git_commit": "06bb4cc12fd01971cc89b779c90e9310501f7488",
+    "klt_reinstall_spec": "klayout-tools @ git+https://github.com/2AMLogic/klayout-tools@06bb4cc12fd01971cc89b779c90e9310501f7488",
+    "klayout_version": "0.30.14",
+    "pdk": {
+      "name": "gf180mcuD",
+      "source": "search root: ~/.ciel",
+      "version": "open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+      "install": {
+        "sha256": "307fa030469edc6d1f7b3b8fa42d10dc41d19525bad49cb26a8572bf45fa4918",
+        "version": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+        "via": "artifact-broker",
+        "synced": "2026-12-26T06:20:08Z"
+      },
+      "store_layout": "manager_family"
+    },
+    "deck": {
+      "name": "gf180mcu_fd_sc_mcu9t5v0__tt_025C_3v30",
+      "content_hash": "sha256:1157d0aa147dba75a214708197d7a046f970175d723cdec108025f6f06727c12",
+      "released": false
+    },
+    "input": {
+      "content_hash": "sha256:bfc5ac8062fd06b36074cb002ad549553a6a5b3167b1eec3fc0e91215ba7cfc1",
+      "ordered_content_hash": "sha256:d8185a71d7f58e9e7778645341938701927619ae6fe9788a0f5997ccd5839cf3",
+      "role": "source"
+    },
+    "parameters": {
+      "PHY_ADDR": 3,
+      "PHY_ID": 195936478
+    },
+    "defines": {
+      "GF180_RMII_OUTPUT_DELAY": null
+    },
+    "sv_frontend": {
+      "route": "sv2v",
+      "sv2v_version": "sv2v v0.0.13"
+    },
+    "abc_script": {
+      "path": "abc-delay.abc",
+      "sha256": "532e07def57fee6f24fd18952668bff925c2a591275da322bb4a308c5bc322c9"
+    }
+  },
+  "equivalence": null,
+  "restructuring": null,
+  "arithmetic": null,
+  "baseline": null,
+  "synthesis": {
+    "abc_fast": false,
+    "abc_script": {
+      "path": "abc-delay.abc",
+      "sha256": "532e07def57fee6f24fd18952668bff925c2a591275da322bb4a308c5bc322c9"
+    },
+    "reduced_passes": [
+      "liberty"
+    ]
+  }
+}
