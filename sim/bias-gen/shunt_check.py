@@ -402,7 +402,7 @@ def comparisons(units: dict, stamp: str) -> tuple[list[dict], list[dict]]:
         for (shape, ps), m in verified(uid, unit, unit["execution"], stamp).items():
             rows.append(m)
             key = (unit["point"]["corner_id"], unit["mode"], unit["from"], shape)
-            groups.setdefault(key, {"vdd": unit["point"]["vdd"]})[unit["reltol"], ps] = m
+            groups.setdefault(key, {"vdd": unit["point"]["vdd"], "temp": unit["point"]["temp_c"]})[unit["reltol"], ps] = m
     found = []
     for (point, mode, code, shape), group in sorted(groups.items()):
         if not all(setting in group for setting in SETTINGS):
@@ -410,7 +410,8 @@ def comparisons(units: dict, stamp: str) -> tuple[list[dict], list[dict]]:
         for k, j in JUNCTIONS:
             field = f"rt{k}_v{j}b"
             volts = [group[s][field + "_min"] for s in SETTINGS]
-            found.append({"point": point, "vdd": group["vdd"], "mode": NAMES[mode], "release": f"{code}→0", "shape": shape,
+            found.append({"point": point, "vdd": group["vdd"], "temp": group["temp"], "mode": NAMES[mode],
+                          "release": f"{code}→0", "shape": shape,
                           "case": (point, mode, code, shape), "junction": f"MNrt{k} {j.upper()}", "volts": volts,
                           "amps": [group[s][f"rt{k}_ib{j}_max"] for s in SETTINGS],
                           "secs": [group[s][field + "_below_s"] for s in SETTINGS], "verdict": compare(volts)})
@@ -572,10 +573,14 @@ def summary(record: dict) -> str:
         L += table(["PVT", "Releases miss / uncertain / compared", "Lowest (V)", "Lowest at", "Peak (nA)", "Below (ps)"],
                    [[point, tally(mine), *worst(mine, "mode", "release", "shape", "junction")]
                     for point in sorted({c["point"] for c in here}) for mine in [[c for c in here if c["point"] == point]]])
+        L += [f"### Temperature at {vdd:.2f} V", "", "Points are PVT points with a confirmed miss / uncertain and no miss / compared.", ""]
+        L += table(["Temperature (°C)", "Points", "Junctions miss / uncertain / inside", "Lowest (V)", "Lowest at", "Peak (nA)", "Below (ps)"],
+                   [[f"{temp:g}", tally(mine, "point"), verdicts(mine), *worst(mine, "point", "mode", "release", "shape", "junction")]
+                    for temp in sorted({c["temp"] for c in here}) for mine in [[c for c in here if c["temp"] == temp]]])
     L += ["### Against the simultaneous walk", "",
           (f"The [pairs walk]({PAIRS.name}) took each release with all bits on a 1 ps edge at the default relative "
            "tolerance with no maximum step. Its points are those where a shunt drain or source went below the screen. "
-           "The `fast` release here is the same edge from a DC start with the supply up. Its points are written "
+           "The `fast` release here is the same edge from a settled start with the supply up. Its points are written "
            "miss / uncertain / inside / not compared."), ""]
     walk, body = walk_minima(), []
     for code in CODES:
@@ -599,6 +604,14 @@ def summary(record: dict) -> str:
     L += table(["Junction", "Miss / uncertain / inside", "Lowest (V)", "Lowest at", "Peak (nA)", "Below (ps)"],
                [[name, verdicts(mine), *worst(mine, "point", "mode", "release", "shape")]
                 for name in dict.fromkeys(c["junction"] for c in found) for mine in [[c for c in found if c["junction"] == name]]])
+    modes = {}
+    for entry in found:
+        point, mode, code, shape = entry["case"]
+        modes.setdefault((point, code, shape, entry["junction"]), {})[mode] = min(entry["volts"])
+    gaps = [max(both.values()) - min(both.values()) for both in modes.values() if len(both) == len(NAMES)]
+    if gaps:
+        L += [(f"Largest difference between the two modes in one junction's lowest voltage, same point, release and shape: "
+               f"{1e3 * max(gaps):.4g} mV over {len(gaps)} junctions."), ""]
     L += ["### Signed terminal extrema", "",
           f"Minimum / maximum over all {len(rows)} verified transients, including releases without all four settings.", ""]
     terms = [(term, 1, 4) for term in SHUNT_VOLTAGE_LIMITS] + [("ibd", 1e9, 2), ("ibs", 1e9, 2)]

@@ -132,11 +132,14 @@ def test_summary_counts_only_releases_with_all_four_settings():
     for line in lines[8:10]:  # pair_last: the highest current. The tighter tolerance will move MNrt3 D inside.
         line[at("rt3_ibd_max")] = 60e-9
     units = {}
-    for mode, tol in (("100", "1e-3"), ("100", "1e-5"), ("10", "1e-3")):
+    for mode, tol in (("100", "1e-3"), ("100", "1e-5"), ("10", "1e-3"), ("10", "1e-5")):
         rows = [list(line) for line in lines]
         if tol == "1e-5":
             for row in rows[8:10]:
                 row[at("rt3_vdb_min")], row[at("rt3_vdb_below_s")] = -0.29, 0.0
+        if mode == "10":
+            for row in rows[:2]:
+                row[at("rt3_vdb_min")] = -0.3145
         text = raw(rows)
         uid = f"shunt-{mode}-28-{tol}_{point}"
         result = {"status": "pass", "exit_code": 0, "id": uid, "deck_sha256": tol, "missing_outputs": [],
@@ -146,8 +149,12 @@ def test_summary_counts_only_releases_with_all_four_settings():
                    "worker_pdk": {"variant": "gf180mcuD", "stamp_sha256": stamp}}
         run = {"job_id": "klt-sim-12" if mode == "100" else "klt-sim-34", "receipt": receipt, "outputs": {sh.TABLE: text}}
         units[uid] = {**meta, "mode": mode, "reltol": tol, "deck_sha256": tol, "includes": {}, "execution": run}
+    both = sh.summary({"record_id": "rid", "stamp_sha256": stamp, "units": units})
+    assert ("Largest difference between the two modes in one junction's lowest voltage, same point, release and shape: "
+            "0.5 mV over 70 junctions.") in both
     units[f"shunt-10-28-1e-5_{point}"] = {**meta, "mode": "10", "reltol": "1e-5", "rejected": "missing"}
     text = sh.summary({"record_id": "rid", "stamp_sha256": stamp, "units": units})
+    assert "between the two modes" not in text
     assert text.startswith("## Generated tables for `rid-shunts`")
     # The 10BASE-T unit has one tolerance, so it adds transients and no comparison.
     assert "| 3.30 | 4 | 3 | 7 | 6 / 1 / 63 |" in text and "| 3.63 | 0 | 0 | 0 | 0 / 0 / 0 |" in text
@@ -159,6 +166,7 @@ def test_summary_counts_only_releases_with_all_four_settings():
     assert "| 28→0 | 10ns | 10 ns edges, bit 2 at 0, bit 3 at 0, bit 4 at 0 ns | 1 / 0 / 1 | 0 / 0 / 0 |" in text
     assert "| 24→0 | fast | 1 ps edges, bit 3 at 0, bit 4 at 0 ns | — | — | — | — | — | — |" in text
     assert f"| {point} | 6 / 1 / 7 | -0.3150 | 100BASE-TX, 28→0, fast, MNrt3 D | 60.00 | 1000 |" in text
+    assert f"| 27 | 1 / 0 / 1 | 6 / 1 / 63 | -0.3150 | {point}, 100BASE-TX, 28→0, fast, MNrt3 D | 60.00 | 1000 |" in text
     # The archived walk flags 25 points per mode on 28→0, none of them this 3.30 V point.
     assert "| 28→0 | 100BASE-TX | 25 | -0.3203 | 0 / 0 / 0 / 25 | 1 | -0.3150 |" in text
     assert "| 24→0 | 10BASE-T | 13 | -0.3075 | 0 / 0 / 0 / 13 | 0 | — |" in text
