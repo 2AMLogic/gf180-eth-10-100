@@ -586,6 +586,27 @@ def test_record_reservations_preserve_partial_and_concurrent_pairs(tmp_path, mon
         assert not (bundle / campaign.report.INCOMPLETE_MARKER).exists()
 
 
+@pytest.mark.parametrize(("check", "name", "job", "count"), [
+    (eq_check, "20270101-070416-ee5d7fb-eq-vref-check.json", "klt-sim-1139ecc26d4e", 24),
+    (recommit10_check, "20270101-070534-2d702f7-recommit10.json", "klt-sim-84e5876358ac", 81),
+])
+def test_committed_followup_records_recheck_from_their_receipts(tmp_path, check, name, job, count):
+    path = campaign.RECORDS / name
+    record = json.loads(path.read_text())
+    units = record["units"]
+    assert len(units) == count and all(unit["status"] == "pass" for unit in units.values())
+    assert {unit["execution"]["job_id"] for unit in units.values()} == {job}
+    assert record["pdk_variant"] == "gf180mcuD" and not record["git"]["dirty"]
+    assert record["source_sha256"] == campaign.file_sha256(check.SOURCE)
+    assert check.recheck(path) == []
+    # One changed character of one archived output is found, at its unit.
+    uid = sorted(units)[count // 2]
+    outputs = units[uid]["execution"]["outputs"]
+    outputs["scalars.txt"] = outputs["scalars.txt"].replace("1", "2", 1)
+    (tmp_path / name).write_text(json.dumps(record))
+    assert check.recheck(tmp_path / name) == [f"{uid}: an archived output does not match the receipt's digest"]
+
+
 RECORD = campaign.RECORDS / "20270101-033940-702f662.json"
 
 
