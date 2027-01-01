@@ -244,3 +244,30 @@ def test_collect_counts_receipted_units_and_recheck_reproduces_the_record(tmp_pa
     archive.write_text(json.dumps(saved))
     with pytest.raises(ValueError, match="differs from plan"):
         ct.recheck(archive)
+
+
+RECORD = campaign.RECORDS / "20270101-223827-5c29a57-commit-tx.json"
+
+
+def test_the_m81_record_rechecks_and_smallest_passing_wait_is_500_ns():
+    ct.recheck(RECORD)
+    record = json.loads(RECORD.read_text())
+    units = record["units"]
+    assert len(units) == 81 * 2 * 2 * 3 and all("execution" in u for u in units.values())
+    assert all(u["execution"]["job_id"].startswith("klt-sim-") for u in units.values())
+    assert all(u["grade"]["inhibited"] and u["grade"]["first_in_window"] for u in units.values())
+    # Readiness at enable separates the waits; the slow first commits are ss and res_ss, the slow recommits ff.
+    for wait, failing in ((250.0, 36), (500.0, 0), (1000.0, 0)):
+        not_ready = [u for u in units.values() if u["wait_ns"] == wait and not u["grade"]["ready"]]
+        assert len(not_ready) == failing
+        if wait == 250.0:
+            assert {u["point"]["corner"] for u in not_ready if u["kind"] == "first"} == {"ss", "res_ss"}
+            assert {u["point"]["corner"] for u in not_ready if u["kind"] == "recommit"} == {"ff", "res_ff"}
+            assert max(u["measurements"]["ready_error"] for u in not_ready) == pytest.approx(0.10083867311)
+    assert all(u["measurements"]["ready_error"] <= 0.00135 for u in units.values() if u["wait_ns"] == 500.0)
+    text = RECORD.with_suffix(".md").read_text()
+    assert "972 of 972 planned fleet units verified" in text
+    assert "pass every screen is **500 ns**." in text and "## Rejected units\n\nNone." in text
+    # Every lobe is scored by its magnitude inside its window; the least margin at 250 ns is under 1 mV.
+    worst = min((l["margin"], uid) for uid, u in units.items() for l in u["grade"]["lobes"].values())
+    assert worst[1] == "ct-first-100-w250_ss_125c_2.97v" and worst[0] == pytest.approx(0.0008809)

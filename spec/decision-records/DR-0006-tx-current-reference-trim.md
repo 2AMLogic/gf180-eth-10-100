@@ -274,7 +274,25 @@ of skew and 0 ↔ 28 at 0.5, 5 and 50 ns. From the first changing bit's edge,
 the longest measured times are 0.4972 µs for edges and skews through 10 ns,
 0.4575 µs at 50 ns and 0.5401 µs at 100 ns. The other 984 ordered pairs
 have only simultaneous 1 ps measurements. The benches time the current
-only. The wait to first emission remains open.
+only.
+
+The [first-emission record][first-emission] enables the real driver into
+the section 4.2 load 250, 500 or 1000 ns after the commit, from reset and
+from code 31, in both modes at all 81 points (972 of 972 fleet units
+verified). TX stays inhibited through every commit and wait: the MDI never
+left 0.67 µV. At 250 ns the reference is more than 1 % from its settled
+value at enable at 36 of the 324 units: 29 first commits at `ss` and
+`res_ss`, the most 10.084 % at `ss` / 125 °C / 2.97 V, and 7 recommits from
+31 at `ff` and `res_ff`. The first lobes still fall inside the row 9 and
+row 14 windows there, because the first emission follows enable by 74 ns in
+100BASE-TX and 42 ns in 10BASE-TX, with as little as 0.9 mV to spare. At
+500 ns and 1000 ns every point is within 1 % at enable (at most 0.135 %)
+and the first +, − and NLP lobes lie inside the windows with their
+held-code margins, the least 28.4 mV. With TX enabled, the reference enters
+its final ±1 % band within 393.4 ns of a first commit and 302.8 ns of a
+recommit from 31. The walk's slowest steps, 0 to 31 and the skewed commits
+to 0.5401 µs, were not run with TX enabled, and nothing between 500 and
+1000 ns was. The wait is not fixed here.
 
 A later speed change activates the parked TX current mirror even when the
 committed reference code and both amplitude codes stay fixed. The speed
@@ -478,28 +496,42 @@ reference code is simply re-measured after it.
     where both converge by DC stepping. The 18 timeouts were all committed
     sweeps at code 0 and 27 °C. Both terminal modes ran over M81 at code 0.
   - During solver fallback the original ramp source could drive −0.5 V at
-    an operating point. Eight reset and three provisioned cases have
-    corrected local diagnostics only. Among the four provisioned campaign
-    timeouts, `tt` has a valid fleet comparison and the three `ss` cases
-    still need zero-input DC and AC measurements on the fleet.
-  - The equalizer tail device is out of saturation at 19 of the 78 retained
-    provisioned points (17 at 2.97 V and two at 3.30 V) and 3 of the 73
-    retained reset points. At `ss` / −40 °C / 2.97 V it carries 104.65 µA at
-    code 0 and 104.39 µA at code 27 while `irx` rises from 31.19 to 49.18 µA.
-    Limited headroom prevents reference trim from restoring the nominal
-    current. The record defines no limit for receive qualification.
+    an operating point, which left eleven ramp runs with local diagnostics
+    only. The [replacement ramps][rx-replacement] ran on the fleet at all 162
+    real-bias and four ideal points, each counted on its worker's receipt.
+    Every ramp read 0 V at both operating points. Eleven start from a settled
+    500 µs transient operating point where DC stepping fails, all at 27 °C.
+    The three `ss` campaign timeouts now have provisioned, reset and
+    ideal-current fleet readings at 2.97, 3.30 and 3.63 V. At `ss` / 27 °C
+    the provisioned code 11 gain at 62.5 MHz is 13.78, 14.92 and 15.51 dB
+    against 15.36, 15.63 and 15.86 dB on the ideal current.
+  - The equalizer tail device is out of saturation at 21 of 81 provisioned
+    points (18 at 2.97 V and three at 3.30 V) and 4 of 81 reset points, all at
+    2.97 V. At `ss` / −40 °C / 2.97 V it carries 104.6 µA at code 0 and
+    104.4 µA at code 27 while `irx` rises from 31.19 to 49.18 µA. Limited
+    headroom prevents reference trim from restoring the nominal current. The
+    record defines no limit for receive qualification.
   - The −0.4954 V `sn` threshold and the −1.314 V/V equalizer DC gain that
     record
     [`20270101-033940-702f662`](../../sim/bias-gen/records/20270101-033940-702f662.md)
     lists at code 0 are read from sweep samples the solver substituted, as a
     [local trace of that sweep][rx-trace] shows. The ramp reads −0.3226 V and
     −1.425 V/V.
-- Still open on that netlist are the eleven loaded RX fleet replacements,
-  a decision on the 3.63 V junction-screen misses with a current and
-  duration limit, the first permitted loaded-MDI
-  emission measured against a commit, and receive qualification where the
-  equalizer tail runs out of headroom. The length of the post-commit wait is
-  still not fixed here.
+- The [first emission after the commit][first-emission] is measured at the
+  loaded MDI over M81 (972 of 972 fleet units verified, from reset and from
+  code 31, both modes, waits of 250, 500 and 1000 ns). Inhibition holds at
+  every unit (|MDI| at most 0.67 µV). At 500 ns and 1000 ns the reference is
+  within 1 % at enable and the first +, − and NLP lobes are inside the row 9
+  and row 14 windows at all 81 points of each transition and mode; at 250 ns
+  36 units are not ready at enable, 29 first commits at `ss` and `res_ss`
+  and 7 recommits at `ff` and `res_ff`.
+- Still open on that netlist are a decision on the 3.63 V junction-screen
+  misses with a current and duration limit, the first permitted loaded-MDI
+  emission after a skewed or slowed commit, between 500 and 1000 ns and from
+  the other 30 pre-codes, and receive qualification where the
+  equalizer tail runs out of headroom. The 18 committed zero-input sweeps at
+  code 0 and 27 °C still time out; the ramp replaces them. The length of the
+  post-commit wait is still not fixed here.
 - The row 16 return-loss bench uses the `tt` reference code (18) at every
   process corner. Results outside `tt` are diagnostic until the bench
   applies each process case's calibrated code.
@@ -521,3 +553,5 @@ reference code is simply re-measured after it.
 [rx-reset]: ../../sim/bias-gen/records/20270101-192421-f2a22f4-rx-zero-input.md
 [rx-reset-fleet]: ../../sim/bias-gen/records/20270101-173554-f5c5fe0-rx-reset.md
 [rx-trace]: ../../sim/bias-gen/records/20270101-182605-1efbfda-rx-sweep-trace.md
+[rx-replacement]: ../../sim/bias-gen/records/20270101-211737-742af76-rx-reset.md
+[first-emission]: ../../sim/bias-gen/records/20270101-223827-5c29a57-commit-tx.md
