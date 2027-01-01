@@ -34,6 +34,7 @@ scores no spec row.
   python3 sim/bias-gen/rx_check.py collect [--note TEXT]
   python3 sim/bias-gen/rx_check.py recheck <record.json>
   python3 sim/bias-gen/rx_check.py local <unit-id>
+  python3 sim/bias-gen/rx_check.py probe <unit-id>
   python3 sim/bias-gen/rx_check.py trace <unit-id>
   python3 sim/bias-gen/rx_check.py retrace <trace-record.json>
 
@@ -41,6 +42,7 @@ scores no spec row.
 Collection and replay take the unchanged sweeps and terminal units from
 the original fleet record, checking them against the same plan.
 ``local`` runs one staged unit on this host (a debug point, never a grid).
+``probe`` limits a local ramp diagnostic to its zero-input op and ac.
 ``trace`` runs one staged committed-sweep unit on this host with one added
 line that writes the sweep out, and records which samples the solver replaced
 by a transient operating point and what the sweep reads without them. It is a
@@ -721,6 +723,48 @@ def unit_issues(record: dict, expected: dict, source: dict) -> list[str]:
 # tracing one committed sweep (a local diagnostic, never a counted unit)
 # ---------------------------------------------------------------------------
 
+def probe_deck(deck: str) -> str:
+    """Stop a ramp deck after AC. Capture device quantities while op1 is current."""
+    prefix, marker, measurements = deck.partition(f"  {ALTER_RAMP}\n")
+    op, ac = prefix.split("  ac lin ", 1)
+    if not marker:
+        raise ValueError("expected a ramp deck with the zero-input source")
+    after_op, after_ac = [], []
+    for name, expr in re.findall(r"^  let (m_\w+) = (.+)$", measurements, re.M):
+        if "tran1." in expr or name == "m_vd_final_op":
+            continue
+        target = after_ac if "ac1." in expr else after_op
+        target.extend([f"  let {name} = {expr}\n", f"  print {name} >> {batch.SCALARS}\n"])
+    return op + "".join(after_op) + "  ac lin " + ac + "".join(after_ac) + ".endc\n.end\n"
+
+
+def probe(uid: str) -> int:
+    """One local debug point. Keep it separate from both the complete deck and the fleet output."""
+    request = c.read_json(BUILD / REQUEST)
+    meta = c.read_json(BUILD / "units.json").get(uid)
+    if not meta or meta["variant"] != "ramp" or meta != expected_units(c.followup_stamp(BUILD / REQUEST))[1][uid]:
+        raise SystemExit("expected a staged ramp unit of this plan")
+    deck = STAGE / f"{uid}.spice"
+    work = BUILD / "probe" / "stage"
+    work.mkdir(parents=True, exist_ok=True)
+    copy_includes(meta, work)
+    raw = deck.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != meta["deck_sha256"]:
+        raise SystemExit("staged ramp deck differs from the plan")
+    (work / deck.name).write_text(probe_deck(raw.decode()))
+    request["decks"] = [d for d in request["decks"] if d["id"] == uid]
+    path = work.parent / REQUEST
+    path.write_text(json.dumps(request))
+    return batch.run_local(path, uid, cwd=c.REPO, drop_pdk_match=True)
+
+
+def copy_includes(meta: dict, work: Path) -> None:
+    for name, digest in meta["includes"].items():
+        shutil.copy(STAGE / name, work / name)
+        if c.file_sha256(work / name) != digest:
+            raise SystemExit(f"include {name} differs from the planned input")
+
+
 TRACE_AFTER = "  meas dc eq_cm FIND v(eqp00) AT=0\n"
 TRACE_WRITE = "  wrdata sweep.txt v(sp00) v(sn00) deq\n"
 TRACE_TIMEOUT_S = 3300
@@ -852,10 +896,7 @@ def trace(uid: str) -> int:
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
-    for name, digest in meta["includes"].items():
-        shutil.copy(STAGE / name, work / name)
-        if c.file_sha256(work / name) != digest:
-            raise SystemExit(f"trace include {name} differs from the planned input")
+    copy_includes(meta, work)
     root = batch.find_pdk().path.parent
     (work / "deck.spice").write_text(deck.replace(TRACE_AFTER, TRACE_AFTER + TRACE_WRITE).replace("$PDK_ROOT", str(root)))
     version = subprocess.run(["ngspice", "--version"], capture_output=True, text=True, check=False).stdout
@@ -899,6 +940,8 @@ if __name__ == "__main__":
         sys.exit(1 if problems else 0)
     elif command == "local" and len(args) == 1:
         sys.exit(batch.run_local(BUILD / REQUEST, args[0], cwd=c.REPO, drop_pdk_match=True))
+    elif command == "probe" and len(args) == 1:
+        sys.exit(probe(args[0]))
     elif command == "trace" and len(args) == 1:
         sys.exit(trace(args[0]))
     elif command == "retrace" and len(args) == 1:

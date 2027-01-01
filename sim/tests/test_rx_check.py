@@ -198,8 +198,17 @@ def test_trace_checks_copied_includes_before_launch(plan, tmp_path, monkeypatch)
     for name in (f"{uid}.spice", *units[uid]["includes"]):
         shutil.copy(stage / name, rx.STAGE / name)
     (rx.STAGE / "bias_rx_ac.spice").write_text("* changed after staging\n")
-    with pytest.raises(SystemExit, match="trace include bias_rx_ac.spice"):
+    with pytest.raises(SystemExit, match="include bias_rx_ac.spice"):
         rx.trace(uid)
+
+
+def test_local_probe_reads_the_zero_input_op_and_ac_only(plan):
+    stage, _ = plan
+    deck = rx.probe_deck((stage / "prov-ramp_ss_27c_2.97v.spice").read_text())
+    assert deck.count("  op\n") == 1 and rx.SETTLED_OPTRAN in deck
+    assert "alter " not in deck and "tran1." not in deck and "  tran " not in deck
+    assert deck.index("  op\n") < deck.index("print m_vd_before_ac") < deck.index("  ac lin ") < deck.index("print m_gain11_62m5mhz_db")
+    assert deck.index("print m_i_tail_eq") < deck.index("  ac lin ")
 
 
 def test_collect_counts_receipted_units_and_recheck_reproduces_the_record(tmp_path, monkeypatch):
