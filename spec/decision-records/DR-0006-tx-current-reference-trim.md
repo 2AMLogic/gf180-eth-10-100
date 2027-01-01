@@ -351,11 +351,11 @@ currents are ideal 100 µA sources. Integrating their bias, and verifying it
 at the reset code if it comes from this generator, are pending. The RX dc/ac and terminal benches at `tt` with
 the reset code are recorded beside the provisioned ones in the #155 record;
 the receive rows over the grid at the reset code are not measured and are not
-claimed. The [loaded RX record][rx-reset] extends those benches at the reset
-code to all 81 points as a characterization: `irx` is 31.02 to 47.33 µA, both
-slicers switch at every point, and the `sp` threshold sits 1.5 to 53.5 mV
-further out than at the provisioned code. It grades no receive row, so the
-rule above stands.
+claimed. The [loaded RX correction][rx-reset] retains the reset terminal
+measurements and ramp thresholds over M81. Both slicers switch at every
+point and the `sp` threshold sits 1.5 to 53.5 mV further out than at the
+provisioned code. At the 73 reset points with usable zero-input DC and AC
+results, `irx` is 31.02 to 47.33 µA. No receive row is graded.
 
 ### R5 — The bandgap stays untrimmed
 
@@ -472,29 +472,31 @@ reference code is simply re-measured after it.
   below the screen. No release misses at 3.30 V or 2.97 V, and one 10 ns fall
   of all released bits stays inside everywhere. Release order decides the
   outcome, not total skew (R1).
-- The [loaded RX record][rx-reset] ([fleet tables][rx-reset-fleet]) has the
-  DC/AC units above and the reset code over M81, as a characterization with no
-  threshold (395 of 413 fleet units verified):
-  - the four provisioned DC/AC points that timed out, beside ideal-current
-    controls. The bench's 1001-sample `dc` sweep fails ngspice's DC stepping
-    at 27 °C with the generator in the deck; one 200 µs ramp of the same input
-    reads the same thresholds within 0.33 mV where the two can be compared.
-    The 18 units that did not verify are that sweep at code 0 and 27 °C;
-  - loaded DC/AC and both terminal modes at code 0 at all 81 points;
-  - the equalizer tail device is out of saturation at 21 of the 81
-    provisioned points (18 at 2.97 V and three `ss` points at 3.30 V) and at
-    4 of the 81 at code 0. At `ss` / −40 °C / 2.97 V it carries 104.65 µA at
-    code 0 and 104.39 µA at code 27 while `irx` rises from 31.19 to 49.18 µA:
-    headroom sets that current, so this reference trim cannot correct it. The
-    record defines no limit. It is a receive qualification gap at low supply;
-  - the −0.4954 V `sn` threshold and the −1.314 V/V equalizer DC gain that
+- The [loaded RX correction][rx-reset] narrows the conclusions from the
+  [original fleet tables][rx-reset-fleet] (395 of 413 executions verified).
+  - The 200 µs ramp reads thresholds within 0.33 mV of the committed sweep
+    where both converge by DC stepping. The 18 timeouts were all committed
+    sweeps at code 0 and 27 °C. Both terminal modes ran over M81 at code 0.
+  - During solver fallback the original ramp source could drive −0.5 V at
+    an operating point. Eight reset and three provisioned cases have
+    corrected local diagnostics only. Among the four provisioned campaign
+    timeouts, `tt` has a valid fleet comparison and the three `ss` cases
+    still need zero-input DC and AC measurements on the fleet.
+  - The equalizer tail device is out of saturation at 19 of the 78 retained
+    provisioned points (17 at 2.97 V and two at 3.30 V) and 3 of the 73
+    retained reset points. At `ss` / −40 °C / 2.97 V it carries 104.65 µA at
+    code 0 and 104.39 µA at code 27 while `irx` rises from 31.19 to 49.18 µA.
+    Limited headroom prevents reference trim from restoring the nominal
+    current. The record defines no limit for receive qualification.
+  - The −0.4954 V `sn` threshold and the −1.314 V/V equalizer DC gain that
     record
     [`20270101-033940-702f662`](../../sim/bias-gen/records/20270101-033940-702f662.md)
     lists at code 0 are read from sweep samples the solver substituted, as a
     [local trace of that sweep][rx-trace] shows. The ramp reads −0.3226 V and
     −1.425 V/V.
-- Still open on that netlist: a decision on the junction-screen misses at
-  3.63 V with a current and duration limit, the first permitted loaded-MDI
+- Still open on that netlist are the eleven loaded RX fleet replacements,
+  a decision on the 3.63 V junction-screen misses with a current and
+  duration limit, the first permitted loaded-MDI
   emission measured against a commit, and receive qualification where the
   equalizer tail runs out of headroom. The length of the post-commit wait is
   still not fixed here.
@@ -516,6 +518,6 @@ reference code is simply re-measured after it.
 [release-first]: ../../sim/bias-gen/records/20270101-145416-acefc9d-shunts.md
 [release-second]: ../../sim/bias-gen/records/20270101-153748-ba509f6-shunts.md
 [signed-vgd]: ../../sim/bias-gen/records/20270101-123635-f9dee39-signed-vgd.md
-[rx-reset]: ../../sim/bias-gen/records/20270101-173554-f5c5fe0-rx-reset-summary.md
+[rx-reset]: ../../sim/bias-gen/records/20270101-192421-f2a22f4-rx-zero-input.md
 [rx-reset-fleet]: ../../sim/bias-gen/records/20270101-173554-f5c5fe0-rx-reset.md
 [rx-trace]: ../../sim/bias-gen/records/20270101-182605-1efbfda-rx-sweep-trace.md

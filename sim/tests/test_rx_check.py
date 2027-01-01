@@ -69,7 +69,9 @@ def test_each_variant_is_the_committed_bench_with_only_its_stated_change(plan):
     assert ramped[end - 1].startswith("meas tran eq_cm ") and ramped[end:end + 3] == ["reset", rx.SETTLED_OPTRAN, "op"]
     assert "let m_vd_before_ac = op1.v(vd)" in ramped and "let m_vd_final_op = v(vd)" in ramped
     assert "let m_eq_out_cm_v = (v(eqp00)+v(eqn00))/2" in ramped
-    measured = lambda lines, kind: [line.split()[2] for line in lines if line.startswith(f"meas {kind} ")]  # noqa: E731
+    def measured(lines, kind):
+        return [line.split()[2] for line in lines if line.startswith(f"meas {kind} ")]
+
     assert measured(ramped, "tran") == measured(sweep, "dc") and len(measured(sweep, "dc")) == 11
     assert units["reset-ramp_tt_27c_3.30v"]["scalars"] == [
         *units["reset-dc_tt_27c_3.30v"]["scalars"][:-5], "ramp_end", *rx.RAMP_INPUTS, *rx.REAL_EXTRA]
@@ -299,9 +301,9 @@ def test_collect_counts_receipted_units_and_recheck_reproduces_the_record(tmp_pa
     assert problems(another_code) == [f"{prov}: the recorded deck, includes or parameters are not the plan's"]
     assert problems(another_log) == [f"{prov}: an archived solver log does not match its collected digest"]
     for stream in campaign.STREAMS:
-        assert "no solver log" in problems(lambda r: r["units"][prov]["execution"]["streams"].pop(stream))[0]
+        assert "no solver log" in problems(lambda r, key=stream: r["units"][prov]["execution"]["streams"].pop(key))[0]
         assert "no usable archived receipt" in problems(
-            lambda r: r["units"][prov]["execution"]["collected_streams_sha256"].pop(stream))[0]
+            lambda r, key=stream: r["units"][prov]["execution"]["collected_streams_sha256"].pop(key))[0]
     assert problems(another_current) == [f"{prov}: the op bench's irx is not the source record's"]
     assert problems(counted)[0].startswith("ideal-ramp_tt_27c_3.30v: no usable archived receipt")
     assert problems(lambda record: record.update(note="another note")) == ["the Markdown is not what the record's units give"]
@@ -453,7 +455,8 @@ def test_the_ramp_matches_the_clean_sweeps_and_the_op_bench(archive):
     assert all(u["irx_op_a"] for g in ("reset-ramp", "prov-ramp", "reset-dc") for u in archive[g].values())
 
 
-def test_the_summary_tables_are_the_archived_measurements(archive):
+def test_the_original_summary_tables_are_the_original_archived_measurements(archive):
+    # Preserve historical replay. The corrected ranges and control gap are tested separately below.
     summary = RECORD.with_name(RECORD.stem + "-summary.md").read_text()
     reset, prov = archive["reset-ramp"], archive["prov-ramp"]
 
@@ -489,7 +492,9 @@ def test_the_summary_tables_are_the_archived_measurements(archive):
     # The four points that timed out in the campaign: provisioned ramp beside the committed ideal-current sweep.
     names = {"ss_27c_2.97v": "`ss` / 27 °C / 2.97 V", "ss_27c_3.30v": "`ss` / 27 °C / 3.30 V",
              "ss_27c_3.63v": "`ss` / 27 °C / 3.63 V", "tt_27c_3.30v": "`tt` / 27 °C / 3.30 V"}
-    signed = lambda v: f"{v:+.4f}".replace("-", "−")  # noqa: E731
+    def signed(v):
+        return f"{v:+.4f}".replace("-", "−")
+
     for pvt, name in names.items():
         u, m = prov[pvt], prov[pvt]["measurements"]
         tails = " / ".join(f"{1e6 * m[k]:.4g}" if 1e6 * m[k] >= 100 else f"{1e6 * m[k]:.2f}" for k in ("i_tail_fol", "i_tail_eq", "i_tail_slicer"))
@@ -516,7 +521,9 @@ def test_the_equalizer_tail_is_headroom_limited_where_the_summary_says(archive):
     assert sorted(out(reset)) == ["sf_-40c_2.97v", "sf_27c_2.97v", "ss_-40c_2.97v", "ss_27c_2.97v"]
     assert "21 of the 81 provisioned\n  points and at 4 of the 81 at code 0" in summary
     assert "18 of the 27 points at\n2.97 V, 3 of the 27 at 3.30 V and none at 3.63 V" in summary
-    share = lambda u: u["measurements"]["i_tail_eq"] / u["measurements"]["irx_a"]  # noqa: E731
+    def share(u):
+        return u["measurements"]["i_tail_eq"] / u["measurements"]["irx_a"]
+
     low = sorted(share(u) for u in out(prov).values())
     held = sorted(share(u) for p, u in prov.items() if p not in out(prov))
     assert (f"{low[0]:.2f}", f"{low[-1]:.2f}", len(held), f"{held[0]:.2f}", f"{held[-1]:.2f}") == ("2.12", "3.86", 60, "3.76", "4.14")
@@ -609,3 +616,96 @@ def test_the_sweep_trace_reproduces_and_gives_the_campaign_readings_the_summary_
         line = rows[below][5] + (rows[above][5] - rows[below][5]) * (x - below) / (above - below)
         assert f"{1e3 * abs(rows[x][5] - line):.0f}" == "33"
     assert "Each is 33 mV off the line through its neighbours" in summary
+
+
+def test_partial_ramp_replacement_cannot_carry_an_old_ramp(plan):
+    _, expected = plan
+    prior = json.loads(RECORD.read_text())
+    ramps = {uid: u for uid, u in expected.items() if u["variant"] == "ramp"}
+    record = {"carried_sha256": campaign.file_sha256(RECORD), "units": ramps,
+              "pdk_variant": campaign.PDK_VARIANT, "stamp_sha256": STAMP}
+    complete = rx.complete_record(record, expected)["units"]
+    assert len(ramps) == 166 and complete.keys() == expected.keys()
+    for uid in expected:
+        assert complete[uid] == (ramps[uid] if uid in ramps else prior["units"][uid])
+    with pytest.raises(ValueError, match="do not cover the plan"):
+        rx.complete_record({**record, "units": dict(list(ramps.items())[1:])}, expected)
+    with pytest.raises(ValueError, match="do not cover the plan"):
+        rx.complete_record({**record, "stamp_sha256": "a" * 64}, expected)
+    with pytest.raises(ValueError, match="carried fleet record has changed"):
+        rx.complete_record({**record, "carried_sha256": "0" * 64}, expected)
+
+
+CORRECTION = RECORD.with_name("20270101-192421-f2a22f4-rx-zero-input.json")
+
+
+def test_local_diagnostics_cover_the_fallbacks_and_match_the_corrected_decks(plan, archive):
+    stage, units = plan
+    record = json.loads(CORRECTION.read_text())
+    assert record["kind"] == "local diagnostics only" and record["environment"]["engine_host"] == "local"
+    assert record["source_sha256"] == campaign.file_sha256(RECORD)
+    assert record["models"] == {"pdk": "gf180mcuD", "pdk_expect": {"stamp_sha256": STAMP}}
+    assert (record["fleet_planned"], record["fleet_verified"]) == (166, 0)
+    flagged = {uid: u for uid, u in archive["units"].items() if u["variant"] == "ramp" and u["transient_ops"]}
+    assert record["units"].keys() == flagged.keys() and len(flagged) == 11
+    assert sum(abs(u["measurements"]["v_fp"] - u["measurements"]["v_fn"]) > 0.39 for u in flagged.values()) == 10
+    text = CORRECTION.with_suffix(".md").read_text()
+    for uid, diagnostic in record["units"].items():
+        full = uid == "prov-ramp_ss_27c_2.97v"
+        assert diagnostic["command"] == ("local" if full else "probe")
+        deck = (stage / f"{uid}.spice").read_text()
+        if not full:
+            deck = rx.probe_deck(deck)
+        receipt = diagnostic["receipt"]
+        key, result = receipt["key"], receipt["result"]
+        assert result == diagnostic["report"] and result["id"] == uid and result["engine_version"] == "47"
+        assert campaign.batch.unit_verdict(result) == ("ok", "")
+        assert result["deck_sha256"] == key["deck_sha256"] == hashlib.sha256(deck.encode()).hexdigest()
+        assert key["includes"] == units[uid]["includes"]
+        raw = diagnostic["outputs"]["scalars.txt"]
+        assert hashlib.sha256(raw.encode()).hexdigest() == receipt["output_sha256"]["scalars.txt"]
+        for stream in campaign.STREAMS:
+            assert hashlib.sha256(diagnostic["streams"][stream].encode()).hexdigest() == diagnostic["collected_streams_sha256"][stream]
+        m = rx.runner.parse_measurements(raw)
+        assert m["vd_before_ac"] == 0 and abs(m["v_fp"] - m["v_fn"]) < 1e-6
+        if full:
+            # A real ngspice 47 run with fallback at both ops, AC and the transient start.
+            assert rx.solver_counts(diagnostic["streams"])["transient_ops"] == 4
+            assert rx.scalars(units[uid], raw) == m
+            assert (m["vd_final_op"], m["vd_min"], m["vd_max"]) == (0, -0.5, 0.5)
+            assert m["eq_out_cm_v"] == pytest.approx(1.979145, abs=1e-6)
+            ideal = archive["ideal-dc"]["ss_27c_2.97v"]["measurements"]
+            gap = ideal["gain11_62m5mhz_db"] - m["gain11_62m5mhz_db"]
+            assert f"{gap:.2f} dB" == "1.58 dB" and "1.58 dB" in text
+        else:
+            assert "vd_final_op" not in m and "ramp_end" not in m
+        old = flagged[uid]["measurements"]
+        assert (f"| `{uid}` | {old['v_fp']-old['v_fn']:.3f} | {1e6*m['irx_a']:.2f} | "
+                f"{1e6*m['i_tail_fol']:.2f} / {1e6*m['i_tail_eq']:.2f} / {1e6*m['i_tail_slicer']:.2f} | "
+                f"{m['v_st']:.4f} / {m['vdsat_eq']:.4f} | {m['eq_out_cm_v']:.4f} | "
+                f"{m['gain00_1mhz_db']:.2f} / {m['gain11_62m5mhz_db']:.2f} |") in text
+
+
+def test_corrected_fleet_ranges_exclude_every_ramp_with_fallback(archive):
+    text = CORRECTION.with_suffix(".md").read_text()
+    reset, prov = ({p: u["measurements"] for p, u in archive[group].items() if rx.clean(u)}
+                   for group in ("reset-ramp", "prov-ramp"))
+    assert (len(reset), len(prov)) == (73, 78)
+    for label, scale, read in rx.AC_ROWS:
+        if "threshold" in label or "DC gain" in label:
+            continue  # transient-derived results are independent of the withdrawn OP/AC readings
+        spans = []
+        for group in (reset, prov):
+            values = [scale * read(m) for m in group.values()]
+            spans.append(f"{min(values):.4g} to {max(values):.4g}")
+        assert f"| {label} | {spans[0]} | {spans[1]} |" in text
+    assert [sum(m["v_st"] < m["vdsat_eq"] for m in group.values()) for group in (reset, prov)] == [3, 19]
+    common = reset.keys() & prov.keys()
+    assert len(common) == 73
+    drop = max(reset[p]["eq_out_cm_v"] - prov[p]["eq_out_cm_v"] for p in common)
+    rise = max(prov[p]["gain11_62m5mhz_db"] - reset[p]["gain11_62m5mhz_db"] for p in common)
+    assert f"{drop:.3f} V" in text and f"{rise:.3f} dB" in text
+    index = (SIM / "spec-coverage.md").read_text()
+    row = next(line for line in index.splitlines() if line.startswith("| 17 |"))
+    assert CORRECTION.with_suffix(".md").name in row
+    assert "both terminal modes over M81 only at reset" in row

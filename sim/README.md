@@ -259,13 +259,13 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   TX pin in the same transient, without rerunning the fleet.
   `bias-gen/rx_check.py` runs the loaded RX benches at the reset reference
   code 0 and at each process case's provisioned code over M81 (issue #155),
-  with `stage`, `submit [--resume]`, `attach`, `collect [--note TEXT]`,
+  with `stage [--ramps-only]`, `submit [--resume]`, `attach`, `collect [--note TEXT]`,
   `recheck <record.json>` and `local <unit-id>` for one debug unit on this
-  host. `attach` collects the jobs of a launch whose client was interrupted,
-  by the launch's shard map: it launches nothing and sets the interrupted
-  tree aside. `submit --resume` would run the unfinished shards again, and
-  collection does not count a unit that a resume report carries over
-  without its worker's environment. Per point it stages `bias-rx-ac` as committed at code 0, the same bench with
+  host. If the submitting client was interrupted, `attach` uses the shard
+  map to collect existing jobs into a fresh tree without relaunching.
+  `submit --resume` would run the unfinished shards again. Collection
+  requires the worker's environment and a matching receipt.
+  Per point it stages `bias-rx-ac` as committed at code 0, the same bench with
   its 1001-sample `dc` sweep replaced by a 200 us ramp of the same input in
   one transient at code 0 and at the provisioned code, and `bias-rx-term` in
   both terminal modes at code 0. At the four points whose provisioned DC/AC
@@ -273,30 +273,42 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   committed and with the ramp. That is 413 units. The committed sweep fails
   ngspice's DC stepping at most samples of those four decks, and each
   failure substitutes the end of a 10 us transient run. The ramp reads the
-  same thresholds, equalizer levels and slicer rails at 5 mV/us. Every
-  real-bias deck other than the committed sweep carries `optran 1 1 1 100n
-  500u 0`, so an operating point that DC stepping cannot find is the end of
-  a 500 us run. `collect` keeps each unit's receipt, scalars and solver log,
+  same thresholds, equalizer levels and slicer rails at 5 mV/us.
+  The corrected deck enables the ramp after AC and resets the circuit
+  before the final operating point. It checks the differential input at
+  both operating points and the transient extrema. `probe <unit-id>` runs
+  only the zero-input operating point and AC for one local diagnostic.
+  Every real-bias deck except the committed sweep carries
+  `optran 1 1 1 100n 500u 0`, so an operating point that DC stepping
+  cannot find is the end of a 500 us run. `collect` and `recheck` verify
+  the worker's PDK stamp on the receipt, the scalar file and both solver
+  streams. The stream hashes cover the collected copies.
+  `collect` keeps the receipt, scalars and log,
   counts the transient operating points in that log and sets aside the
   sweep-derived values of a committed sweep that has any. The real-bias
   DC/AC decks also print `irx` and the three tail devices' saturation
   voltages. `recheck` rebuilds the plan, repeats the receipt match and
-  reproduces the Markdown. `trace <unit-id>` runs one staged committed-sweep
-  unit on this host with one added line that writes the sweep out. It
+  reproduces the Markdown. With `stage --ramps-only` the submission is
+  limited to 166 ramps. The new record references the original fleet
+  JSON by digest for the unchanged sweeps and terminal units. Both
+  archives are needed to replay it.
+  `trace <unit-id>` checks the copied inputs and runs one committed
+  sweep locally with one added line that writes the sweep out. It
   records which samples the solver replaced by a transient operating point
   and what the sweep reads without them, and `retrace <trace-record.json>`
-  repeats that reading from the record. A trace is a local diagnostic of one
-  unit: it is not a fleet execution and it counts nothing. These benches
-  have no pass threshold. The
-  [fleet record](bias-gen/records/20270101-173554-f5c5fe0-rx-reset.md)
-  verified 395 of 413 units: every ramp, terminal and control unit, and 63
-  of the 81 committed sweeps (the other 18, all at 27 °C, did not finish).
-  The [summary](bias-gen/records/20270101-173554-f5c5fe0-rx-reset-summary.md)
-  says what it shows and leaves open, above all that the equalizer tail
-  device is out of saturation at 21 of the 81 provisioned points. The
-  [sweep trace](bias-gen/records/20270101-182605-1efbfda-rx-sweep-trace.md) is the
-  one local diagnostic behind the two campaign readings the summary
-  supersedes.
+  repeats that reading from the record. A trace is a local diagnostic
+  and contributes no fleet units. These benches
+  have no pass threshold. Start with the
+  [zero-input correction](bias-gen/records/20270101-192421-f2a22f4-rx-zero-input.md).
+  Of the 395 verified executions in the
+  [original fleet record](bias-gen/records/20270101-173554-f5c5fe0-rx-reset.md),
+  eleven ramp decks used solver fallback with a source that could drive
+  −0.5 V during DC or AC. Their operating points and AC measurements
+  await replacement on the fleet. The correction separates the remaining
+  73 reset and 78 provisioned points from the eleven local diagnostics.
+  The [original summary](bias-gen/records/20270101-173554-f5c5fe0-rx-reset-summary.md)
+  and [sweep trace](bias-gen/records/20270101-182605-1efbfda-rx-sweep-trace.md)
+  explain the ramp thresholds and the substituted DC samples.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the

@@ -54,7 +54,7 @@ aside, where ``submit --resume`` would run the unfinished shards again.
 ``collect`` counts a unit only on the worker's receipt of the staged deck and
 keeps that receipt, the scalars' text and the solver's log in the record.
 ``recheck`` rebuilds the plan, repeats the receipt match and reproduces the
-Markdown from a committed record alone.
+Markdown from the committed record and any referenced prior archive.
 """
 
 from __future__ import annotations
@@ -68,6 +68,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
+from itertools import pairwise
 from pathlib import Path
 
 import campaign as c
@@ -475,9 +476,9 @@ def method_lines(units: dict) -> list[str]:
     pairs = {"real bias at code 0": [(pvt, sweep[pvt], ramp[pvt]) for pvt in sweep if clean(sweep[pvt]) and pvt in ramp and clean(ramp[pvt])],
              "ideal current": [(pvt, ideal_dc[pvt], ideal_ramp[pvt]) for pvt in ideal_dc if pvt in ideal_ramp]}
     lines = ["", "## The ramp against the committed sweep", "",
-             "Both read the same quantities. A pair is compared where the committed sweep verified with every sample found by DC "
+             ("Both read the same quantities. A pair is compared where the committed sweep verified with every sample found by DC "
              "stepping and the ramp verified with every operating point found by DC stepping, at the same point and code. "
-             "The ideal-current pairs are the four points that timed out.", "",
+             "The ideal-current pairs are the four points that timed out."), "",
              "| quantity | setup | points compared | largest difference | at |", "|---|---|---|---|---|"]
     for label, key, scale, unit in METHOD_ROWS:
         for setup, rows in pairs.items():
@@ -485,8 +486,8 @@ def method_lines(units: dict) -> list[str]:
                            if a["measurements"].get(key) is not None and b["measurements"].get(key) is not None)
             lines.append(f"| {label} | {setup} | {len(diffs)} | " + (f"{cell(diffs[-1][0], scale, '.3g')} {unit} | {diffs[-1][1]} |" if diffs else "n/a | n/a |"))
     swapped = [(pvt, u) for pvt, u in sweep.items() if not clean(u)]
-    lines += ["", f"Committed sweeps that verified with at least one sample replaced by the end of a 10 us transient run: {len(swapped)}. "
-              "Their sweep-derived values are not used in this record."]
+    lines += ["", (f"Committed sweeps that verified with at least one sample replaced by the end of a 10 us transient run: {len(swapped)}. "
+              "Their sweep-derived values are not used in this record.")]
     if swapped:
         lines += ["", "| point | transient operating points | stepping failures | sweep: sp / sn thresholds, V | ramp: sp / sn thresholds, V |",
                   "|---|---|---|---|---|"]
@@ -517,8 +518,8 @@ def settled_lines(record: dict) -> list[str]:
 
 def headroom_lines(units: dict) -> list[str]:
     lines = ["", "## Tail devices out of saturation", "",
-             "A tail device whose drain sits below its saturation voltage at the operating point no longer mirrors `irx`. "
-             "The nominal ratios to `irx` are 2 (follower, per side), 4.1 (equalizer) and 2 (slicer)."]
+             ("A tail device whose drain sits below its saturation voltage at the operating point no longer mirrors `irx`. "
+             "The nominal ratios to `irx` are 2 (follower, per side), 4.1 (equalizer) and 2 (slicer).")]
     for group, label in (("reset-ramp", "Reset code 0"), ("prov-ramp", "Provisioned code")):
         ok = good(units, group)
         rows, by_supply = [], Counter()
@@ -533,15 +534,15 @@ def headroom_lines(units: dict) -> list[str]:
         lines += ["", f"### {label}: {sum(by_supply.values())} of {len(ok)} points", ""]
         if rows:
             lines += ["By supply: " + ", ".join(f"{count} at {vdd:.2f} V" for vdd, count in sorted(by_supply.items())) + ".", "",
-                      "| point | code | tail | drain, V | saturation voltage, V | current, µA | current / irx | equalizer output CM, V | "
-                      "code 11 at 62.5 MHz, dB | sp / sn thresholds, V |", "|---|---|---|---|---|---|---|---|---|---|", *rows]
+                      ("| point | code | tail | drain, V | saturation voltage, V | current, µA | current / irx | equalizer output CM, V | "
+                      "code 11 at 62.5 MHz, dB | sp / sn thresholds, V |"), "|---|---|---|---|---|---|---|---|---|---|", *rows]
     return lines
 
 
 def timed_out_lines(units: dict) -> list[str]:
     lines = ["", "## The four provisioned points that timed out in the campaign", "",
-             "| point | setup | irx, µA | follower / equalizer / slicer tails, µA | equalizer tail node, V | equalizer output CM, V | DC gain, V/V | "
-             "code 11 at 31.25 / 62.5 MHz, dB | sp / sn thresholds, V | transient operating points |", "|---|---|---|---|---|---|---|---|---|---|"]
+             ("| point | setup | irx, µA | follower / equalizer / slicer tails, µA | equalizer tail node, V | equalizer output CM, V | DC gain, V/V | "
+             "code 11 at 31.25 / 62.5 MHz, dB | sp / sn thresholds, V | transient operating points |"), "|---|---|---|---|---|---|---|---|---|---|"]
     setups = (("prov-ramp", "provisioned code {code}, ramp"), ("reset-ramp", "reset code 0, ramp"),
               ("ideal-dc", "ideal current, committed sweep"), ("ideal-ramp", "ideal current, ramp"))
     for pvt in TIMED_OUT:
@@ -577,18 +578,18 @@ def results(record: dict) -> str:
     lines = [
         f"# Loaded RX front end at the reset and provisioned reference codes over M81 ({record['record_id']})", "",
         "- **Issue**: #155. **Evidence class**: schematic (pre-layout); a characterization with no pass threshold; scores no spec row.",
-        f"- Git commit `{git['commit'][:12]}` ({'dirty' if git['dirty'] else 'clean'}). "
-        f"Each counted unit matched worker PDK `{record['pdk_variant']}` and model stamp `{stamp[:16]}`.",
+        (f"- Git commit `{git['commit'][:12]}` ({'dirty' if git['dirty'] else 'clean'}). "
+        f"Each counted unit matched worker PDK `{record['pdk_variant']}` and model stamp `{stamp[:16]}`."),
         "- **Inputs** (sha256): " + "; ".join(f"{n} {d[:16]}" for n, d in sorted(inputs.items())) + ".",
         "- **Fleet jobs**: " + (", ".join(jobs) or "none") + ".",
-        f"- **Units**: {len(passed)} of {len(units)} verified: the report row, the worker's receipt and the scalars are of one "
+        (f"- **Units**: {len(passed)} of {len(units)} verified: the report row, the worker's receipt and the scalars are of one "
         "completed run of the staged deck and includes at the unit's PVT point. The JSON keeps each receipt, the scalars' text and "
-        "the solver's log (`rx_check.py recheck`).",
+        "the solver's log (`rx_check.py recheck`)."),
         *([f"- **Note**: {record['note']}"] if record.get("note") else []),
         f"- The provisioned codes come from [`{record['source_record']}`]({record['source_record']}) (SHA-256 `{record['source_sha256']}`).",
-        f"- The ramp bench replaces `{SWEEP}` with `{RAMP[0]}` on `{source}` (5 mV/us) and reads the same thresholds, levels and rails. "
+        (f"- The ramp bench replaces `{SWEEP}` with `{RAMP[0]}` on `{source}` (5 mV/us) and reads the same thresholds, levels and rails. "
         f"Every real-bias deck other than the committed sweep carries `{SETTLED_OPTRAN}`: where DC stepping fails, the operating point is "
-        "the end of a 500 us transient run, not of ngspice's default 10 us. The last column below counts those runs from the solver's log.",
+        "the end of a 500 us transient run, not of ngspice's default 10 us. The last column below counts those runs from the solver's log."),
         "", "## Units and solver starts", "",
         "| group | what runs | planned | verified | every operating point from DC stepping | with a transient operating point | not verified |",
         "|---|---|---|---|---|---|---|"]
@@ -718,19 +719,18 @@ def unit_issues(record: dict, expected: dict, source: dict) -> list[str]:
     return problems
 
 
-
 # ---------------------------------------------------------------------------
-# tracing one committed sweep (a local diagnostic, never a counted unit)
+# Local diagnostics, separate from counted fleet units
 # ---------------------------------------------------------------------------
 
 def probe_deck(deck: str) -> str:
     """Stop a ramp deck after AC. Capture device quantities while op1 is current."""
     prefix, marker, measurements = deck.partition(f"  {ALTER_RAMP}\n")
-    op, ac = prefix.split("  ac lin ", 1)
     if not marker:
         raise ValueError("expected a ramp deck with the zero-input source")
+    op, ac = prefix.split("  ac lin ", 1)
     after_op, after_ac = [], []
-    for name, expr in re.findall(r"^  let (m_\w+) = (.+)$", measurements, re.M):
+    for name, expr in re.findall(r"^  let (m_\w+) = (.+)$", measurements, re.MULTILINE):
         if "tran1." in expr or name == "m_vd_final_op":
             continue
         target = after_ac if "ac1." in expr else after_op
@@ -752,7 +752,7 @@ def probe(uid: str) -> int:
     if hashlib.sha256(raw).hexdigest() != meta["deck_sha256"]:
         raise SystemExit("staged ramp deck differs from the plan")
     (work / deck.name).write_text(probe_deck(raw.decode()))
-    request["decks"] = [d for d in request["decks"] if d["id"] == uid]
+    request["decks"] = [{"id": uid, "deck": f"stage/{deck.name}", "outputs": OUTPUTS, "timeout_s": timeout_of(meta)}]
     path = work.parent / REQUEST
     path.write_text(json.dumps(request))
     return batch.run_local(path, uid, cwd=c.REPO, drop_pdk_match=True)
@@ -783,7 +783,7 @@ def sweep_trace(log: str, sweep: str, level: float) -> dict:
     rows = [[float(x) for x in line.split()] for line in sweep.splitlines() if line.strip()]
     vd, sp, sn, deq = ([row[i] for row in rows] for i in (0, 1, 3, 5))
     keys = [round(v, 6) for v in vd]
-    parts = [part for part in log.split("Doing analysis") if re.search(r"^th_sp_in_v\s*=", part, re.M)]
+    parts = [part for part in log.split("Doing analysis") if re.search(r"^th_sp_in_v\s*=", part, re.MULTILINE)]
     if len(parts) != 1 or len(keys) < 3 or len(set(keys)) != len(keys) or keys != sorted(keys):
         raise ValueError("the log or the written sweep is not one swept analysis")
     body = parts[0].split("No. of Data Rows")[0]
@@ -800,7 +800,7 @@ def sweep_trace(log: str, sweep: str, level: float) -> dict:
     solved = [i for i in every if keys[i] not in substituted]
 
     def crossings(y: list[float], rising: bool, index: list[int]) -> list[float]:
-        return [vd[a] + (level - y[a]) * (vd[b] - vd[a]) / (y[b] - y[a]) for a, b in zip(index, index[1:])
+        return [vd[a] + (level - y[a]) * (vd[b] - vd[a]) / (y[b] - y[a]) for a, b in pairwise(index)
                 if (y[a] < level <= y[b] if rising else y[a] > level >= y[b])]
 
     def at(x: float, index: list[int]) -> float:
@@ -937,6 +937,8 @@ if __name__ == "__main__":
     elif command == "recheck" and len(args) == 1:
         problems = recheck(Path(args[0]))
         print("\n".join(problems) or f"{args[0]}: every unit rechecks")
+        if not problems and Path(args[0]).name == ORIGINAL.name:
+            print("Historical replay only. See the zero-input correction for the withdrawn operating points and AC readings.")
         sys.exit(1 if problems else 0)
     elif command == "local" and len(args) == 1:
         sys.exit(batch.run_local(BUILD / REQUEST, args[0], cwd=c.REPO, drop_pdk_match=True))
