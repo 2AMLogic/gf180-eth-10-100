@@ -440,7 +440,7 @@ def results(units: dict, stamp: str) -> str:
                              "—" if nlp is None else f"{min(nlp):.4f} to {max(nlp):.4f}", f"{worst[1]:.4f} (`{worst[0]}`)"])
     L += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head), *("| " + " | ".join(map(str, r)) + " |" for r in body), ""]
     rejected = [f"- `{uid}` — {u['rejected']}" for uid, u in sorted(units.items()) if "rejected" in u]
-    L += [*timing_table(units), *candidate(units), *failures(units), "## Rejected units", "", *(rejected or ["None."]), ""]
+    L += [*timing_table(units), *candidate(units), *failures(units), *scope(units), "## Rejected units", "", *(rejected or ["None."]), ""]
     return "\n".join(L)
 
 
@@ -496,6 +496,38 @@ def candidate(units: dict) -> list[str]:
            f"**{min(full):g} ns**." if full else "No wait verified at all 81 points of both transitions and both modes passed every screen."),
           (f"Waits at which some but not all transition and mode pairs pass at all 81 points: {', '.join(f'{w:g} ns' for w in partial if w not in full)}."
            if [w for w in partial if w not in full] else ""), ""]
+    return L
+
+
+def scope(units: dict) -> list[str]:
+    """What the verified units support for the post-commit wait, and what they leave open."""
+    ok = {uid: u for uid, u in units.items() if "grade" in u}
+    L = ["## What this supports and leaves open", ""]
+    if ok:
+        worst_mdi = max(max(abs(u["measurements"]["dis_pos"]), abs(u["measurements"]["dis_neg"])) for u in ok.values())
+        L += [f"Over the {len(ok)} verified units the inhibited MDI never exceeded {1e3 * worst_mdi:.3g} mV, so neither the "
+              "commit edge nor the reference's move reached the line while TX was disabled.", ""]
+    L += ["Measured here: the committed real-bias traffic benches, the three codes committed together on 1 ps edges "
+          f"{T_COMMIT_NS:g} ns after a settled start, TX enabled {', '.join(f'{w:g}' for w in WAITS_NS)} ns later, the "
+          "reference read before the commit, at enable and late, and the first +, − and NLP lobes at fixed sample times "
+          "relative to the scheduled pattern. The pre-commit current agreed within 1 % with the pairs walk at the same "
+          "code at every counted unit.", "",
+          "Not supported, and left open:", "",
+          f"- Only the waits {', '.join(f'{w:g}' for w in WAITS_NS)} ns ran. Nothing between them and no longer wait.",
+          "- The edges are 1 ps and simultaneous. The walk's slower edges and skews settle more slowly (up to 0.5401 µs at "
+          "100 ns of skew) and were not repeated with TX enabled. The amplitude words were written either with the "
+          "reference code at once (first) or not at all (recommit).",
+          "- The recommit covers one pre-code, 31, with both amplitude words held. The other 30 pre-codes and a recommit "
+          "that moves an amplitude word were not run.",
+          "- The start is the DC operating point at the pre-commit code with the supply up. A commit during the supply "
+          "ramp, or before the reference has settled at code 0, is not covered.",
+          "- One load: the section 4.2 nominal magnetics and 100 Ω, with no mismatch and no extraction.",
+          "- Sample points are fixed times relative to the scheduled pattern: the third-UI midpoint for MLT-3, 25 ns into "
+          "a Manchester half-bit and 50 ns into the NLP. The committed grader samples relative to the measured edges; the "
+          "plateau extrema bound the difference. One NLP lobe stands for the FLP lobe (the same nominal 100 ns pulse); "
+          "no FLP burst was run.",
+          "- Rows 9 and 14 are proposed. A pass here is not a pass against a ratified spec, and the wait stays open until "
+          "DR-0006 is ratified.", ""]
     return L
 
 
