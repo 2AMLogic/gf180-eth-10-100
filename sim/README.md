@@ -257,6 +257,31 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   archived trim sweeps. It needs the original Git history and matching
   inputs. It bounds each bank sink from the selector drain and the shared
   TX pin in the same transient, without rerunning the fleet.
+  `bias-gen/rx_check.py` runs the loaded RX benches at the reset reference
+  code 0 and at each process case's provisioned code over M81 (issue #155),
+  with `stage`, `submit [--resume]`, `attach`, `collect [--note TEXT]`,
+  `recheck <record.json>` and `local <unit-id>` for one debug unit on this
+  host. `attach` collects the jobs of a launch whose client was interrupted,
+  by the launch's shard map: it launches nothing and sets the interrupted
+  tree aside. `submit --resume` would run the unfinished shards again, and
+  collection does not count a unit that a resume report carries over
+  without its worker's environment. Per point it stages `bias-rx-ac` as committed at code 0, the same bench with
+  its 1001-sample `dc` sweep replaced by a 200 us ramp of the same input in
+  one transient at code 0 and at the provisioned code, and `bias-rx-term` in
+  both terminal modes at code 0. At the four points whose provisioned DC/AC
+  units timed out in the campaign it adds the ideal-current control, as
+  committed and with the ramp. That is 413 units. The committed sweep fails
+  ngspice's DC stepping at most samples of those four decks, and each
+  failure substitutes the end of a 10 us transient run. The ramp reads the
+  same thresholds, equalizer levels and slicer rails at 5 mV/us. Every
+  real-bias deck other than the committed sweep carries `optran 1 1 1 100n
+  500u 0`, so an operating point that DC stepping cannot find is the end of
+  a 500 us run. `collect` keeps each unit's receipt, scalars and solver log,
+  counts the transient operating points in that log and sets aside the
+  sweep-derived values of a committed sweep that has any. The real-bias
+  DC/AC decks also print `irx` and the three tail devices' saturation
+  voltages. `recheck` rebuilds the plan, repeats the receipt match and
+  reproduces the Markdown. These benches have no pass threshold.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the
