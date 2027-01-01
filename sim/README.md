@@ -235,6 +235,10 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   the rebuilt deck and includes and keeps the output table in the JSON.
   `recheck <record.json>` reproduces the plan and Markdown at the recording
   revision. Only releases with all four solver settings enter the comparison.
+  `summary <record.json>` prints that comparison by supply, release shape,
+  transition, PVT point and junction, beside the points the pairs walk
+  flagged, with each shunt's signed extrema and the largest differences
+  between solver settings.
   Direct steps start at DC with TX disabled and need the same settled current
   to within 1% as the checksum-pinned pairs walk.
   `python3 sim/bias-gen/signed_vgd.py` prints the [signed output-sink

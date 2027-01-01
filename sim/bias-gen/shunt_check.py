@@ -5,6 +5,7 @@
     python3 sim/bias-gen/shunt_check.py submit [--resume]
     python3 sim/bias-gen/shunt_check.py collect
     python3 sim/bias-gen/shunt_check.py recheck <record.json>
+    python3 sim/bias-gen/shunt_check.py summary <record.json>
     python3 sim/bias-gen/shunt_check.py local <unit-id>
 
 One unit holds the speed, starting code, PVT and reltol fixed. Each transient
@@ -127,11 +128,15 @@ def baseline(point, mode: str, pairs: dict, inputs: dict) -> dict[int, float]:
     return {s.code: row["settled_a"] for s, row in zip(walk, rows, strict=True) if s.code in CODES}
 
 
-def plan(pdk, stage: Path | None = None) -> tuple[str, dict]:
+def pairs_archive() -> dict:
     raw = PAIRS.read_bytes()
     if hashlib.sha256(raw).hexdigest() != tc.SLOT_TIMED_SHA256:
         raise ValueError("the reference walk archive changed")
-    pairs = json.loads(raw)
+    return json.loads(raw)
+
+
+def plan(pdk, stage: Path | None = None) -> tuple[str, dict]:
+    pairs = pairs_archive()
     tb = testbench.load(c.SIM / tc.EXPERIMENT / "testbench")
     files = {str(p): p.name for p in (tb.netlist, *tb.subckts)}
     includes = {}
@@ -348,6 +353,192 @@ def recheck(path: Path) -> None:
     print(f"{path}: plan, counted executions and report rechecked")
 
 
+SETTINGS = [(tol, ps) for tol in TOLS for ps in STEPS_PS]
+JUNCTIONS = [(k, j) for k in BITS for j in ("d", "s")]
+SUPPLIES = (3.63, 3.30, 2.97)
+NAMES = {"100": "100BASE-TX", "10": "10BASE-T"}
+
+
+def comparisons(units: dict, stamp: str) -> tuple[list[dict], list[dict]]:
+    """Every verified transient, and one entry per junction of each release with all four settings."""
+    rows, groups = [], {}
+    for uid, unit in units.items():
+        if "rejected" in unit:
+            continue
+        for (shape, ps), m in verified(uid, unit, unit["execution"], stamp).items():
+            rows.append(m)
+            key = (unit["point"]["corner_id"], unit["mode"], unit["from"], shape)
+            groups.setdefault(key, {"vdd": unit["point"]["vdd"]})[unit["reltol"], ps] = m
+    found = []
+    for (point, mode, code, shape), group in sorted(groups.items()):
+        if not all(setting in group for setting in SETTINGS):
+            continue
+        for k, j in JUNCTIONS:
+            field = f"rt{k}_v{j}b"
+            volts = [group[s][field + "_min"] for s in SETTINGS]
+            found.append({"point": point, "vdd": group["vdd"], "mode": NAMES[mode], "release": f"{code}→0", "shape": shape,
+                          "case": (point, mode, code, shape), "junction": f"MNrt{k} {j.upper()}", "volts": volts,
+                          "amps": [group[s][f"rt{k}_ib{j}_max"] for s in SETTINGS],
+                          "secs": [group[s][field + "_below_s"] for s in SETTINGS], "verdict": compare(volts)})
+    return rows, found
+
+
+def tally(found: list[dict], key: str = "case") -> str:
+    """Distinct keys with a confirmed miss, with an uncertain junction and no miss, and in all."""
+    every = {c[key] for c in found}
+    miss = {c[key] for c in found if c["verdict"] == "miss"}
+    unsure = {c[key] for c in found if c["verdict"] == "uncertain"} - miss
+    return f"{len(miss)} / {len(unsure)} / {len(every)}"
+
+
+def verdicts(found: list[dict]) -> str:
+    return " / ".join(str(sum(c["verdict"] == v for c in found)) for v in ("miss", "uncertain", "inside"))
+
+
+def number(value: float, digits: int) -> str:
+    text = f"{value:.{digits}f}"
+    return text.lstrip("-") if float(text) == 0 else text
+
+
+def worst(found: list[dict], *names: str) -> list[str]:
+    """Lowest junction voltage and where, then the highest peak diode current and longest time below the screen."""
+    low = min(found, key=lambda c: min(c["volts"]))
+    return [number(min(low["volts"]), 4), ", ".join(low[name] for name in names) if min(low["volts"]) < 0 else "—",
+            number(1e9 * max(max(c["amps"]) for c in found), 2), number(1e12 * max(max(c["secs"]) for c in found), 0)]
+
+
+def stimulus(code: int, shape: str) -> str:
+    edge, delays = releases(code)[shape]
+    return (f"{edge} ps" if edge < 1000 else f"{edge // 1000} ns") + " edges, " + ", ".join(
+        f"bit {k} at {delay / 1000:g}" for k, delay in delays.items()) + " ns"
+
+
+def spread(found: list[dict], field: str, scale: float) -> list[str]:
+    """Largest difference over all four settings, from reltol alone and from the maximum step alone."""
+    index = {setting: i for i, setting in enumerate(SETTINGS)}
+    total = max(max(c[field]) - min(c[field]) for c in found)
+    tol = max(abs(c[field][index[TOLS[0], ps]] - c[field][index[TOLS[1], ps]]) for c in found for ps in STEPS_PS)
+    step = max(abs(c[field][index[t, STEPS_PS[0]]] - c[field][index[t, STEPS_PS[1]]]) for c in found for t in TOLS)
+    return [f"{scale * value:.4g}" for value in (total, tol, step)]
+
+
+def table(head: list[str], body: list[list]) -> list[str]:
+    return ["| " + " | ".join(head) + " |", "|" + "---|" * len(head),
+            *("| " + " | ".join(map(str, line)) + " |" for line in body), ""]
+
+
+def walk_minima() -> dict[tuple[str, str, int], float]:
+    """Lowest shunt drain or source voltage of each release to 0 in the checksum-pinned simultaneous walk."""
+    pairs, found = pairs_archive()["units"], {}
+    for mode in tc.MODES:
+        for point in c.points():
+            unit = pairs[tc.unit_id("pairs", mode, point.corner_id)]
+            walk = tc.pair_steps(unit["params"]["rtrim"])
+            rows = tc.table(unit["execution"]["outputs"][tc.TABLE], len(walk))
+            for before, after, row in zip(walk[:-1], walk[1:], rows[1:], strict=True):
+                if before.code in CODES and after.code == 0:
+                    found[point.corner_id, mode, before.code] = row["node_min_v"]
+    return found
+
+
+def summary(record: dict) -> str:
+    """Tables by supply, release shape, transition, PVT point and device from a collected record."""
+    units, stamp = record["units"], record["stamp_sha256"]
+    rows, found = comparisons(units, stamp)
+    if not found:
+        raise ValueError("no release has all four solver settings")
+    ran = [u for u in units.values() if "execution" in u]
+    times = [u["execution"]["receipt"]["result"]["duration_s"] for u in ran]
+    L = [f"## Generated tables for `{record['record_id']}-shunts`", "",
+         ("`python3 sim/bias-gen/shunt_check.py summary <record.json>` prints this section from the record's "
+          "receipts and output tables. A release is one starting code, stimulus, mode and PVT point. It is compared "
+          f"only when both relative tolerances ({' and '.join(TOLS)}) and both maximum steps "
+          f"({' and '.join(map(str, STEPS_PS))} ps) ran. A junction is a miss when the range of its four minima, "
+          f"widened by its own width at each end, lies wholly below {tc.JUNCTION_V:g} V, inside when wholly at or "
+          "above it, and uncertain otherwise. A voltage is the lowest of the four minima, a current the highest of "
+          "the four peak model diode currents and a time the longest of the four totals below the screen."), "",
+         "### Coverage", ""]
+    L += table(["Supply (V)", "Units planned", "Units verified", "Releases compared", "Junctions miss / uncertain / inside"],
+               [[f"{vdd:.2f}", sum(u["point"]["vdd"] == vdd for u in units.values()), sum(u["point"]["vdd"] == vdd for u in ran),
+                 len({c["case"] for c in found if c["vdd"] == vdd}), verdicts([c for c in found if c["vdd"] == vdd])]
+                for vdd in SUPPLIES])
+    L += [(f"Fleet jobs with verified units: {len({u['execution']['job_id'] for u in ran})}. Verified transients: {len(rows)}. "
+           f"A unit took {min(times):.0f} to {max(times):.0f} s on its worker."), "",
+          "### Release shape by supply", "",
+          "Releases with a confirmed miss / with an uncertain junction and no miss / compared, then the lowest junction voltage.", ""]
+    body = []
+    for shape in dict.fromkeys(shape for code in CODES for shape in releases(code)):
+        line = [shape]
+        for vdd in SUPPLIES:
+            mine = [c for c in found if c["vdd"] == vdd and c["shape"] == shape]
+            line += [tally(mine), number(min(min(c["volts"]) for c in mine), 4)] if mine else ["—", "—"]
+        body.append(line)
+    L += table(["Shape", *(f"{vdd:.2f} V {what}" for vdd in SUPPLIES for what in ("releases", "lowest (V)"))], body)
+    for vdd in SUPPLIES:
+        here = [c for c in found if c["vdd"] == vdd]
+        if not here:
+            continue
+        L += [f"### Transitions at {vdd:.2f} V", "", "Points are PVT points with a confirmed miss / uncertain and no miss / compared.", ""]
+        body = []
+        for code in CODES:
+            for shape in releases(code):
+                mine = [c for c in here if c["case"][2:] == (code, shape)]
+                cells = [*(tally([c for c in mine if c["mode"] == mode], "point") for mode in NAMES.values()),
+                         *worst(mine, "point", "mode", "junction")] if mine else ["—"] * 6
+                body.append([f"{code}→0", shape, stimulus(code, shape), *cells])
+        L += table(["Release", "Shape", "Stimulus", *(f"Points, {mode}" for mode in NAMES.values()),
+                    "Lowest (V)", "Lowest at", "Peak (nA)", "Below (ps)"], body)
+        L += [f"### PVT points at {vdd:.2f} V", ""]
+        L += table(["PVT", "Releases miss / uncertain / compared", "Lowest (V)", "Lowest at", "Peak (nA)", "Below (ps)"],
+                   [[point, tally(mine), *worst(mine, "mode", "release", "shape", "junction")]
+                    for point in sorted({c["point"] for c in here}) for mine in [[c for c in here if c["point"] == point]]])
+    L += ["### Against the simultaneous walk", "",
+          (f"The [pairs walk]({PAIRS.name}) took each release with all bits on a 1 ps edge at the default relative "
+           "tolerance with no maximum step. Its points are those where a shunt drain or source went below the screen. "
+           "The `fast` release here is the same edge from a DC start with the supply up. Its points are written "
+           "miss / uncertain / inside / not compared."), ""]
+    walk, body = walk_minima(), []
+    for code in CODES:
+        for mode, name in NAMES.items():
+            flagged = {point for (point, m, k), volts in walk.items() if (m, k) == (mode, code) and volts < tc.JUNCTION_V}
+            direct = {}
+            for entry in found:
+                if entry["case"][1:] == (mode, code, "fast"):
+                    direct.setdefault(entry["point"], set()).add(entry["verdict"])
+            grade = {point: next(v for v in ("miss", "uncertain", "inside") if v in seen) for point, seen in direct.items()}
+            split = [sum(grade.get(point, "not compared") == v for point in flagged) for v in ("miss", "uncertain", "inside", "not compared")]
+            lows = [min(entry["volts"]) for entry in found if entry["case"][1:] == (mode, code, "fast")]
+            body.append([f"{code}→0", name, len(flagged), number(min(v for (_, m, k), v in walk.items() if (m, k) == (mode, code)), 4),
+                         " / ".join(map(str, split)), sum(v == "miss" for point, v in grade.items() if point not in flagged),
+                         number(min(lows), 4) if lows else "—"])
+    L += table(["Release", "Mode", "Walk points below", "Walk lowest (V)", "Those points here", "Other points with a miss here",
+                "Lowest here (V)"], body)
+    L += ["### Devices", "", "All supplies. D is the drain junction and S the source junction. MNrt(k) S is MNrt(k−1) D, and MNrt0 S is ground.", ""]
+    L += table(["Junction", "Miss / uncertain / inside", "Lowest (V)", "Lowest at", "Peak (nA)", "Below (ps)"],
+               [[name, verdicts(mine), *worst(mine, "point", "mode", "release", "shape")]
+                for name in dict.fromkeys(c["junction"] for c in found) for mine in [[c for c in found if c["junction"] == name]]])
+    L += ["### Signed terminal extrema", "",
+          f"Minimum / maximum over all {len(rows)} verified transients, including releases without all four settings.", ""]
+    terms = [(term, 1, 4) for term in SHUNT_VOLTAGE_LIMITS] + [("ibd", 1e9, 2), ("ibs", 1e9, 2)]
+    body = [[f"MNrt{k}", *(" / ".join(number(scale * fn(m[f"rt{k}_{term}_{end}"] for m in rows), digits)
+                                      for fn, end in ((min, "min"), (max, "max"))) for term, scale, digits in terms)] for k in BITS]
+    body.append(["Screen", *(f"{lo:g} / {hi:g}" for lo, hi in SHUNT_VOLTAGE_LIMITS.values()), "—", "—"])
+    L += table(["Device", *(f"{term.upper()} (V)" for term in SHUNT_VOLTAGE_LIMITS), "ibd (nA)", "ibs (nA)"], body)
+    L += ["### Solver settings", "",
+          ("Largest difference for one junction of one release: over all four settings, between the two relative "
+           "tolerances at the same maximum step, and between the two maximum steps at the same tolerance. "
+           f"Near the screen means a lowest minimum within 20 mV of {tc.JUNCTION_V:g} V."), ""]
+    near = [c for c in found if abs(min(c["volts"]) - tc.JUNCTION_V) <= 0.02]
+    L += table(["Set", "Junctions", "Quantity", "All four", "Tolerance alone", "Step alone"],
+               [[label, len(cs), name, *(spread(cs, field, scale) if cs else ["—"] * 3)]
+                for label, cs in (("All compared junctions", found), ("Near the screen", near))
+                for name, field, scale in (("minimum (mV)", "volts", 1e3), ("peak current (nA)", "amps", 1e9), ("time below (ps)", "secs", 1e12))])
+    split = sum(min(c["volts"]) < tc.JUNCTION_V <= max(c["volts"]) for c in found)
+    L += [(f"Compared junctions with minima on both sides of the screen among the four settings: {split}. "
+           f"Uncertain after widening: {sum(c['verdict'] == 'uncertain' for c in found)}."), ""]
+    return "\n".join(L)
+
+
 if __name__ == "__main__":
     command, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
     if command == "stage" and not args:
@@ -364,5 +555,7 @@ if __name__ == "__main__":
         collect()
     elif command == "recheck" and len(args) == 1:
         recheck(Path(args[0]))
+    elif command == "summary" and len(args) == 1:
+        print(summary(c.read_json(Path(args[0]))), end="")
     else:
         sys.exit(__doc__)

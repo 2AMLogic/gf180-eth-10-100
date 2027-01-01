@@ -120,6 +120,59 @@ def test_checks_receipts_and_never_counts_an_incomplete_comparison():
     assert "0 inside, 0 misses, 0 uncertain" in sh.results(units, stamp)
 
 
+def test_summary_counts_only_releases_with_all_four_settings():
+    meta, lines = sample()
+    point, stamp = meta["point"]["corner_id"], "test"
+    at = ["end_s", *sh.measurements("100")].index
+    for line in lines[:2]:  # fast: the lowest everywhere.
+        line[at("rt3_vdb_min")] = -0.315
+    for line in lines[8:10]:  # pair_last: the highest current. The tighter tolerance will move MNrt3 D inside.
+        line[at("rt3_ibd_max")] = 60e-9
+    units = {}
+    for mode, tol in (("100", "1e-3"), ("100", "1e-5"), ("10", "1e-3")):
+        rows = [list(line) for line in lines]
+        if tol == "1e-5":
+            for row in rows[8:10]:
+                row[at("rt3_vdb_min")], row[at("rt3_vdb_below_s")] = -0.29, 0.0
+        text = raw(rows)
+        uid = f"shunt-{mode}-28-{tol}_{point}"
+        result = {"status": "pass", "exit_code": 0, "id": uid, "deck_sha256": tol, "missing_outputs": [],
+                  "outputs": [sh.TABLE], "duration_s": 40.0 if mode == "100" else 52.4}
+        key = {"deck": f"{uid}.spice", "includes": {}, "deck_sha256": tol, "outputs": [sh.TABLE]}
+        receipt = {"key": key, "result": result, "output_sha256": {sh.TABLE: hashlib.sha256(text.encode()).hexdigest()},
+                   "worker_pdk": {"variant": "gf180mcuD", "stamp_sha256": stamp}}
+        run = {"job_id": "klt-sim-12" if mode == "100" else "klt-sim-34", "receipt": receipt, "outputs": {sh.TABLE: text}}
+        units[uid] = {**meta, "mode": mode, "reltol": tol, "deck_sha256": tol, "includes": {}, "execution": run}
+    units[f"shunt-10-28-1e-5_{point}"] = {**meta, "mode": "10", "reltol": "1e-5", "rejected": "missing"}
+    text = sh.summary({"record_id": "rid", "stamp_sha256": stamp, "units": units})
+    assert text.startswith("## Generated tables for `rid-shunts`")
+    # The 10BASE-T unit has one tolerance, so it adds transients and no comparison.
+    assert "| 3.30 | 4 | 3 | 7 | 6 / 1 / 63 |" in text and "| 3.63 | 0 | 0 | 0 | 0 / 0 / 0 |" in text
+    assert "Fleet jobs with verified units: 2. Verified transients: 42. A unit took 40 to 52 s on its worker." in text
+    assert "| pair_last | — | — | 0 / 1 / 1 | -0.3100 | — | — |" in text
+    assert "| fast | — | — | 1 / 0 / 1 | -0.3150 | — | — |" in text and "| bit3_first | — | — | — | — | — | — |" in text
+    assert ("| 28→0 | pair_last | 1 ps edges, bit 2 at 0, bit 3 at 10, bit 4 at 10 ns | 0 / 1 / 1 | 0 / 0 / 0 "
+            f"| -0.3100 | {point}, 100BASE-TX, MNrt3 D | 60.00 | 1000 |") in text
+    assert "| 28→0 | 10ns | 10 ns edges, bit 2 at 0, bit 3 at 0, bit 4 at 0 ns | 1 / 0 / 1 | 0 / 0 / 0 |" in text
+    assert "| 24→0 | fast | 1 ps edges, bit 3 at 0, bit 4 at 0 ns | — | — | — | — | — | — |" in text
+    assert f"| {point} | 6 / 1 / 7 | -0.3150 | 100BASE-TX, 28→0, fast, MNrt3 D | 60.00 | 1000 |" in text
+    # The archived walk flags 25 points per mode on 28→0, none of them this 3.30 V point.
+    assert "| 28→0 | 100BASE-TX | 25 | -0.3203 | 0 / 0 / 0 / 25 | 1 | -0.3150 |" in text
+    assert "| 24→0 | 10BASE-T | 13 | -0.3075 | 0 / 0 / 0 / 13 | 0 | — |" in text
+    assert f"| MNrt3 D | 6 / 1 / 0 | -0.3150 | {point}, 100BASE-TX, 28→0, fast | 60.00 | 1000 |" in text
+    assert "| MNrt4 S | 0 / 0 / 7 | 0.0000 | — | 0.00 | 0 |" in text
+    assert "| -0.3150 / 0.0000 | 0.0000 / 0.0000 | 0.00 / 60.00 | 0.00 / 0.00 |" in text
+    assert "| Screen | -6 / 6 | -6 / 6 | -6 / 6 | -6.6 / 6.6 | -0.3 / 6.6 | -0.3 / 6.6 | — | — |" in text
+    assert "| All compared junctions | 70 | minimum (mV) | 20 | 20 | 0 |" in text
+    assert "| Near the screen | 7 | time below (ps) | 1000 | 1000 | 0 |" in text
+    assert "on both sides of the screen among the four settings: 1. Uncertain after widening: 1." in text
+    for unit in units.values():
+        unit.pop("execution", None)
+        unit["rejected"] = "missing"
+    with pytest.raises(ValueError, match="all four"):
+        sh.summary({"record_id": "rid", "stamp_sha256": stamp, "units": units})
+
+
 def test_collect_rebuilds_plan_and_recheck_binds_the_archived_result(tmp_path, monkeypatch):
     monkeypatch.setattr(sh, "BUILD", tmp_path)
     monkeypatch.setattr(campaign, "points", lambda: [campaign.typ_point()])
