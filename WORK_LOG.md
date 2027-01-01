@@ -10,6 +10,30 @@ _None yet._
 
 ## Entries
 
+### 2027-01-01
+
+- **PR #201**: Verify the forced-vfb and 10BASE-T recommit grids against their fleet receipts (Part of #155)
+- **PR #198**: Row 10 over M81, loaded RX and recommit / equilibrium checks (part of #155)
+- **PR #196**: Re-collect bias and TX evidence on the merged trim netlist (part of #155)
+
+### 2026-12-31
+
+- **PR #173**: Trim the TX current reference on chip and provision it per process case (issue #155)
+- **PR #193**: refactor: centralize JSON reads for TX waveform limits
+- **PR #194**: Remove the unused jitter report setup and recursive read_submit patch from the clock abort test
+- **PR #189**: Reuse the bias bench generator’s module loader in its tests
+- **PR #191**: Remove the unused PDK map and unit ID helper from the clock campaign
+- **PR #192**: Reuse the fleet runner for bias-generator and RX-front-end submissions
+- **PR #190**: Grade MLT-3 units through the existing grade_waveform helper in tx_grade
+- **PR #188**: Share the ideal current source emitter between the squelch and signal-detect generators
+- **Issue #179** (closed): Share JSON file loading across the four TX waveform limit classes
+- **Issue #184** (closed): Remove the unused jitter report setup and recursive read_submit patch from the clock abort test
+- **Issue #168** (closed): Reuse the bias bench generator’s module loader in its tests
+- **Issue #176** (closed): Remove the unused PDK map and unit ID helper from the clock campaign
+- **Issue #171** (closed): Reuse the fleet runner for bias-generator and RX-front-end submissions
+- **Issue #186** (closed): Grade MLT-3 units through the existing grade_waveform helper in tx_grade
+- **Issue #180** (closed): Share the ideal current source emitter between the squelch and signal-detect sheet generators
+
 ### 2026-12-30
 
 - **PR #185**: Fail the row 15 encoder bench on an unread payload, and accept long paths
