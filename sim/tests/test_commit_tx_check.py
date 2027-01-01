@@ -296,13 +296,24 @@ def test_collect_counts_receipted_units_and_recheck_reproduces_the_record(tmp_pa
         ct.recheck(archive)
 
 
-RECORD = campaign.RECORDS / "20270101-223827-5c29a57-commit-tx.json"
+RECORD = ct.CARRIED
+RESTATED = campaign.RECORDS / "20270101-232525-b5b9da5-commit-tx-restated.json"
 
 
-def test_the_m81_record_rechecks_and_smallest_passing_wait_is_500_ns():
-    ct.recheck(RECORD)
+def test_the_restated_report_reproduces_and_separates_the_polarities():
+    saved = json.loads(RESTATED.read_text())
+    assert saved["corrects_sha256"] == ct.CARRIED_SHA256 and saved["git"]["dirty"] is False
+    text = RESTATED.with_suffix(".md").read_text()
+    assert ct.restated(saved["git"]) == text
+    rows = {tuple(c.strip() for c in l.split("|")[1:4]): [c.strip() for c in l.split("|")[9:11]] for l in text.splitlines() if "BASE-TX | " in l}
+    assert rows["first", "100BASE-TX", "250"] == ["1.488 %", "2.515 %"]
+    assert rows["first", "100BASE-TX", "500"] == ["0.045 %", "0.400 %"]
+    assert rows["recommit", "100BASE-TX", "250"] == ["0.102 %", "0.684 %"]
+
+
+def test_the_first_m81_record_rereads_and_smallest_passing_wait_is_500_ns():
     record = json.loads(RECORD.read_text())
-    units = record["units"]
+    units = ct.first_record_readings(record["stamp_sha256"])
     assert len(units) == 81 * 2 * 2 * 3 and all("execution" in u for u in units.values())
     assert all(u["execution"]["job_id"].startswith("klt-sim-") for u in units.values())
     assert all(u["grade"]["inhibited"] and u["grade"]["first_in_window"] for u in units.values())
