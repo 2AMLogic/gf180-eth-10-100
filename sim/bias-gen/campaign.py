@@ -484,14 +484,23 @@ RECEIPT_FIELDS = ("key", "result", "output_sha256", "worker_pdk")
 STREAMS = ("stdout.bin", "stderr.bin")
 
 
-def execution_evidence(uid: str, found: dict, build: Path, data: dict[str, bytes]) -> dict:
+def stream_text(path: Path) -> str | None:
+    """A collected solver log as text, or ``None`` when there is none to read as such."""
+    try:
+        return path.read_bytes().decode()
+    except (OSError, ValueError):
+        return None
+
+
+def execution_evidence(uid: str, found: dict, build: Path, data: dict[str, bytes], *, keep_streams: bool = False) -> dict:
     """Keep what ties a verified follow-up unit to one fleet execution.
 
     ``data`` is what :func:`verified_check_outputs` returned. The receipt
     hashes the deck, the includes and each output, so with the output text
     beside it a committed record can be rechecked without the fleet
     (:func:`archived_execution_issue`). This runner's receipt does not hash
-    the two streams: their digests are of the collected copies only.
+    the two streams: their digests are of the collected copies only, and
+    ``keep_streams`` keeps that text for a check that reads the solver's log.
     """
     tree = build / "out" / uid
     receipt = read_json(tree / "unit.json")
@@ -501,6 +510,7 @@ def execution_evidence(uid: str, found: dict, build: Path, data: dict[str, bytes
     streams = {name: file_sha256(tree / name) if (tree / name).is_file() else None for name in STREAMS}
     return {"job_id": job, "receipt": {k: receipt[k] for k in RECEIPT_FIELDS if k in receipt},
             "collected_streams_sha256": streams,
+            **({"streams": {name: stream_text(tree / name) for name in STREAMS}} if keep_streams else {}),
             "outputs": {name: raw.decode() for name, raw in data.items()}}
 
 
@@ -525,6 +535,9 @@ def archived_execution_issue(uid: str, unit: dict, stamp: str, outputs: list[str
             return "an archived output does not match the receipt's digest"
         if not stamp or worker_stamp(receipt.get("worker_pdk")) != stamp:
             return f"the receipt's worker is not {PDK_VARIANT} at the recorded model stamp"
+        for name, text in execution.get("streams", {}).items():
+            if text is not None and hashlib.sha256(text.encode()).hexdigest() != execution["collected_streams_sha256"][name]:
+                return "an archived solver log does not match its collected digest"
         expected = {point.corner_id: point.as_dict() for point in points()}
         return point_issue(uid, unit["point"], expected)
     except (KeyError, TypeError, AttributeError) as exc:

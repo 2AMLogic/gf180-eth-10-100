@@ -367,14 +367,14 @@ def test_followup_rejects_a_bias_source_from_another_variant(tmp_path, job):
 
 
 FF = "ff_-40c_3.30v"
-BG, HELD = f"eq-bg_{FF}", f"eq-held_{FF}"
+BG, HELD, SETTLED = f"eq-bg_{FF}", f"eq-held_{FF}", f"eq-settled_{FF}"
 
 
 def equilibrium_pair(tmp_path, monkeypatch, *, held_vref=None):
     source = followup_build(tmp_path, monkeypatch, eq_check)
     eq_check.stage()
     units = campaign.read_json(eq_check.BUILD / "units.json")
-    assert len(units) == 24
+    assert len(units) == 36
     op = source["units"][f"bias-gen-op_{FF}"]
     stamp = op["expected_stamp"]
     trace = (eq_check.SOURCE.parent / "20270101-040954-69e45d2-ff-vfb.txt").read_text().splitlines()
@@ -413,7 +413,10 @@ def test_both_sweeps_use_the_verified_operating_point(tmp_path, monkeypatch):
         assert unit["source_sha256"] == record["source_sha256"]
     bg = record["units"][BG]
     assert len(bg["equilibria_vref_nominal_v"]) == 4 and len(bg["vref_off"]) == 84
-    assert "2 of 24 verified" in path.with_suffix(".md").read_text()
+    text = path.with_suffix(".md").read_text()
+    assert "2 of 36 verified" in text
+    assert f"- **Not verified**: {SETTLED}: rejected: ValueError: expected exactly one report entry for the unit" in text
+    assert text.count("- **Not verified**: ") == 34
     assert eq_check.recheck(path) == []
     for uid, change in ((BG, lambda u: u["equilibria_vref_nominal_v"].pop()),
                         (HELD, lambda u: u.update(vref_v=u["vref_v"] + 0.02)),
@@ -425,6 +428,154 @@ def test_both_sweeps_use_the_verified_operating_point(tmp_path, monkeypatch):
         copy.write_text(json.dumps(damaged))
         problem, = eq_check.recheck(copy)
         assert problem.startswith(f"{uid}: ")
+
+
+def test_settled_differs_from_bg_only_in_the_transient_op_window(tmp_path, monkeypatch):
+    followup_build(tmp_path, monkeypatch, eq_check)
+    eq_check.stage()
+    units = campaign.read_json(eq_check.BUILD / "units.json")
+    assert [uid.split("_")[0] for uid in units][:3] == ["eq-bg", "eq-held", "eq-settled"]
+    bg, settled = ((eq_check.STAGE / f"{uid}.spice").read_text().splitlines() for uid in (BG, SETTLED))
+    at = settled.index("  optran 1 1 1 100n 500u 0")
+    assert settled[at + 1] == "  dc Vf 0 2.0 0.005" and settled[:at] + settled[at + 1:] == bg
+    assert units[SETTLED]["includes"] == units[BG]["includes"] and units[SETTLED]["params"] == units[BG]["params"]
+    for uid in (BG, HELD, SETTLED):
+        eq_check.check_deck(uid, units[uid])
+    # The window is part of what a unit is: neither deck can stand in for the other.
+    for uid, other in ((BG, SETTLED), (SETTLED, BG), (HELD, SETTLED)):
+        with pytest.raises(ValueError, match="deck does not match"):
+            eq_check.check_deck(uid, {**units[uid], "variant": units[other]["variant"]})
+    deck = eq_check.STAGE / f"{SETTLED}.spice"
+    deck.write_text(deck.read_text().replace("100n 500u", "100n 10u"))
+    with pytest.raises(ValueError, match="deck does not match"):
+        eq_check.check_deck(SETTLED, units[SETTLED])
+
+
+def converged_rows(off=()):
+    # One crossing at 0.5025 V. A sample in `off` has the other sign and a vref away from 1.2 V.
+    return [f"{i / 200} {(-1 if i > 100 else 1) * (-1 if i in off else 1)} {i / 200} {dict(off).get(i, 1.2) if off else 1.2}"
+            for i in range(401)]
+
+
+def test_converged_samples_are_those_within_the_solvers_voltage_test():
+    tolerance = 1e-3 * 1.2 + 1e-6
+    off = {150: 1.2 + 1.01 * tolerance, 151: 0.9, 300: 1.2 - 1.01 * tolerance, 320: 1.2 + 0.99 * tolerance}
+    trace = "\n".join(f"{i / 200} {(-1 if i > 100 else 1) * (-1 if i in off else 1)} {i / 200} {off.get(i, 1.2)}" for i in range(401))
+    found = eq_check.converged_evidence(trace, 1.2)
+    assert found["vref_tolerance_v"] == pytest.approx(tolerance)
+    assert found["excluded_vfb_v"] == pytest.approx([0.75, 0.755, 1.5])
+    assert found["vref_residual_v"] == pytest.approx(0.99 * tolerance)
+    # 320 stays in: within the solver's test, so its two sign changes are measured crossings.
+    assert found["equilibria_v"] == pytest.approx([0.5025, 1.5975, 1.6025]) and found["gap_brackets"] == []
+    assert "held_max_abs_di_a" not in found
+    # The 10 mV rule of the earlier records counts 150 and 300 as nominal too.
+    earlier = eq_check.sweep_evidence(trace, 1.2)
+    assert earlier["equilibria_vref_nominal_v"] == pytest.approx([0.5025, 0.7475, 1.4975, 1.5025, 1.5975, 1.6025])
+    assert earlier["vref_gap_brackets"] == [{"from_v": 0.75, "to_v": 0.76, "excluded_samples": 1}]
+    held = "\n".join(f"{i / 200} {-1.5 if i > 100 else 1} {i / 200} 1.2" for i in range(401))
+    against = eq_check.converged_evidence(trace, 1.2, held)
+    assert against["held_max_abs_di_a"] == pytest.approx(2.5) and against["held_sign_differences"] == 1
+    assert {k: v for k, v in against.items() if not k.startswith("held_")} == found
+
+
+def test_a_sign_change_across_set_aside_samples_is_not_a_crossing():
+    trace = "\n".join(f"{i / 200} {-1 if i > 100 else 1} {i / 200} {0.9 if 98 < i < 104 else 1.2}" for i in range(401))
+    found = eq_check.converged_evidence(trace, 1.2)
+    assert found["equilibria_v"] == [] and len(found["excluded_vfb_v"]) == 5
+    assert found["gap_brackets"] == [{"from_v": 0.49, "to_v": 0.52, "excluded_samples": 5}]
+
+
+def test_solver_counts_need_both_logs():
+    log = "Warning: source stepping failed\nNote: Transient op started\nNote: Transient op finished successfully\n"
+    assert eq_check.solver_counts({"stdout.bin": "", "stderr.bin": log * 3}) == {"stepping_failures": 3, "transient_ops": 3}
+    assert eq_check.solver_counts({"stdout.bin": log, "stderr.bin": ""}) == {"stepping_failures": 1, "transient_ops": 1}
+    assert eq_check.solver_counts({"stdout.bin": None, "stderr.bin": log}) == {"stepping_failures": None, "transient_ops": None}
+    # A transient op that started and did not finish substituted nothing.
+    assert eq_check.solver_counts({"stdout.bin": "", "stderr.bin": "Note: Transient op started\n"})["transient_ops"] == 0
+
+
+def equilibrium_triple(tmp_path, monkeypatch, *, bg_ops=86):
+    """The archived ff trace as bg, with a held and a settled sweep that follow its converged samples."""
+    source = followup_build(tmp_path, monkeypatch, eq_check)
+    eq_check.stage()
+    units = campaign.read_json(eq_check.BUILD / "units.json")
+    op = source["units"][f"bias-gen-op_{FF}"]
+    stamp, vref = op["expected_stamp"], op["measurements"]["vref_m100"]
+    bg = (eq_check.SOURCE.parent / "20270101-040954-69e45d2-ff-vfb.txt").read_text().splitlines()
+    rows = [line.split() for line in bg]
+    kept = [abs(float(row[3]) - vref) <= 1e-3 * vref + 1e-6 for row in rows]
+    assert kept.count(False) == 86
+    # Every set-aside sample lies above the crossing, where the generator sinks current.
+    current = [row[1] if ok else "-5e-05" for row, ok in zip(rows, kept)]
+    ops = "Note: Transient op started\nNote: Transient op finished successfully\n"
+    found = {"units": []}
+    for uid, trace, log in ((BG, bg, ops * bg_ops), (HELD, [f"{row[0]} {i} {row[0]} {vref}" for row, i in zip(rows, current)], ops),
+                            (SETTLED, [f"{row[0]} {i} {row[0]} {vref + 14e-6}" for row, i in zip(rows, current)], ops)):
+        tree = eq_check.BUILD / "out" / uid
+        delivered = deliver(tree, units[uid], stamp, trace)
+        (tree / "stdout.bin").write_text("")
+        (tree / "stderr.bin").write_text(log)
+        found["units"].extend(delivered["units"])
+        found["environment"] = delivered["environment"]
+    (eq_check.BUILD / "report.json").write_text(json.dumps(found))
+
+
+def test_substituted_samples_are_set_aside_and_the_rest_compared_with_held(tmp_path, monkeypatch):
+    equilibrium_triple(tmp_path, monkeypatch)
+    assert eq_check.collect() == 0
+    path, = campaign.RECORDS.glob("*.json")
+    units = campaign.read_json(path)["units"]
+    bg, held, settled = (units[uid] for uid in (BG, HELD, SETTLED))
+    assert (bg["transient_ops"], held["transient_ops"], settled["transient_ops"]) == (86, 1, 1)
+    assert len(bg["converged"]["excluded_vfb_v"]) == 86 and bg["converged"]["vref_residual_v"] < 15e-6
+    # Under the 10 mV rule of the earlier records the same trace gives four crossings and one bracket.
+    assert len(bg["equilibria_vref_nominal_v"]) == 4 and len(bg["vref_gap_brackets"]) == 1
+    for unit in (bg, settled):
+        assert unit["converged"]["equilibria_v"] == pytest.approx([1.20473], abs=1e-5) and unit["converged"]["gap_brackets"] == []
+        assert unit["converged"]["held_max_abs_di_a"] == 0 and unit["converged"]["held_sign_differences"] == 0
+    assert settled["converged"]["excluded_vfb_v"] == [] and "held_max_abs_di_a" not in held["converged"]
+    assert bg["execution"]["streams"]["stderr.bin"].count("Transient op finished successfully") == 86
+    text = path.with_suffix(".md").read_text()
+    assert f"| {FF} | 86 | 86 | 14.13 | 1 | 0 | 0.00 | 0 |" in text and f"| {FF} | 1 | 0 | 14.00 | 1 | 0 | 0.00 | 0 |" in text
+    assert f"| {FF} | 1 | 1 | 1.20473 |" in text
+    assert ("- `bg`: 86 samples set aside, at 1 of 1 verified points. The logs of those sweeps count 86 transient ops. "
+            "No sweep sets aside more samples than it has transient ops at 1 of 1 points, and exactly as many at 1 of 1.") in text
+    # A transient op that settled substitutes a sample that stays in.
+    assert ("- `settled`: 0 samples set aside, at 0 of 1 verified points. The logs of those sweeps count 1 transient ops. "
+            "No sweep sets aside more samples than it has transient ops at 1 of 1 points, and exactly as many at 0 of 1.") in text
+    assert "no converged sample shows the bandgap in another state" in text
+    assert "Not established: whether the bandgap has a DC state other than the one these sweeps show." in text
+    assert eq_check.recheck(path) == []
+    for uid, change, why in (
+            (BG, lambda u: u["converged"].update(equilibria_v=[]), "converged samples"),
+            (BG, lambda u: u.update(transient_ops=85), "recorded counts"),
+            (SETTLED, lambda u: u["execution"]["streams"].update({"stderr.bin": ""}), "solver log does not match"),
+            (HELD, lambda u: u["execution"]["outputs"].update({"eq.txt": u["execution"]["outputs"]["eq.txt"].replace("-5e-05", "5e-05", 1)}), "digest")):
+        damaged = json.loads(path.read_text())
+        change(damaged["units"][uid])
+        copy = tmp_path / "damaged.json"
+        copy.write_text(json.dumps(damaged))
+        assert any(problem.startswith(f"{uid}: ") and why in problem for problem in eq_check.recheck(copy))
+
+
+def test_an_unmatched_sample_leaves_the_second_state_open(tmp_path, monkeypatch):
+    equilibrium_triple(tmp_path, monkeypatch, bg_ops=85)
+    assert eq_check.collect() == 0
+    md, = campaign.RECORDS.glob("*.md")
+    text = md.read_text()
+    assert "The logs of those sweeps count 85 transient ops. No sweep sets aside more samples than it has transient ops at 0 of 1 points" in text
+    assert "no converged sample shows" not in text
+    assert "Not established: whether the samples away from the operating point's vref are a solver artefact or a second bandgap operating state." in text
+
+
+def test_capacitor_only_groups_need_every_other_section_and_setting_equal():
+    def sweep(sections, temp=-40.0, vdd=3.3, rtrim=18):
+        return {"point": {"corner_sections": sections, "temp_c": temp, "vdd": vdd}, "params": {"rtrim": rtrim}}
+    tt, ff, ss = (sweep(["typical", "res_typical", f"mimcap_{x}"]) for x in ("typical", "ff", "ss"))
+    others = [sweep(["typical", "res_ss", "mimcap_ff"]), sweep(["typical", "res_typical", "mimcap_ff"], temp=27.0),
+              sweep(["typical", "res_typical", "mimcap_ff"], vdd=3.63), sweep(["typical", "res_typical", "mimcap_ff"], rtrim=4)]
+    assert eq_check.capacitor_only_groups([tt, *others, ff, ss]) == [[tt, ff, ss]]
+    assert eq_check.capacitor_only_groups([tt, *others]) == []
 
 
 def test_equilibrium_collect_carries_a_note(tmp_path, monkeypatch):
