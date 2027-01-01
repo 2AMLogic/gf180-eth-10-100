@@ -69,7 +69,7 @@ SIM = HERE.parent
 REPO = SIM.parent
 sys.path.insert(0, str(SIM))
 
-from harness import batch, report, runner  # noqa: E402
+from harness import batch, report, runner, toolchain  # noqa: E402
 from harness.batch import worker_pdk  # noqa: E402
 from harness import pdk as pdk_mod  # noqa: E402
 from harness import testbench as tb_mod  # noqa: E402
@@ -195,6 +195,14 @@ def amplitude_words(codes: dict | None, bias: str, corner: str, mode: str, activ
     """A traffic bench's two words: the committed pair when it exists, else a
     single-mode diagnostic of ``active`` with the parked word at 0."""
     return calibrated_pair(codes, bias, corner) or {"code100": 0, "code10": 0, f"code{mode}": active}
+
+
+def pinned_pdk(sim_dir: Path = SIM) -> pdk_mod.Pdk:
+    """Rebuild relocated deck keys offline, without consulting a host installation."""
+    config = read_json(sim_dir / "pdk.json")
+    return pdk_mod.Pdk(config["name"], Path("/pinned") / PDK_VARIANT, PDK_VARIANT, "pinned",
+                       config["model_lib"], config["design_include"],
+                       sources_snapshot=toolchain.load_pins(sim_dir)["pdk_version"])
 
 
 def staging_pdk() -> pdk_mod.Pdk:
