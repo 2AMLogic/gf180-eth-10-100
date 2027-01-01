@@ -35,7 +35,10 @@ first + and − lobes at the spec section 2.4 sample points, the NLP lobe at
 ``local`` runs one staged unit on this host (a debug point, never a grid).
 ``collect`` counts a unit only on the worker's receipt of the staged deck,
 requires the pre-commit current to agree within 1 % with the pairs walk at
-the same code, and keeps the receipt and the scalars' text. ``recheck``
+the same code, and keeps the receipt and the scalars' text. A unit whose deck
+and includes are byte for byte those of the checksum-pinned first record
+(:data:`CARRIED`) is not run again: ``stage`` leaves it out of the request and
+``collect`` carries its archived execution forward, re-read here. ``recheck``
 rebuilds the plan, repeats the receipt match and reproduces the Markdown.
 """
 
@@ -82,12 +85,28 @@ WORDS_RECORD = c.RECORDS / "20270101-002943-56f239b.json"
 WORDS_SHA256 = "081019b71befdb33bd852ea3350eb94f0710e0dd1cc92f248412bf39d179dab5"
 #: Row 9 and row 14 peak windows at the MDI (sim/limits), proposed.
 WINDOW = {"100": (0.95, 1.05), "10": (2.2, 2.8)}
+#: The first record. Its 10BASE-TX decks are unchanged here; its 100BASE-TX decks sampled the MLT-3
+#: lobes at fixed times, the first + lobe a UI early, and are superseded.
+CARRIED = c.RECORDS / "20270101-223827-5c29a57-commit-tx.json"
+CARRIED_SHA256 = "b2ea82d9d0f0733d3e94368b5fc1b884d74cb2c35f7856faca416332f674a904"
+UI_NS = 8.0
+#: The MLT-3 runs read, by lobe: start of the run in ns from the pattern and its length in UI. pon drives
+#: the negative MDI level and non the positive one. first_*: the first run of at least three UI of each
+#: polarity. late_*: the last runs of the same lengths.
+RUNS = {"first_n": (32.0, 4), "first_p": (72.0, 3), "late_p": (280.0, 3), "late_n": (384.0, 4)}
+#: Spec section 2.4: the midpoint of the third UI, counted from the entering edge's 50 % crossing, as
+#: measure.tx_waveform.find_holds does. Half the nominal level stands for half the step.
+SAMPLE_NS = 2.5 * UI_NS
+HALF_V = 0.5
+#: The entering edge must cross within this time of its scheduled edge (half a UI short of the third UI).
+ENTER_WINDOW_NS = 1.5 * UI_NS
 DIS_LIMIT_V = 0.01
 EMIT_V = 0.05
 COMMON = ("dis_pos", "dis_neg", "ref_pre", "ref_at_en", "ref_late", "ready_min", "ready_max", "t_ready", "t_emit_p", "t_emit_n")
 LOBES = {"100": ("first_p", "first_n"), "10": ("first_p", "first_n", "nlp_v")}
-EXTRA = {"100": ("hold_p_max", "hold_n_min"), "10": ("nlp_max",)}
-NAMES = (*COMMON, "first_p", "first_n", "late_p", "late_n", "nlp_v", "hold_p_max", "hold_n_min", "nlp_max", "transient_end")
+#: 100BASE-TX: each run's 50 % entry, and both extrema of each first lobe from the start of its third UI to the sample.
+EXTRA = {"100": (*(f"enter_{n}" for n in RUNS), "hold_p_min", "hold_p_max", "hold_n_min", "hold_n_max"), "10": ("nlp_max",)}
+NAMES = (*COMMON, "first_p", "first_n", "late_p", "late_n", "nlp_v", *EXTRA["100"], *EXTRA["10"], "transient_end")
 DERIVED = {"ready_error": ("ref_at_en", "ref_late"), "ready_min_error": ("ready_min", "ref_late"),
            "ready_max_error": ("ready_max", "ref_late"), "first_p_error": ("first_p", "late_p"),
            "first_n_error": ("first_n", "late_n")}
@@ -164,6 +183,13 @@ def schedule(mode: str, wait: float) -> dict[str, float]:
     return out
 
 
+def enter_line(name: str, pattern: float) -> str:
+    """The meas that times the 50 % crossing of the edge entering one MLT-3 run."""
+    start = pattern + RUNS[name][0]
+    level_v, edge = (HALF_V, "RISE") if name.endswith("_p") else (-HALF_V, "FALL")
+    return f"meas tran enter_{name} WHEN v(mdi)={level_v:g} {edge}=1 FROM={start:g}n TO={start + ENTER_WINDOW_NS:g}n"
+
+
 def analyses(mode: str, wait: float) -> list[str]:
     """One transient; every scalar is a meas on it, at the times of :func:`schedule`."""
     s = schedule(mode, wait)
@@ -171,14 +197,15 @@ def analyses(mode: str, wait: float) -> list[str]:
     live = tc.LIVE[mode]
     if mode == "100":
         lines = [f"tran 10p {end:g}n 0 50p"]
-        # Spec section 2.4: the midpoint of the third UI of a hold of at least three UI, counted
-        # from the entering edge (about 4 ns after its scheduled time over M81). pon drives the
-        # negative MDI level and non the positive one: the first run (pon, 32 ns from the pattern)
-        # is the first - lobe and the -1 run (non, 24 ns from 72 ns) the first + lobe. The late
-        # pair are the last runs of three (non) and four (pon) UIs. The plateau extrema bound the samples.
-        lines += [f"meas tran first_n FIND v(mdi) AT={t_p + 56:g}n", f"meas tran hold_n_min MIN v(mdi) FROM={t_p + 40:g}n TO={t_p + 60:g}n",
-                  f"meas tran first_p FIND v(mdi) AT={t_p + 92:g}n", f"meas tran hold_p_max MAX v(mdi) FROM={t_p + 80:g}n TO={t_p + 92:g}n",
-                  f"meas tran late_n FIND v(mdi) AT={t_p + 404:g}n", f"meas tran late_p FIND v(mdi) AT={t_p + 300:g}n"]
+        # Each lobe is sampled from its own measured entering edge, never at a fixed time: the driver and
+        # the magnetics delay the line by about 5 ns, and a 3-UI hold starts to leave its level right
+        # after the section 2.4 point.
+        for name, (start, _) in RUNS.items():
+            lines += [enter_line(name, t_p), f"let at_{name} = enter_{name} + {SAMPLE_NS:g}n",
+                      f"meas tran {name} FIND v(mdi) AT=$&at_{name}"]
+        for pol in "pn":
+            lines += [f"let third_{pol} = enter_first_{pol} + {2 * UI_NS:g}n",
+                      *(f"meas tran hold_{pol}_{x} {x.upper()} v(mdi) FROM=$&third_{pol} TO=$&at_first_{pol}" for x in ("min", "max"))]
     else:
         lines = [f"tran 0.5n {end:g}n 0 0.5n"]
         # Manchester FF: + then - in the first bit (non first, then pon); 00 gives - then + in its
@@ -231,9 +258,13 @@ def check_deck(uid: str, meta: dict, deck: str, fragment_text: str) -> None:
     elif amps or sum(l.startswith("Btb") for l in lines) != 12:
         raise ValueError(f"{uid} recommit must hold both amplitude words")
     deck_lines = [line.strip() for line in deck.splitlines()]
-    first = s["pattern"] + (92 if meta["mode"] == "100" else 25)
+    if meta["mode"] == "100":
+        lobes = [x for name in RUNS for x in (enter_line(name, s["pattern"]), f"let at_{name} = enter_{name} + {SAMPLE_NS:g}n",
+                                              f"meas tran {name} FIND v(mdi) AT=$&at_{name}")]
+    else:
+        lobes = [f"meas tran first_p FIND v(mdi) AT={s['pattern'] + 25:g}n"]
     if (f'.include "{meta["fragment"]}"' not in deck_lines or f".param code100={meta['code100']}" not in deck_lines
-            or f".param code10={meta['code10']}" not in deck_lines or f"meas tran first_p FIND v(mdi) AT={first:g}n" not in deck_lines
+            or f".param code10={meta['code10']}" not in deck_lines or any(line not in deck_lines for line in lobes)
             or f"meas tran dis_pos MAX v(mdi) FROM=20n TO={s['enable'] - 1:g}n" not in deck_lines
             or sum(bool(re.match(rf"tran \S+ {s['end']:g}n 0 ", l)) for l in deck_lines) != 1):
         raise ValueError(f"{uid} deck does not measure at its fragment's times")
@@ -313,6 +344,24 @@ def plan(pdk, stage: Path | None = None, *, sim_dir: Path | None = None) -> tupl
     return stamp, units
 
 
+@functools.cache
+def carried_record() -> dict:
+    """The checksum-pinned first record, read once."""
+    raw = CARRIED.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != CARRIED_SHA256:
+        raise ValueError("the first record changed")
+    return json.loads(raw)
+
+
+def carried(uid: str, meta: dict, stamp: str) -> dict | None:
+    """The first record's execution of this very deck, re-read, or ``None`` when it ran another deck."""
+    old = carried_record()["units"].get(uid, {})
+    if "execution" not in old or any(old.get(k) != v for k, v in meta.items()):
+        return None
+    unit = {**meta, "execution": old["execution"]}
+    return {**archived(uid, unit, stamp), "execution": old["execution"], "carried_from": CARRIED.name}
+
+
 def stage() -> None:
     pdk = c.staging_pdk()
     models = batch.request_models(pdk)
@@ -322,7 +371,8 @@ def stage() -> None:
     stamp, units = plan(pdk, STAGE)
     if models["pdk_expect"]["stamp_sha256"] != stamp:
         raise ValueError("the staged PDK differs from the reference walk")
-    decks = [{"id": uid, "deck": f"stage/{uid}.spice", "outputs": OUTPUTS, "timeout_s": UNIT_TIMEOUT_S} for uid in units]
+    decks = [{"id": uid, "deck": f"stage/{uid}.spice", "outputs": OUTPUTS, "timeout_s": UNIT_TIMEOUT_S} 
+             for uid, meta in units.items() if carried(uid, meta, stamp) is None]
     request = {"backend": "batch", "models": models, "decks": decks,
                "options": {"timeout_s": UNIT_TIMEOUT_S, "max_workers": c.POOL, "require_pdk_match": True},
                "batch": {"job_timeout_s": c.JOB_TIMEOUT_S}}
@@ -357,8 +407,10 @@ def scalars(meta: dict, text: str) -> dict:
     if m["ref_late"] <= 0 or m["late_p"] <= 0 or m["late_n"] >= 0:
         raise ValueError("the late reference or a late lobe has the wrong polarity")
     s = meta["timing"]
+    entries = [(f"enter_{n}", s["pattern"] + start, s["pattern"] + start + ENTER_WINDOW_NS)
+               for n, (start, _) in RUNS.items()] if meta["mode"] == "100" else []
     for name, low, high in (("t_emit_p", s["enable"], s["pattern"] + 400), ("t_emit_n", s["enable"], s["pattern"] + 400),
-                            ("t_ready", s["commit"], s["end"]), ("t_emit_p", s["enable"], s["pattern"] + 400)):
+                            ("t_ready", s["commit"], s["end"]), *entries):
         if not low * 1e-9 - 1e-15 <= m[name] <= high * 1e-9 + 1e-15:
             raise ValueError(f"{name} lies outside its window")
     return m
@@ -407,16 +459,35 @@ def good(units: dict, kind: str, mode: str, wait: float) -> dict[str, dict]:
     return {uid: u for uid, u in units.items() if u["kind"] == kind and u["mode"] == mode and u["wait_ns"] == wait and "grade" in u}
 
 
-def results(units: dict, stamp: str) -> str:
+def provenance(units: dict, git: dict) -> list[str]:
+    """The recording revision, the fleet jobs and what this record replaces."""
+    kept = [u for u in units.values() if "carried_from" in u]
+    jobs = {new: sorted({u["execution"]["job_id"] for u in units.values() if "execution" in u and ("carried_from" not in u) == new})
+            for new in (True, False)}
+    L = [f"- Git commit `{git['commit'][:12]}`{' (dirty)' if git.get('dirty') else ''}.",
+         f"- **Fleet jobs run for this record**: {', '.join(jobs[True]) or 'none'}."]
+    if kept:
+        L += [f"- **Carried forward**: {len(kept)} units whose decks and includes did not change, with their receipts, from "
+              f"[{CARRIED.stem}]({CARRIED.with_suffix('.md').name}) (JSON SHA-256 `{CARRIED_SHA256}`; jobs {', '.join(jobs[False])})."]
+    return [*L, f"- **Supersedes** the 100BASE-TX lobe readings of [{CARRIED.stem}]({CARRIED.with_suffix('.md').name}). That record sampled "
+            "the MLT-3 lobes at fixed times from the scheduled pattern: the first + lobe about 15 ns after its 50 % entry, in its "
+            "second UI, and the first − lobe 4 ns later after its scheduled edge than the late one it was compared with. Its statement that the plateau extrema "
+            "bound the difference was wrong (they held only the largest magnitude), and its column \"First + lobe against its late "
+            "value\" held the worse of both polarities. Here each MLT-3 lobe is read 2.5 UI after its own measured entering edge.", ""]
+
+
+def results(units: dict, stamp: str, git: dict) -> str:
     L = ["# First transmission after the reference-code commit (#155)", "",
          "Schematic evidence. No spec row scored. "
          f"{sum('grade' in u for u in units.values())} of {len(units)} planned fleet units verified on gf180mcuD `{stamp}`.", "",
+         *provenance(units, git),
          "Each unit starts at the DC operating point with the supply up and TX disabled, commits the three codes "
          f"together at {T_COMMIT_NS:g} ns on 1 ps edges, enables TX after its wait and runs the committed traffic "
          "pattern 40 ns later into the section 4.2 load. The pre-commit current must agree within 1 % with the pairs "
          "walk at the same code. Inhibited: |MDI| at most 10 mV from 20 ns to enable. Ready: the reference at "
          "enable within 1 % of its late value. First: the first + and − lobes, and the NLP, at the spec section "
-         "2.4 sample points inside the row 9 (0.95–1.05 V) or row 14 (2.2–2.8 V) window.", ""]
+         "2.4 sample points inside the row 9 (0.95–1.05 V) or row 14 (2.2–2.8 V) window. An MLT-3 lobe is sampled "
+         f"{SAMPLE_NS:g} ns after the MDI crosses ±{HALF_V:g} V into the run; its first runs are the first of at least three UI of each polarity.", ""]
     head = ["Transition", "Mode", "Wait (ns)", "Planned", "Verified", "Inhibited", "Ready", "First lobes in window",
             "First + lobe (V)", "First − lobe (V)", "NLP (V)", "Worst lobe margin (V)"]
     body = []
@@ -440,7 +511,7 @@ def results(units: dict, stamp: str) -> str:
                              "—" if nlp is None else f"{min(nlp):.4f} to {max(nlp):.4f}", f"{worst[1]:.4f} (`{worst[0]}`)"])
     L += ["| " + " | ".join(head) + " |", "|" + "---|" * len(head), *("| " + " | ".join(map(str, r)) + " |" for r in body), ""]
     rejected = [f"- `{uid}` — {u['rejected']}" for uid, u in sorted(units.items()) if "rejected" in u]
-    L += [*timing_table(units), *candidate(units), *failures(units), *scope(units), "## Rejected units", "", *(rejected or ["None."]), ""]
+    L += [*timing_table(units), *plateau_table(units), *candidate(units), *failures(units), *scope(units), "## Rejected units", "", *(rejected or ["None."]), ""]
     return "\n".join(L)
 
 
@@ -448,8 +519,9 @@ def timing_table(units: dict) -> list[str]:
     """Per transition, mode and wait: the reference's last entry into ±1 % and the first ±50 mV emission."""
     L = ["## Timing", "", "Times in ns: from the commit, and the first emission from TX enable as well.", "",
          "| Transition | Mode | Wait (ns) | Last entry into ±1 % of the late reference (ns) | Commit to first emission (ns) | "
-         "Enable to first emission (ns) | Reference at enable, worst error | First + lobe against its late value, worst |",
-         "|---|---|---|---|---|---|---|---|"]
+         "Enable to first emission (ns) | Reference at enable, worst error | First + lobe against its late value, worst | "
+         "First − lobe against its late value, worst |",
+         "|---|---|---|---|---|---|---|---|---|"]
     for kind in KINDS:
         for mode in MODES:
             for wait in WAITS_NS:
@@ -460,9 +532,34 @@ def timing_table(units: dict) -> list[str]:
                 c2e = [u["grade"]["commit_to_emit_s"] * 1e9 for u in ok.values()]
                 e2e = [u["grade"]["enable_to_emit_s"] * 1e9 for u in ok.values()]
                 err = max(u["measurements"]["ready_error"] for u in ok.values())
-                drift = max(abs(u["measurements"][f"first_{p}_error"]) for u in ok.values() for p in ("p", "n"))
+                drift = {p: max(abs(u["measurements"][f"first_{p}_error"]) for u in ok.values()) for p in "pn"}
                 L.append(f"| {kind} | {MODES[mode]} | {wait:g} | {min(settle):.1f} to {max(settle):.1f} | {min(c2e):.1f} to {max(c2e):.1f} | "
-                         f"{min(e2e):.1f} to {max(e2e):.1f} | {100 * err:.3f} % | {100 * drift:.3f} % |")
+                         f"{min(e2e):.1f} to {max(e2e):.1f} | {100 * err:.3f} % | {100 * drift['p']:.3f} % | {100 * drift['n']:.3f} % |")
+    return [*L, ""]
+
+
+def plateau_table(units: dict) -> list[str]:
+    """100BASE-TX: when each first run is entered, and the least magnitude in the half UI before its sample."""
+    L = ["## 100BASE-TX sample points", "",
+         "Entry: the ±0.5 V crossing after the run's scheduled edge. Least magnitude: over the first half of the third UI, "
+         "16 to 20 ns after entry, where the sample is the last point. Spread: largest less least magnitude there, worst unit.", "",
+         "| Transition | Wait (ns) | First + entry (ns) | First − entry (ns) | + lobe least magnitude (V) | − lobe least magnitude (V) | "
+         "+ lobe spread (mV) | − lobe spread (mV) | Units below 0.95 V before the sample |", "|---|---|---|---|---|---|---|---|---|"]
+    for kind in KINDS:
+        for wait in WAITS_NS:
+            ok = good(units, kind, "100", wait)
+            if not ok:
+                continue
+            row, low, spread = [], {}, {}
+            for p in "pn":
+                late = [u["measurements"][f"enter_first_{p}"] * 1e9 - u["timing"]["pattern"] - RUNS[f"first_{p}"][0] for u in ok.values()]
+                row.append(f"{min(late):.2f} to {max(late):.2f}")
+                ends = {uid: sorted(abs(u["measurements"][f"hold_{p}_{x}"]) for x in ("min", "max")) for uid, u in ok.items()}
+                low[p] = {uid: e[0] for uid, e in ends.items()}
+                spread[p] = max(e[1] - e[0] for e in ends.values())
+            below = sorted(uid for uid in ok if min(low["p"][uid], low["n"][uid]) < WINDOW["100"][0])
+            L.append(f"| {kind} | {wait:g} | {row[0]} | {row[1]} | {min(low['p'].values()):.4f} | {min(low['n'].values()):.4f} | "
+                     f"{1e3 * spread['p']:.2f} | {1e3 * spread['n']:.2f} | {', '.join(below) or 'none'} |")
     return [*L, ""]
 
 
@@ -509,8 +606,8 @@ def scope(units: dict) -> list[str]:
               "commit edge nor the reference's move reached the line while TX was disabled.", ""]
     L += ["Measured here: the committed real-bias traffic benches, the three codes committed together on 1 ps edges "
           f"{T_COMMIT_NS:g} ns after a settled start, TX enabled {', '.join(f'{w:g}' for w in WAITS_NS)} ns later, the "
-          "reference read before the commit, at enable and late, and the first +, − and NLP lobes at fixed sample times "
-          "relative to the scheduled pattern. The pre-commit current agreed within 1 % with the pairs walk at the same "
+          "reference read before the commit, at enable and late, and the first +, − and NLP lobes at the section 2.4 "
+          "sample points. The pre-commit current agreed within 1 % with the pairs walk at the same "
           "code at every counted unit.", "",
           "Not supported, and left open:", "",
           f"- Only the waits {', '.join(f'{w:g}' for w in WAITS_NS)} ns ran. Nothing between them and no longer wait.",
@@ -522,9 +619,9 @@ def scope(units: dict) -> list[str]:
           "- The start is the DC operating point at the pre-commit code with the supply up. A commit during the supply "
           "ramp, or before the reference has settled at code 0, is not covered.",
           "- One load: the section 4.2 nominal magnetics and 100 Ω, with no mismatch and no extraction.",
-          "- Sample points are fixed times relative to the scheduled pattern: the third-UI midpoint for MLT-3, 25 ns into "
-          "a Manchester half-bit and 50 ns into the NLP. The committed grader samples relative to the measured edges; the "
-          "plateau extrema bound the difference. One NLP lobe stands for the FLP lobe (the same nominal 100 ns pulse); "
+          "- The MLT-3 samples follow the measured entering edge, as the committed grader's do, with half the nominal level "
+          "for half the step. The 10BASE-TX samples are fixed times from the scheduled half-bit boundary (25 ns) and pulse "
+          "start (50 ns), so the line delay puts them earlier in the lobe than the grader does; that difference is not measured. One NLP lobe stands for the FLP lobe (the same nominal 100 ns pulse); "
           "no FLP burst was run.",
           "- Rows 9 and 14 are proposed. A pass here is not a pass against a ratified spec, and the wait stays open until "
           "DR-0006 is ratified.", ""]
@@ -551,7 +648,7 @@ def failures(units: dict) -> list[str]:
 
 def metadata(stamp: str) -> dict:
     return {"pdk_variant": c.PDK_VARIANT, "stamp_sha256": stamp, "source_sha256": pairs_walk()["source_sha256"],
-            "words_sha256": WORDS_SHA256, "waits_ns": list(WAITS_NS), "t_commit_ns": T_COMMIT_NS,
+            "words_sha256": WORDS_SHA256, "carried_sha256": CARRIED_SHA256, "waits_ns": list(WAITS_NS), "t_commit_ns": T_COMMIT_NS,
             "window": {k: list(v) for k, v in WINDOW.items()}, "names": list(NAMES), "expression": EXPRESSION}
 
 
@@ -562,17 +659,19 @@ def collect() -> int:
     found = c.read_json(BUILD / "report.json")
     if not found.get("units"):
         raise ValueError("no fleet report with unit results")
-    unexpected = {u["id"] for u in found["units"]} - expected.keys()
+    returned = {u["id"] for u in found["units"]}
+    unexpected = returned - expected.keys()
     if unexpected:
         raise ValueError(f"unexpected units {sorted(unexpected)}")
     units = {}
     for uid, meta in expected.items():
         try:
-            units[uid] = {**meta, **read_unit(uid, meta, found, stamp)}
+            kept = None if uid in returned else carried(uid, meta, stamp)
+            units[uid] = {**meta, **(kept or read_unit(uid, meta, found, stamp))}
         except (ValueError, KeyError, TypeError, OSError) as exc:
             units[uid] = {**meta, "rejected": f"{type(exc).__name__}: {exc}"}
     git = report.git_provenance(c.REPO)
-    text = results(units, stamp)
+    text = results(units, stamp, git)
     rid, bundle, path = c.reserve_record(git, "-commit-tx")
     c.publish_record(bundle, path, text, {**metadata(stamp), "record_id": rid, "git": git, "units": units})
     return 0
@@ -596,9 +695,11 @@ def recheck(path: Path) -> None:
         if "rejected" in unit:
             if "execution" in unit or not unit["rejected"]:
                 raise ValueError(f"{uid} has ambiguous status")
+        elif "carried_from" in unit and carried(uid, meta, stamp) != {k: v for k, v in unit.items() if k not in meta}:
+            raise ValueError(f"{uid} is not the first record's unit")
         elif archived(uid, unit, stamp) != {"measurements": unit["measurements"], "grade": unit["grade"]}:
             raise ValueError(f"{uid} does not re-read")
-    if results(units, stamp) != path.with_suffix(".md").read_text():
+    if results(units, stamp, record["git"]) != path.with_suffix(".md").read_text():
         raise ValueError("archive does not reproduce the filed results")
     print(f"{path}: plan, counted executions and report rechecked")
 
