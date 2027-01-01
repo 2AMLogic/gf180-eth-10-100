@@ -228,14 +228,17 @@ Verilog sources.
   of a transmit frame latches the selected speed through `tx_en` falling.
   To time `line_clk` (issue #166) the 100 Mb/s receive entry is registered
   before its buffer and the transmit side acts on a registered copy of the
-  buffer's head and status.
+  buffer's head and status. The 10 Mb/s transmitter also registers its
+  FIFO head and empty flag together (#207). A start that misses the
+  pre-cell decision by that extra `ten_clk` cycle waits for the next bit
+  cell. Once started, the adapter consumes at most one entry per cell.
   Its buffer depths are parameters, so a cut copy is the negative control
   of the rate-offset tests. Bench `verification/test_rmii.py` through
   `verification/rmii_tb.v` (`request-rmii.json`) against
   `verification/rmii_model.py`, with the two line blocks instantiated
-  beside it and a far-end 10BASE-T block on a clock at +-100 ppm. No spec
-  row is claimed as met by it: row 5's setup, hold and output delay are
-  written down as constraints in `constraints/rmii.sdc` for later STA.
+  beside it and a far-end 10BASE-T block on a clock at +-100 ppm. The
+  [digital flow](../flow/README.md) checks pin timing at the top level,
+  including the receive output delay cells. No spec row is claimed met.
   Its port list is provisional until the spec is ratified (issue #1); the
   line IPG is the MAC's less the start latency (at most `TX100_START`
   nibble times at 100 Mb/s and four cells at 10 Mb/s), the CDR that feeds

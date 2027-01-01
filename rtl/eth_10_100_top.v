@@ -506,6 +506,20 @@ module eth_10_100_top #(
 
   // ---------------------------------------------------------------- RMII
 
+  // Row 22 requires at least 2 ns from the rising REF_CLK edge to each
+  // receive pin. Keep the registers in u_rmii and delay only their outputs.
+  wire [1:0] rxd_q;
+  wire       crs_dv_q, rx_er_q;
+`ifdef GF180_RMII_OUTPUT_DELAY
+  gf180mcu_fd_sc_mcu9t5v0__dlyd_4 u_rxd0_delay (.I(rxd_q[0]), .Z(rxd[0]));
+  gf180mcu_fd_sc_mcu9t5v0__dlyd_4 u_rxd1_delay (.I(rxd_q[1]), .Z(rxd[1]));
+  gf180mcu_fd_sc_mcu9t5v0__dlyd_4 u_crs_delay  (.I(crs_dv_q), .Z(crs_dv));
+  gf180mcu_fd_sc_mcu9t5v0__dlyd_4 u_err_delay  (.I(rx_er_q),  .Z(rx_er));
+`else
+  // Functional RTL without the standard-cell library.
+  assign {rxd, crs_dv, rx_er} = {rxd_q, crs_dv_q, rx_er_q};
+`endif
+
   eth_rmii #(
       .TEN_CLK_PERIOD_NS (TEN_CLK_PERIOD_NS)
   ) u_rmii (
@@ -513,9 +527,9 @@ module eth_10_100_top #(
       .rst_n    (rst_n),
       .txd      (txd),
       .tx_en    (tx_en),
-      .rxd      (rxd),
-      .crs_dv   (crs_dv),
-      .rx_er    (rx_er),
+      .rxd      (rxd_q),
+      .crs_dv   (crs_dv_q),
+      .rx_er    (rx_er_q),
       .speed_100(rmii_speed_100),
       .line_clk (line_clk),
       .tx_nibble(nibble_to_line),
