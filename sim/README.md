@@ -270,10 +270,12 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   one transient at code 0 and at the provisioned code, and `bias-rx-term` in
   both terminal modes at code 0. At the four points whose provisioned DC/AC
   units timed out in the campaign it adds the ideal-current control, as
-  committed and with the ramp. That is 413 units. The committed sweep fails
-  ngspice's DC stepping at most samples of those four decks, and each
-  failure substitutes the end of a 10 us transient run. The ramp reads the
-  same thresholds, equalizer levels and slicer rails at 5 mV/us.
+  committed and with the ramp. That is 413 units. The campaign records
+  the four timeouts without sample traces. In a separate
+  [local sweep trace](bias-gen/records/20270101-182605-1efbfda-rx-sweep-trace.md)
+  at code 0 (`tt` / 27 °C / 3.30 V), ngspice used the end of a 10 us
+  transient for 173 of 1001 samples when DC stepping failed. The ramp
+  reads the same thresholds, equalizer levels and slicer rails at 5 mV/us.
   The corrected deck enables the ramp after AC and resets the circuit
   before the final operating point. It checks the differential input at
   both operating points and the transient extrema. `probe <unit-id>` runs
@@ -307,8 +309,7 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   await replacement on the fleet. The correction separates the remaining
   73 reset and 78 provisioned points from the eleven local diagnostics.
   The [original summary](bias-gen/records/20270101-173554-f5c5fe0-rx-reset-summary.md)
-  and [sweep trace](bias-gen/records/20270101-182605-1efbfda-rx-sweep-trace.md)
-  explain the ramp thresholds and the substituted DC samples.
+  compares the ramp thresholds with the committed sweep.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the

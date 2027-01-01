@@ -5,6 +5,7 @@ import json
 import shutil
 import sys
 from collections import Counter
+from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
 
@@ -161,7 +162,8 @@ def fleet(tmp_path, units, texts, logs, skip=()):
         rows.append(result)
     remote = {"job_id": JOB, "worker_environment": {"pdk": pdk}}
     (tmp_path / "report.json").write_text(json.dumps({"environment": {"remote": remote}, "units": rows}))
-    (tmp_path / rx.REQUEST).write_text(json.dumps({"models": {"pdk": "gf180mcuD", "pdk_expect": pdk}}))
+    if not (tmp_path / rx.REQUEST).exists():
+        (tmp_path / rx.REQUEST).write_text(json.dumps({"models": {"pdk": "gf180mcuD", "pdk_expect": pdk}}))
 
 
 @pytest.mark.parametrize("worker", [None, {"variant": "gf180mcuC", "stamp_sha256": STAMP}])
@@ -326,7 +328,7 @@ def test_collect_counts_receipted_units_and_recheck_reproduces_the_record(tmp_pa
 RECORD = SIM / "bias-gen" / "records" / "20270101-173554-f5c5fe0-rx-reset.json"
 CAMPAIGN = SIM / "bias-gen" / "records" / "20270101-033940-702f662.json"
 TRACE = SIM / "bias-gen" / "records" / "20270101-182605-1efbfda-rx-sweep-trace.json"
-
+CORRECTION = RECORD.with_name("20270101-192421-f2a22f4-rx-zero-input.json")
 
 
 def traced(substituted=(-0.4, 0.3), flipped=(-0.4,), final_op_fallback=True, drop_value_after=None, value_of=None):
@@ -556,6 +558,8 @@ def test_the_equalizer_tail_is_headroom_limited_where_the_summary_says(archive):
 def test_the_summary_reads_the_campaign_record_as_it_stands(archive):
     summary = RECORD.with_name(RECORD.stem + "-summary.md").read_text()
     campaign_units = json.loads(CAMPAIGN.read_text())["units"]
+    timed_out = {uid for uid, unit in campaign_units.items() if uid.startswith("bias-rx-ac_") and "timed out" in unit["status"]}
+    assert timed_out == {f"bias-rx-ac_{pvt}" for pvt in rx.TIMED_OUT}
     # The code 0 DC/AC unit at tt: two sweep-derived readings differ from the ramp, and nothing else does.
     old, new = campaign_units["bias-rx-ac-reset_tt_27c_3.30v"]["measurements"], archive["reset-ramp"]["tt_27c_3.30v"]["measurements"]
     shared = [k for k in old if k in new]
@@ -618,6 +622,39 @@ def test_the_sweep_trace_reproduces_and_gives_the_campaign_readings_the_summary_
     assert "Each is 33 mV off the line through its neighbours" in summary
 
 
+def test_ramps_only_collect_and_recheck_never_substitute_an_old_ramp(tmp_path, monkeypatch, archive):
+    monkeypatch.setattr(rx, "BUILD", tmp_path)
+    monkeypatch.setattr(rx, "STAGE", tmp_path / "stage")
+    monkeypatch.setattr(campaign, "RECORDS", tmp_path / "records")
+    snapshot = campaign.read_json(rx.r10.SOURCE)["extra_builds"][0]["worker_pdk"]["stamp_text"]
+    pdk = replace(campaign.pinned_pdk(), sources_snapshot=snapshot)
+    monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda _: pdk)
+    rx.stage(ramps_only=True)
+    ramps = campaign.read_json(tmp_path / "units.json")
+    request = campaign.read_json(tmp_path / rx.REQUEST)
+    assert rx.batch.request_identity(tmp_path / rx.REQUEST) == campaign.read_json(CORRECTION)["fleet_request_sha256"]
+    assert len(ramps) == len(request["decks"]) == 166
+    assert {d["id"] for d in request["decks"]} == {uid for uid, u in archive["units"].items() if u["variant"] == "ramp"}
+
+    bad = "prov-ramp_ss_27c_2.97v"
+    texts = {uid: scalar_text(meta) for uid, meta in ramps.items()}
+    texts[bad] = scalar_text(ramps[bad], vd_before_ac=-0.5)
+    fleet(tmp_path, ramps, texts, {bad: "Note: Transient op started\n"})
+    assert rx.collect() == 0
+    path, = campaign.RECORDS.glob("*-rx-reset.json")
+    record = campaign.read_json(path)
+    assert record["carried_sha256"] == campaign.file_sha256(RECORD)
+    assert record["units"].keys() == ramps.keys()
+    assert "nonzero differential input" in record["units"][bad]["status"]
+    # Carry 247 unchanged units, including 18 timeouts, and count only 165 new ramps.
+    assert "**Units**: 394 of 413 verified" in path.with_suffix(".md").read_text()
+    assert rx.recheck(path) == []
+
+    record["units"][bad] = archive["units"][bad]
+    path.write_text(json.dumps(record))
+    assert rx.recheck(path) == [f"{bad}: the recorded deck, includes or parameters are not the plan's"]
+
+
 def test_partial_ramp_replacement_cannot_carry_an_old_ramp(plan):
     _, expected = plan
     prior = json.loads(RECORD.read_text())
@@ -634,9 +671,6 @@ def test_partial_ramp_replacement_cannot_carry_an_old_ramp(plan):
         rx.complete_record({**record, "stamp_sha256": "a" * 64}, expected)
     with pytest.raises(ValueError, match="carried fleet record has changed"):
         rx.complete_record({**record, "carried_sha256": "0" * 64}, expected)
-
-
-CORRECTION = RECORD.with_name("20270101-192421-f2a22f4-rx-zero-input.json")
 
 
 def test_local_diagnostics_cover_the_fallbacks_and_match_the_corrected_decks(plan, archive):

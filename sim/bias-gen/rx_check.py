@@ -3,11 +3,11 @@
 
 The campaign's `rx` group ran the loaded RX benches at `ff` and `ss` with the
 provisioned reference code, and the reset code 0 (all five trim gates low, the
-state before the host writes a code) at tt / 27 C / 3.30 V alone. Four of its
-provisioned DC/AC units timed out: the bench's 1001-sample `dc` sweep of the
-differential input fails ngspice's DC stepping at most samples there, and each
-failure costs a 10 us transient run whose end the solver substitutes for the
-sample. This check stages, per M81 point:
+state before the host writes a code) at tt / 27 C / 3.30 V alone. Four
+provisioned DC/AC units timed out. The campaign gives no sample counts for
+those sweeps. In a local trace at code 0, tt / 27 C / 3.30 V, ngspice used
+the end of a 10 us transient for 173 of 1001 samples when DC stepping failed.
+This check stages, per M81 point:
 
   reset-dc    `bias-rx-ac` as committed, rtrim = 0
   reset-ramp  the same bench with the sweep replaced by a 200 us ramp of the
