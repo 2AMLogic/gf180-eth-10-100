@@ -3,9 +3,10 @@
 - **Status**: proposed. The netlist of this record is now `29b0838c`, which adds a
   6 V-area series resistor at each shunt gate ([gate resistor record](../../sim/bias-gen/records/20261231-124000-9c7f88c-gate-resistor-6v-area-debug.md)).
   Record [`20270101-002943-56f239b`](../../sim/bias-gen/records/20270101-002943-56f239b.md)
-  re-collects part of the evidence on it (see Consequences); row 10 over the
-  whole of M81, loop equilibrium and loaded RX are not closed there. Fleet
-  results below that do not cite that record are on the netlist before the
+  re-collects part of the evidence on it, and record
+  [`20270101-033940-702f662`](../../sim/bias-gen/records/20270101-033940-702f662.md) completes row 10
+  over M81 and adds loaded RX (see Consequences). Fleet
+  results below that cite neither record are on the netlist before the
   change. The shunt and gate-resistor device choice of R1 is scoping only. On the thick-oxide shunt netlist without the resistors
   (`bias_gen.spice` sha256 `04669181`), the [held-code record](../../sim/bias-gen/records/20261231-082830-7f80942.md)
   has the nine nominal 32-code sweeps, the reference calibration over M81
@@ -137,8 +138,8 @@ qualifying the revised DUT over the grid.
 
 **Scoping only.** The `nfet_06v0` shunts and the `ppolyf_u_1k_6p0` gate
 resistors are not qualified devices. On the netlist with the gate resistors
-(`29b0838c`) the start-up and shunt-voltage benches have run over M81 (record
-`20270101-002943-56f239b`, schematic); junction current, duration, mismatch
+(`29b0838c`) the start-up and shunt-voltage benches have run over M81 (records
+`20270101-002943-56f239b` and `20270101-030242-a2c3bac`, schematic); junction current, duration, mismatch
 and layout are not covered. The choice stands for further evaluation.
 
 The gate resistor is also not sized against a physical edge rate. The 1 ps
@@ -200,11 +201,13 @@ here are not a bound. It is set from the startup bench over M81.
 The startup bench commits the process case's code from reset in 100BASE-TX,
 then recommits the string's end codes. In 10BASE-T the transitions are the
 selected code to 31 (27 to 31 at `ss`) and 31 to 0. In 100BASE-TX they are 0 to
-31, 31 to 0 and 0 to 31. The bench does not exercise 0 to 31 in 10BASE-T, so
-qualifying the wait has to add that direction. It times each recommit into the
+31, 31 to 0 and 0 to 31. That bench does not exercise 0 to 31 in 10BASE-T;
+[a separate check](../../sim/bias-gen/records/20270101-030242-a2c3bac-recommit10.md)
+runs that direction over M81. It times each recommit into the
 ±1 % band of the live output. At
 `ss` / 27 °C / 3.30 V, a local single-point run (debug, not evidence) settles
-every recommit within 0.42 µs. Confirmation still needs that bench over M81.
+every recommit within 0.42 µs. The M81 runs of the bench are listed under
+Consequences.
 The steps between 0 and 31 are the largest permitted transitions, but they do not
 prove a bound for every pair of codes. The bench times the current only, not the
 first emission against the commit time.
@@ -339,13 +342,32 @@ reference code is simply re-measured after it.
   - dead-state recovery: 81 of 81;
   - speed change: the first emission passes at 81 of 81 points in each
     direction with a 2.1 µs wait, on the schematic MDI load.
-- Loop equilibrium is not closed. The forced-`vfb` sweep has other than one
-  sign change at 12 of 81 points, and those are the 12 whose sweep reported
-  solver stepping failures. Whether they are extra equilibria or solver
-  artefacts is not established.
-- Still open on that netlist: row 10 over the whole of M81 (the trim sweeps are
-  partial), 0 to 31 in 10BASE-T, and the loaded RX benches. The length of the
-  post-commit wait is still not fixed here.
+- Record [`20270101-033940-702f662`](../../sim/bias-gen/records/20270101-033940-702f662.md)
+  ([per-point tables](../../sim/bias-gen/records/20270101-033940-702f662-row10-points.md)) adds, on the
+  same netlist:
+  - row 10: 162 of 162 point-modes pass with the real bias and 162 of 162 with
+    the ideal bias over M81; no sink VGD exceeds 6 V at any code of either mode,
+    parked bank included;
+  - loaded RX with the held code: 54 of 54 `ff` and 51 of 54 `ss` units (three
+    `ss` / 27 C DC/AC benches timed out). The equalizer tail current is as low
+    as about 104 µA at `ss` / -40 C / 2.97 V, about half its `ff` value, with
+    its node a few tens of mV above ground; these benches have no limit, so
+    this is a receive qualification gap, not a pass;
+  - reset code 0 at tt / 27 C / 3.30 V only; its comparison DC/AC bench at the
+    provisioned code timed out. The reset code over M81 is not run.
+- Loop equilibrium, [forced-`vfb` check](../../sim/bias-gen/records/20270101-030238-a69add9-eq-vref-check.md):
+  with `vref` held by an ideal source, all 12 ambiguous points have exactly one
+  equilibrium. With the bandgap in the sweep, `vref` leaves its nominal value
+  at isolated or scattered samples, which produce the extra sign changes at 11
+  of the 12 points (`ff` / -40 C / 3.30 V keeps five without those samples).
+  Whether those samples are solver artefacts or a second bandgap state is not
+  established.
+- [0 to 31 in 10BASE-T](../../sim/bias-gen/records/20270101-030242-a2c3bac-recommit10.md): 81 of 81
+  settle within 0.46 µs (reference current only), with the shunt terminals
+  inside the D10 screen.
+- Still open on that netlist: the DC/AC units above, reset-code RX over M81,
+  and the first permitted loaded-MDI emission measured against a commit. The
+  length of the post-commit wait is still not fixed here.
 - The row 16 return-loss bench uses the `tt` reference code (18) at every
   process corner. Results outside `tt` are diagnostic until the bench
   applies each process case's calibrated code.
