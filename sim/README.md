@@ -281,7 +281,19 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   sweep-derived values of a committed sweep that has any. The real-bias
   DC/AC decks also print `irx` and the three tail devices' saturation
   voltages. `recheck` rebuilds the plan, repeats the receipt match and
-  reproduces the Markdown. These benches have no pass threshold.
+  reproduces the Markdown. `trace <unit-id>` runs one staged committed-sweep
+  unit on this host with one added line that writes the sweep out. It
+  records which samples the solver replaced by a transient operating point
+  and what the sweep reads without them, and `retrace <trace-record.json>`
+  repeats that reading from the record. A trace is a local diagnostic of one
+  unit: it is not a fleet execution and it counts nothing. These benches
+  have no pass threshold. The
+  [fleet record](bias-gen/records/20270101-173554-f5c5fe0-rx-reset.md)
+  verified 395 of 413 units: every ramp, terminal and control unit, and 63
+  of the 81 committed sweeps (the other 18, all at 27 °C, did not finish).
+  The [summary](bias-gen/records/20270101-173554-f5c5fe0-rx-reset-summary.md)
+  says what it shows and leaves open, above all that the equalizer tail
+  device is out of saturation at 21 of the 81 provisioned points.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the

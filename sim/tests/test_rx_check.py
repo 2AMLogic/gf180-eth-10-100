@@ -251,3 +251,259 @@ def test_collect_counts_receipted_units_and_recheck_reproduces_the_record(tmp_pa
     deck.write_text(deck.read_text().replace(".param rtrim=18", ".param rtrim=17"))
     rx.collect()
     assert "**Units**: 5 of 7 verified" in path.read_text() and f"- {prov}: rejected: ValueError:" in path.read_text()
+
+
+RECORD = SIM / "bias-gen" / "records" / "20270101-173554-f5c5fe0-rx-reset.json"
+CAMPAIGN = SIM / "bias-gen" / "records" / "20270101-033940-702f662.json"
+
+
+
+def traced(substituted=(-0.4, 0.3), flipped=(-0.4,), final_op_fallback=True, drop_value_after=None, value_of=None):
+    """A log and a written sweep of 11 samples: `sp` rises past +0.25 V, `sn` falls past -0.25 V, gain -1.4."""
+    xs = [round(-0.5 + 0.1 * i, 1) for i in range(11)]
+    fallback = ("Note: Starting dynamic gmin stepping\nWarning: Dynamic gmin stepping failed\nNote: Starting true gmin stepping\n"
+                "Warning: True gmin stepping failed\nNote: Starting source stepping\nWarning: source stepping failed\n"
+                "Note: Transient op started\nNote: Transient op finished successfully\n")
+    rows, body = [], ""
+    for x in xs:
+        sp, sn, deq = (3.3 if x > 0.25 else 0.0), (3.3 if x < -0.25 else 0.0), -1.4 * x
+        if x in substituted:
+            deq += 0.06
+            body += fallback
+        if x in flipped:
+            sn = 3.3 - sn
+        rows.append(f" {x:.10e}  {sp:.10e}  {x:.10e}  {sn:.10e}  {x:.10e}  {deq:.10e} ")
+        if x != drop_value_after:
+            body += f" Reference value : {(value_of or {}).get(x, x): .5e}"
+    log = ("Doing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\n Reference value :  0.00000e+00\nNo. of Data Rows : 1\n"
+           "Doing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\n" + body + "\nNo. of Data Rows : 11\n"
+           "th_sp_in_v          =  2.50000e-01\nDoing analysis at TEMP = 27.000000 and TNOM = 27.000000\n\n"
+           + (fallback if final_op_fallback else "") + " Reference value :  0.00000e+00\nNo. of Data Rows : 1\nm_th_sp_in_v = 2.5e-01\n")
+    return log, "\n".join(rows) + "\n"
+
+
+def test_a_sweep_trace_ties_each_transient_op_to_its_sample_and_reads_the_sweep_without_it():
+    trace = rx.sweep_trace(*traced(), 1.65)
+    # The fallback of the operating point after the sweep is not a sweep sample's.
+    assert (trace["samples"], trace["stepping_failures"], trace["substituted"], trace["flipped"]) == (11, 6, [-0.4, 0.3], [-0.4])
+    every, solved = trace["readings"]["all"], trace["readings"]["dc_solved"]
+    assert (every["sn_falls"], every["sp_rises"], solved["sn_falls"], solved["sp_rises"]) == (2, 1, 1, 1)
+    assert every["th_sn_in_v"] == pytest.approx(-0.45) and solved["th_sn_in_v"] == pytest.approx(-0.25)
+    assert every["th_sp_in_v"] == pytest.approx(0.25) and solved["th_sp_in_v"] == pytest.approx(0.30)
+    assert every["eq_gain_dc"] == pytest.approx(-1.3) and solved["eq_gain_dc"] == pytest.approx(-1.4)
+    clean = rx.sweep_trace(*traced(substituted=(), flipped=(), final_op_fallback=False), 1.65)
+    assert clean["substituted"] == clean["flipped"] == [] and clean["readings"]["all"] == clean["readings"]["dc_solved"]
+    # A substituted sample that keeps its neighbours' side is not counted as flipped; one at an end has no two neighbours.
+    assert rx.sweep_trace(*traced(flipped=()), 1.65)["flipped"] == []
+    ends = rx.sweep_trace(*traced(substituted=(-0.5, 0.3), flipped=(-0.5,)), 1.65)
+    assert (ends["substituted_at_an_end"], ends["flipped"]) == (1, [])
+    for broken, why in ((traced(drop_value_after=-0.4, substituted=(-0.4, -0.3)), "two transient"),
+                        (traced(value_of={-0.4: -0.45}), "not tied to one sweep sample"),
+                        (traced(drop_value_after=0.5, substituted=(0.5,)), "not tied to one sweep sample"),
+                        (("no analysis here\n", traced()[1]), "not one swept analysis"),
+                        ((traced()[0], ""), "not one swept analysis")):
+        with pytest.raises(ValueError, match=why):
+            rx.sweep_trace(*broken, 1.65)
+
+
+def test_a_trace_record_is_refused_when_its_texts_do_not_give_its_readings():
+    log, sweep = traced()
+    trace = rx.sweep_trace(log, sweep, 1.65)
+    found = {name: trace["readings"]["all"][name] for name in rx.TRACE_READINGS}
+    record = {"record_id": "20270101-000000-abcdef0", "git": {"short": "abcdef0", "dirty": False}, "unit_id": "reset-dc_tt_27c_3.30v",
+              "unit": {"deck_sha256": "d" * 64}, "ngspice": "ngspice-47", "duration_s": 12.0, "scalars": found, "trace": trace,
+              "scalars_text": "".join(f"m_{name} = {value!r}\n" for name, value in found.items()), "log": log, "sweep": sweep,
+              "log_sha256": hashlib.sha256(log.encode()).hexdigest(), "sweep_sha256": hashlib.sha256(sweep.encode()).hexdigest()}
+    assert rx.trace_issues(record) == []
+    text = rx.trace_results(record)
+    assert "not a fleet execution" in text and "replaced 2 samples" in text and "| `sn` threshold, V | -0.45000 | -0.25000 | -0.45000 |" in text
+    moved = dict(record, scalars=dict(found, th_sn_in_v=-0.25), scalars_text=record["scalars_text"].replace(repr(found["th_sn_in_v"]), "-0.25"))
+    assert rx.trace_issues(moved) == ["th_sn_in_v: every sample of the written sweep does not give the deck's scalar"]
+    assert rx.trace_issues(dict(record, sweep=traced(flipped=())[1]))[0] == "the archived log and sweep do not give the recorded trace"
+    assert rx.trace_issues(dict(record, log=log + " ")) == ["log_sha256 is not the archived text's"]
+    assert rx.trace_issues({"log": log})[0].startswith("KeyError")
+
+
+@pytest.fixture(scope="module")
+def archive():
+    units = json.loads(RECORD.read_text())["units"]
+    return {group: {u["point"]["corner_id"]: u for u in units.values() if u["group"] == group and u["status"] == "pass"}
+            for group in rx.GROUPS} | {"units": units}
+
+
+def test_the_fleet_record_rechecks_and_counts_what_the_summary_says(archive):
+    assert rx.recheck(RECORD) == []
+    units, summary = archive["units"], RECORD.with_name(RECORD.stem + "-summary.md").read_text()
+    assert len(units) == 413 and sum(u["status"] == "pass" for u in units.values()) == 395
+    assert "413 units planned, 395 verified" in summary and "(332 of 332)" in summary
+    assert {group: len(archive[group]) for group in rx.GROUPS} == {
+        "reset-dc": 63, "reset-ramp": 81, "reset-term-m0": 81, "reset-term-m1": 81, "prov-ramp": 81, "ideal-dc": 4, "ideal-ramp": 4}
+    for group in rx.GROUPS:
+        took = [u["execution"]["receipt"]["result"]["duration_s"] for u in archive[group].values()]
+        assert f"| {len(took)} | {min(took):.1f} to {max(took):.1f} |" in summary
+    # Every unit that did not verify is the committed sweep at 27 C, stopped at its bound.
+    lost = [u for u in units.values() if u["status"] != "pass"]
+    assert {(u["group"], u["point"]["temp_c"]) for u in lost} == {("reset-dc", 27.0)} and len(lost) == 18
+    assert all("did not complete within 420s" in u["status"] and "collected partial log" in u["status"] for u in lost)
+    assert Counter(u["point"]["corner"] for u in lost) == {
+        "tt": 3, "ss": 3, "res_ss": 3, "mimcap_ff": 3, "mimcap_ss": 3, "res_ff": 2, "fs": 1}
+    # So is every unit that needed a transient operating point.
+    started = {uid: u for uid, u in units.items() if u["status"] == "pass" and u["transient_ops"]}
+    assert {u["point"]["temp_c"] for u in started.values()} == {27.0}
+    assert Counter(u["group"] for u in started.values()) == {
+        "reset-ramp": 8, "prov-ramp": 3, "reset-term-m0": 3, "reset-term-m1": 3, "reset-dc": 1}
+    assert "17 verified ramp and terminal units did" in summary and "The 11 ramp units among them" in summary
+    jobs = {u["execution"]["job_id"] for u in units.values() if u["status"] == "pass"}
+    assert len(jobs) == 11 and "ran as 11 fleet jobs on ngspice 47" in summary
+    assert {u["execution"]["receipt"]["key"]["engine_version"] for u in units.values() if u["status"] == "pass"} == {"47"}
+
+
+def test_the_ramp_matches_the_clean_sweeps_and_the_op_bench(archive):
+    summary = RECORD.with_name(RECORD.stem + "-summary.md").read_text()
+    ramp, sweep = archive["reset-ramp"], archive["reset-dc"]
+    pairs = [(sweep[p]["measurements"], ramp[p]["measurements"]) for p in sweep if not sweep[p]["transient_ops"] and not ramp[p]["transient_ops"]]
+    worst = max(abs(a[key] - b[key]) for a, b in pairs for key in ("th_sp_in_v", "th_sn_in_v"))
+    assert len(pairs) == 62 and f"{1e3 * worst:.3f} mV" == "0.327 mV" and "At the 62 points" in summary and "0.327 mV" in summary
+    ideal = max(abs(archive["ideal-dc"][p]["measurements"][key] - archive["ideal-ramp"][p]["measurements"][key])
+                for p in rx.TIMED_OUT for key in ("th_sp_in_v", "th_sn_in_v"))
+    assert f"{1e3 * ideal:.3f} mV" == "0.177 mV" and "0.177 mV" in summary
+    clean = max(abs(a["th_sp_in_v"] + a["th_sn_in_v"]) for a, _ in pairs)
+    lopsided = max(abs(u["measurements"]["th_sp_in_v"] + u["measurements"]["th_sn_in_v"]) for g in ("reset-ramp", "prov-ramp") for u in archive[g].values())
+    assert f"{1e6 * clean:.1f} µV" == "2.1 µV" and f"{1e3 * lopsided:.2f} mV" == "0.65 mV" and "2.1 µV" in summary and "0.65 mV" in summary
+    # The one verified sweep with substituted samples reads a lopsided pair.
+    swapped = [u for u in sweep.values() if u["transient_ops"]]
+    assert [(u["point"]["corner_id"], u["transient_ops"]) for u in swapped] == [("res_ff_27c_3.63v", 29)]
+    m, r = swapped[0]["measurements"], ramp["res_ff_27c_3.63v"]["measurements"]
+    assert [f"{v:+.4f}" for v in (m["th_sp_in_v"], m["th_sn_in_v"], r["th_sp_in_v"], r["th_sn_in_v"])] == ["+0.3206", "-0.3235", "+0.3207", "-0.3205"]
+    assert "It reads +0.3206 V and\n  −0.3235 V. The ramp reads +0.3207 V and −0.3205 V there." in summary
+    # irx against the op bench's DC sweep, by how the deck started.
+    off = {kind: max(abs(u["measurements"]["irx_a"] / u["irx_op_a"] - 1) for g in ("reset-ramp", "prov-ramp") for u in archive[g].values()
+                     if bool(u["transient_ops"]) == kind) for kind in (False, True)}
+    assert f"{1e6 * off[False]:.2f}" == "0.13" and f"{1e6 * off[True]:.1f}" == "17.4"
+    assert "within 17.4 ppm" in summary and "are within 0.13 ppm" in summary
+    assert all(u["irx_op_a"] for g in ("reset-ramp", "prov-ramp", "reset-dc") for u in archive[g].values())
+
+
+def test_the_summary_tables_are_the_archived_measurements(archive):
+    summary = RECORD.with_name(RECORD.stem + "-summary.md").read_text()
+    reset, prov = archive["reset-ramp"], archive["prov-ramp"]
+
+    def span(group, key, scale=1.0):
+        values = [scale * u["measurements"][key] for u in group.values()]
+        return f"{min(values):.4g}", f"{max(values):.4g}"
+
+    assert span(reset, "irx_a", 1e6) == ("31.02", "47.33") and span(prov, "irx_a", 1e6) == ("49.18", "50.52")
+    assert "`irx` is 31.02 to 47.33 µA\n  there against 49.18 to 50.52 µA provisioned" in summary
+    for key, scale, low, high in (("i_tail_fol", 1e6, "63.93", "99.26"), ("i_tail_eq", 1e6, "104.6", "194.9"),
+                                  ("i_tail_slicer", 1e6, "61.67", "95.95"), ("eq_out_cm_v", 1, "1.887", "2.912"),
+                                  ("gain00_1mhz_db", 1, "2.305", "3.732"), ("gain11_62m5mhz_db", 1, "12.79", "15.63"),
+                                  ("th_sp_in_v", 1, "0.3086", "0.3497"), ("th_sn_in_v", 1, "-0.3495", "-0.3083")):
+        assert span(reset, key, scale) == (low, high)
+        assert f" {low.replace('-', '−')} (" in summary.replace("+", "") and f" {high.replace('-', '−')} (" in summary.replace("+", "")
+    assert span(prov, "eq_out_cm_v") == ("1.508", "2.487") and "1.508 to 2.487 V provisioned and 1.887 to 2.912 V at code 0" in summary
+    # Both slicers switch at every point at both codes.
+    assert all(u["measurements"][key] is not None for g in (reset, prov) for u in g.values() for key in ("th_sp_in_v", "th_sn_in_v"))
+    ratio = sorted(reset[p]["measurements"]["irx_a"] / prov[p]["measurements"]["irx_a"] for p in reset)
+    assert (f"{ratio[0]:.3f}", f"{ratio[-1]:.3f}") == ("0.619", "0.947") and "0.619 to 0.947" in summary
+    nominal = {c: f"{1e6 * reset[f'{c}_27c_3.30v']['measurements']['irx_a']:.2f}" for c in ("ss", "tt", "ff")}
+    assert nominal == {"ss": "31.53", "tt": "37.66", "ff": "46.99"}
+    assert "31.53 µA\n  at `ss`, 37.66 µA at `tt` and 46.99 µA at `ff`" in summary
+    for mode, low, typ, high in (("0", "2.426", "2.756", "3.087"), ("1", "1.540", "1.870", "2.203")):
+        pins = [u["measurements"]["rxp_min"] for u in archive[f"reset-term-m{mode}"].values()]
+        assert (f"{min(pins):.3f}", f"{archive[f'reset-term-m{mode}']['tt_27c_3.30v']['measurements']['rxp_min']:.3f}", f"{max(pins):.3f}") == (low, typ, high)
+        assert f"lowest RXP pin, V | {low} | {typ} | {high} |" in summary
+        assert min(u["measurements"]["st_min"] for u in archive[f"reset-term-m{mode}"].values()) > 0
+    assert "| 100BASE-TX: equalizer tail node minimum, V | 0.0633 (`ss` / −40 °C / 2.97 V) | 0.3704 | 0.9190 (" in summary
+    assert "| 10BASE-T: equalizer tail node minimum, V | 0.0689 (`ss` / −40 °C / 2.97 V) | 0.3771 | 0.6791 (" in summary
+    assert f"{archive['reset-term-m0']['ss_-40c_2.97v']['measurements']['st_min']:.4f}" == "0.0633"
+    assert f"{archive['reset-term-m1']['ss_-40c_2.97v']['measurements']['st_min']:.4f}" == "0.0689"
+    # The four points that timed out in the campaign: provisioned ramp beside the committed ideal-current sweep.
+    names = {"ss_27c_2.97v": "`ss` / 27 °C / 2.97 V", "ss_27c_3.30v": "`ss` / 27 °C / 3.30 V",
+             "ss_27c_3.63v": "`ss` / 27 °C / 3.63 V", "tt_27c_3.30v": "`tt` / 27 °C / 3.30 V"}
+    signed = lambda v: f"{v:+.4f}".replace("-", "−")  # noqa: E731
+    for pvt, name in names.items():
+        u, m = prov[pvt], prov[pvt]["measurements"]
+        tails = " / ".join(f"{1e6 * m[k]:.4g}" if 1e6 * m[k] >= 100 else f"{1e6 * m[k]:.2f}" for k in ("i_tail_fol", "i_tail_eq", "i_tail_slicer"))
+        assert (f"| {name} | code {u['params']['rtrim']} | {1e6 * m['irx_a']:.2f} | {tails} | {m['v_st']:.4f} | {m['eq_out_cm_v']:.3f} | "
+                f"{m['gain11_62m5mhz_db']:.2f} | {signed(m['th_sp_in_v'])} / {signed(m['th_sn_in_v'])} |") in summary
+        i = archive["ideal-dc"][pvt]["measurements"]
+        assert (f"| | ideal current | — | — | {i['v_st']:.4f} | {i['eq_out_cm_v']:.3f} | {i['gain11_62m5mhz_db']:.2f} | "
+                f"{signed(i['th_sp_in_v'])} / {signed(i['th_sn_in_v'])} |").replace("| -", "| −") in summary
+    low, ideal = prov["ss_27c_2.97v"]["measurements"], archive["ideal-dc"]["ss_27c_2.97v"]["measurements"]
+    assert f"{ideal['gain11_62m5mhz_db'] - low['gain11_62m5mhz_db']:.2f} dB below the control" == "1.93 dB below the control"
+    assert f"{1e3 * (low['th_sp_in_v'] - ideal['th_sp_in_v']):.1f} mV further out" == "18.4 mV further out"
+    assert "1.93 dB below the control\nand the thresholds are 18.4 mV further out" in summary and f"{4.1 * 1e6 * low['irx_a']:.0f}" == "203"
+
+
+def test_the_equalizer_tail_is_headroom_limited_where_the_summary_says(archive):
+    summary = RECORD.with_name(RECORD.stem + "-summary.md").read_text()
+    reset, prov = archive["reset-ramp"], archive["prov-ramp"]
+
+    def out(group):
+        return {p: u for p, u in group.items() if u["measurements"]["v_st"] < u["measurements"]["vdsat_eq"]}
+
+    assert Counter(u["point"]["vdd"] for u in out(prov).values()) == {2.97: 18, 3.3: 3}
+    assert Counter(u["point"]["corner"] for u in out(prov).values()) == {"ss": 6, "tt": 3, "sf": 3, "res_ss": 3, "mimcap_ff": 3, "mimcap_ss": 3}
+    assert sorted(out(reset)) == ["sf_-40c_2.97v", "sf_27c_2.97v", "ss_-40c_2.97v", "ss_27c_2.97v"]
+    assert "21 of the 81 provisioned\n  points and at 4 of the 81 at code 0" in summary
+    assert "18 of the 27 points at\n2.97 V, 3 of the 27 at 3.30 V and none at 3.63 V" in summary
+    share = lambda u: u["measurements"]["i_tail_eq"] / u["measurements"]["irx_a"]  # noqa: E731
+    low = sorted(share(u) for u in out(prov).values())
+    held = sorted(share(u) for p, u in prov.items() if p not in out(prov))
+    assert (f"{low[0]:.2f}", f"{low[-1]:.2f}", len(held), f"{held[0]:.2f}", f"{held[-1]:.2f}") == ("2.12", "3.86", 60, "3.76", "4.14")
+    assert "runs from 2.12 to 3.86" in summary and "3.76 to 4.14 × `irx` at\nthe 60 provisioned points in saturation" in summary
+    # Only the equalizer tail leaves saturation, at either code.
+    for group in (reset, prov):
+        assert all(u["measurements"]["v_fp"] > u["measurements"]["vdsat_fol"] and u["measurements"]["v_slicer_ns"] > u["measurements"]["vdsat_slicer"]
+                   for u in group.values())
+    assert f"{min(u['measurements']['v_slicer_ns'] - u['measurements']['vdsat_slicer'] for u in prov.values()):.3f}" == "0.128"
+    assert f"{min(u['measurements']['v_fp'] - u['measurements']['vdsat_fol'] for u in prov.values()):.3f}" == "1.094"
+    # ss / -40 C / 2.97 V: the reference moves and the equalizer tail does not.
+    a, b = reset["ss_-40c_2.97v"]["measurements"], prov["ss_-40c_2.97v"]["measurements"]
+    assert min(prov, key=lambda p: prov[p]["measurements"]["i_tail_eq"]) == "ss_-40c_2.97v" and prov["ss_-40c_2.97v"]["params"]["rtrim"] == 27
+    assert (f"{1e6 * a['irx_a']:.2f}", f"{1e6 * b['irx_a']:.2f}", f"{100 * (b['irx_a'] / a['irx_a'] - 1):.1f}") == ("31.19", "49.18", "57.7")
+    assert (f"{1e6 * a['i_tail_eq']:.2f}", f"{1e6 * b['i_tail_eq']:.2f}", f"{100 * (b['i_tail_eq'] / a['i_tail_eq'] - 1):.2f}") == ("104.65", "104.39", "-0.25")
+    assert "rises 57.7 % (31.19 to 49.18 µA) and the equalizer tail current changes by\n  −0.25 % (104.65 to 104.39 µA)" in summary
+    stack = (b["vgs_fol"], b["v_fp"], b["vgs_eq"], b["v_esp"], b["v_esp"] - b["v_st"], b["v_st"], b["vdsat_eq"])
+    assert [f"{v:.3f}" for v in stack] == ["1.560", "1.410", "1.042", "0.368", "0.329", "0.039", "0.109"]
+    assert f"{1e3 * (b['vdsat_eq'] - b['v_st']):.0f} mV below" == "71 mV below" and "71 mV below" in summary
+    assert f"{(b['v_esp'] - b['v_st']) * 4.1 * b['irx_a'] / b['i_tail_eq']:.2f}" == "0.64" and f"{4.1 * 1e6 * b['irx_a']:.0f}" == "202"
+    assert "the\nfull 202 µA would need about 0.64 V across the source resistors" in summary
+    typ = prov["tt_27c_3.30v"]["measurements"]
+    assert (f"{1e3 * b['gm_eq']:.3f}", f"{1e3 * typ['gm_eq']:.3f}", f"{b['gain11_62m5mhz_db']:.2f}", f"{typ['gain11_62m5mhz_db']:.2f}") == (
+        "0.883", "1.231", "14.23", "15.06")
+    assert (f"{b['th_sp_in_v']:.3f}", f"{typ['th_sp_in_v']:.3f}") == ("0.333", "0.315")
+    assert "63.9 to 100.2 µA and 61.7 to\n  97.1 µA" in summary
+    assert [f"{1e6 * v:.1f}" for v in (a["i_tail_fol"], b["i_tail_fol"], a["i_tail_slicer"], b["i_tail_slicer"])] == ["63.9", "100.2", "61.7", "97.1"]
+
+
+def test_the_summary_reads_the_campaign_record_as_it_stands(archive):
+    summary = RECORD.with_name(RECORD.stem + "-summary.md").read_text()
+    campaign_units = json.loads(CAMPAIGN.read_text())["units"]
+    # The code 0 DC/AC unit at tt: two sweep-derived readings differ from the ramp, and nothing else does.
+    old, new = campaign_units["bias-rx-ac-reset_tt_27c_3.30v"]["measurements"], archive["reset-ramp"]["tt_27c_3.30v"]["measurements"]
+    shared = [k for k in old if k in new]
+    moved = {k for k in shared if abs(old[k] - new[k]) > 1e-3 * max(abs(old[k]), abs(new[k])) and abs(old[k] - new[k]) > 1e-6}
+    assert len(shared) == 94 and moved == {"th_sn_in_v", "eq_at_th_sn_v", "eq_gain_dc"}
+    rest = [k for k in shared if k not in moved]
+    assert len(rest) == 91 and all(abs(old[k] - new[k]) < (3e-7 if k in ("sp_low_v", "sn_low_v") else 5e-4 * abs(new[k])) for k in rest)
+    assert "The other 91 scalars" in summary and "within 0.05 %" in summary and "within 0.3 µV" in summary
+    assert (f"{old['eq_at_th_sn_v']:.3f}", f"{new['eq_at_th_sn_v']:.3f}") == ("0.663", "0.460") and "from 0.663 V there to 0.460 V here" in summary
+    assert (f"{old['th_sp_in_v']:+.4f}", f"{old['th_sn_in_v']:+.4f}", f"{new['th_sp_in_v']:+.4f}", f"{new['th_sn_in_v']:+.4f}") == (
+        "+0.3228", "-0.4954", "+0.3229", "-0.3226")
+    assert (f"{old['eq_gain_dc']:.3f}", f"{new['eq_gain_dc']:.3f}") == ("-1.314", "-1.425")
+    assert "+0.3228 V and −0.4954 V" in summary and "+0.3229 V and −0.3226 V" in summary and "−1.314" in summary and "−1.425" in summary
+    stopped = archive["units"]["reset-dc_tt_27c_3.30v"]["status"]
+    assert "timed out" in stopped and "collected partial log: 57 transient operating points" in stopped
+    # Provisioned terminal benches of the campaign: the pin minimum is the launch's.
+    pairs = [(u, archive[f"reset-term-m{u['params']['mode10']}"][u["point"]["corner_id"]]) for u in campaign_units.values()
+             if u["experiment"] == "bias-rx-term" and u.get("measurements") and u["params"].get("rtrim")]
+    assert len(pairs) == 38 and {u["point"]["corner"] for u, _ in pairs} == {"ff", "ss", "tt"}
+    assert max(abs(u["measurements"]["rxp_min"] - mine["measurements"]["rxp_min"]) for u, mine in pairs) < 1.6e-3
+    # The provisioned and ideal-current units at ss / -40 C / 2.97 V that the risk paragraph quotes.
+    ideal = campaign_units["bias-rx-ac-ideal_ss_-40c_2.97v"]["measurements"]
+    assert (f"{ideal['gain11_62m5mhz_db']:.2f}", f"{ideal['v_st']:.3f}") == ("16.08", "-0.297") and "16.08 dB, with its tail node at −0.297 V" in summary
+    m0, m1 = (campaign_units[f"bias-rx-term-m{mode}_ss_-40c_2.97v"] for mode in ("0", "1"))
+    assert m0["params"]["rtrim"] == m1["params"]["rtrim"] == 27 and m0["status"] == m1["status"] == "pass"
+    spans = [f"{1e3 * m['measurements'][k]:.1f}" for m in (m0, m1) for k in ("st_min", "st_max")]
+    assert spans == ["20.7", "74.0", "17.1", "84.0"] and "20.7 to 74.0 mV" in summary and "17.1 to 84.0 mV" in summary

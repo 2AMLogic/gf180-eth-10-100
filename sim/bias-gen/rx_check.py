@@ -34,8 +34,15 @@ scores no spec row.
   python3 sim/bias-gen/rx_check.py collect [--note TEXT]
   python3 sim/bias-gen/rx_check.py recheck <record.json>
   python3 sim/bias-gen/rx_check.py local <unit-id>
+  python3 sim/bias-gen/rx_check.py trace <unit-id>
+  python3 sim/bias-gen/rx_check.py retrace <trace-record.json>
 
 ``local`` runs one staged unit on this host (a debug point, never a grid).
+``trace`` runs one staged committed-sweep unit on this host with one added
+line that writes the sweep out, and records which samples the solver replaced
+by a transient operating point and what the sweep reads without them. It is a
+local diagnostic of one unit: it counts nothing and is no fleet execution.
+``retrace`` repeats that reading from a committed trace record alone.
 ``attach`` collects the jobs of a launch whose client was interrupted, by the
 launch's shard map. It launches nothing, and it sets the interrupted tree
 aside, where ``submit --resume`` would run the unfinished shards again.
@@ -52,7 +59,9 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -640,6 +649,171 @@ def recheck(path: Path) -> list[str]:
     return problems
 
 
+
+# ---------------------------------------------------------------------------
+# tracing one committed sweep (a local diagnostic, never a counted unit)
+# ---------------------------------------------------------------------------
+
+TRACE_AFTER = "  meas dc eq_cm FIND v(eqp00) AT=0\n"
+TRACE_WRITE = "  wrdata sweep.txt v(sp00) v(sn00) deq\n"
+TRACE_TIMEOUT_S = 3300
+TRACE_READINGS = ("th_sp_in_v", "th_sn_in_v", "eq_gain_dc")
+_LEVEL_RE = re.compile(r"meas dc th_sp_in_v WHEN v\(sp00\)=(\S+) RISE=1")
+_VALUE_RE = re.compile(r"Reference value :\s*([-+]?\d\.\d+e[-+]\d+)")
+
+
+def sweep_trace(log: str, sweep: str, level: float) -> dict:
+    """Which samples of a committed sweep the solver substituted, and what the sweep reads with and without them.
+
+    ngspice reports a sample's value once the sample is stored, at most every quarter second, so the value
+    that follows a transient operating point is that sample's. ``ValueError`` when the log does not tie every
+    transient operating point of the sweep to one sample.
+    """
+    rows = [[float(x) for x in line.split()] for line in sweep.splitlines() if line.strip()]
+    vd, sp, sn, deq = ([row[i] for row in rows] for i in (0, 1, 3, 5))
+    keys = [round(v, 6) for v in vd]
+    parts = [part for part in log.split("Doing analysis") if re.search(r"^th_sp_in_v\s*=", part, re.M)]
+    if len(parts) != 1 or len(keys) < 3 or len(set(keys)) != len(keys) or keys != sorted(keys):
+        raise ValueError("the log or the written sweep is not one swept analysis")
+    body = parts[0].split("No. of Data Rows")[0]
+    pieces = _VALUE_RE.split(body)
+    substituted = set()
+    for text, value in zip(pieces[0::2], pieces[1::2]):
+        if (n := text.count("Transient op started")) > 1:
+            raise ValueError("two transient operating points before one sample's value")
+        if n:
+            substituted.add(round(float(value), 6))
+    if len(substituted) != body.count("Transient op started") or not substituted <= set(keys):
+        raise ValueError("a transient operating point is not tied to one sweep sample")
+    every = list(range(len(keys)))
+    solved = [i for i in every if keys[i] not in substituted]
+
+    def crossings(y: list[float], rising: bool, index: list[int]) -> list[float]:
+        return [vd[a] + (level - y[a]) * (vd[b] - vd[a]) / (y[b] - y[a]) for a, b in zip(index, index[1:])
+                if (y[a] < level <= y[b] if rising else y[a] > level >= y[b])]
+
+    def at(x: float, index: list[int]) -> float:
+        below, above = max(i for i in index if vd[i] <= x + 1e-9), min(i for i in index if vd[i] >= x - 1e-9)
+        if below == above:
+            return deq[below]
+        return deq[below] + (deq[above] - deq[below]) * (x - vd[below]) / (vd[above] - vd[below])
+
+    def flipped(i: int) -> bool:
+        below, above = max(j for j in solved if j < i), min(j for j in solved if j > i)
+        return any((y[below] > level) == (y[above] > level) != (y[i] > level) for y in (sp, sn))
+
+    edge = [i for i in every if keys[i] in substituted and (i < solved[0] or i > solved[-1])]
+    reading = {}
+    for name, index in (("all", every), ("dc_solved", solved)):
+        up, down = crossings(sp, True, index), crossings(sn, False, index)
+        reading[name] = {"th_sp_in_v": up[0] if up else None, "th_sn_in_v": down[0] if down else None,
+                         "eq_gain_dc": (at(0.3, index) - at(-0.3, index)) / 0.6,
+                         "sp_rises": len(up), "sn_falls": len(down)}
+    return {"samples": len(keys), "level_v": level, "stepping_failures": body.count("stepping failed"),
+            "substituted": sorted(substituted), "substituted_at_an_end": len(edge),
+            "flipped": [keys[i] for i in every if keys[i] in substituted and i not in edge and flipped(i)],
+            "readings": reading}
+
+
+def trace_results(record: dict) -> str:
+    """The Markdown of a trace record, from the record alone."""
+    t, unit = record["trace"], record["unit"]
+    rows = {"th_sp_in_v": "`sp` threshold, V", "th_sn_in_v": "`sn` threshold, V", "eq_gain_dc": "equalizer DC gain, V/V",
+            "sp_rises": "rises of `sp` through the level", "sn_falls": "falls of `sn` through the level"}
+
+    def shown(value) -> str:
+        return "n/a" if value is None else str(value) if isinstance(value, int) else f"{value:+.5f}"
+
+    lines = [f"# Sweep trace: `{record['unit_id']}`", "",
+             f"Record `{record['record_id']}`, commit `{record['git']['short']}`"
+             + (" (dirty tree)" if record["git"].get("dirty") else "") + ".", "",
+             "**A local diagnostic of one unit. It is not a fleet execution, it counts no unit and it scores no row.**",
+             f"It runs the staged deck of `{record['unit_id']}` (sha256 `{unit['deck_sha256']}`, the deck the fleet",
+             f"was sent) on this host with one added line, `{TRACE_WRITE.strip()}`, after the deck's last sweep",
+             f"measurement. Solver: {record['ngspice']}. The run took {record['duration_s']:.0f} s.", "",
+             f"- The sweep has {t['samples']} samples. DC stepping failed {t['stepping_failures']} times, and the solver",
+             f"  replaced {len(t['substituted'])} samples by the end of a transient operating point.",
+             f"- {len(t['flipped'])} of those samples read a slicer output on the other side of {t['level_v']:g} V from",
+             "  the nearest samples solved at DC on both sides, which agree with each other.",
+             f"- {t['substituted_at_an_end']} substituted samples have no sample solved at DC on one side.", "",
+             "| Reading | Every sample, as the deck measures | Samples solved at DC only | The deck's own scalar |",
+             "|---|---|---|---|"]
+    for key, label in rows.items():
+        lines.append(f"| {label} | {shown(t['readings']['all'][key])} | {shown(t['readings']['dc_solved'][key])} | "
+                     f"{shown(record['scalars'][key]) if key in record['scalars'] else ''} |")
+    lines += ["", "The thresholds are the first rise of `sp` and the first fall of `sn` through the level, interpolated",
+              "between neighbouring samples, as `meas ... WHEN` reads them. The gain is the equalizer output",
+              "difference between +0.3 V and −0.3 V of input over 0.6 V. The log, the written sweep and the",
+              "scalars are kept in the JSON beside this file.", ""]
+    return "\n".join(lines)
+
+
+def trace_issues(record: dict) -> list[str]:
+    """Problems with a trace record: its readings, its agreement with the deck's scalars, and its Markdown."""
+    problems = []
+    try:
+        if sweep_trace(record["log"], record["sweep"], record["trace"]["level_v"]) != record["trace"]:
+            problems.append("the archived log and sweep do not give the recorded trace")
+        measured = runner.parse_measurements(record["scalars_text"])
+        if any(measured.get(name) != record["scalars"][name] for name in TRACE_READINGS):
+            problems.append("the archived scalars are not the recorded ones")
+        for name in TRACE_READINGS:
+            if abs(record["trace"]["readings"]["all"][name] - record["scalars"][name]) > 2e-6:
+                problems.append(f"{name}: every sample of the written sweep does not give the deck's scalar")
+        for key, text in (("log_sha256", record["log"]), ("sweep_sha256", record["sweep"])):
+            if hashlib.sha256(text.encode()).hexdigest() != record[key]:
+                problems.append(f"{key} is not the archived text's")
+    except (ValueError, KeyError, TypeError) as exc:
+        problems.append(f"{type(exc).__name__}: {exc}")
+    return problems
+
+
+def trace(uid: str) -> int:
+    """Run one staged committed-sweep unit here with its sweep written out, and record what was substituted."""
+    git = report.git_provenance(c.REPO)
+    units = json.loads((BUILD / "units.json").read_text())
+    meta, deck = units.get(uid), (STAGE / f"{uid}.spice").read_text() if uid in units else ""
+    if meta is None or meta["variant"] != "dc" or meta["experiment"] != AC:
+        raise SystemExit(f"{uid!r} is not a staged committed-sweep unit of `{AC}`")
+    if meta != expected_units(c.followup_stamp(BUILD / REQUEST))[1][uid]:
+        raise SystemExit("the staged unit is not the one this check plans: stage again")
+    check_deck(uid, meta, deck)
+    level = _LEVEL_RE.search(deck)
+    if hashlib.sha256(deck.encode()).hexdigest() != meta["deck_sha256"] or deck.count(TRACE_AFTER) != 1 or not level:
+        raise SystemExit("the staged deck is not the planned one, or it no longer measures the sweep as expected")
+    work = BUILD / f"trace-{uid}"
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    for name in meta["includes"]:
+        shutil.copy(STAGE / name, work / name)
+    root = batch.find_pdk().path.parent
+    (work / "deck.spice").write_text(deck.replace(TRACE_AFTER, TRACE_AFTER + TRACE_WRITE).replace("$PDK_ROOT", str(root)))
+    version = subprocess.run(["ngspice", "--version"], capture_output=True, text=True, check=False).stdout
+    started = time.monotonic()
+    with (work / "log.txt").open("w") as log:  # one stream, as the order of values and solver notes is the evidence
+        code = subprocess.run(["ngspice", "-b", "deck.spice"], cwd=work, stdout=log, stderr=subprocess.STDOUT,
+                              timeout=TRACE_TIMEOUT_S, check=False).returncode
+    duration = time.monotonic() - started
+    if code:
+        raise SystemExit(f"ngspice exit {code}: see {work / 'log.txt'}")
+    log_text, sweep_text = (work / "log.txt").read_text(errors="replace"), (work / "sweep.txt").read_text()
+    scalars_text = (work / batch.SCALARS).read_text()
+    measured = scalars(meta, scalars_text)
+    record_id, bundle, md = c.reserve_record(git, "-rx-sweep-trace")
+    record = {"record_id": record_id, "git": git, "unit_id": uid, "unit": meta, "added_line": TRACE_WRITE.strip(),
+              "ngspice": next((line.strip("* \n") for line in version.splitlines() if "ngspice-" in line), "unknown"),
+              "duration_s": round(duration, 1), "scalars": {name: measured[name] for name in TRACE_READINGS},
+              "trace": sweep_trace(log_text, sweep_text, float(level.group(1))),
+              "log_sha256": hashlib.sha256(log_text.encode()).hexdigest(),
+              "sweep_sha256": hashlib.sha256(sweep_text.encode()).hexdigest(),
+              "scalars_text": scalars_text, "log": log_text, "sweep": sweep_text}
+    if problems := trace_issues(record):
+        raise SystemExit("\n".join(problems))
+    c.publish_record(bundle, md, trace_results(record), record)
+    return 0
+
+
 if __name__ == "__main__":
     command, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
     if command == "stage" and not args:
@@ -656,5 +830,13 @@ if __name__ == "__main__":
         sys.exit(1 if problems else 0)
     elif command == "local" and len(args) == 1:
         sys.exit(batch.run_local(BUILD / REQUEST, args[0], cwd=c.REPO, drop_pdk_match=True))
+    elif command == "trace" and len(args) == 1:
+        sys.exit(trace(args[0]))
+    elif command == "retrace" and len(args) == 1:
+        problems = trace_issues(json.loads(Path(args[0]).read_text()))
+        if not problems and trace_results(json.loads(Path(args[0]).read_text())) != Path(args[0]).with_suffix(".md").read_text():
+            problems.append("the Markdown is not what the record gives")
+        print("\n".join(problems) or f"{args[0]}: the trace reproduces")
+        sys.exit(1 if problems else 0)
     else:
         sys.exit(__doc__)
