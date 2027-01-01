@@ -137,8 +137,9 @@ every design net (`spef_annotation.annotation_complete: true`). The in-flow
 `post_route_spef` pass (klt's own `klt extract --parasitics` on the merged GDS)
 is the other parasitics source klt offers; on this 1 mm² block it did not
 finish within the measurement host's budget, so it is left out of the
-committed request and the two are not mixed. `klt sta` in `def` mode without a
-SPEF applies no wire parasitics at all — such a run is not post-route timing.
+committed request and the two are not mixed (klayout-tools #12521).
+`klt sta` in `def` mode without a SPEF applies no wire parasitics at all — such
+a run is not post-route timing.
 
 **Timing at `ss_125C_3v00`** (setup WNS / violators, hold WNS / violators):
 `ref_clk` **−9.20 ns / 50**, **−1.72 ns / 13**; `line_clk` **−5.04 ns / 192**,
