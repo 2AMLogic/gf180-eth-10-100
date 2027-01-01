@@ -21,13 +21,10 @@ whether the bandgap has a second operating state.
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
-import hashlib
 import json
 import math
 import shutil
 import sys
-from pathlib import Path
 
 import campaign as c
 from harness import batch, report, runner
@@ -153,10 +150,23 @@ def submit(resume: bool) -> int:
 
 def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
     """The sweep of one verified fleet unit, or ``ValueError``."""
-    tree = c.verified_check_tree(uid, meta, found, stamp, BUILD, ["eq.txt", batch.SCALARS])
-    evidence = sweep_evidence((tree / "eq.txt").read_text(), meta["vref_v"])
-    log = "".join((tree / name).read_text(errors="replace") for name in ("stdout.bin", "stderr.bin") if (tree / name).is_file())
-    return {**evidence, "stepping_failures": log.count("stepping failed")}
+    data = c.verified_check_outputs(uid, meta, found, stamp, BUILD, ["eq.txt", batch.SCALARS])
+    evidence = sweep_evidence(data["eq.txt"].decode(), meta["vref_v"])
+    if meta["variant"] == "held" and evidence["vref_off"]:
+        raise ValueError(f"held vref off nominal at {len(evidence['vref_off'])} samples")
+    # ngspice can put all stepping diagnostics on stderr. Both streams are
+    # needed to distinguish a measured zero from an unknown count.
+    try:
+        failures = sum((BUILD / "out" / uid / name).read_bytes().count(b"stepping failed")
+                       for name in ("stdout.bin", "stderr.bin"))
+    except OSError:
+        failures = None
+    return {**evidence, "stepping_failures": failures}
+
+
+def stepping_count(unit: dict) -> str:
+    count = unit.get("stepping_failures")
+    return "unknown" if count is None else str(count)
 
 
 def collect() -> int:
@@ -169,24 +179,23 @@ def collect() -> int:
         except (ValueError, KeyError, TypeError, OSError) as exc:
             meta["status"] = f"rejected: {type(exc).__name__}: {exc}"
     git = report.git_provenance(c.REPO)
-    record_id = report.format_record_id(git["short"], dt.datetime.now(dt.timezone.utc))
-    md = c.RECORDS / f"{record_id}-eq-vref-check.md"
-    if md.exists():
-        raise SystemExit(f"{md} exists; records are append-only")
+    record_id, bundle, md = c.reserve_record(git, "-eq-vref-check")
     passed = [u for u in units.values() if u["status"] == "pass"]
     held = [u for u in passed if u["variant"] == "held"]
     bg = [u for u in passed if u["variant"] == "bg"]
-    inputs = {name: digest for name, digest in next(iter(units.values()))["includes"].items()}
+    inputs = next(iter(units.values()))["includes"]
     lines = [
         f"# Bias generator -- forced-vfb check of the ambiguous points ({record_id})", "",
         f"- **Issue**: #155. **Source points**: the units of record `{SOURCE.stem}` with other than one sign change.",
         "- **Evidence class**: schematic; scores no spec row.",
-        f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}); worker PDK/model stamp sha256 {stamp[:16]} verified per unit.",
-        "- **Inputs** (sha256): " + "; ".join(f"{n} {d[:16]}" for n, d in sorted(inputs.items())) + f"; held fragment {hashlib.sha256((STAGE / HELD).read_bytes()).hexdigest()[:16]}.",
+        f"- Git commit `{git['commit'][:12]}` ({'dirty' if git['dirty'] else 'clean'}). "
+        f"Each counted unit matched worker PDK/model stamp `{stamp[:16]}`.",
+        "- **Inputs** (sha256): " + "; ".join(f"{n} {d[:16]}" for n, d in sorted(inputs.items())) + f"; held fragment {c.file_sha256(STAGE / HELD)[:16]}.",
         "- **Fleet jobs**: " + ", ".join(str(s.get("job_id")) for s in (found.get("environment", {}).get("remote", {}).get("shards") or [found.get("environment", {}).get("remote", {})])) + ".",
         f"- **Units**: {len(passed)} of {len(units)} verified.", "",
         f"`bg`: bandgap supplies vref, `v(vref)` written at every sample (off-nominal: more than {1e3 * VREF_TOL_V:g} mV from the operating point's). "
-        "`held`: ideal vref at the operating point's value.", "",
+        "`held`: every sample must stay within the same tolerance of the operating point. "
+        "The stepping failure count is unknown if either solver log is unavailable.", "",
         "| point | source count | bg count | bg off-nominal vref samples (vfb V: vref V) | bg crossings between adjacent nominal samples | opposite signs across excluded samples (bracket, V) | held count | held equilibrium, V | stepping failures bg / held |",
         "|---|---|---|---|---|---|---|---|---|"]
     by = {(u["source_unit"], u["variant"]): u for u in units.values()}
@@ -201,16 +210,15 @@ def collect() -> int:
             f"| {a['point']['corner_id']} | {len(a['source_equilibria_v'])} | {len(a['equilibria_v']) if ok_a else 'not run'} | {off} | "
             f"{len(a['equilibria_vref_nominal_v']) if ok_a else 'not run'} | {gaps} | {len(b['equilibria_v']) if ok_b else 'not run'} | "
             f"{', '.join(f'{x:.5f}' for x in b['equilibria_v'][:5]) if ok_b else b['status']} | "
-            f"{a.get('stepping_failures', 'n/a')} / {b.get('stepping_failures', 'n/a')} |")
+            f"{stepping_count(a)} / {stepping_count(b)} |")
     single = sum(len(u["equilibria_v"]) == 1 for u in held)
     lines += ["", f"- With vref held: {single} of {len(held)} verified points have exactly one equilibrium.",
               f"- With the bandgap in the sweep: {sum(len(u['equilibria_vref_nominal_v']) == 1 for u in bg)} of {len(bg)} verified points have exactly one crossing between adjacent nominal-vref samples. Gap brackets are reported separately.",
               "- Not established: whether the off-nominal vref samples are a solver artefact or a second bandgap operating state. "
               "The bandgap is a pinned third-party block (reuse.lock.json) and this check does not characterize it.", ""]
-    md.write_text("\n".join(lines))
-    md.with_suffix(".json").write_text(json.dumps({"record_id": record_id, "git": git, "source_record": SOURCE.name,
-                                                   "stamp_sha256": stamp, "units": units}, separators=(",", ":")) + "\n")
-    print(f"wrote {md}")
+    c.publish_record(bundle, md, "\n".join(lines),
+                     {"record_id": record_id, "git": git, "source_record": SOURCE.name,
+                      "stamp_sha256": stamp, "units": units})
     return 0
 
 

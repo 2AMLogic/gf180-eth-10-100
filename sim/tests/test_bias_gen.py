@@ -392,8 +392,9 @@ def fake_fleet(cmd, **_):
         tree.mkdir(parents=True, exist_ok=True)
         (tree / "scalars.txt").write_text("m_i100_m100 = 2.4e-03\n")
         digest = campaign.file_sha256(request.parent / deck["deck"])
-        unit = {"id": deck["id"], "status": "pass", "exit_code": 0, "deck_sha256": digest}  # no stream digest, as klt may report
-        (tree / "unit.json").write_text(json.dumps({"key": {"deck": f"{deck['id']}.spice", "deck_sha256": digest,
+        unit = {"id": deck["id"], "status": "pass", "exit_code": 0, "deck_sha256": digest,
+                "outputs": ["scalars.txt"], "missing_outputs": []}
+        (tree / "unit.json").write_text(json.dumps({"key": {"deck": f"{deck['id']}.spice", "deck_sha256": digest, "outputs": unit["outputs"],
                                                             "includes": {"dut.spice": campaign.file_sha256(request.parent / "stage" / "dut.spice")}},
                                                     "output_sha256": {"scalars.txt": campaign.file_sha256(tree / "scalars.txt")},
                                                     "result": unit}))
@@ -1197,6 +1198,7 @@ def test_collect_preserves_an_exact_limit_crossing_and_withholds_a_rounded_regra
     (saved_path,) = campaign.RECORDS.glob("*.json")
     saved = json.loads(saved_path.read_text())
     assert saved["units"][uid]["measurements"] == m
+    assert saved["units"][uid]["requested_stop_s"] == campaign.stop_time_s(unit["experiment"])
     legacy = tmp_path / "legacy.json"
     unit["measurements"] = rounded  # Old records kept the original grade, with rounded scalars.
     legacy.write_text(json.dumps(record))

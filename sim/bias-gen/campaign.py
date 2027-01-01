@@ -48,7 +48,6 @@ staged. Anything else is listed as having no measurements, with why.
 from __future__ import annotations
 
 import argparse
-import datetime as dt
 import dataclasses
 import hashlib
 import json
@@ -370,10 +369,8 @@ def deck_issue(deck: str, point: dict) -> str | None:
     return None
 
 
-def verify_outputs(uid: str, meta: dict, tree: Path, reported: dict | None, stage: Path, outputs: list[str]) -> None:
-    """Require the report and receipt to attest a completed run of this PVT deck,
-    its staged includes and the digest of each required output.
-    """
+def verified_outputs(uid: str, meta: dict, tree: Path, reported: dict | None, stage: Path, outputs: list[str]) -> dict[str, bytes]:
+    """Read the bytes attested by both this run's report and the staged unit's receipt."""
     receipt = read_json(tree / "unit.json")
     try:
         key, result = receipt["key"], receipt["result"]
@@ -381,52 +378,76 @@ def verify_outputs(uid: str, meta: dict, tree: Path, reported: dict | None, stag
             status, why = batch.unit_verdict(entry)
             if status != "ok":
                 raise ValueError(why)
+            if entry.get("missing_outputs") != []:
+                raise ValueError("report or receipt does not confirm zero missing outputs")
+        for entry in (reported, result, key):
+            if not isinstance(entry.get("outputs"), list) or sorted(entry["outputs"]) != sorted(outputs):
+                raise ValueError("report or receipt does not list the required outputs")
         deck = stage / f"{uid}.spice"
         digests = {file_sha256(deck), meta["deck_sha256"], key["deck_sha256"], result["deck_sha256"], reported["deck_sha256"]}
         if len(digests) != 1 or {uid} != {result["id"], reported["id"]} or key["deck"] != deck.name:
             raise ValueError("receipt or report is not of the staged deck")
+        # A previous attempt can leave a perfectly good receipt for the same deck.
+        # klt adds fields (e.g. resumed) to the report, but retains the run's result.
+        if any(reported.get(k) != v for k, v in result.items() if k != "outputs"):
+            raise ValueError("receipt and report describe different executions")
         if key["includes"] != meta["includes"] or any(file_sha256(deck.parent / name) != digest for name, digest in meta["includes"].items()):
             raise ValueError("the simulated includes are not the netlists captured at `stage`")
         expected = {point.corner_id: point.as_dict() for point in points()}
         if issue := point_issue(uid, meta["point"], expected) or deck_issue(deck.read_text(), meta["point"]):
             raise ValueError(issue)
-        if any(file_sha256(tree / name) != receipt["output_sha256"][name] for name in outputs):
+        data = {name: (tree / name).read_bytes() for name in outputs}
+        if any(hashlib.sha256(raw).hexdigest() != receipt["output_sha256"][name] for name, raw in data.items()):
             raise ValueError("an output does not match its recorded digest")
+        return data
     except (KeyError, TypeError, AttributeError, OSError) as exc:
         raise ValueError(f"no usable receipt: {type(exc).__name__}: {exc}") from exc
 
 
 def verified_scalars(uid: str, meta: dict, tree: Path, reported: dict) -> str:
     """Scalar output of a verified run whose bench and netlists still match this checkout."""
-    verify_outputs(uid, meta, tree, reported, BUILD / "stage", outputs_of(meta["experiment"]))
+    data = verified_outputs(uid, meta, tree, reported, BUILD / "stage", outputs_of(meta["experiment"]))
     try:
         if any(file_sha256(REPO / name) != digest for name, digest in meta["inputs"].items()):
             raise ValueError("bench or netlist changed since `stage`")
-        return (tree / batch.SCALARS).read_text(errors="replace")
+        return data[batch.SCALARS].decode(errors="replace")
     except (KeyError, TypeError, AttributeError, OSError) as exc:
         raise ValueError(f"no usable receipt: {type(exc).__name__}: {exc}") from exc
 
 
-def verified_check_tree(uid: str, meta: dict, found: dict, stamp: str, build: Path, outputs: list[str]) -> Path:
+def verified_check_outputs(uid: str, meta: dict, found: dict, stamp: str, build: Path, outputs: list[str]) -> dict[str, bytes]:
     """Verify a follow-up check against its request's PDK and its returned receipt."""
-    reported = next((u for u in found.get("units") or [] if u.get("id") == uid), None)
-    tree = build / "out" / uid
-    verify_outputs(uid, meta, tree, reported, build / "stage", outputs)
+    rows = [u for u in found.get("units") or [] if u.get("id") == uid]
+    if len(rows) != 1:
+        raise ValueError("expected exactly one report entry for the unit")
     if not stamp or unit_stamp(found, uid) != stamp:
         raise ValueError("worker PDK stamp is missing or differs")
-    return tree
+    return verified_outputs(uid, meta, build / "out" / uid, rows[0], build / "stage", outputs)
 
 
 def unit_shard(report_: dict, uid: str) -> dict:
     shards = ((report_.get("environment") or {}).get("remote") or {}).get("shards") or []
-    return next((shard for shard in shards if uid in (shard.get("unit_ids") or [])), {})
+    matches = [shard for shard in shards if uid in (shard.get("unit_ids") or [])]
+    return matches[0] if len(matches) == 1 else {}
 
 
 def unit_stamp(report_: dict, uid: str) -> str | None:
-    """A lost shard leaves no common PDK stamp, so use the unit's own shard."""
-    pdk = worker_pdk(report_)
-    if not pdk and (shard := unit_shard(report_, uid)):
-        pdk = worker_pdk({"environment": {"remote": shard.get("remote") or shard}})
+    """Only the worker that ran this unit can attest its model set.
+
+    klt merges cached results into a resume report without their original
+    environments. Even unanimous stamps belong only to the newly run units.
+    """
+    env = report_.get("environment") or {}
+    remote = env.get("remote") or {}
+    if (uid in ((env.get("resume") or {}).get("resumed_ids") or [])
+            or any(u.get("id") == uid and u.get("resumed") for u in report_.get("units") or [])):
+        return None
+    if "shards" in remote or remote.get("split"):
+        shard = unit_shard(report_, uid)
+        remote = shard.get("remote") or shard
+    elif "unit_ids" in remote and uid not in (remote["unit_ids"] or []):
+        return None
+    pdk = worker_pdk({"environment": {"remote": remote}})
     return (pdk or {}).get("stamp_sha256")
 
 
@@ -556,14 +577,15 @@ def load_units() -> dict[str, dict]:
             res["equilibria_v"] = equilibria(where / "eq.txt")
         if m and meta["group"] == "rx":
             if exp.startswith("bias-rx-term"):
-                error = stopped_short(exp, m) or incomplete(m, RX_TERM_KEYS)
+                error = stopped_short(stop_time_s(exp), m) or incomplete(m, RX_TERM_KEYS)
             else:
                 error = incomplete(m, RX_AC_KEYS if exp.endswith("-ideal") else (*RX_AC_KEYS, *RX_TAIL_KEYS))
             if error:
                 res["rx_error"] = error
         if m and exp in TRIM_BENCHES.values():
             res["trim_scalars_full_precision"] = True
-            if short := stopped_short(exp, m):
+            res["requested_stop_s"] = stop_time_s(exp)
+            if short := stopped_short(res["requested_stop_s"], m):
                 res["unfinished"] = res["trim_error"] = short
             elif why_not := incomplete(m, [f"c{mode}_{c}_{s}" for mode in ("100", "10") for c in range(64) for s in ("pos", "neg")]):
                 res["trim_error"] = why_not
@@ -584,19 +606,25 @@ def load_units() -> dict[str, dict]:
     return units
 
 
+def transient_stop_s(analyses: list[str]) -> float:
+    """The trim, traffic and RX terminal benches specify one stop time in ns."""
+    command, = (line for line in analyses if line.startswith("tran "))
+    stop = command.split()[2]
+    if not stop.endswith("n"):
+        raise ValueError("expected a transient stop time in ns")
+    return float(stop[:-1]) * 1e-9
+
+
 def stop_time_s(experiment: str) -> float:
-    """The end time the experiment's transient requests."""
-    analyses = tb_mod.load(SIM / experiment / "testbench").analyses
-    return float(next(x.split()[2].removesuffix("n") for x in analyses if x.startswith("tran "))) * 1e-9
+    return transient_stop_s(tb_mod.load(SIM / experiment / "testbench").analyses)
 
 
-def stopped_short(experiment: str, measurements: dict) -> str | None:
+def stopped_short(stop: float, measurements: dict) -> str | None:
     """Why the reported end time does not show the requested transient finished, else None.
 
     A run cut short can still report every scalar, a ``min`` over a window
     reading only the part that was simulated.
     """
-    stop = stop_time_s(experiment)
     end = measurements.get("transient_end")
     if not isinstance(end, (int, float)) or not math.isfinite(end) or end < stop - 1e-12:
         return f"transient stopped before the requested end ({stop:.4g} s)"
@@ -605,9 +633,9 @@ def stopped_short(experiment: str, measurements: dict) -> str | None:
 
 def unfinished(experiment: str, unit_dir: Path, measurements: dict) -> str | None:
     """Why a traffic run cannot be graded: it stopped short of its requested end, else None."""
-    if why_not := stopped_short(experiment, measurements):
-        return why_not
     stop = stop_time_s(experiment)
+    if why_not := stopped_short(stop, measurements):
+        return why_not
     t, _ = tw.load_wrdata(unit_dir / "mdi.txt", 1)
     if t[-1] < stop - 1e-12:
         return f"MDI waveform stopped before the requested end ({stop:.4g} s)"
@@ -1678,6 +1706,27 @@ def merge_builds(also: list[Path], from_record: Path | None = None) -> tuple[dic
     return units, launches
 
 
+def reserve_record(git: dict, suffix: str = "") -> tuple[str, Path, Path]:
+    """Claim a fresh bundle even if only one file of an older record survives."""
+    rid, bundle = report.reserve_record_id(
+        REPO, RECORDS.parent, git=git, companion_suffixes=(f"{suffix}.md", f"{suffix}.json"))
+    return rid, bundle, RECORDS / f"{rid}{suffix}.md"
+
+
+def publish_record(bundle: Path, md: Path, markdown: str, data: dict) -> None:
+    """Publish complete files exclusively, with Markdown last as the completion marker."""
+    md.parent.mkdir(parents=True, exist_ok=True)
+    companion = md.with_suffix(".json")
+    (bundle / companion.name).write_text(json.dumps(data, separators=(",", ":"), default=str) + "\n")
+    (bundle / md.name).write_text(markdown)
+    for path in (companion, md):
+        draft = bundle / path.name
+        path.hardlink_to(draft)
+        draft.unlink()
+    report.finalize_bundle(bundle)
+    print(f"wrote {md}")
+
+
 def collect(note: str | None, also: list[Path] = (), from_record: Path | None = None) -> int:
     units, extra_launches = merge_builds(list(also), from_record)
     if from_record is not None:
@@ -1685,12 +1734,7 @@ def collect(note: str | None, also: list[Path] = (), from_record: Path | None = 
     codes = codes_of(units)
     cal = calibrated(units, codes)
     git = report.git_provenance(REPO)
-    record_id = report.format_record_id(git["short"], dt.datetime.now(dt.timezone.utc))
-    RECORDS.mkdir(parents=True, exist_ok=True)
-    md = RECORDS / f"{record_id}.md"
-    if md.exists():
-        raise SystemExit(f"{md} exists; records are append-only")
-    md.write_text(record_text(record_id, units, cal, codes, git, note))
+    record_id, bundle, md = reserve_record(git)
     jobs = {}
     for group in GROUPS:
         rep = current_launch(group)[0]
@@ -1700,11 +1744,10 @@ def collect(note: str | None, also: list[Path] = (), from_record: Path | None = 
                            "worker_pdk": worker_pdk(rep), "shards": [
                 {"job_id": s.get("job_id"), "state": s.get("state")}
                 for s in remote.get("shards", [])]}
-    md.with_suffix(".json").write_text(json.dumps({"record_id": record_id, "git": git, "note": note, "jobs": jobs, "extra_builds": extra_launches,
-                                                    "source_record": from_record.name if from_record is not None else None,
-                                                    "codes": codes, "calibrated": cal, "units": units},
-                                                   separators=(",", ":"), default=str) + "\n")
-    print(f"wrote {md}")
+    publish_record(bundle, md, record_text(record_id, units, cal, codes, git, note),
+                   {"record_id": record_id, "git": git, "note": note, "jobs": jobs, "extra_builds": extra_launches,
+                    "source_record": from_record.name if from_record is not None else None,
+                    "codes": codes, "calibrated": cal, "units": units})
     return 0
 
 

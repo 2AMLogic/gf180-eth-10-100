@@ -6,7 +6,8 @@ The start-up bench recommits selected -> 31 -> 0 in 10BASE-T and 0 -> 31 in
 10BASE-T: 0 -> 31 at 700 us. It records the settling time of iref10 (last entry
 into +/-1 % of its value at 799 us), the excursion, and the signed extrema of
 every trim-shunt terminal over the whole waveform. It measures the reference
-current only, not the MDI.
+current only, not the MDI. The initial commit uses the verified calibration
+sweeps in 20270101-002943-56f239b.json, independent of local rcodes exports.
 
   python3 sim/bias-gen/recommit10_check.py stage
   python3 sim/bias-gen/recommit10_check.py submit [--resume]
@@ -16,13 +17,12 @@ current only, not the MDI.
 from __future__ import annotations
 
 import dataclasses
-import datetime as dt
 import hashlib
 import json
-import math
 import re
 import shutil
 import sys
+from pathlib import Path
 
 import campaign as c
 from harness import batch, report, runner
@@ -30,6 +30,7 @@ from harness import pdk as pdk_mod
 from harness import testbench as tb_mod
 from measure.reference_trim import SHUNT_VOLTAGE_LIMITS, RT_BITS
 
+SOURCE = c.RECORDS / "20270101-002943-56f239b.json"
 BUILD = c.BUILD / "recommit10"
 STAGE = BUILD / "stage"
 EXPERIMENT = "bias-gen-startup"
@@ -63,9 +64,42 @@ def bench(tb):
     return dataclasses.replace(tb, analyses=analyses, measure=measure, checks={})
 
 
+def calibration(stamp: str) -> tuple[str, dict]:
+    """Recompute each nominal code and check the cited fleet sweep and model set."""
+    raw = SOURCE.read_bytes()
+    record = json.loads(raw)
+    if record["record_id"] != SOURCE.stem:
+        raise SystemExit(f"{SOURCE}: calibration record ID mismatch")
+    units = record["units"]
+    refs = c.verified_references(units)
+    for corner in c.resolve_corners(["m81"]):
+        point = c.PvtPoint(corner, *c.TYP[1:])
+        op = units.get(f"bias-gen-op_{point.corner_id}", {})
+        ref = refs.get(corner.name)
+        grade = {}
+        c.grade_reference_sweep(grade, op.get("measurements", {}))
+        if (not ref or ref["source"] != point.corner_id or op.get("point") != point.as_dict()
+                or ref["pdk_stamp"] != stamp or set(ref["inputs"]) != set(c.REFERENCE_NETLISTS)
+                or grade.get("rtrim_sweep") != op.get("rtrim_sweep")):
+            raise SystemExit(f"{SOURCE}: no matching verified calibration for {corner.name}")
+    return hashlib.sha256(raw).hexdigest(), refs
+
+
+def check_calibration(uid: str, meta: dict, digest: str, refs: dict) -> None:
+    """Bind the first commit in the actual deck to the source of the shunt measurement."""
+    ref = refs[meta["point"]["corner"]]
+    deck = (STAGE / f"{uid}.spice").read_text()
+    if (meta.get("source_sha256") != digest or meta.get("source_unit") != f"bias-gen-op_{ref['source']}"
+            or meta["params"]["rtrim"] != ref["code"]
+            or re.findall(r"(?im)^\.param rtrim=(.*)$", deck) != [str(ref["code"])]
+            or any(meta["includes"].get(Path(name).name) != sha for name, sha in ref["inputs"].items())):
+        raise ValueError(f"{uid} does not match the calibration in {SOURCE.name}")
+
+
 def stage() -> None:
     pdk = batch.pin_pdk_sources(pdk_mod.find_pdk(c.SIM))
-    rcodes = c.read_rcodes(c.BUILD / "rcodes.json")
+    models = batch.request_models(pdk)
+    digest, refs = calibration(models["pdk_expect"]["stamp_sha256"])
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
@@ -79,7 +113,8 @@ def stage() -> None:
     units, decks = {}, []
     for point in c.points():
         name = f"recommit10_{point.corner_id}"
-        params = {"rtrim": c.rtrim_of(rcodes, point.corner.name)}
+        ref = refs[point.corner.name]
+        params = {"rtrim": ref["code"]}
         deck, included = batch.relocate(batch.with_scalars(runner.compose_deck(
             dataclasses.replace(variant, params={**variant.params, **params}), pdk, point, num_threads=1),
             variant.measure), pdk, files)
@@ -88,10 +123,12 @@ def stage() -> None:
         (STAGE / f"{name}.spice").write_text(deck.replace(f'"{FRAGMENT}"', f'"{MINE}"'))
         included = [MINE if x == FRAGMENT else x for x in included]
         units[name] = {"point": point.as_dict(), "params": params,
+                       "source_sha256": digest, "source_unit": f"bias-gen-op_{ref['source']}",
                        "deck_sha256": c.file_sha256(STAGE / f"{name}.spice"),
                        "includes": {x: c.file_sha256(STAGE / x) for x in included}}
+        check_calibration(name, units[name], digest, refs)
         decks.append({"id": name, "deck": f"stage/{name}.spice", "outputs": ["scalars.txt"], "timeout_s": 600})
-    request = {"backend": "batch", "models": batch.request_models(pdk), "decks": decks,
+    request = {"backend": "batch", "models": models, "decks": decks,
                "options": {"timeout_s": 600, "max_workers": c.POOL, "require_pdk_match": True},
                "batch": {"job_timeout_s": c.JOB_TIMEOUT_S}}
     (BUILD / "recommit10.request.json").write_text(json.dumps(request, indent=1) + "\n")
@@ -109,8 +146,8 @@ def submit(resume: bool) -> int:
 
 def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
     """The scalars of one verified fleet unit, or ``ValueError``."""
-    tree = c.verified_check_tree(uid, meta, found, stamp, BUILD, [batch.SCALARS])
-    m = runner.parse_measurements((tree / "scalars.txt").read_text(errors="replace"))
+    data = c.verified_check_outputs(uid, meta, found, stamp, BUILD, [batch.SCALARS])
+    m = runner.parse_measurements(data[batch.SCALARS].decode(errors="replace"))
     if why_not := c.incomplete(m, [*SCALAR_NAMES, *EXTREMA]):
         raise ValueError(why_not)
     if m["transient_end"] < END_US * 1e-6 - 1e-12:
@@ -127,26 +164,27 @@ def collect() -> int:
     found = c.read_json(BUILD / "report.json")
     units = json.loads((BUILD / "units.json").read_text())
     stamp = c.read_json(BUILD / "recommit10.request.json")["models"]["pdk_expect"]["stamp_sha256"]
+    digest, refs = calibration(stamp)
     for uid, meta in units.items():
         try:
+            check_calibration(uid, meta, digest, refs)
             meta.update(status="pass", measurements=read_unit(uid, meta, found, stamp))
         except (ValueError, KeyError, TypeError, OSError) as exc:
             meta.update(status=f"rejected: {type(exc).__name__}: {exc}", measurements={})
     git = report.git_provenance(c.REPO)
-    record_id = report.format_record_id(git["short"], dt.datetime.now(dt.timezone.utc))
-    md = c.RECORDS / f"{record_id}-recommit10.md"
-    if md.exists():
-        raise SystemExit(f"{md} exists; records are append-only")
+    record_id, bundle, md = c.reserve_record(git, "-recommit10")
     good = {u: v for u, v in units.items() if v["status"] == "pass"}
     inputs = next(iter(units.values()))["includes"]
     remote = (found.get("environment") or {}).get("remote") or {}
     lines = [
         f"# Bias generator -- 0 to 31 recommit in 10BASE-T ({record_id})", "",
         "- **Issue**: #155. **Evidence class**: schematic; reference current and shunt terminals only, not the MDI; scores no spec row.",
-        f"- **Git**: {git['commit'][:12]} ({'dirty' if git['dirty'] else 'clean'}); worker PDK/model stamp sha256 {stamp[:16]} verified per unit.",
+        f"- Git commit `{git['commit'][:12]}` ({'dirty' if git['dirty'] else 'clean'}). "
+        f"Each counted unit matched worker PDK/model stamp `{stamp[:16]}`.",
         "- **Inputs** (sha256): " + "; ".join(f"{n} {d[:16]}" for n, d in sorted(inputs.items())) + ".",
         "- **Fleet jobs**: " + ", ".join(str(s.get("job_id")) for s in remote.get("shards") or [remote]) + ".",
-        f"- **Units**: {len(good)} of {len(units)} verified. Reference code per process case as in record 20270101-002943-56f239b.", ""]
+        f"- **Units**: {len(good)} of {len(units)} verified.",
+        f"- The initial reference codes come from [`{SOURCE.name}`]({SOURCE.name}) (SHA-256 `{digest}`).", ""]
     rejected = [f"- {u}: {v['status']}" for u, v in units.items() if u not in good]
     if good:
         tt = good.get("recommit10_tt_27c_3.30v")
@@ -172,10 +210,9 @@ def collect() -> int:
         lines += ["", f"Within the screen: {len(good) - len(bad)} of {len(good)} verified points.", *bad]
     if rejected:
         lines += ["", "## Not verified", "", *rejected]
-    md.write_text("\n".join(lines) + "\n")
-    md.with_suffix(".json").write_text(json.dumps({"record_id": record_id, "git": git, "stamp_sha256": stamp, "units": units},
-                                                  separators=(",", ":")) + "\n")
-    print(f"wrote {md}")
+    c.publish_record(bundle, md, "\n".join(lines) + "\n",
+                     {"record_id": record_id, "git": git, "source_record": SOURCE.name,
+                      "source_sha256": digest, "stamp_sha256": stamp, "units": units})
     return 0
 
 

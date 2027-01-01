@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sys
 from pathlib import Path
 
@@ -80,6 +81,21 @@ def held_reference(point: dict, units: dict, references: dict) -> tuple[list[str
     return [code, f"{1e3 * m['f100']:.4g}", f"{1e3 * m['f10']:.4g}"], None
 
 
+def archived_stop_s(record: dict, experiment: str) -> float | None:
+    """Older records pin the manifest by Git instead of saving the stop time."""
+    git = record.get("git") or {}
+    commit = git.get("commit") or ""
+    if git.get("dirty") is not False or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return None
+    blob = c.report.git_blob(c.REPO, commit, f"sim/{experiment}/testbench/tb.json")
+    if blob is None:
+        return None
+    try:
+        return c.transient_stop_s(json.loads(blob)["analyses"])
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        return None
+
+
 def text(record: dict) -> str:
     units = record["units"]
     stamps = {u["expected_stamp"] for u in units.values() if u.get("expected_stamp")}
@@ -125,15 +141,25 @@ def text(record: dict) -> str:
               f"ideal {tally['ideal'][0]} of {tally['ideal'][1]} pass (162 planned).",
           "", "## Failed or uncounted results", "", *(issues or ["None."])]
 
-    sweeps, complete = {}, {}
+    sweeps, complete, legacy_stops = {}, {}, {}
+    missing_stop = 0
     for bias, exp in c.TRIM_BENCHES.items():
         for point in c.points():
             key = bias, point.corner_id
             u = units.get(f"{exp}_{point.corner_id}", {})
             m = sweeps[key] = u.get("measurements") or {}
-            if (verified_trim(u, exp, point.as_dict(), references)
-                    and "unfinished" not in u and not c.stopped_short(exp, m) and not c.incomplete(m, VGD_NAMES)):
+            if not verified_trim(u, exp, point.as_dict(), references):
+                continue
+            if "requested_stop_s" not in u and exp not in legacy_stops:
+                legacy_stops[exp] = archived_stop_s(record, exp)
+            stop = u.get("requested_stop_s", legacy_stops.get(exp))
+            if type(stop) not in (int, float) or not math.isfinite(stop) or stop <= 0:
+                missing_stop += 1
+            elif "unfinished" not in u and not c.stopped_short(stop, m) and not c.incomplete(m, VGD_NAMES):
                 complete[key] = m
+    if missing_stop:
+        L += ["", f"VGD coverage excludes {missing_stop} sweeps with no archived stop time. "
+              "For older records the clean source commit must be available locally."]
     L += ["", f"## Output-sink VGD at the trim extremes (DR-0001 D10, {c.GATE_CEILING_V:g} V gate ceiling)", "",
           f"Lowest VGD of the four sinks over the complete sweeps, split into the sinks of the swept mode (driven) and of the "
           f"other mode (parked). {len(complete)} of {len(sweeps)} sweeps are verified, reached the requested transient end "
@@ -185,7 +211,10 @@ if __name__ == "__main__":
     out = source.with_name(f"{record['record_id']}-row10-points.md")
     if len(sys.argv) > 2:
         out = Path(sys.argv[2])
-    if out.exists():
-        raise SystemExit(f"{out} exists; records are append-only")
-    out.write_text(text(record))
+    table = text(record)
+    try:
+        with out.open("x") as stream:
+            stream.write(table)
+    except FileExistsError:
+        raise SystemExit(f"{out} exists; records are append-only") from None
     print(f"wrote {out}")

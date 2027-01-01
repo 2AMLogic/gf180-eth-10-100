@@ -1,5 +1,6 @@
 """Deck edits and table helpers of the row 10 follow-up scripts (issue #155). No simulator."""
 
+import datetime as dt
 import json
 import os
 import subprocess
@@ -75,34 +76,207 @@ def test_ranges_and_parked_bank_selection():
     assert row10_report.vgd(m, "10", 0)["100p"] == -6.5
 
 
-@pytest.mark.parametrize("check", [eq_check, recommit10_check])
-@pytest.mark.parametrize(("field", "value"), [("id", "another-point"), ("deck_sha256", "another-deck"), ("timed_out", True)])
-def test_followup_readers_require_the_receipt_of_the_completed_staged_unit(tmp_path, monkeypatch, check, field, value):
+def followup_unit(tmp_path, monkeypatch, check, variant="bg", trace=None):
     monkeypatch.setattr(check, "BUILD", tmp_path)
+    monkeypatch.setattr(check, "STAGE", tmp_path / "stage")
     point = campaign.typ_point()
-    uid = f"check_{point.corner_id}"
-    stage = tmp_path / "stage"
-    stage.mkdir()
-    deck = stage / f"{uid}.spice"
+    name = f"eq-{variant}" if check is eq_check else "recommit10"
+    uid = f"{name}_{point.corner_id}"
+    check.STAGE.mkdir(exist_ok=True)
+    deck = check.STAGE / f"{uid}.spice"
     deck.write_text("\n".join([f".temp {point.temp_c!r}", f".param temp_c={point.temp_c!r}", f".param vdd_val={point.vdd!r}",
                                *(f'.lib "models" {section}' for section in point.corner.sections)]))
     digest = campaign.file_sha256(deck)
-    meta = {"deck_sha256": digest, "point": point.as_dict(), "includes": {}, "vref_v": 1.2}
+    meta = {"deck_sha256": digest, "point": point.as_dict(), "includes": {}}
+    if check is eq_check:
+        meta.update(variant=variant, vref_v=1.2, source_unit="source", source_equilibria_v=[])
+        trace = trace or trace_rows()
     tree = tmp_path / "out" / uid
+    found = deliver(tree, meta, "stamp", trace)
+    return uid, meta, found, tree
+
+
+def deliver(tree, meta, stamp, trace=None):
+    uid = tree.name
     tree.mkdir(parents=True)
-    scalars = {name: 1 for name in recommit10_check.SCALAR_NAMES + recommit10_check.EXTREMA}
-    (tree / "scalars.txt").write_text("".join(f"m_{k} = {v}\n" for k, v in scalars.items()))
-    (tree / "eq.txt").write_text("\n".join(trace_rows()))
-    entry = {"id": uid, "deck_sha256": digest, "status": "pass", "exit_code": 0}
-    receipt = {"result": entry.copy(), "key": {"deck_sha256": digest, "deck": deck.name, "includes": {}},
-               "output_sha256": {p.name: campaign.file_sha256(p) for p in tree.iterdir()}}
-    found = {"units": [entry], "environment": {"remote": {"worker_environment": {"pdk": {"stamp_sha256": "stamp"}}}}}
+    scalars = recommit10_check.SCALAR_NAMES + recommit10_check.EXTREMA
+    (tree / "scalars.txt").write_text("".join(f"m_{k} = 1\n" for k in scalars))
+    outputs = ["scalars.txt"]
+    if trace is not None:
+        (tree / "eq.txt").write_text("\n".join(trace))
+        outputs.append("eq.txt")
+    entry = {"id": uid, "deck_sha256": meta["deck_sha256"], "status": "pass", "exit_code": 0, "duration_s": 2,
+             "outputs": outputs, "missing_outputs": []}
+    key = {"deck_sha256": meta["deck_sha256"], "deck": f"{uid}.spice", "includes": meta["includes"], "outputs": sorted(outputs)}
+    receipt = {"result": entry, "key": key, "output_sha256": {p.name: campaign.file_sha256(p) for p in tree.iterdir()}}
     (tree / "unit.json").write_text(json.dumps(receipt))
+    return {"units": [entry], "environment": {"remote": {"worker_environment": {"pdk": {"stamp_sha256": stamp}}}}}
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+@pytest.mark.parametrize(("field", "value"), [("id", "another-point"), ("deck_sha256", "another-deck"),
+                                              ("timed_out", True), ("duration_s", 3)])
+def test_followup_readers_require_the_receipt_of_the_completed_staged_unit(tmp_path, monkeypatch, check, field, value):
+    uid, meta, found, tree = followup_unit(tmp_path, monkeypatch, check)
     assert check.read_unit(uid, meta, found, "stamp")
+    receipt = campaign.read_json(tree / "unit.json")
     receipt["result"][field] = value
     (tree / "unit.json").write_text(json.dumps(receipt))
-    with pytest.raises(ValueError, match="staged deck|timed out"):
+    with pytest.raises(ValueError, match="staged deck|timed out|different executions"):
         check.read_unit(uid, meta, found, "stamp")
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+@pytest.mark.parametrize(("part", "field"), [("key", "outputs"), ("result", "outputs"), ("result", "missing_outputs"),
+                                             ("report", "outputs"), ("report", "missing_outputs")])
+def test_output_files_cannot_substitute_for_reported_completion(tmp_path, monkeypatch, check, part, field):
+    uid, meta, found, tree = followup_unit(tmp_path, monkeypatch, check)
+    receipt = campaign.read_json(tree / "unit.json")
+    row = found["units"][0] if part == "report" else receipt[part]
+    outputs = row["outputs"]
+    row[field] = outputs[:-1] if field == "outputs" else outputs[-1:]
+    (tree / "unit.json").write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match="outputs"):
+        check.read_unit(uid, meta, found, "stamp")
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+def test_only_new_results_use_the_current_workers_stamp(tmp_path, monkeypatch, check):
+    uid, meta, found, _ = followup_unit(tmp_path, monkeypatch, check)
+    env = found["environment"]
+    row = found["units"][0]
+    row["resumed"] = True
+    with pytest.raises(ValueError, match="worker PDK"):
+        check.read_unit(uid, meta, found, "stamp")
+    row["resumed"] = False
+    env["resume"] = {"resumed_ids": [uid]}
+    with pytest.raises(ValueError, match="worker PDK"):
+        check.read_unit(uid, meta, found, "stamp")
+    env["resume"] = {"resumed_ids": ["cached"]}
+    shard = {"unit_ids": ["ff"], "remote": env["remote"]}
+    env["remote"] = {"shards": [shard]}
+    with pytest.raises(ValueError, match="worker PDK"):
+        check.read_unit(uid, meta, found, "stamp")
+    shard["unit_ids"].append(uid)
+    assert check.read_unit(uid, meta, found, "stamp")
+    env["remote"]["shards"].append(shard)
+    with pytest.raises(ValueError, match="worker PDK"):
+        check.read_unit(uid, meta, found, "stamp")
+
+
+def test_held_reference_must_hold_at_every_sample(tmp_path, monkeypatch):
+    trace = [f"{i/200} {i-100.5} {i/200} {0 if i == 400 else 1.2}" for i in range(401)]
+    uid, meta, found, _ = followup_unit(tmp_path, monkeypatch, eq_check, "held", trace)
+    with pytest.raises(ValueError, match="held vref off nominal"):
+        eq_check.read_unit(uid, meta, found, "stamp")
+
+
+def test_stepping_diagnostics_require_both_streams(tmp_path, monkeypatch):
+    uid, meta, found, tree = followup_unit(tmp_path, monkeypatch, eq_check)
+    (tree / "stdout.bin").write_bytes(b"")
+    assert eq_check.read_unit(uid, meta, found, "stamp")["stepping_failures"] is None
+    (tree / "stderr.bin").write_bytes(b"stepping failed\n" * 258)
+    assert eq_check.read_unit(uid, meta, found, "stamp")["stepping_failures"] == 258
+    (tree / "stderr.bin").write_bytes(b"")
+    assert eq_check.read_unit(uid, meta, found, "stamp")["stepping_failures"] == 0
+
+
+def test_bad_held_trace_is_excluded_and_missing_logs_are_unknown(tmp_path, monkeypatch):
+    monkeypatch.setattr(campaign, "RECORDS", tmp_path / "records")
+    bg, a, found, _ = followup_unit(tmp_path, monkeypatch, eq_check)
+    trace = [f"{i/200} {i-100.5} {i/200} 0" for i in range(401)]
+    held, b, other, _ = followup_unit(tmp_path, monkeypatch, eq_check, "held", trace)
+    found["units"].extend(other["units"])
+    (tmp_path / "report.json").write_text(json.dumps(found))
+    (tmp_path / "units.json").write_text(json.dumps({bg: a, held: b}))
+    (tmp_path / "eq.request.json").write_text('{"models":{"pdk_expect":{"stamp_sha256":"stamp"}}}')
+    (eq_check.STAGE / eq_check.HELD).write_text("held fragment")
+    assert eq_check.collect() == 0
+    md, = campaign.RECORDS.glob("*.md")
+    text = md.read_text()
+    assert "held vref off nominal at 401 samples" in text and "unknown / unknown" in text
+    assert "With vref held: 0 of 0 verified points" in text
+    units = campaign.read_json(md.with_suffix(".json"))["units"]
+    assert units[held]["status"].startswith("rejected") and units[bg]["stepping_failures"] is None
+
+
+def test_recommit_uses_and_records_the_verified_calibration(tmp_path, monkeypatch):
+    check = recommit10_check
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
+    monkeypatch.setattr(campaign, "RECORDS", tmp_path / "records")
+    monkeypatch.setattr(check, "BUILD", tmp_path / "recommit10")
+    monkeypatch.setattr(check, "STAGE", check.BUILD / "stage")
+    source = campaign.read_json(check.SOURCE)
+    pdk = campaign.pdk_mod.Pdk("gf180", tmp_path / "gf180mcuD", "gf180mcuD", "test", "models.lib",
+                              sources_snapshot=source["extra_builds"][0]["worker_pdk"]["stamp_text"])
+    monkeypatch.setattr(check.pdk_mod, "find_pdk", lambda _: pdk)
+    (tmp_path / "rcodes.json").write_text('{"tt":0}')
+    check.stage()
+    units = campaign.read_json(check.BUILD / "units.json")
+    assert len(units) == 81
+    for name, meta in units.items():
+        op = source["units"][meta["source_unit"]]
+        assert op["point"]["corner"] == meta["point"]["corner"]
+        code = op["rtrim_sweep"]["code"]
+        assert code == meta["params"]["rtrim"]
+        assert f".param rtrim={code}" in (check.STAGE / f"{name}.spice").read_text().splitlines()
+
+    uid = "recommit10_tt_27c_3.30v"
+    assert units[uid]["params"]["rtrim"] == 18
+    stamp = campaign.batch.request_models(pdk)["pdk_expect"]["stamp_sha256"]
+    found = deliver(check.BUILD / "out" / uid, units[uid], stamp)
+    (check.BUILD / "report.json").write_text(json.dumps(found))
+    units["recommit10_tt_27c_3.63v"]["params"]["rtrim"] = 0
+    units["recommit10_tt_27c_2.97v"]["source_sha256"] = "stale"
+    deck = check.STAGE / "recommit10_tt_125c_3.30v.spice"
+    deck.write_text(deck.read_text().replace(".param rtrim=18", ".param rtrim=0"))
+    (check.BUILD / "units.json").write_text(json.dumps(units))
+    assert check.collect() == 0
+    path, = campaign.RECORDS.glob("*.json")
+    saved = campaign.read_json(path)
+    assert saved["source_record"] == check.SOURCE.name
+    assert saved["source_sha256"] == campaign.file_sha256(check.SOURCE)
+    assert saved["units"][uid]["status"] == "pass"
+    for point in ("27c_3.63v", "27c_2.97v", "125c_3.30v"):
+        assert "does not match the calibration" in saved["units"][f"recommit10_tt_{point}"]["status"]
+
+
+def test_recommit_rejects_a_code_inconsistent_with_the_source_measurements(tmp_path, monkeypatch):
+    check = recommit10_check
+    source = campaign.read_json(check.SOURCE)
+    source["units"] = {k: u for k, u in source["units"].items() if u.get("rtrim_sweep")}
+    tt = source["units"]["bias-gen-op_tt_27c_3.30v"]
+    tt["rtrim_sweep"]["code"] = 0
+    monkeypatch.setattr(check, "SOURCE", tmp_path / check.SOURCE.name)
+    check.SOURCE.write_text(json.dumps(source))
+    with pytest.raises(SystemExit, match="no matching verified calibration for tt"):
+        check.calibration(tt["expected_stamp"])
+
+
+@pytest.mark.parametrize("suffix", ["-eq-vref-check", "-recommit10", ""])
+def test_record_reservations_preserve_partial_and_concurrent_pairs(tmp_path, monkeypatch, suffix):
+    class FixedDateTime(dt.datetime):
+        @classmethod
+        def now(cls, tz):
+            return cls(2027, 1, 1, 12, tzinfo=tz)
+
+    monkeypatch.setattr(dt, "datetime", FixedDateTime)
+    monkeypatch.setattr(campaign, "RECORDS", tmp_path / "records")
+    campaign.RECORDS.mkdir()
+    orphan = campaign.RECORDS / f"20270101-120000-abcdef0{suffix}.json"
+    other = campaign.RECORDS / f"20270101-120001-abcdef0{suffix}.md"
+    for path in (orphan, other):
+        path.write_bytes(b"original")
+    # Both writers reserve before either publishes.
+    reservations = [campaign.reserve_record({"short": "abcdef0"}, suffix) for _ in range(2)]
+    assert len({rid for rid, _, _ in reservations}) == 2
+    for rid, bundle, md in reversed(reservations):
+        campaign.publish_record(bundle, md, rid, {"record_id": rid})
+    assert orphan.read_bytes() == other.read_bytes() == b"original"
+    assert not orphan.with_suffix(".md").exists() and not other.with_suffix(".json").exists()
+    for rid, bundle, md in reservations:
+        assert md.read_text() == campaign.read_json(md.with_suffix(".json"))["record_id"] == rid
+        assert not (bundle / campaign.report.INCOMPLETE_MARKER).exists()
 
 
 RECORD = campaign.RECORDS / "20270101-033940-702f662.json"
@@ -142,7 +316,9 @@ def test_partial_sweeps_keep_observed_negative_excursions(archived_units, monkey
     point = campaign.typ_point()
     monkeypatch.setattr(campaign, "points", lambda: [point])
     units = {k: dict(v) for k, v in archived_units.items() if v["point"] == point.as_dict()}
+    units[f"bias-tx-trim_{point.corner_id}"]["requested_stop_s"] = 33.1e-6
     trim = units[f"tx-driver-trim_{point.corner_id}"]
+    trim["requested_stop_s"] = 26.1e-6
     m = trim["measurements"] = dict(trim["measurements"])
     # Include an unrelated positive minimum and equality at the negative limit.
     m.update(vgd10_100n_c63=-6.19, vgd10_100n_c62=6.5, vgd10_100n_c61=-6.0)
@@ -157,6 +333,32 @@ def test_partial_sweeps_keep_observed_negative_excursions(archived_units, monkey
     table = row10_report.text({"record_id": "test", "units": units})
     assert "1 of 2 sweeps are verified" in table
     assert "| ideal | tt_27c_3.30v | incomplete or unverified | none | 63 | -6.1900 |" in table
+
+
+def test_vgd_uses_only_the_archived_stop_time(archived_units, monkeypatch):
+    point = campaign.typ_point()
+    monkeypatch.setattr(campaign, "points", lambda: [point])
+    monkeypatch.setattr(campaign, "stop_time_s", lambda _: pytest.fail("used checkout bench"))
+    units = {k: dict(v) for k, v in archived_units.items() if v["point"] == point.as_dict()}
+    record = {"record_id": "test", "units": units, "git": {"commit": "a" * 40, "dirty": False}}
+    real = units[f"bias-tx-trim_{point.corner_id}"]
+    ideal = units[f"tx-driver-trim_{point.corner_id}"]
+    ideal["requested_stop_s"] = 26.1e-6
+
+    def pinned_bench(repo, commit, name):
+        assert repo == campaign.REPO and commit == record["git"]["commit"]
+        assert name == "sim/bias-tx-trim/testbench/tb.json"
+        return b'{"analyses":["tran 1n 33100n 0 1n"]}'
+
+    monkeypatch.setattr(campaign.report, "git_blob", pinned_bench)
+    assert "2 of 2 sweeps are verified" in row10_report.text(record)
+    monkeypatch.setattr(campaign.report, "git_blob", lambda *_: None)
+    table = row10_report.text(record)
+    assert "1 of 2 sweeps are verified" in table and "no archived stop time" in table
+    real["requested_stop_s"] = 34.1e-6
+    assert "1 of 2 sweeps are verified" in row10_report.text(record)
+    real["requested_stop_s"] = 33.1e-6
+    assert "2 of 2 sweeps are verified" in row10_report.text(record)
 
 
 def test_absent_archived_stamp_is_reported(archived_units, monkeypatch):

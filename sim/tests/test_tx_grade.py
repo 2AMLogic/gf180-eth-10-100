@@ -273,9 +273,10 @@ def record_fleet_run(bias, group: str) -> None:
     units = []
     for tree in (run / "out").iterdir():
         digest = bias.file_sha256(bias.BUILD / "stage" / f"{tree.name}.spice")
-        unit = {"id": tree.name, "status": "pass", "exit_code": 0, "deck_sha256": digest}
+        unit = {"id": tree.name, "status": "pass", "exit_code": 0, "deck_sha256": digest,
+                "outputs": bias.outputs_of(staged[tree.name]["experiment"]), "missing_outputs": []}
         (tree / "unit.json").write_text(json.dumps({
-            "key": {"deck": f"{tree.name}.spice", "deck_sha256": digest, "includes": staged[tree.name]["includes"]},
+            "key": {"deck": f"{tree.name}.spice", "deck_sha256": digest, "includes": staged[tree.name]["includes"], "outputs": unit["outputs"]},
             "output_sha256": {p.name: bias.file_sha256(p) for p in tree.iterdir() if p.suffix == ".txt"}, "result": unit}))
         units.append(unit)
     stamp = json.loads(request.read_text())["models"]["pdk_expect"]["stamp_sha256"]  # as require_pdk_match holds it
