@@ -26,8 +26,8 @@ The first commit's code is from the verified calibration sweeps in
   python3 sim/bias-gen/transition_check.py local <unit-id>
 
 ``collect`` keeps each counted unit's receipt and outputs in the record, and
-``recheck`` repeats the receipt match and the derivation using the committed
-bench and calibration. ``local`` runs one staged unit on this host (a debug point).
+``recheck`` repeats the receipt match and the derivation at the recorded
+revision. ``local`` runs one staged unit on this host (a debug point).
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ import shutil
 import sys
 from collections import Counter
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import campaign as c
 import recommit10_check as r10
@@ -84,6 +85,8 @@ UNIT_TIMEOUT_S = 900
 MAX_UNITS = 27
 # Its immutable summaries rank times from slot zero, even when that bit did not switch.
 SLOT_TIMED_RECORD = "20270101-092425-b0ed219"
+# The filed archive also preserves the complete input plan for shallow checkouts.
+SLOT_TIMED_SHA256 = "bd5a16f8a93d96252985496826294ce0b0f9a46ab59bd86e4346dd873394b167"
 #: Earlier records of the same netlist that timed one of these transitions
 #: over 100 us segments: (record, unit prefix, scalar, step time in s, mode, kind of transition).
 EARLIER = (("20270101-002943-56f239b.json", "bias-gen-startup_", "tc100", 200e-6, "100", "first"),
@@ -250,9 +253,9 @@ def unit_id(kind: str, mode: str, corner_id: str) -> str:
     return f"tr-{kind}-{mode}_{corner_id}"
 
 
-def plan(pdk, digest: str, refs: dict, stage: Path | None = None) -> dict:
+def plan(pdk, digest: str, refs: dict, stage: Path | None = None, *, sim_dir: Path | None = None) -> dict:
     """Compose the expected units independently of units.json, optionally writing their inputs."""
-    tb = tb_mod.load(c.SIM / EXPERIMENT / "testbench")
+    tb = tb_mod.load((sim_dir or c.SIM) / EXPERIMENT / "testbench")
     source = tb.captured_netlist().decode()
     files = {str(path): path.name for path in (tb.netlist, *tb.subckts)}
     hashes = {}
@@ -294,19 +297,63 @@ def plan(pdk, digest: str, refs: dict, stage: Path | None = None) -> dict:
     return units
 
 
-def expected_units(stamp: str) -> tuple[str, dict]:
+def expected_units(stamp: str, *, sim_dir: Path | None = None) -> tuple[str, dict]:
     """Rebuild the receipt keys offline. Relocation removes the local PDK path."""
-    digest, refs = r10.calibration(stamp)
-    config = c.read_json(c.SIM / "pdk.json")
+    source = sim_dir / "bias-gen" / "records" / r10.SOURCE.name if sim_dir else r10.SOURCE
+    sim_dir = sim_dir or c.SIM
+    digest, refs = r10.calibration(stamp, source=source)
+    config = c.read_json(sim_dir / "pdk.json")
     pdk = c.pdk_mod.Pdk(config["name"], Path("/pinned") / c.PDK_VARIANT, c.PDK_VARIANT, "pinned",
-                        config["model_lib"], config["design_include"], sources_snapshot=toolchain.load_pins()["pdk_version"])
-    return digest, plan(pdk, digest, refs)
+                        config["model_lib"], config["design_include"], sources_snapshot=toolchain.load_pins(sim_dir)["pdk_version"])
+    return digest, plan(pdk, digest, refs, sim_dir=sim_dir)
+
+
+def archived_plan(commit: str, stamp: str) -> tuple[str, dict]:
+    """Recover the original 324 input keys without Git history or live circuit files."""
+    # Never take expected keys from the caller's unchecked archive. The original
+    # record contains the staged metadata alongside each execution and summary.
+    raw = (Path(__file__).parent / "records" / f"{SLOT_TIMED_RECORD}-transitions.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != SLOT_TIMED_SHA256:
+        raise ValueError("the archived transition input snapshot has changed")
+    snapshot = json.loads(raw)
+    digest, _ = r10.calibration(stamp)
+    if snapshot["git"]["commit"] != commit or snapshot["source_sha256"] != digest:
+        raise ValueError("the archived input snapshot does not match the revision and calibration")
+    keys = ("point", "params", "kind", "mode", "source_sha256", "source_unit", "deck_sha256", "includes")
+    ids = (unit_id(kind, mode, p.corner_id) for p in c.points() for mode in MODES for kind in KINDS)
+    return digest, {uid: {k: snapshot["units"][uid][k] for k in keys} for uid in ids}
+
+
+def recorded_plan(record: dict) -> tuple[str, dict]:
+    """Read only data files at the recorded commit. Never run code from that revision."""
+    git, rid = record["git"], record["record_id"]
+    commit, stamp = git["commit"], record["stamp_sha256"]
+    if (not re.fullmatch(r"[0-9a-f]{40}", commit) or git["short"] != commit[:7]
+            or not report.RECORD_ID_RE.fullmatch(rid) or not rid.endswith("-" + commit[:7])):
+        raise ValueError("record ID and Git revision must identify the same pinned commit")
+    bench_dir = f"sim/{EXPERIMENT}/testbench"
+    files = (*c.BIAS_DC_NETLISTS, f"{bench_dir}/tb.json", f"{bench_dir}/{FRAGMENT}",
+             "sim/pdk.json", "sim/toolchain.json", f"sim/bias-gen/records/{r10.SOURCE.name}")
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name in files:
+            blob = report.git_blob(c.REPO, commit, name)
+            if blob is None:
+                if rid == SLOT_TIMED_RECORD:
+                    return archived_plan(commit, stamp)
+                raise ValueError(f"{name} unavailable at {commit}")
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(blob)
+        return expected_units(stamp, sim_dir=root / "sim")
 
 
 def check_inputs(uid: str, meta: dict, expected: dict) -> None:
     """The deck selects the live current and the walk. Neither can be relabelled."""
     if uid not in expected:
         raise ValueError("unexpected transition unit ID")
+    if not isinstance(meta, dict):
+        raise TypeError("expected transition unit metadata")
     for key, value in expected[uid].items():
         if meta.get(key) != value:
             raise ValueError(f"{key} differs from the calibrated transition plan")
@@ -424,17 +471,27 @@ def recheck(path: Path) -> list[str]:
     record = json.loads(path.read_text())
     stamp = record.get("stamp_sha256")
     try:
-        digest, expected = expected_units(stamp)
-    except (ValueError, OSError, SystemExit) as exc:
-        return [f"cannot verify calibration: {exc}"]
+        digest, expected = recorded_plan(record)
+    except (ValueError, KeyError, TypeError, OSError, SystemExit, toolchain.PinsError, batch.BatchError) as exc:
+        return [f"cannot verify the recorded transition inputs: {exc}"]
     if record.get("source_record") != r10.SOURCE.name or record.get("source_sha256") != digest:
         return ["the record does not match the calibration source"]
     if record.get("pdk_variant") != c.PDK_VARIANT:
         return [f"expected {c.PDK_VARIANT} as the recorded PDK variant"]
     legacy = record.get("record_id") == SLOT_TIMED_RECORD
-    problems = []
-    for uid, unit in record["units"].items():
-        if unit.get("status") != "pass":
+    units = record.get("units")
+    if not isinstance(units, dict):
+        return ["expected an archive of transition units"]
+    problems = [f"{uid}: unexpected transition unit ID" for uid in sorted(units.keys() - expected.keys())]
+    for uid in expected:
+        if uid not in units:
+            problems.append(f"{uid}: missing planned unit")
+            continue
+        unit = units[uid]
+        status = unit.get("status") if isinstance(unit, dict) else None
+        if status != "pass":
+            if not isinstance(status, str) or not re.fullmatch(r"rejected:\s*\S.*", status, re.DOTALL):
+                problems.append(f"{uid}: expected pass or an explicit rejection reason")
             continue
         issue = c.archived_execution_issue(uid, unit, stamp, OUTPUTS)
         if not issue:
@@ -644,7 +701,8 @@ def point_lines(good: dict) -> list[str]:
     return lines
 
 
-def record_text(record_id: str, units: dict, git: dict, stamp: str, digest: str, jobs: list[str], note: str | None) -> str:
+def record_text(record_id: str, units: dict, git: dict, stamp: str, digest: str, jobs: list[str], note: str | None,
+                unexpected: list[str] | None = None) -> str:
     good = {u: v for u, v in units.items() if v["status"] == "pass"}
     inputs = {n: d for v in good.values() for n, d in v["includes"].items() if not n.startswith("tr_")}
     walks = len({n for v in good.values() for n in v["includes"] if n.startswith("tr_")})
@@ -658,6 +716,10 @@ def record_text(record_id: str, units: dict, git: dict, stamp: str, digest: str,
         f"- **Units**: {len(good)} of {len(units)} verified: the report row, the worker's receipt and both outputs are of one "
         "completed run of the staged deck and includes at the unit's PVT point. The JSON keeps each receipt and the outputs' text "
         "(`transition_check.py recheck`).",
+        *(["- **Incomplete grid.** Extrema below cover verified units only. See **Not verified** for the excluded points."]
+          if len(good) < len(units) else []),
+        ("- Junction counts apply to the solver settings of these decks. Near the screen, check convergence with tighter "
+         "tolerances and smaller maximum timesteps before deciding which points fail."),
         *([f"- **Note**: {note}"] if note else []),
         f"- The first commit's code comes from [`{r10.SOURCE.name}`]({r10.SOURCE.name}) (SHA-256 `{digest}`).", "",
         "## The bench", "",
@@ -686,30 +748,38 @@ def record_text(record_id: str, units: dict, git: dict, stamp: str, digest: str,
     rejected = [f"- {u}: {v['status']}" for u, v in units.items() if u not in good]
     if rejected:
         lines += ["## Not verified", "", *rejected, ""]
+    if unexpected:
+        lines += ["## Unexpected IDs in units.json (outside the plan)", "", *(f"- {uid}" for uid in unexpected), ""]
     return "\n".join(lines)
 
 
 def collect(note: str | None = None) -> int:
     found = c.read_json(BUILD / "report.json")
-    units = json.loads((BUILD / "units.json").read_text())
+    staged = json.loads((BUILD / "units.json").read_text())
     stamp = c.followup_stamp(BUILD / REQUEST)
     digest, expected = expected_units(stamp)
-    for uid, meta in units.items():
+    unexpected = sorted(staged.keys() - expected.keys())
+    units = {}
+    for uid, planned in expected.items():
+        if uid not in staged:
+            units[uid] = {**planned, "status": "rejected: missing from units.json"}
+            continue
         try:
-            meta.update(status="pass", **read_unit(uid, meta, found, stamp, expected))
-            meta["summary"] = summary(meta["results"])
+            run = read_unit(uid, staged[uid], found, stamp, expected)
+            units[uid] = {**planned, **run, "status": "pass", "summary": summary(run["results"])}
         except (ValueError, KeyError, TypeError, OSError) as exc:
-            meta.update(status=f"rejected: {type(exc).__name__}: {exc}")
+            units[uid] = {**planned, "status": f"rejected: {type(exc).__name__}: {exc}"}
     git = report.git_provenance(c.REPO)
     record_id, bundle, md = c.reserve_record(git, "-transitions")
     jobs = sorted({v["execution"]["job_id"] for v in units.values() if v["status"] == "pass"})
-    text = record_text(record_id, units, git, stamp, digest, jobs, note)
+    text = record_text(record_id, units, git, stamp, digest, jobs, note, unexpected)
     # The per-step rows are the archived output's; the JSON keeps the summary and the output text.
     for meta in units.values():
         meta.pop("results", None)
     c.publish_record(bundle, md, text,
                      {"record_id": record_id, "git": git, "note": note, "source_record": r10.SOURCE.name,
-                      "source_sha256": digest, "pdk_variant": c.PDK_VARIANT, "stamp_sha256": stamp, "units": units})
+                      "source_sha256": digest, "pdk_variant": c.PDK_VARIANT, "stamp_sha256": stamp,
+                      "unexpected_units": unexpected, "units": units})
     return 0
 
 
@@ -723,7 +793,7 @@ if __name__ == "__main__":
         sys.exit(collect(*args[1:]))
     elif command == "recheck" and len(args) == 1:
         problems = recheck(Path(args[0]))
-        print("\n".join(problems) or f"{args[0]}: every unit rechecks")
+        print("\n".join(problems) or f"{args[0]}: the plan and all counted units recheck")
         sys.exit(1 if problems else 0)
     elif command == "local" and len(args) == 1:
         sys.exit(batch.run_local(BUILD / REQUEST, args[0], cwd=c.REPO, drop_pdk_match=True))

@@ -217,9 +217,15 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   The record adds the shunts' signed extrema over each whole waveform. It has
   `stage`, `submit [--resume]`, `collect [--note TEXT]`, `recheck
   <record.json>` and `local <unit-id>` for one debug unit on this host.
-  Collection and replay rebuild the expected decks and walks from the
-  committed bench, PDK pins and calibration. Replay checks each summary
-  as originally filed, including the segment timing in the first archive.
+  Collection checks the live bench, netlists, PDK pins and calibration.
+  Missing IDs stay in the 324-unit plan as explicit rejections. Extra IDs
+  are listed separately. Replay checks the entire plan and each counted
+  summary as filed, including the segment timing in the first archive.
+  It reads inputs from the recorded Git commit. In a shallow checkout the
+  original archive also supplies a checksum-pinned copy of its input keys.
+  Later revisions need the recorded commit available locally. See the
+  [solver sensitivity note](bias-gen/records/20270101-092425-b0ed219-transitions-sensitivity.md)
+  before using the junction-screen counts.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the

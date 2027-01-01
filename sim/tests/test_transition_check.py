@@ -237,6 +237,9 @@ def stage_sample(tmp_path, monkeypatch, ids):
     monkeypatch.setattr(campaign, "points", lambda: points)
     build(tmp_path, monkeypatch)
     tc.stage()
+    # Every PVT point has four planned units, even when only one is delivered.
+    for uid in campaign.read_json(tc.BUILD / "units.json"):
+        record["units"].setdefault(uid, {"status": "rejected: outside sample"})
     return record
 
 
@@ -244,6 +247,8 @@ def deliver(record):
     """Present the sample's receipts and outputs to collect, with matching report entries."""
     rows, shards = [], []
     for uid, unit in record["units"].items():
+        if unit["status"] != "pass":
+            continue
         tree = tc.BUILD / "out" / uid
         tree.mkdir(parents=True)
         run = unit["execution"]
@@ -291,7 +296,7 @@ def test_a_counted_unit_is_the_receipts_run_and_rechecks_from_its_archive(tmp_pa
         tc.read_unit(uid, meta, found, stamp, expected)
 
 
-def check_rejections(tmp_path, record, reasons, good):
+def check_rejections(tmp_path, record, reasons, good, unexpected=()):
     """Both readers must reject the same bad units and continue to the good one."""
     deliver(record)
     archive = tmp_path / "archive.json"
@@ -302,12 +307,17 @@ def check_rejections(tmp_path, record, reasons, good):
         assert any(p.startswith(uid + ":") and why in p for p in problems), problems
     assert tc.collect() == 0
     path, = campaign.RECORDS.glob("*-transitions.json")
-    units = campaign.read_json(path)["units"]
+    collected = campaign.read_json(path)
+    units = collected["units"]
+    assert collected.get("unexpected_units", []) == list(unexpected)
     assert [u for u, v in units.items() if v["status"] == "pass"] == [good]
     assert units[good]["summary"] == tc.summary(tc.derive(units[good], units[good]["execution"]["outputs"]))
     for uid, why in reasons.items():
+        if uid in unexpected:
+            assert uid not in units and uid in path.with_suffix(".md").read_text()
+            continue
         status = units[uid]["status"]
-        assert status.startswith("rejected: ValueError:") and why in status
+        assert status.startswith("rejected:") and why in status
     assert tc.recheck(path) == []
 
 
@@ -351,8 +361,9 @@ def test_collect_and_recheck_bind_metadata_and_receipts_to_the_calibrated_walk(t
     receipt["key"]["deck"] = receipt["result"]["deck"] = f"{renamed}.spice"
     (tc.STAGE / f"{original}.spice").rename(tc.STAGE / f"{renamed}.spice")
     reasons[renamed] = "unexpected transition unit ID"
+    reasons[original] = "missing"
     (tc.BUILD / "units.json").write_text(json.dumps(staged))
-    check_rejections(tmp_path, record, reasons, good)
+    check_rejections(tmp_path, record, reasons, good, [renamed])
 
 
 def test_bad_denominators_are_rejected_per_unit_even_with_matching_output_digests(tmp_path, monkeypatch):
@@ -449,6 +460,88 @@ def test_collect_counts_only_delivered_units_and_the_record_rechecks(tmp_path, m
     assert tc.recheck(path) == []
 
 
+def test_deleting_the_slowest_unit_cannot_shrink_the_grid(tmp_path, monkeypatch):
+    missing = "tr-pairs-100_ss_125c_2.97v"
+    good = "tr-pairs-100_ss_27c_2.97v"
+    record = stage_sample(tmp_path, monkeypatch, [missing, good])
+    deliver(record)  # even a matching receipt cannot replace an absent plan entry
+    assert record["units"][missing]["summary"]["slowest"]["settle_s"] == pytest.approx(0.4810e-6)
+    path = tc.BUILD / "units.json"
+    staged = campaign.read_json(path)
+    del staged[missing]
+    path.write_text(json.dumps(staged))
+    assert tc.collect() == 0
+    archive, = campaign.RECORDS.glob("*-transitions.json")
+    text = archive.with_suffix(".md").read_text()
+    assert "1 of 8 verified" in text and "Incomplete grid" in text and "0.4705 (" in text
+    assert f"- {missing}: rejected: missing from units.json" in text
+    units = campaign.read_json(archive)["units"]
+    assert set(units) == set(record["units"])
+    assert units[missing]["point"]["corner_id"] == "ss_125c_2.97v"
+    assert tc.recheck(archive) == []  # every omission has a reason
+
+    del record["units"][missing]
+    edited = tmp_path / "edited.json"
+    edited.write_text(json.dumps(record))
+    assert tc.recheck(edited) == [f"{missing}: missing planned unit"]
+    record["units"][missing] = {}
+    edited.write_text(json.dumps(record))
+    assert tc.recheck(edited) == [f"{missing}: expected pass or an explicit rejection reason"]
+
+
+def test_replay_uses_the_recorded_revision_but_collection_checks_live_inputs(tmp_path, monkeypatch):
+    uid = "tr-edges-100_tt_-40c_3.63v"
+    sample = stage_sample(tmp_path, monkeypatch, [uid])
+    deliver(sample)
+    tc.collect()
+    archive, = campaign.RECORDS.glob("*-transitions.json")
+    record = campaign.read_json(archive)
+    assert record["units"][uid]["status"] == "pass"
+    assert tc.recheck(archive) == []
+
+    # Model a different revision, even with its short SHA and record ID changed
+    # consistently. All other inputs (including the calibration) still exist.
+    other = "a" * 40
+    original_blob = tc.report.git_blob
+
+    def pinned(root, commit, name):
+        if commit == other:
+            data = (root / name).read_bytes()
+            return data + b"\n* older bias circuit\n" if name == "design/netlist/bias_gen.spice" else data
+        return original_blob(root, commit, name)
+
+    monkeypatch.setattr(tc.report, "git_blob", pinned)
+    record["git"].update(commit=other, short=other[:7])
+    record["record_id"] = record["record_id"][:-7] + other[:7]
+    edited = tmp_path / "edited.json"
+    edited.write_text(json.dumps(record))
+    assert "does not match the calibration" in tc.recheck(edited)[0]
+    monkeypatch.setattr(tc.report, "git_blob", lambda *_: None)
+    assert "unavailable" in tc.recheck(edited)[0]
+    # The original fleet archive also works in a shallow checkout.
+    edited.write_text(json.dumps(sample))
+    assert tc.recheck(edited) == []
+    fake = {**sample["git"], "commit": sample["git"]["short"] + "0" * 33}
+    with pytest.raises(ValueError, match="does not match the revision"):
+        tc.recorded_plan({**sample, "git": fake})
+    monkeypatch.setattr(tc.report, "git_blob", original_blob)
+
+    # A later change to a load invalidates collection of the old staged deck.
+    # Neither the new archive nor the original one should read the changed file.
+    original_read = Path.read_bytes
+    tx = campaign.REPO / "design/netlist/tx_line_driver.spice"
+
+    def changed(path):
+        data = original_read(path)
+        return data + b"\n* load edited\n" if path.resolve() == tx else data
+
+    monkeypatch.setattr(Path, "read_bytes", changed)
+    assert tc.recheck(archive) == tc.recheck(edited) == []
+    tc.collect()
+    latest, = set(campaign.RECORDS.glob("*-transitions.json")) - {archive}
+    assert "includes differs" in campaign.read_json(latest)["units"][uid]["status"]
+
+
 def test_a_step_that_only_moves_to_a_varied_pair_is_not_one_of_its_variants():
     # at code 28 the walk leaves the first commit by 28 to 0, the pair it later varies
     meta = {**meta_of("edges", "10", 28), "point": {"corner_id": "res_ss_27c_3.30v"}}
@@ -495,6 +588,22 @@ def test_the_committed_records_rows_are_the_steps_of_the_walk_that_ran():
     for (kind, mode, code), digests in walks.items():
         text = tc.fragment(startup_fragment(), mode, tc.STEPS[kind](code))
         assert digests == {campaign.hashlib.sha256(text.encode()).hexdigest()}
+
+
+def test_solver_note_uses_the_fleet_minima_on_the_simultaneous_release():
+    units = campaign.read_json(campaign.RECORDS / RECORD)["units"]
+    note = (campaign.RECORDS / RECORD.replace(".json", "-sensitivity.md")).read_text()
+    for point in ("tt_-40c", "sf_125c"):
+        uid = f"tr-edges-100_{point}_3.63v"
+        unit = units[uid]
+        results = tc.derive(unit, unit["execution"]["outputs"])
+        steps = results["steps"]
+        release = steps[60]  # 500 us, row 61 in the sensitivity note
+        assert (release["from"], release["to"], release["label"]) == (28, 0, "1 ps edge")
+        assert release["node_min_v"] == min(s["node_min_v"] for s in steps)
+        vdb = results["extrema"]["rt3_vdb_min"]
+        assert release["node_min_v"] == pytest.approx(vdb, abs=5e-7)
+        assert f"| `{uid}` | −{abs(vdb):.7f} |" in note
 
 
 def test_skew_correction_reproduces_the_rows_and_summary_from_the_archived_tables():

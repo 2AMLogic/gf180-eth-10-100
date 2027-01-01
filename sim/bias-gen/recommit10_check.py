@@ -71,9 +71,10 @@ def bench(tb):
     return dataclasses.replace(tb, analyses=analyses, measure=measure, checks={})
 
 
-def calibration(stamp: str) -> tuple[str, dict]:
+def calibration(stamp: str, *, source: Path | None = None) -> tuple[str, dict]:
     """Recompute each nominal code and check the cited fleet sweep and model set."""
-    digest, units = c.followup_source(SOURCE, stamp)
+    source = source or SOURCE
+    digest, units = c.followup_source(source, stamp)
     refs = c.verified_references(units)
     for corner in c.resolve_corners(["m81"]):
         point = c.PvtPoint(corner, *c.TYP[1:])
@@ -84,7 +85,7 @@ def calibration(stamp: str) -> tuple[str, dict]:
         if (not ref or ref["source"] != point.corner_id or op.get("point") != point.as_dict()
                 or ref["pdk_stamp"] != stamp or set(ref["inputs"]) != set(c.REFERENCE_NETLISTS)
                 or grade.get("rtrim_sweep") != op.get("rtrim_sweep")):
-            raise SystemExit(f"{SOURCE}: no matching verified calibration for {corner.name}")
+            raise SystemExit(f"{source}: no matching verified calibration for {corner.name}")
     return digest, refs
 
 

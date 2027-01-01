@@ -98,23 +98,33 @@ That record checked the junction screen with all bits switched together on
 18 → 0, 31 → 0, 0 → 31 and 18 → 31 at `tt` / 27 °C / 3.63 V and on 18 → 0 at
 `ff` / −40 °C / 3.63 V. The
 [transition record](../../sim/bias-gen/records/20270101-092744-b0ed219-transition-summary.md)
-has since taken all 992 ordered pairs of codes over M81 on a 1 ps edge. At 25
-of the 27 points at 3.63 V, recommits from 24, 25, 26 or 28 to 0 take a shunt
-drain or source to between −0.300 and −0.320 V. No transition does at 3.30 V
-(lowest −0.286 V) or 2.97 V (−0.252 V), and no first commit from reset does.
+has since taken all 992 ordered pairs of codes over M81 on a 1 ps edge.
+At the recorded solver settings (Gear, default `reltol`, no explicit maximum
+timestep), the fleet found shunt drains or sources below −0.30 V at 25 of
+the 27 points at 3.63 V on recommits from 24, 25, 26 or 28 to 0. The lowest
+values at 3.30 V and 2.97 V were −0.286 V and −0.252 V respectively. No
+first commit from reset missed the screen.
 
-On 28 → 0 a 1 ns edge still misses at 16 points and a 10 ns edge reaches
-−0.180 V. With 1 ps edges, the [corrected ripple results][skew-correction]
+The [solver sensitivity check][solver-sensitivity] changes the classification
+of 28 → 0 at `tt` / −40 °C / 3.63 V in a local 100BASE-TX replay. Tightening
+`reltol` to `1e-4` moves MNrt3 VDB from −0.30025 V to −0.29310 V. At
+`sf` / 125 °C / 3.63 V it still reaches −0.31347 V. Treat the miss as
+an open design risk. The exact set of points and transitions needs fleet
+convergence checks near the screen with tighter tolerances and smaller
+maximum timesteps.
+
+With the fleet's default relative tolerance, a 1 ns edge on 28 → 0 misses at
+16 points and a 10 ns edge reaches −0.180 V. With 1 ps edges, the
+[corrected ripple results][skew-correction]
 cover bits 2 → 3 → 4 and 4 → 3 → 2 at equal spacing. A total skew of 0.5 ns
 misses at 20 and 19 points respectively. Neither order misses at 5 or 50 ns.
 These results establish no safe skew threshold. A local debug replay at 10 ns total
 skew missed when bits 3 and 4 fell together. Grouped and uneven releases
 remain open over M81. On 31 → 0 the ripple from bit 0 to bit 4 over 10 ns
-reaches −0.267 V. The gate resistor as sized does not hold the screen for
-every permitted transition at the maximum supply. Junction current and
-duration are not recorded. Whether the answer is an edge-rate requirement on
-the driver, a larger gate resistor or a junction-current qualification is
-open.
+reaches −0.267 V. The present gate resistor remains unqualified at the
+maximum supply. Junction current and duration are not recorded.
+Whether the answer is an edge-rate requirement on the driver, a larger gate
+resistor or a junction-current qualification is open.
 The shunts are `nfet_06v0`, a departure from the device table of DR-0001 D10,
 which lists the 6 V devices for the TX output switches and the RXP/RXN inputs
 only. The thin-oxide shunts exceeded the 3.63 V screen during a mode change
@@ -413,9 +423,11 @@ reference code is simply re-measured after it.
   current is inside ±1 % within 0.4810 µs for the first commit from reset and
   all 992 recommits, and goes at most 2.8 % beyond its start and settled
   values. Gate and drain-source terminals of the shunts keep at least 2.139 V
-  of margin. The junction screen is missed at 25 of the 27 points at 3.63 V
-  by four recommits to code 0 (lowest −0.3203 V, 28 to 0 at `sf` / 125 °C /
-  3.63 V). See R1.
+  of margin. At the recorded solver settings, four recommits to code 0
+  missed the junction screen across 25 of the 27 points at 3.63 V (lowest
+  −0.3203 V, 28 to 0 at `sf` / 125 °C / 3.63 V). The [sensitivity
+  check][solver-sensitivity] leaves the exact affected set open pending
+  fleet convergence checks (R1).
 - Still open on that netlist: the DC/AC units above, reset-code RX over M81,
   the junction-screen misses at 3.63 V, and the first permitted loaded-MDI
   emission measured against a commit. The length of the post-commit wait is
@@ -432,3 +444,4 @@ reference code is simply re-measured after it.
 [trim-record]: ../../sim/bias-gen/records/20261229-084701-0b8c5d8.md
 [shunt-record]: ../../sim/bias-gen/records/20261230-044700-b4e1d60-rtrim-shunts.md
 [skew-correction]: ../../sim/bias-gen/records/20270101-092425-b0ed219-transitions-corrected.md
+[solver-sensitivity]: ../../sim/bias-gen/records/20270101-092425-b0ed219-transitions-sensitivity.md
