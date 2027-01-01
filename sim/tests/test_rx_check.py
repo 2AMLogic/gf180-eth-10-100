@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import shutil
 import sys
 from collections import Counter
 from importlib import import_module
@@ -49,9 +50,8 @@ def test_the_plan_is_every_m81_point_at_both_codes_and_the_four_controls(plan):
 def test_each_variant_is_the_committed_bench_with_only_its_stated_change(plan):
     stage, units = plan
     committed = (SIM / rx.AC / "testbench" / "bias_rx_ac.spice").read_text().splitlines()
-    ramp = (stage / "bias_rx_ac_ramp.spice").read_text().splitlines()
-    changed = [(a, b) for a, b in zip(committed, ramp, strict=True) if a != b]
-    assert changed == [("Vd vd 0 0 ac 1", "Vd vd 0 dc 0 ac 1 pwl(0 -0.5 200u 0.5)")]
+    assert units["reset-ramp_tt_27c_3.30v"]["fragment"] == "bias_rx_ac.spice"
+    assert "Vd vd 0 0 ac 1" in committed
     assert (stage / "bias_rx_ac.spice").read_text().splitlines() == committed
 
     def control(uid):
@@ -59,20 +59,27 @@ def test_each_variant_is_the_committed_bench_with_only_its_stated_change(plan):
 
     sweep, ramped = control("reset-dc_tt_27c_3.30v"), control("reset-ramp_tt_27c_3.30v")
     assert "dc Vd -0.5 0.5 0.001" in sweep and not any(line.startswith(("optran", "tran ")) for line in sweep)
-    assert ramped.count("optran 1 1 1 100n 500u 0") == 1 and ramped.index("optran 1 1 1 100n 500u 0") < ramped.index("op")
+    assert ramped.count(rx.SETTLED_OPTRAN) == 2 and ramped.index(rx.SETTLED_OPTRAN) < ramped.index("op")
     assert "tran 20n 200u" in ramped and not any(line.startswith(("dc ", "meas dc")) for line in ramped)
-    # Everything up to the sweep, and what each deck measures, is the same.
-    assert ramped[ramped.index("op"):ramped.index("tran 20n 200u")] == sweep[sweep.index("op"):sweep.index("dc Vd -0.5 0.5 0.001")]
+    # Keep the source at zero through AC. Reload it after the transient, even on fallback.
+    at = ramped.index("alter @vd[pwl] = [ 0 -0.5 200u 0.5 ]")
+    assert ramped[ramped.index("op"):at] == sweep[sweep.index("op"):sweep.index("dc Vd -0.5 0.5 0.001")]
+    assert ramped[at + 1] == "tran 20n 200u"
+    end = ramped.index("reset")
+    assert ramped[end - 1].startswith("meas tran eq_cm ") and ramped[end:end + 3] == ["reset", rx.SETTLED_OPTRAN, "op"]
+    assert "let m_vd_before_ac = op1.v(vd)" in ramped and "let m_vd_final_op = v(vd)" in ramped
+    assert "let m_eq_out_cm_v = (v(eqp00)+v(eqn00))/2" in ramped
     measured = lambda lines, kind: [line.split()[2] for line in lines if line.startswith(f"meas {kind} ")]  # noqa: E731
     assert measured(ramped, "tran") == measured(sweep, "dc") and len(measured(sweep, "dc")) == 11
-    assert units["reset-ramp_tt_27c_3.30v"]["scalars"] == [*units["reset-dc_tt_27c_3.30v"]["scalars"][:-5], "ramp_end", *rx.REAL_EXTRA]
+    assert units["reset-ramp_tt_27c_3.30v"]["scalars"] == [
+        *units["reset-dc_tt_27c_3.30v"]["scalars"][:-5], "ramp_end", *rx.RAMP_INPUTS, *rx.REAL_EXTRA]
     assert "let m_th_sp_in_v = tran1.th_sp_in_v" in ramped and "let m_irx_a = @m.xd00.xmbn.m0[id]" in sweep
     term = control("reset-term-m1_ss_-40c_2.97v")
     assert term.count("optran 1 1 1 100n 500u 0") == 1 and "let m_transient_end = vecmax(time)" in term
     assert ".param mode10=1" in (stage / "reset-term-m1_ss_-40c_2.97v.spice").read_text()
     # The ideal-current controls keep the solver's defaults in both forms.
     assert not any(line.startswith("optran") for uid in ("ideal-dc_ss_27c_2.97v", "ideal-ramp_ss_27c_2.97v") for line in control(uid))
-    assert units["ideal-ramp_ss_27c_2.97v"]["fragment"] == "bias_rx_ac_ideal_ramp.spice"
+    assert units["ideal-ramp_ss_27c_2.97v"]["fragment"] == "bias_rx_ac_ideal.spice"
     assert "rtrim" not in units["ideal-dc_ss_27c_2.97v"]["params"]
 
 
@@ -82,7 +89,8 @@ def test_a_deck_of_another_variant_or_code_is_refused(plan):
     deck = (stage / f"{uid}.spice").read_text()
     rx.check_deck(uid, units[uid], deck)
     for old, new in ((".param rtrim=27", ".param rtrim=0"), ("optran 1 1 1 100n 500u 0", "optran 1 1 1 100n 10u 0"),
-                     ("  tran 20n 200u", "  dc Vd -0.5 0.5 0.001"), ("bias_rx_ac_ramp.spice", "bias_rx_ac.spice")):
+                     ("  tran 20n 200u", "  dc Vd -0.5 0.5 0.001"), ("bias_rx_ac.spice", "bias_rx_ac_ramp.spice"),
+                     ("  reset\n", ""), (rx.ALTER_RAMP, "")):
         assert old in deck
         with pytest.raises(ValueError, match="variant, fragment and reference code"):
             rx.check_deck(uid, units[uid], deck.replace(old, new))
@@ -92,7 +100,8 @@ def test_a_deck_of_another_variant_or_code_is_refused(plan):
 
 def scalar_text(meta, **over):
     values = {name: 1e-3 * (k + 1) for k, name in enumerate(meta["scalars"])}
-    values.update({"ramp_end": 200e-6, "transient_end": 16608e-9} | over)
+    values.update({"ramp_end": 200e-6, "transient_end": 16608e-9, "vd_before_ac": 0, "vd_final_op": 0,
+                   "vd_min": -0.5, "vd_max": 0.5} | over)
     return "".join(f"m_{name} = {values[name]:.10e}\n" for name in meta["scalars"] if values[name] is not None)
 
 
@@ -108,6 +117,11 @@ def test_scalars_need_a_finished_run_and_allow_only_an_unswitched_threshold(plan
         rx.scalars(ramp, scalar_text(ramp, irx_a=None))
     with pytest.raises(ValueError, match="ramp stopped short"):
         rx.scalars(ramp, scalar_text(ramp, ramp_end=150e-6))
+    for name in ("vd_before_ac", "vd_final_op"):
+        with pytest.raises(ValueError, match="nonzero differential input"):
+            rx.scalars(ramp, scalar_text(ramp, **{name: -0.5}))
+    with pytest.raises(ValueError, match="ramp did not span"):
+        rx.scalars(ramp, scalar_text(ramp, vd_max=0))
     with pytest.raises(ValueError, match="transient stopped short"):
         rx.scalars(term, scalar_text(term, transient_end=16e-6))
     assert rx.scalars(term, scalar_text(term))["transient_end"] == 16608e-9
@@ -120,6 +134,7 @@ def test_solver_counts_read_both_streams_or_say_unknown():
     assert rx.solver_counts({"stdout.bin": log, "stderr.bin": ""}) == {"stepping_failures": 3, "transient_ops": 1}
     assert rx.solver_counts({"stdout.bin": "Note: Dynamic gmin stepping completed\n", "stderr.bin": log + log})["transient_ops"] == 2
     assert rx.solver_counts({"stdout.bin": log, "stderr.bin": None}) == {"stepping_failures": None, "transient_ops": None}
+    assert rx.solver_counts({}) == {"stepping_failures": None, "transient_ops": None}
 
 
 def fleet(tmp_path, units, texts, logs, skip=()):
@@ -145,6 +160,46 @@ def fleet(tmp_path, units, texts, logs, skip=()):
     remote = {"job_id": JOB, "worker_environment": {"pdk": pdk}}
     (tmp_path / "report.json").write_text(json.dumps({"environment": {"remote": remote}, "units": rows}))
     (tmp_path / rx.REQUEST).write_text(json.dumps({"models": {"pdk": "gf180mcuD", "pdk_expect": pdk}}))
+
+
+@pytest.mark.parametrize("worker", [None, {"variant": "gf180mcuC", "stamp_sha256": STAMP}])
+def test_receipt_must_match_even_with_a_correct_report(plan, tmp_path, monkeypatch, worker):
+    stage, units = plan
+    uid = "prov-ramp_ss_27c_2.97v"
+    meta = units[uid]
+    monkeypatch.setattr(rx, "BUILD", tmp_path)
+    monkeypatch.setattr(rx, "STAGE", tmp_path / "stage")
+    shutil.copytree(stage, rx.STAGE)
+    fleet(tmp_path, {uid: meta}, {uid: scalar_text(meta)}, {})
+    found = json.loads((tmp_path / "report.json").read_text())
+    assert rx.read_unit(uid, meta, found, STAMP)["transient_ops"] == 0
+    path = tmp_path / "out" / uid / "unit.json"
+    receipt = json.loads(path.read_text())
+    if worker is None:
+        del receipt["worker_pdk"]
+    else:
+        receipt["worker_pdk"] = worker
+    path.write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match="receipt's worker"):
+        rx.read_unit(uid, meta, found, STAMP)
+
+
+def test_trace_checks_copied_includes_before_launch(plan, tmp_path, monkeypatch):
+    stage, units = plan
+    uid = "reset-dc_tt_27c_3.30v"
+    monkeypatch.setattr(rx, "BUILD", tmp_path)
+    monkeypatch.setattr(rx, "STAGE", tmp_path / "stage")
+    monkeypatch.setattr(rx.report, "git_provenance", lambda repo: {})
+    monkeypatch.setattr(campaign, "followup_stamp", lambda path: STAMP)
+    monkeypatch.setattr(rx, "expected_units", lambda stamp: (None, units, None))
+    monkeypatch.setattr(rx.subprocess, "run", lambda *a, **kw: pytest.fail("launched ngspice"))
+    (tmp_path / "units.json").write_text(json.dumps({uid: units[uid]}))
+    rx.STAGE.mkdir()
+    for name in (f"{uid}.spice", *units[uid]["includes"]):
+        shutil.copy(stage / name, rx.STAGE / name)
+    (rx.STAGE / "bias_rx_ac.spice").write_text("* changed after staging\n")
+    with pytest.raises(SystemExit, match="trace include bias_rx_ac.spice"):
+        rx.trace(uid)
 
 
 def test_collect_counts_receipted_units_and_recheck_reproduces_the_record(tmp_path, monkeypatch):
@@ -234,6 +289,10 @@ def test_collect_counts_receipted_units_and_recheck_reproduces_the_record(tmp_pa
     assert problems(quieter) == ["reset-dc_tt_27c_3.30v: the archived solver log does not give the recorded counts"]
     assert problems(another_code) == [f"{prov}: the recorded deck, includes or parameters are not the plan's"]
     assert problems(another_log) == [f"{prov}: an archived solver log does not match its collected digest"]
+    for stream in campaign.STREAMS:
+        assert "no solver log" in problems(lambda r: r["units"][prov]["execution"]["streams"].pop(stream))[0]
+        assert "no usable archived receipt" in problems(
+            lambda r: r["units"][prov]["execution"]["collected_streams_sha256"].pop(stream))[0]
     assert problems(another_current) == [f"{prov}: the op bench's irx is not the source record's"]
     assert problems(counted)[0].startswith("ideal-ramp_tt_27c_3.30v: no usable archived receipt")
     assert problems(lambda record: record.update(note="another note")) == ["the Markdown is not what the record's units give"]

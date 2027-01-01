@@ -28,7 +28,7 @@ device), the `ibias` node and the three tail devices' saturation voltages.
 These benches have no pass threshold: the record is a characterization and
 scores no spec row.
 
-  python3 sim/bias-gen/rx_check.py stage
+  python3 sim/bias-gen/rx_check.py stage [--ramps-only]
   python3 sim/bias-gen/rx_check.py submit [--resume]
   python3 sim/bias-gen/rx_check.py attach
   python3 sim/bias-gen/rx_check.py collect [--note TEXT]
@@ -37,6 +37,9 @@ scores no spec row.
   python3 sim/bias-gen/rx_check.py trace <unit-id>
   python3 sim/bias-gen/rx_check.py retrace <trace-record.json>
 
+``stage --ramps-only`` submits only the 166 ramp decks on the next launch.
+Collection and replay take the unchanged sweeps and terminal units from
+the original fleet record, checking them against the same plan.
 ``local`` runs one staged unit on this host (a debug point, never a grid).
 ``trace`` runs one staged committed-sweep unit on this host with one added
 line that writes the sweep out, and records which samples the solver replaced
@@ -90,8 +93,11 @@ SETTLED_OPTRAN = "optran 1 1 1 100n 500u 0"
 SWEEP = "dc Vd -0.5 0.5 0.001"
 SWEEP_SOURCE = "Vd vd 0 0 ac 1"
 RAMP_US = 200
-#: dc 0 for the operating points and the ac analysis; the transient ramps it.
-RAMP_SOURCE = f"Vd vd 0 dc 0 ac 1 pwl(0 -0.5 {RAMP_US}u 0.5)"
+# A PWL on the source during op or ac can drive its initial value even with
+# dc 0 when ngspice falls back to a transient op. Install it only for tran.
+ALTER_RAMP = f"alter @vd[pwl] = [ 0 -0.5 {RAMP_US}u 0.5 ]"
+RAMP_INPUTS = {"vd_before_ac": "op1.v(vd)", "vd_final_op": "v(vd)",
+               "vd_min": "vecmin(tran1.v(vd))", "vd_max": "vecmax(tran1.v(vd))"}
 RAMP = [f"tran 20n {RAMP_US}u", "let deq = v(eqp00)-v(eqn00)",
         "meas tran th_sp_in_v FIND v(vd) WHEN v(sp00)=1.65 RISE=1",
         "meas tran th_sn_in_v FIND v(vd) WHEN v(sn00)=1.65 FALL=1",
@@ -101,7 +107,10 @@ RAMP = [f"tran 20n {RAMP_US}u", "let deq = v(eqp00)-v(eqn00)",
         "meas tran sn_high_v MAX v(sn00)", "meas tran sn_low_v MIN v(sn00)",
         "meas tran eq_p3 FIND deq WHEN v(vd)=0.3 RISE=1", "meas tran eq_m3 FIND deq WHEN v(vd)=-0.3 RISE=1",
         "meas tran eq_cm FIND v(eqp00) WHEN v(vd)=0 RISE=1"]
-RAMP_FRAGMENT = {AC: "bias_rx_ac_ramp.spice", IDEAL: "bias_rx_ac_ideal_ramp.spice"}
+# Only for replay of the superseded decks.
+ORIGINAL_ID = "20270101-173554-f5c5fe0"
+ORIGINAL = c.RECORDS / f"{ORIGINAL_ID}-rx-reset.json"
+ORIGINAL_RAMP = "Vd vd 0 dc 0 ac 1 pwl(0 -0.5 200u 0.5)"
 #: Read from the real-bias DC/AC decks' final operating point, beside the bench's own scalars.
 REAL_EXTRA = {"irx_a": "@m.xd00.xmbn.m0[id]", "v_ibias": "v(ibias_00)",
               "vdsat_fol": "@m.xd00.xmtfp.m0[vdsat]", "vdsat_eq": "@m.xd00.xmteq.m0[vdsat]",
@@ -130,14 +139,7 @@ def planned(refs: dict) -> dict[str, dict]:
     return out
 
 
-def ramp_fragment(text: str) -> str:
-    out, count = re.subn(rf"(?m)^{re.escape(SWEEP_SOURCE)}$", RAMP_SOURCE, text)
-    if count != 1:
-        raise SystemExit("the bench fragment's differential source is not as expected")
-    return out
-
-
-def bench(tb, unit: dict):
+def bench(tb, unit: dict, *, original: bool = False):
     """The committed bench as this unit runs it."""
     exp, variant = unit["experiment"], unit["variant"]
     analyses, measure = list(tb.analyses), dict(tb.measure)
@@ -146,9 +148,15 @@ def bench(tb, unit: dict):
         swept = [a.split()[2] for a in analyses[at + 2:-1] if a.startswith("meas dc ")]
         if analyses[at + 1] != RAMP[1] or analyses[-1] != "op" or swept != [a.split()[2] for a in RAMP[2:]]:
             raise SystemExit(f"the {exp} bench no longer measures what the ramp replaces")
-        analyses = [*analyses[:at], *RAMP, "op"]
         measure = {name: expr.replace("dc1.", "tran1.") for name, expr in measure.items()}
         measure["ramp_end"] = "vecmax(tran1.time)"
+        if original:
+            analyses = [*analyses[:at], *RAMP, "op"]
+        else:
+            # reset reloads the committed zero-input source before the final op.
+            analyses = [*analyses[:at], ALTER_RAMP, *RAMP, "reset", *optran(unit), "op"]
+            measure.update(RAMP_INPUTS)
+            measure["eq_out_cm_v"] = "(v(eqp00)+v(eqn00))/2"
     elif variant == "term":
         measure["transient_end"] = "vecmax(time)"
     if exp == AC:
@@ -163,23 +171,23 @@ def optran(unit: dict) -> list[str]:
     return [] if unit["experiment"] == IDEAL or unit["variant"] == "dc" else [SETTLED_OPTRAN]
 
 
-def fragment_of(unit: dict, committed: str) -> str:
-    return RAMP_FRAGMENT[unit["experiment"]] if unit["variant"] == "ramp" else committed
-
-
 def check_deck(uid: str, meta: dict, deck: str) -> None:
     """The deck is the variant, fragment and reference code its unit is filed under."""
     lines = [line.strip() for line in deck.splitlines()]
     ramp = meta["variant"] == "ramp"
     code = meta["params"].get("rtrim")
-    if ([x for x in lines if x.split()[:1] == ["optran"]] != optran(meta)
+    isolated = ramp and "vd_before_ac" in meta["scalars"]
+    if ([x for x in lines if x.split()[:1] == ["optran"]] != optran(meta) * (2 if isolated else 1)
+            or [x for x in lines if x.startswith("alter ")] != ([ALTER_RAMP] if isolated else [])
+            or lines.count("reset") != int(isolated)
             or f'.include "{meta["fragment"]}"' not in lines or meta["fragment"] not in meta["includes"]
             or (RAMP[0] in lines) != ramp or (SWEEP in lines) != (meta["variant"] == "dc")
             or re.findall(r"(?im)^\.param rtrim=(.*)$", deck) != ([] if code is None else [str(code)])):
         raise ValueError(f"{uid} deck is not its unit's variant, fragment and reference code")
 
 
-def build(pdk, digest: str, refs: dict, stage_dir: Path | None = None, *, sim_dir: Path | None = None) -> dict[str, dict]:
+def build(pdk, digest: str, refs: dict, stage_dir: Path | None = None, *, sim_dir: Path | None = None,
+          original: bool = False) -> dict[str, dict]:
     """Compose every unit's relocated deck; write it and its includes when ``stage_dir`` is given."""
     benches, files, blobs, units = {}, {}, {}, {}
     for uid, unit in planned(refs).items():
@@ -190,17 +198,18 @@ def build(pdk, digest: str, refs: dict, stage_dir: Path | None = None, *, sim_di
                 if blobs.setdefault(path.name, data) != data:
                     raise SystemExit(f"two different inputs are both named {path.name}")
                 files[str(path)] = path.name
-            if exp in RAMP_FRAGMENT:
-                blobs[RAMP_FRAGMENT[exp]] = ramp_fragment(tb.captured_netlist().decode()).encode()
+            if exp in (AC, IDEAL) and tb.captured_netlist().decode().splitlines().count(SWEEP_SOURCE) != 1:
+                raise SystemExit("the bench fragment's differential source is not as expected")
         tb = benches[exp]
-        variant = bench(tb, unit)
+        variant = bench(tb, unit, original=original)
         deck, included = batch.relocate(batch.with_scalars(
             runner.compose_deck(variant, pdk, unit["point"], num_threads=1), variant.measure), pdk, files)
-        committed, mine = tb.netlist.name, fragment_of(unit, tb.netlist.name)
-        if deck.count(f'"{committed}"') != 1:
-            raise SystemExit("the composed deck no longer includes the bench fragment as expected")
-        deck = deck.replace(f'"{committed}"', f'"{mine}"')
-        included = [mine if name == committed else name for name in included]
+        mine = tb.netlist.name
+        if original and unit["variant"] == "ramp":
+            committed, mine = mine, f"{tb.netlist.stem}_ramp.spice"
+            blobs[mine] = blobs[committed].replace(SWEEP_SOURCE.encode(), ORIGINAL_RAMP.encode())
+            deck = deck.replace(f'"{committed}"', f'"{mine}"')
+            included = [mine if name == committed else name for name in included]
         meta = {"group": unit["group"], "experiment": exp, "variant": unit["variant"], "fragment": mine,
                 "point": unit["point"].as_dict(), "params": dict(unit["params"]), "scalars": list(variant.measure),
                 "deck_sha256": hashlib.sha256(deck.encode()).hexdigest(),
@@ -223,7 +232,7 @@ def timeout_of(meta: dict) -> int:
     return SWEEP_TIMEOUT_S if meta["group"] == "reset-dc" else UNIT_TIMEOUT_S
 
 
-def stage() -> None:
+def stage(ramps_only: bool = False) -> None:
     pdk = c.staging_pdk()
     models = batch.request_models(pdk)
     digest, refs = r10.calibration(models["pdk_expect"]["stamp_sha256"])
@@ -231,6 +240,8 @@ def stage() -> None:
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
     units = build(pdk, digest, refs, STAGE)
+    if ramps_only:
+        units = {uid: u for uid, u in units.items() if u["variant"] == "ramp"}
     decks = [{"id": uid, "deck": f"stage/{uid}.spice", "outputs": OUTPUTS, "timeout_s": timeout_of(meta)}
              for uid, meta in units.items()]
     request = {"backend": "batch", "models": models, "decks": decks,
@@ -292,15 +303,31 @@ def scalars(meta: dict, text: str) -> dict:
         raise ValueError("transient stopped short")
     if meta["variant"] == "ramp" and m["ramp_end"] < RAMP_US * 1e-6 - 1e-12:
         raise ValueError("ramp stopped short")
+    if "vd_before_ac" in meta["scalars"]:
+        if m["vd_before_ac"] != 0 or m["vd_final_op"] != 0:
+            raise ValueError("nonzero differential input at an operating point")
+        if abs(m["vd_min"] + 0.5) > 1e-9 or abs(m["vd_max"] - 0.5) > 1e-9:
+            raise ValueError("ramp did not span -0.5 to +0.5 V")
     return {name: m.get(name) if not c.incomplete(m, [name]) else None for name in meta["scalars"]}
 
 
 def solver_counts(streams: dict) -> dict:
     """Stepping failures and transient operating points in the solver's log (``None``: no log to read)."""
-    if any(text is None for text in streams.values()):
+    if (not isinstance(streams, dict) or set(streams) != set(c.STREAMS)
+            or not all(isinstance(text, str) for text in streams.values()) or not streams["stdout.bin"]):
         return {"stepping_failures": None, "transient_ops": None}
-    log = "".join(streams.values())
+    log = "\n".join(streams.values())
     return {"stepping_failures": log.count("stepping failed"), "transient_ops": log.count("Transient op started")}
+
+
+def verified_counts(uid: str, unit: dict, stamp: str) -> dict:
+    """Use the same receipt, output and solver stream checks at collection and replay."""
+    if issue := c.archived_execution_issue(uid, unit, stamp, OUTPUTS):
+        raise ValueError(issue)
+    counts = solver_counts(unit["execution"].get("streams"))
+    if counts["transient_ops"] is None:
+        raise ValueError("no solver log was collected, so its operating points cannot be classified")
+    return counts
 
 
 def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
@@ -308,16 +335,14 @@ def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
     data = c.verified_check_outputs(uid, meta, found, stamp, BUILD, OUTPUTS)
     check_deck(uid, meta, (STAGE / f"{uid}.spice").read_text())
     execution = c.execution_evidence(uid, found, BUILD, data, keep_streams=True)
-    counts = solver_counts(execution["streams"])
-    if counts["transient_ops"] is None:
-        raise ValueError("no solver log was collected, so its operating points cannot be classified")
+    counts = verified_counts(uid, {**meta, "execution": execution}, stamp)
     return {"measurements": scalars(meta, execution["outputs"][batch.SCALARS]), **counts, "execution": execution}
 
 
-def expected_units(stamp: str) -> tuple[str, dict, dict]:
+def expected_units(stamp: str, *, original: bool = False) -> tuple[str, dict, dict]:
     """Rebuild the plan offline, beside the source record's units. Relocation removes the local PDK path."""
     digest, refs = r10.calibration(stamp)
-    return digest, build(c.pinned_pdk(), digest, refs), c.followup_source(r10.SOURCE, stamp)[1]
+    return digest, build(c.pinned_pdk(), digest, refs, original=original), c.followup_source(r10.SOURCE, stamp)[1]
 
 
 def op_bench_irx(source: dict, meta: dict, stamp: str) -> float | None:
@@ -472,10 +497,13 @@ def method_lines(units: dict) -> list[str]:
 
 def settled_lines(record: dict) -> list[str]:
     units = record["units"]
+    comparison = ("A deck that starts from a 500 us transient run has settled if it returns the same current."
+                  if record["record_id"] == ORIGINAL_ID else
+                  "This checks the generator current. The two operating points' differential inputs are checked separately.")
     lines = ["", "## `irx` against the generator's op bench", "",
              f"The campaign's op bench measured `irx` at all 32 codes in DC at every M81 point ([`{record['source_record']}`]"
              f"({record['source_record']})). The loaded decks here read `irx` in the front end's input device at the same point and code. "
-             "A deck that starts from a 500 us transient run has settled if it returns the same current.", "",
+             + comparison, "",
              "| group | operating points | units compared | largest difference from the op bench, ppm | at |", "|---|---|---|---|---|"]
     for group in ("reset-ramp", "prov-ramp"):
         for label, keep in (("all from DC stepping", True), ("at least one from a 500 us transient run", False)):
@@ -537,8 +565,10 @@ WHAT = {"reset-dc": "committed `bias-rx-ac`, code 0", "reset-ramp": "ramp bench,
 
 
 def results(record: dict) -> str:
-    """The record's Markdown, from the record's own content alone."""
+    """Render the complete plan, including any carried units."""
     units, git, stamp = record["units"], record["git"], record["stamp_sha256"]
+    original = record["record_id"] == ORIGINAL_ID
+    source = ORIGINAL_RAMP if original else ALTER_RAMP
     passed = [u for u in units.values() if u["status"] == "pass"]
     jobs = sorted({u["execution"]["job_id"] for u in passed})
     inputs = {name: sha for u in units.values() for name, sha in u["includes"].items()}
@@ -554,12 +584,21 @@ def results(record: dict) -> str:
         "the solver's log (`rx_check.py recheck`).",
         *([f"- **Note**: {record['note']}"] if record.get("note") else []),
         f"- The provisioned codes come from [`{record['source_record']}`]({record['source_record']}) (SHA-256 `{record['source_sha256']}`).",
-        f"- The ramp bench replaces `{SWEEP}` with `{RAMP[0]}` on `{RAMP_SOURCE}` (5 mV/us) and reads the same thresholds, levels and rails. "
+        f"- The ramp bench replaces `{SWEEP}` with `{RAMP[0]}` on `{source}` (5 mV/us) and reads the same thresholds, levels and rails. "
         f"Every real-bias deck other than the committed sweep carries `{SETTLED_OPTRAN}`: where DC stepping fails, the operating point is "
         "the end of a 500 us transient run, not of ngspice's default 10 us. The last column below counts those runs from the solver's log.",
         "", "## Units and solver starts", "",
         "| group | what runs | planned | verified | every operating point from DC stepping | with a transient operating point | not verified |",
         "|---|---|---|---|---|---|---|"]
+    if not original:
+        lines.insert(2, "- The ramp is enabled only after AC. A reset restores the zero-input source before the final operating point. "
+                     "Every verified ramp measured 0 V at both operating points and spanned −0.5 to +0.5 V in transient. "
+                     "Output common mode is the mean of both outputs at the final operating point.")
+    if "carried_sha256" in record:
+        lines.insert(2, f"- This record supersedes the ramp results of [{ORIGINAL_ID}]({ORIGINAL.stem}.md). "
+                     "Transient operating points could use the old ramp's −0.5 V start during DC and AC. "
+                     f"The new JSON holds all ramp units. Sweeps and terminal units come from [{ORIGINAL.name}]({ORIGINAL.name}) "
+                     f"(SHA-256 `{record['carried_sha256']}`). Counts below combine both launches.")
     for group in GROUPS:
         mine = [u for u in units.values() if u["group"] == group]
         ok = [u for u in mine if u["status"] == "pass"]
@@ -590,12 +629,27 @@ def results(record: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def complete_record(record: dict, expected: dict) -> dict:
+    """Supply only unchanged non-ramp units from the pinned prior launch."""
+    if "carried_sha256" not in record:
+        return record
+    if record["carried_sha256"] != c.file_sha256(ORIGINAL):
+        raise ValueError("the carried fleet record has changed")
+    prior = c.read_json(ORIGINAL)
+    ramps = {uid for uid, u in expected.items() if u["variant"] == "ramp"}
+    if (prior["stamp_sha256"] != record["stamp_sha256"] or prior["pdk_variant"] != record["pdk_variant"]
+            or record["units"].keys() != ramps or prior["units"].keys() != expected.keys()):
+        raise ValueError("the carried record and new ramps do not cover the plan")
+    return {**record, "units": prior["units"] | record["units"]}
+
+
 def collect(note: str | None = None) -> int:
     found = c.read_json(BUILD / "report.json")
     units = json.loads((BUILD / "units.json").read_text())
     stamp = c.followup_stamp(BUILD / REQUEST)
     digest, expected, source = expected_units(stamp)
-    if units.keys() != expected.keys():
+    ramps_only = units.keys() == {uid for uid, u in expected.items() if u["variant"] == "ramp"}
+    if not ramps_only and units.keys() != expected.keys():
         raise SystemExit("the staged units are not this check's plan: stage again")
     for uid, meta in units.items():
         try:
@@ -610,7 +664,12 @@ def collect(note: str | None = None) -> int:
     record_id, bundle, md = c.reserve_record(git, "-rx-reset")
     record = {"record_id": record_id, "git": git, "note": note, "source_record": r10.SOURCE.name, "source_sha256": digest,
               "pdk_variant": c.PDK_VARIANT, "stamp_sha256": stamp, "units": units}
-    c.publish_record(bundle, md, results(record), record)
+    if ramps_only:
+        record["carried_sha256"] = c.file_sha256(ORIGINAL)
+    complete = complete_record(record, expected)
+    if problems := unit_issues(complete, expected, source):
+        raise SystemExit("\n".join(problems))
+    c.publish_record(bundle, md, results(complete), record)
     return 0
 
 
@@ -618,34 +677,42 @@ def recheck(path: Path) -> list[str]:
     """Problems with a committed record: its plan, its counted units' receipts, scalars and logs, and its Markdown."""
     record = json.loads(path.read_text())
     stamp = record.get("stamp_sha256")
-    digest, expected, source = expected_units(stamp)
-    units = record["units"]
-    if record.get("source_sha256") != digest or record.get("pdk_variant") != c.PDK_VARIANT or units.keys() != expected.keys():
+    digest, expected, source = expected_units(stamp, original=record.get("record_id") == ORIGINAL_ID)
+    try:
+        record = complete_record(record, expected)
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        return [str(exc)]
+    if (record.get("source_sha256") != digest or record.get("source_record") != r10.SOURCE.name
+            or record.get("pdk_variant") != c.PDK_VARIANT or record["units"].keys() != expected.keys()):
         return ["the record's plan is not this check's"]
+    problems = unit_issues(record, expected, source)
+    if not problems and results(record) != path.with_suffix(".md").read_text():
+        problems.append("the Markdown is not what the record's units give")
+    return problems
+
+
+def unit_issues(record: dict, expected: dict, source: dict) -> list[str]:
+    stamp = record["stamp_sha256"]
     problems = []
-    for uid, unit in units.items():
+    for uid, unit in record["units"].items():
         issue = None
         if any(unit.get(key) != value for key, value in expected[uid].items()):
             issue = "the recorded deck, includes or parameters are not the plan's"
         elif unit.get("status") == "pass":
-            issue = c.archived_execution_issue(uid, unit, stamp, OUTPUTS)
-            if not issue:
-                try:
-                    execution = unit["execution"]
-                    if scalars(unit, execution["outputs"][batch.SCALARS]) != unit["measurements"]:
-                        issue = "the archived scalars do not give the recorded measurements"
-                    elif any(unit[key] != value for key, value in solver_counts(execution["streams"]).items()) or unit["transient_ops"] is None:
-                        issue = "the archived solver log does not give the recorded counts"
-                    elif unit["experiment"] == AC and unit.get("irx_op_a") != op_bench_irx(source, unit, stamp):
-                        issue = "the op bench's irx is not the source record's"
-                except (ValueError, KeyError, TypeError) as exc:
-                    issue = f"{type(exc).__name__}: {exc}"
+            try:
+                counts = verified_counts(uid, unit, stamp)
+                if scalars(unit, unit["execution"]["outputs"][batch.SCALARS]) != unit["measurements"]:
+                    issue = "the archived scalars do not give the recorded measurements"
+                elif any(unit[key] != value for key, value in counts.items()):
+                    issue = "the archived solver log does not give the recorded counts"
+                elif unit["experiment"] == AC and unit.get("irx_op_a") != op_bench_irx(source, unit, stamp):
+                    issue = "the op bench's irx is not the source record's"
+            except (ValueError, KeyError, TypeError) as exc:
+                issue = str(exc)
         elif unit.get("measurements") or "execution" in unit:
             issue = "a unit that is not verified carries measurements"
         if issue:
             problems.append(f"{uid}: {issue}")
-    if not problems and results(record) != path.with_suffix(".md").read_text():
-        problems.append("the Markdown is not what the record's units give")
     return problems
 
 
@@ -785,8 +852,10 @@ def trace(uid: str) -> int:
     if work.exists():
         shutil.rmtree(work)
     work.mkdir(parents=True)
-    for name in meta["includes"]:
+    for name, digest in meta["includes"].items():
         shutil.copy(STAGE / name, work / name)
+        if c.file_sha256(work / name) != digest:
+            raise SystemExit(f"trace include {name} differs from the planned input")
     root = batch.find_pdk().path.parent
     (work / "deck.spice").write_text(deck.replace(TRACE_AFTER, TRACE_AFTER + TRACE_WRITE).replace("$PDK_ROOT", str(root)))
     version = subprocess.run(["ngspice", "--version"], capture_output=True, text=True, check=False).stdout
@@ -816,8 +885,8 @@ def trace(uid: str) -> int:
 
 if __name__ == "__main__":
     command, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
-    if command == "stage" and not args:
-        stage()
+    if command == "stage" and args in ([], ["--ramps-only"]):
+        stage(bool(args))
     elif command == "submit" and args in ([], ["--resume"]):
         sys.exit(submit(bool(args)))
     elif command == "attach" and not args:
