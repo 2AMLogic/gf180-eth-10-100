@@ -538,11 +538,11 @@ def test_substituted_samples_are_set_aside_and_the_rest_compared_with_held(tmp_p
     text = path.with_suffix(".md").read_text()
     assert f"| {FF} | 86 | 86 | 14.13 | 1 | 0 | 0.00 | 0 |" in text and f"| {FF} | 1 | 0 | 14.00 | 1 | 0 | 0.00 | 0 |" in text
     assert f"| {FF} | 1 | 1 | 1.20473 |" in text
-    assert ("- `bg`: 86 samples set aside, at 1 of 1 verified points. The logs of those sweeps count 86 transient ops. "
-            "No sweep sets aside more samples than it has transient ops at 1 of 1 points, and exactly as many at 1 of 1.") in text
+    assert ("- `bg`: 86 samples set aside, at 1 of 1 verified points, against 86 transient ops in those sweeps' logs. "
+            "A sweep has exactly as many of each at 1 of 1 points, and no more samples set aside than transient ops at 1 of 1.") in text
     # A transient op that settled substitutes a sample that stays in.
-    assert ("- `settled`: 0 samples set aside, at 0 of 1 verified points. The logs of those sweeps count 1 transient ops. "
-            "No sweep sets aside more samples than it has transient ops at 1 of 1 points, and exactly as many at 0 of 1.") in text
+    assert ("- `settled`: 0 samples set aside, at 0 of 1 verified points, against 1 transient ops in those sweeps' logs. "
+            "A sweep has exactly as many of each at 0 of 1 points, and no more samples set aside than transient ops at 1 of 1.") in text
     assert "no converged sample shows the bandgap in another state" in text
     assert "Not established: whether the bandgap has a DC state other than the one these sweeps show." in text
     assert eq_check.recheck(path) == []
@@ -563,7 +563,8 @@ def test_an_unmatched_sample_leaves_the_second_state_open(tmp_path, monkeypatch)
     assert eq_check.collect() == 0
     md, = campaign.RECORDS.glob("*.md")
     text = md.read_text()
-    assert "The logs of those sweeps count 85 transient ops. No sweep sets aside more samples than it has transient ops at 0 of 1 points" in text
+    assert ("against 85 transient ops in those sweeps' logs. A sweep has exactly as many of each at 0 of 1 points, "
+            "and no more samples set aside than transient ops at 0 of 1.") in text
     assert "no converged sample shows" not in text
     assert "Not established: whether the samples away from the operating point's vref are a solver artefact or a second bandgap operating state." in text
 

@@ -12,7 +12,7 @@ those points from a campaign record and runs each three times on the fleet:
   settled  ``bg`` with a longer transient-op window
 
 When its DC stepping fails at a sweep sample, ngspice substitutes the end of a
-transient run from zero (a transient op) and carries on. Its default window is
+short transient run (a transient op) and carries on. Its default window is
 10 us, which the bandgap's start-up outlasts, so that sample is not a DC
 solution. ``settled`` gives the window 500 us. The record counts the
 substitutions in each log, sets aside every sample whose ``vref`` is further
@@ -339,11 +339,12 @@ def converged_lines(units: dict) -> list[str]:
     tolerance = RELTOL * 1.2 + VNTOL
     lines = [
         "## Substituted samples and converged samples", "",
-        "When dynamic gmin, true gmin and source stepping all fail at a sweep sample, ngspice substitutes the end of a transient run "
-        "from zero (`Transient op`) and carries on. Its default window is 10 us. `settled` is `bg` with "
+        "When dynamic gmin, true gmin and source stepping all fail at a sweep sample, ngspice substitutes the end of a short transient "
+        "run (`Transient op`) and carries on. Its default window is 10 us (`optran 1 1 1 100n 10u 0`). `settled` is `bg` with "
         f"`{SETTLED_OPTRAN}`: only that window differs, 500 us. A sample is set aside when its vref is further from the operating "
         f"point's than ngspice's voltage test allows (reltol x |vref| + vntol, about {1e3 * tolerance:.1f} mV): it is not that "
-        "operating point's DC solution. The 10 mV classification above is kept for comparison with the earlier records. "
+        "operating point's DC solution. A transient op that has settled returns a sample within that test, which stays in. "
+        "The 10 mV classification above is kept for comparison with the earlier records. "
         "The difference from held is the largest over the samples not set aside.", ""]
     for variant in ("bg", "settled"):
         lines += [f"### `{variant}`", "",
@@ -379,10 +380,10 @@ def converged_lines(units: dict) -> list[str]:
         single = sum(len(u["converged"]["equilibria_v"]) == 1 and not u["converged"]["gap_brackets"] for u in sweeps)
         compared = [u["converged"] for u in sweeps if u["converged"].get("held_max_abs_di_a") is not None]
         lines += [
-            f"- `{variant}`: {sum(aside)} samples set aside, at {sum(map(bool, aside))} of {len(sweeps)} verified points. The logs of those "
-            f"sweeps count {sum(n or 0 for n in ops)} transient ops{'' if None not in ops else ' where both logs are available'}. "
-            f"No sweep sets aside more samples than it has transient ops at {within} of {len(sweeps)} points, and exactly as many at "
-            f"{sum(a == n for a, n in zip(aside, ops))} of {len(sweeps)}.",
+            f"- `{variant}`: {sum(aside)} samples set aside, at {sum(map(bool, aside))} of {len(sweeps)} verified points, against "
+            f"{sum(n or 0 for n in ops)} transient ops in those sweeps' logs{'' if None not in ops else ' where both logs are available'}. "
+            f"A sweep has exactly as many of each at {sum(a == n for a, n in zip(aside, ops))} of {len(sweeps)} points, and no more "
+            f"samples set aside than transient ops at {within} of {len(sweeps)}.",
             f"- `{variant}`: among the samples not set aside, exactly one crossing and no sign change across a set-aside sample "
             f"at {single} of {len(sweeps)}.",
             f"- `{variant}`: those samples have the sign of the held sweep's current at every sample at "
