@@ -254,6 +254,7 @@ def test_collect_adds_the_first_launch_and_recheck_binds_both(tmp_path, monkeypa
     first["units"][uid] = {**original[uid], "execution": {"job_id": "klt-sim-4567", "receipt": from_dc, "outputs": {sh.TABLE: moved}}}
     summary = sh.summary(saved)
     assert "It rejected 0 of 1, counted below" in summary and "Both starts verified at 1 units, 14 transients." in summary
+    assert "| Quantity | All | DC start within 10 ppm |" in summary
     assert "| Starting live current from DC against the walk's settled current (ppm) | 5 |" in summary
     assert "| Junction minimum between the starts, any drain or source (µV) | 2 |" in summary
     assert "| Peak model diode current between the starts (nA) | 3 |" in summary
@@ -296,6 +297,35 @@ def test_first_launch_archive_rechecks_and_lost_only_tighter_tolerance_units():
     # Every default-tolerance unit is there for the second launch to compare against.
     carried = sh.with_first({})
     assert len(carried) == 648 and all(unit["reltol"] == "1e-3" and "execution" in unit for unit in carried.values())
+
+
+def test_second_launch_completes_the_comparison_and_its_summary_is_generated():
+    path = campaign.RECORDS / "20270101-153748-ba509f6-shunts.json"
+    sh.recheck(path)
+    record = campaign.read_json(path)
+    assert record["first_launch"] == {"record": sh.FIRST.stem, "sha256": sh.FIRST_SHA256}
+    units = record["units"]
+    assert len(units) == 81 * 2 * 4 and all(unit["reltol"] == "1e-5" and "execution" in unit for unit in units.values())
+    rows, found = sh.comparisons(sh.with_first(units), record["stamp_sha256"])
+    # 26 release shapes over the four codes, two modes, 81 points, ten junctions each, four settings each.
+    assert len(found) == 26 * 2 * 81 * 10 and len(rows) == 26 * 2 * 81 * 4
+    assert {entry["vdd"] for entry in found if entry["verdict"] != "inside"} == {3.63}
+    missed = {entry["point"] for entry in found if entry["verdict"] == "miss"}
+    lowest = min(found, key=lambda entry: min(entry["volts"]))
+    assert len(missed) == 21 and lowest["case"] == ("ss_125c_3.63v", "100", 28, "uneven_last")
+    assert not any(entry["verdict"] != "inside" for entry in found if entry["shape"] in ("10ns", "pair_first", "uneven_first"))
+    assert not any(entry["verdict"] != "inside" for entry in found if entry["release"] == "24→0")
+    text = (campaign.RECORDS / "20270101-153748-ba509f6-shunts-summary.md").read_text()
+    assert text.endswith(sh.summary(record))
+    said = " ".join(text.split())
+    assert f"below −0.30 V at {len(missed)} of the 27 points at 3.63 V" in said
+    assert f"The lowest is −{-min(lowest['volts']):.4f} V." in said
+    peak = max(max(entry["amps"]) for entry in found)
+    below = max(max(entry["secs"]) for entry in found)
+    assert f"current is {1e9 * peak:.2f} nA and the longest time below the screen {1e9 * below:.3f} ns" in said
+    assert "| 3.63 | 432 | 432 | 1404 | 752 / 24 / 13264 |" in text and "| 3.30 | 432 | 432 | 1404 | 0 / 0 / 14040 |" in text
+    assert "Both starts verified at 469 units, 6102 transients." in text
+    assert "| Junction minimum between the starts, any drain or source (µV) | 5724 | 0.4237 |" in text
 
 
 def test_local_debug_archive_currents_durations_and_classifications():

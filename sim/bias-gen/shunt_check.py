@@ -502,21 +502,28 @@ def start_check(units: dict, stamp: str) -> list[str]:
     if not pairs:
         return [*L, "No unit verified from both starts.", ""]
 
-    def most(scale: float, *endings: str) -> str:
+    def off(dc: dict, base: float) -> float:
+        return abs(dc["pre_a"] / base - 1)
+
+    close = [pair for pair in pairs if off(pair[0], pair[2]) <= 1e-5]
+
+    def most(scale: float, *endings: str) -> list[str]:
         names = [name for name in pairs[0][0] if name.endswith(endings)]
-        return f"{scale * max(abs(dc[name] - op[name]) for dc, op, _ in pairs for name in names):.4g}"
+        return [f"{scale * max(abs(dc[name] - op[name]) for dc, op, _ in some for name in names):.4g}" if some else "—"
+                for some in (pairs, close)]
 
     split = sum((dc[f"rt{k}_v{j}b_min"] < tc.JUNCTION_V) != (op[f"rt{k}_v{j}b_min"] < tc.JUNCTION_V)
                 for dc, op, _ in pairs for k, j in JUNCTIONS)
-    L += [f"Both starts verified at {both} units, {len(pairs)} transients. Largest difference for one transient:", ""]
-    L += table(["Quantity", "Largest difference"],
+    L += [(f"Both starts verified at {both} units, {len(pairs)} transients. Largest difference for one transient, over all "
+           f"of them and over the {len(close)} whose DC start is within 10 ppm of the walk's settled current:"), ""]
+    L += table(["Quantity", "All", "DC start within 10 ppm"],
                [["Starting live current from DC against the walk's settled current (ppm)",
-                 f"{1e6 * max(abs(dc['pre_a'] / base - 1) for dc, _, base in pairs):.4g}"],
+                 *(f"{1e6 * max(off(dc, base) for dc, _, base in some):.4g}" if some else "—" for some in (pairs, close))],
                 ["Starting live current from the transient op against the walk's settled current (ppm)",
-                 f"{1e6 * max(abs(op['pre_a'] / base - 1) for _, op, base in pairs):.4g}"],
-                ["Junction minimum between the starts, any drain or source (µV)", most(1e6, "_vdb_min", "_vsb_min")],
-                ["Peak model diode current between the starts (nA)", most(1e9, "_ibd_max", "_ibs_max")],
-                ["Time below the screen between the starts (ps)", most(1e12, "b_below_s")]])
+                 *(f"{1e6 * max(off(op, base) for _, op, base in some):.4g}" if some else "—" for some in (pairs, close))],
+                ["Junction minimum between the starts, any drain or source (µV)", *most(1e6, "_vdb_min", "_vsb_min")],
+                ["Peak model diode current between the starts (nA)", *most(1e9, "_ibd_max", "_ibs_max")],
+                ["Time below the screen between the starts (ps)", *most(1e12, "b_below_s")]])
     L += [f"Junction minima on opposite sides of the screen between the two starts: {split}.", ""]
     return L
 

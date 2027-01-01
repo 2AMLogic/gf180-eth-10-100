@@ -248,6 +248,10 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   extrema and the largest differences between solver settings.
   Each transient needs the same starting current to within 1% as the
   checksum-pinned pairs walk.
+  The [second launch](bias-gen/records/20270101-153748-ba509f6-shunts.md)
+  verified all 648 tighter-tolerance units. The
+  [summary](bias-gen/records/20270101-153748-ba509f6-shunts-summary.md)
+  says what the two launches show and leave open, above the `summary` tables.
   `python3 sim/bias-gen/signed_vgd.py` prints the [signed output-sink
   screen](bias-gen/records/20270101-123635-f9dee39-signed-vgd.md) from the
   archived trim sweeps. It needs the original Git history and matching

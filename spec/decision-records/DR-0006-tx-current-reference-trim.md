@@ -109,9 +109,8 @@ The [solver sensitivity check][solver-sensitivity] changes the classification
 of 28 → 0 at `tt` / −40 °C / 3.63 V in a local 100BASE-TX replay. Tightening
 `reltol` to `1e-4` moves MNrt3 VDB from −0.30025 V to −0.29310 V. At
 `sf` / 125 °C / 3.63 V it still reaches −0.31347 V. Treat the miss as
-an open design risk. The exact set of points and transitions needs fleet
-convergence checks near the screen with tighter tolerances and smaller
-maximum timesteps.
+an open design risk. The [fleet releases][release-fleet] below give the
+points and transitions that cross the screen at four solver settings.
 
 With the fleet's default relative tolerance, a 1 ns edge on 28 → 0 misses at
 16 points and a 10 ns edge reaches −0.180 V. With 1 ps edges, the
@@ -120,9 +119,9 @@ cover bits 2 → 3 → 4 and 4 → 3 → 2 at equal spacing. A total skew of 0.5
 misses at 20 and 19 points respectively. Neither order misses at 5 or 50 ns.
 These results establish no safe skew threshold. A local debug replay at 10 ns total
 skew missed when bits 3 and 4 fell together. Grouped and uneven releases
-remain open over M81. On 31 → 0 the ripple from bit 0 to bit 4 over 10 ns
-reaches −0.267 V. The present gate resistor remains unqualified at the
-maximum supply.
+over M81 are in the [fleet releases][release-fleet]. On 31 → 0 the ripple
+from bit 0 to bit 4 over 10 ns reaches −0.267 V. The present gate resistor
+remains unqualified at the maximum supply.
 
 The [direct-release diagnostics][release-check] measure diode currents and
 duration at two points in both modes. On 28 → 0 at `sf` / 125 °C / 3.63 V,
@@ -132,9 +131,28 @@ below −0.30 V is 1.332 ns. Separating the last two edges by 0.5 ns still
 misses. Reversing either order stays inside. This rules out treating total
 skew alone as protection. Both relative tolerances and both maximum
 timesteps show the same classification. These local DC-start diagnostics
-set no safe driver timing or injection limit. Fleet convergence remains open.
-Whether the answer is an edge-rate requirement on the driver, a larger gate
-resistor or a junction-current qualification is open.
+set no safe driver timing or injection limit.
+
+The [fleet releases][release-fleet] repeat the four releases to 0 in both
+modes at all 81 points, at two relative tolerances and two maximum timesteps.
+All 1,296 units verified over two launches ([first][release-first],
+[second][release-second]). The misses at 3.63 V are not a solver artifact. 21
+of the 27 points there have a junction below −0.30 V at all four solver
+settings. The lowest is −0.3278 V, on 28 → 0 at `ss` / 125 °C with bit 2 first
+and bits 3 and 4 last. No tested release misses at 3.30 V (lowest −0.2835 V)
+or 2.97 V (−0.2433 V). Part of the walk's count was numerical. 24 → 0 stays
+inside at every point, and 25 → 0 misses only when bit 0 falls before bits 3
+and 4. One 10 ns fall of all released bits keeps at least 119.0 mV of margin
+at every point, and a 1 ns fall still misses. Releasing bits 3 and 4 before
+the low bit stays inside, with as little as 10.3 mV of margin. The opposite
+order is the worst case measured, so total skew is not a usable limit. The
+largest peak model diode current is 81.58 nA and the longest time below the
+screen 2.213 ns, both at `ss` / 125 °C / 3.63 V. No current or duration limit
+is characterized. Edges between 1 ns and 10 ns, other release sequences, other
+starting codes under skew and a real driver were not run. The gate resistor
+stays unqualified at the maximum supply. Whether the answer is an ordered or
+slowed release in the driver, a larger gate resistor or a junction-current
+qualification is open.
 The shunts are `nfet_06v0`, a departure from the device table of DR-0001 D10,
 which lists the 6 V devices for the TX output switches and the RXP/RXN inputs
 only. The thin-oxide shunts exceeded the 3.63 V screen during a mode change
@@ -440,12 +458,20 @@ reference code is simply re-measured after it.
   of margin. At the recorded solver settings, four recommits to code 0
   missed the junction screen across 25 of the 27 points at 3.63 V (lowest
   −0.3203 V, 28 to 0 at `sf` / 125 °C / 3.63 V). The [sensitivity
-  check][solver-sensitivity] leaves the exact affected set open pending
-  fleet convergence checks (R1). The [direct-release checks][release-check]
-  add local current, duration and release-order comparisons for 28 → 0.
+  check][solver-sensitivity] showed that this count depends on the solver
+  settings, and the [direct-release checks][release-check] added local
+  current, duration and release-order comparisons for 28 → 0.
+- The [fleet releases][release-fleet] repeat that count over M81 in both modes
+  at four solver settings (1,296 of 1,296 units verified). 21 of the 27 points
+  at 3.63 V have a confirmed miss on a release from 25, 26 or 28 to 0, lowest
+  −0.3278 V, with at most 81.58 nA of peak model diode current and 2.213 ns
+  below the screen. No release misses at 3.30 V or 2.97 V, and one 10 ns fall
+  of all released bits stays inside everywhere. Release order decides the
+  outcome, not total skew (R1).
 - Still open on that netlist: the DC/AC units above, reset-code RX over M81,
-  the junction-screen misses at 3.63 V, and the first permitted loaded-MDI
-  emission measured against a commit. The length of the post-commit wait is
+  a decision on the junction-screen misses at 3.63 V with a current and
+  duration limit, and the first permitted loaded-MDI emission measured
+  against a commit. The length of the post-commit wait is
   still not fixed here.
 - The row 16 return-loss bench uses the `tt` reference code (18) at every
   process corner. Results outside `tt` are diagnostic until the bench
@@ -461,4 +487,7 @@ reference code is simply re-measured after it.
 [skew-correction]: ../../sim/bias-gen/records/20270101-092425-b0ed219-transitions-corrected.md
 [solver-sensitivity]: ../../sim/bias-gen/records/20270101-092425-b0ed219-transitions-sensitivity.md
 [release-check]: ../../sim/bias-gen/records/20270101-123635-f9dee39-shunt-debug.md
+[release-fleet]: ../../sim/bias-gen/records/20270101-153748-ba509f6-shunts-summary.md
+[release-first]: ../../sim/bias-gen/records/20270101-145416-acefc9d-shunts.md
+[release-second]: ../../sim/bias-gen/records/20270101-153748-ba509f6-shunts.md
 [signed-vgd]: ../../sim/bias-gen/records/20270101-123635-f9dee39-signed-vgd.md
