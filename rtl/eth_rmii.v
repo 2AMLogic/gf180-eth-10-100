@@ -12,8 +12,8 @@
 // golden model that shares no structure with this file
 // (verification/test_rmii.py, run by verification/run_cocotb.py or `klt
 // functional-verification verification/request-rmii.json`). The issue
-// claims no spec row as met: row 5's setup, hold and output delay are
-// written down as constraints (rtl/constraints/rmii.sdc) for later STA.
+// claims no spec row as met. The digital top adds output delay cells for
+// the pin timing in rtl/constraints/rmii.sdc.
 //
 // Conventions, the same ones the golden model documents:
 //
@@ -215,9 +215,6 @@ module eth_rmii #(
   reg       tx10_push;
   reg [2:0] tx10_din;
 
-  wire tx_start = tx_en & ~tx_en_q;
-  wire tx_stop  = ~tx_en & tx_en_q;
-
   always @(posedge ref_clk) begin
     if (!rst_n) begin
       tx_en_q      <= 1'b0;
@@ -235,11 +232,16 @@ module eth_rmii #(
       tx10_din     <= 3'd0;
     end else begin
       tx_en_q    <= tx_en;
-      tx100_push <= 1'b0;
+      // A falling edge ends an open frame, dropping any dangling half.
+      tx100_push <= tx_en_q && tx_mode100 && (tx_en ? half_pending : tx100_open);
+      tx100_din  <= tx_en ? {1'b0, txd, half} : {1'b1, 4'h0};
       tx10_push  <= 1'b0;
 
-      if (tx_start) begin
-        // The di-bit of this edge is the frame's first.
+      // Use the sampled TX_EN for frame state. A low sample prepares
+      // the next edge for a first di-bit, even after just one idle cycle.
+      // Counters can run through the falling edge. Only the FIFO writes
+      // and end marker need the current TX_EN in the 4 ns input budget.
+      if (!tx_en_q) begin
         tx_mode100   <= mode100;
         skip_cnt     <= 3'd3;
         half_pending <= 1'b0;
@@ -248,10 +250,10 @@ module eth_rmii #(
         dibit_cnt    <= 6'd0;
         push1        <= 1'b0;
         if (!mode100) begin
-          tx10_push <= 1'b1;
+          tx10_push <= tx_en;
           tx10_din  <= {K_START, 1'b0};
         end
-      end else if (tx_en) begin
+      end else begin
         if (tx_mode100) begin
           if (skip_cnt != 3'd0) begin
             skip_cnt <= skip_cnt - 3'd1;
@@ -259,8 +261,6 @@ module eth_rmii #(
             half         <= txd;
             half_pending <= 1'b1;
           end else begin
-            tx100_push   <= 1'b1;
-            tx100_din    <= {1'b0, txd, half};
             half_pending <= 1'b0;
             tx100_open   <= 1'b1;
           end
@@ -269,28 +269,18 @@ module eth_rmii #(
           else                  cell_cnt <= cell_cnt + 4'd1;
           if (cell_cnt == 4'd5) begin
             if (dibit_cnt >= 6'd32) begin
-              tx10_push <= 1'b1;
+              tx10_push <= tx_en;
               tx10_din  <= {K_DATA, txd[0]};
               push1     <= 1'b1;
             end else begin
               dibit_cnt <= dibit_cnt + 6'd1;
             end
           end else if ((cell_cnt == 4'd6) && push1) begin
-            tx10_push <= 1'b1;
+            tx10_push <= tx_en;
             tx10_din  <= {K_DATA, txd[1]};
             push1     <= 1'b0;
           end
         end
-      end
-
-      if (tx_stop) begin
-        half_pending <= 1'b0;
-        push1        <= 1'b0;
-        if (tx_mode100 && tx100_open) begin
-          tx100_push <= 1'b1;
-          tx100_din  <= {1'b1, 4'h0};
-        end
-        tx100_open <= 1'b0;
       end
     end
   end
@@ -548,8 +538,17 @@ module eth_rmii #(
   reg [2:0] t10_wait;
   reg [6:0] t10_pre;
 
-  wire t10_start = !tx10_empty && (tx10_head[2:1] == K_START);
-  wire t10_bit   = !tx10_empty && (tx10_head[2:1] == K_DATA);
+  // Register head and availability together to break the read pointer ->
+  // RAM -> pop -> pointer path. An arrival is visible one ten_clk later.
+  // Only pre_cell can pop, so the new head settles before the next decision.
+  reg [2:0] t10_head_q;
+  reg       t10_empty_q;
+  always @(posedge ten_clk) begin
+    t10_head_q  <= tx10_head;
+    t10_empty_q <= !rst_n || tx10_empty;
+  end
+  wire t10_start = !t10_empty_q && (t10_head_q[2:1] == K_START);
+  wire t10_bit   = !t10_empty_q && (t10_head_q[2:1] == K_DATA);
 
   always @(posedge ten_clk) begin
     if (!rst_n) begin
@@ -589,7 +588,7 @@ module eth_rmii #(
               // The edge that ends the preamble's last cell is the first
               // data cell's start and samples tx_bit.
               if (t10_bit) begin
-                tx_bit    <= tx10_head[0];
+                tx_bit    <= t10_head_q[0];
                 t10_state <= T10_DATA;
               end else begin
                 tx_bit_valid <= 1'b0;
@@ -599,7 +598,7 @@ module eth_rmii #(
           end
           default: begin  // T10_DATA
             if (t10_bit) begin
-              tx_bit <= tx10_head[0];
+              tx_bit <= t10_head_q[0];
             end else begin
               // The frame ran dry one cell after its last bit.
               tx_bit_valid <= 1'b0;
@@ -612,7 +611,7 @@ module eth_rmii #(
   end
 
   // One entry leaves the FIFO per pre-cell edge that takes one.
-  assign tx10_pop = pre_cell && !tx10_empty && (
+  assign tx10_pop = pre_cell && !t10_empty_q && (
       (t10_state == T10_IDLE)
       || ((t10_state == T10_PRE) && (t10_pre == 7'd1) && t10_bit)
       || ((t10_state == T10_DATA) && t10_bit));

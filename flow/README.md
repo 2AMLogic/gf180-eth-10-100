@@ -70,10 +70,15 @@ a routed layout to check.
   script gets no delay target from `clock_period_ns`.
   `constraints.abc_constr` models a module input with `inv_1` and an
   output with 13.43 fF. The library exclusions reserve clock cells for clock
-  networks, exclude delay cells, and select stronger equivalents for the
+  networks, keep delay cells out of ABC mapping and select stronger equivalents for the
   weakest data buffer, two-input NOR and flip-flop. The flip-flop choice
   requires the dfflibmap exclusion fix in klayout-tools #12003. The
   synthesis response reports the cells actually excluded and mapped.
+  The request defines `GF180_RMII_OUTPUT_DELAY` (#207) so the digital top
+  instantiates one `dlyd_4` after each rising-edge receive register
+  (`rxd[1:0]`, `crs_dv`, `rx_er`). These four explicit cells supply the
+  minimum pin delay even without an external load. The PDK-free RTL benches
+  use the equivalent non-inverting connections without timing delays.
 - `request-sta-{ref-clk,line-clk,ten-clk,mdc}.json` — `klt sta` of that
   netlist at `ss_125C_3v00`, one request per clock: each declares its one
   clock, so the registers of the other domains are simply unclocked there
