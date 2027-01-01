@@ -31,6 +31,7 @@ first + and − lobes at the spec section 2.4 sample points, the NLP lobe at
   python3 sim/bias-gen/commit_tx_check.py local <unit-id>
   python3 sim/bias-gen/commit_tx_check.py collect
   python3 sim/bias-gen/commit_tx_check.py recheck <record.json>
+  python3 sim/bias-gen/commit_tx_check.py restate
 
 ``local`` runs one staged unit on this host (a debug point, never a grid).
 ``collect`` counts a unit only on the worker's receipt of the staged deck,
@@ -38,7 +39,8 @@ requires the pre-commit current to agree within 1 % with the pairs walk at
 the same code, and keeps the receipt and the scalars' text. A unit whose deck
 and includes are byte for byte those of the checksum-pinned first record
 (:data:`CARRIED`) is not run again: ``stage`` leaves it out of the request and
-``collect`` carries its archived execution forward, re-read here. ``recheck``
+``collect`` carries its archived execution forward, re-read here. ``restate``
+files a corrected report of that first record from its archive alone. ``recheck``
 rebuilds the plan, repeats the receipt match and reproduces the Markdown.
 """
 
@@ -706,6 +708,76 @@ def recheck(path: Path) -> None:
     print(f"{path}: plan, counted executions and report rechecked")
 
 
+# ---------------------------------------------------------------------------
+# the first record, restated
+# ---------------------------------------------------------------------------
+
+def first_record_readings(stamp: str) -> dict[str, dict]:
+    """The first record's measurements, read again from its receipted outputs."""
+    out = {}
+    for uid, u in carried_record()["units"].items():
+        if issue := c.archived_execution_issue(uid, u, stamp, OUTPUTS):
+            raise ValueError(issue)
+        m = runner.parse_measurements(u["execution"]["outputs"][batch.SCALARS])
+        if any(m.get(k) != v for k, v in u["measurements"].items()):
+            raise ValueError(f"{uid} does not re-read")
+        out[uid] = {**u, "measurements": m}
+    return out
+
+
+def restated(git: dict) -> str:
+    """The corrected report of the first record. Its decks are not run again and its archive is not changed."""
+    units = first_record_readings(carried_record()["stamp_sha256"])
+    L = ["# First transmission after the reference-code commit, restated (#155)", "",
+         f"- **Corrects** [{CARRIED.stem}]({CARRIED.with_suffix('.md').name}); reads its archive (SHA-256 `{CARRIED_SHA256}`) "
+         f"and runs nothing. {len(units)} of {len(units)} receipts and outputs re-read.",
+         f"- Git commit `{git['commit'][:12]}`{' (dirty)' if git.get('dirty') else ''}. That archive was collected from a dirty tree at "
+         f"`{carried_record()['git']['commit'][:12]}`.",
+         f"- **Fleet jobs**: {', '.join(sorted({u['execution']['job_id'] for u in units.values()}))}.",
+         "- Schematic evidence. No spec row scored.", "", "## What was wrong", "",
+         "- **The 100BASE-TX lobes were not read at the spec section 2.4 point.** That point is 20 ns (2.5 UI) after the entering "
+         "edge's 50 % crossing. The samples were at fixed times from the scheduled edge, 24 ns for the first − lobe and 20 ns for "
+         "the first +, late + and late − lobes, and the line follows its schedule by about 5 ns. The first + lobe was therefore read about "
+         "15 ns into its hold, in its second UI, and the first − lobe about 19 ns into its hold. The archive does not hold the 50 % crossings.",
+         "- **Nothing bounds the difference.** The record said the plateau extrema do. They hold only the largest magnitude; the "
+         "tight margin at 250 ns is on the low side.",
+         "- **One timing column was mislabelled.** \"First + lobe against its late value\" held the worse of both polarities. "
+         "The table below separates them. The 100BASE-TX − figures also compare a sample 24 ns after its scheduled edge with one at 20 ns.", "",
+         "## Lobes as read", "",
+         "| Transition | Mode | Wait (ns) | Units | First + lobe (V) | First − lobe (V) | Least + margin (mV) | Least − margin (mV) | "
+         "First + against late +, worst | First − against late −, worst |", "|" + "---|" * 10]
+    for kind in KINDS:
+        for mode in MODES:
+            for wait in WAITS_NS:
+                ok = good(units, kind, mode, wait)
+                col = {p: [u["measurements"][f"first_{p}"] for u in ok.values()] for p in "pn"}
+                margin = {p: 1e3 * min(u["grade"]["lobes"][f"first_{p}"]["margin"] for u in ok.values()) for p in "pn"}
+                drift = {p: 100 * max(abs(u["measurements"][f"first_{p}_error"]) for u in ok.values()) for p in "pn"}
+                L.append(f"| {kind} | {MODES[mode]} | {wait:g} | {len(ok)} | {min(col['p']):.4f} to {max(col['p']):.4f} | "
+                         f"{min(col['n']):.4f} to {max(col['n']):.4f} | {margin['p']:.1f} | {margin['n']:.1f} | {drift['p']:.3f} % | {drift['n']:.3f} % |")
+    ready = {w: sum(u["grade"]["ready"] for u in units.values() if u["wait_ns"] == w) for w in WAITS_NS}
+    each = len(units) // len(WAITS_NS)
+    L += ["", "## What stands", "",
+          "- Inhibition, the reference's readiness at enable, the emission times and every 10BASE-TX reading do not use the MLT-3 samples. "
+          f"Ready at enable: {', '.join(f'{ready[w]} of {each} at {w:g} ns' for w in WAITS_NS)}.",
+          "- As read, every first lobe lies inside its row 9 or row 14 window at all three waits. 500 ns remains the smallest wait run at "
+          "which all 81 points of both transitions and modes pass inhibition, readiness and the lobe windows as read.", "",
+          "## Left open on #155", "",
+          "- The 100BASE-TX lobes at the section 2.4 point, at all 81 points. At 250 ns the least − margin as read is under 1 mV, so that "
+          "window result depends on a few ns of sample timing and supports no claim at the section 2.4 point. `commit_tx_check.py` now times each run's entering edge "
+          "and samples 20 ns after it; its fleet run is not in this record.",
+          "- Every other limit the first record lists.", ""]
+    return "\n".join(L)
+
+
+def restate() -> int:
+    git = report.git_provenance(c.REPO)
+    text = restated(git)
+    rid, bundle, path = c.reserve_record(git, "-commit-tx-restated")
+    c.publish_record(bundle, path, text, {"record_id": rid, "git": git, "corrects": CARRIED.name, "corrects_sha256": CARRIED_SHA256})
+    return 0
+
+
 if __name__ == "__main__":
     command, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
     if command == "stage" and not args:
@@ -716,6 +788,8 @@ if __name__ == "__main__":
         sys.exit(batch.run_local(BUILD / REQUEST, args[0], cwd=c.REPO, drop_pdk_match=True))
     elif command == "collect" and not args:
         sys.exit(collect())
+    elif command == "restate" and not args:
+        sys.exit(restate())
     elif command == "recheck" and len(args) == 1:
         recheck(Path(args[0]))
     else:
