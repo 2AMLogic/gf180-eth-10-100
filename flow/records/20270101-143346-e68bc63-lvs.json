@@ -1,0 +1,1203 @@
+{
+  "schema_version": 3,
+  "engine": "klayout",
+  "layout": {
+    "path": null,
+    "scope": "external"
+  },
+  "def_net_names": true,
+  "def_pins": ".klt/place-and-route/eth_10_100_top.def",
+  "abstract_cells": [
+    "gf180mcu_fd_sc_mcu9t5v0__*"
+  ],
+  "abstracted_cells": [
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__and2_1",
+      "instance_count": 425,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__and2_2",
+      "instance_count": 23,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__and2_4",
+      "instance_count": 5,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__and3_1",
+      "instance_count": 47,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__and3_2",
+      "instance_count": 12,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__and3_4",
+      "instance_count": 1,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__and4_1",
+      "instance_count": 10,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__and4_2",
+      "instance_count": 1,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__aoi211_1",
+      "instance_count": 26,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__aoi211_2",
+      "instance_count": 1,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__aoi21_1",
+      "instance_count": 605,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__aoi21_2",
+      "instance_count": 57,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__aoi21_4",
+      "instance_count": 2,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__aoi221_1",
+      "instance_count": 12,
+      "pin_count": 8,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__aoi221_2",
+      "instance_count": 1,
+      "pin_count": 8,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__aoi221_4",
+      "instance_count": 1,
+      "pin_count": 8,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__aoi22_1",
+      "instance_count": 68,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__aoi22_4",
+      "instance_count": 2,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__buf_2",
+      "instance_count": 126,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__buf_4",
+      "instance_count": 167,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__buf_8",
+      "instance_count": 19,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__clkinv_1",
+      "instance_count": 28,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__clkinv_12",
+      "instance_count": 1,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__clkinv_2",
+      "instance_count": 27,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__clkinv_20",
+      "instance_count": 1,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__clkinv_3",
+      "instance_count": 26,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__dffnrnq_1",
+      "instance_count": 23,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__dffq_2",
+      "instance_count": 1463,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__dffrnq_1",
+      "instance_count": 276,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__dffsnq_1",
+      "instance_count": 14,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__dlyc_1",
+      "instance_count": 4,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__endcap",
+      "instance_count": 404,
+      "pin_count": 2,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__fill_1",
+      "instance_count": 6440,
+      "pin_count": 2,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__fill_16",
+      "instance_count": 4807,
+      "pin_count": 2,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__fill_2",
+      "instance_count": 8314,
+      "pin_count": 2,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__fill_32",
+      "instance_count": 2282,
+      "pin_count": 2,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__fill_4",
+      "instance_count": 5601,
+      "pin_count": 2,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__fill_8",
+      "instance_count": 4540,
+      "pin_count": 2,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__filltie",
+      "instance_count": 7140,
+      "pin_count": 2,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__inv_1",
+      "instance_count": 1254,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__inv_2",
+      "instance_count": 60,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__inv_3",
+      "instance_count": 18,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__inv_4",
+      "instance_count": 23,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__inv_8",
+      "instance_count": 3,
+      "pin_count": 4,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__mux2_1",
+      "instance_count": 327,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__mux2_2",
+      "instance_count": 44,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_1",
+      "instance_count": 3059,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_2",
+      "instance_count": 228,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nand2_4",
+      "instance_count": 44,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nand3_1",
+      "instance_count": 644,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nand3_2",
+      "instance_count": 111,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nand3_4",
+      "instance_count": 21,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nand4_1",
+      "instance_count": 179,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nand4_2",
+      "instance_count": 2,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nand4_4",
+      "instance_count": 1,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nor2_2",
+      "instance_count": 484,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nor2_4",
+      "instance_count": 28,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nor3_1",
+      "instance_count": 276,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nor3_2",
+      "instance_count": 40,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nor3_4",
+      "instance_count": 8,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nor4_1",
+      "instance_count": 29,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__nor4_2",
+      "instance_count": 3,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__oai211_1",
+      "instance_count": 58,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__oai21_1",
+      "instance_count": 399,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__oai21_2",
+      "instance_count": 18,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__oai21_4",
+      "instance_count": 3,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__oai221_1",
+      "instance_count": 9,
+      "pin_count": 8,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__oai22_1",
+      "instance_count": 47,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__oai22_2",
+      "instance_count": 1,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__oai31_1",
+      "instance_count": 13,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__oai32_1",
+      "instance_count": 5,
+      "pin_count": 8,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__or2_1",
+      "instance_count": 103,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__or2_2",
+      "instance_count": 9,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__or2_4",
+      "instance_count": 2,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__or4_1",
+      "instance_count": 2,
+      "pin_count": 7,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__tiel",
+      "instance_count": 64,
+      "pin_count": 3,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__xnor2_1",
+      "instance_count": 1,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__xor2_1",
+      "instance_count": 3,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__xor2_2",
+      "instance_count": 1,
+      "pin_count": 5,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    },
+    {
+      "cell": "gf180mcu_fd_sc_mcu9t5v0__xor3_1",
+      "instance_count": 1,
+      "pin_count": 6,
+      "resolution_source": "in_cell_labels",
+      "lef_path": null
+    }
+  ],
+  "reference": {
+    "path": null,
+    "scope": "external"
+  },
+  "top": "eth_10_100_top",
+  "reference_top": "ETH_10_100_TOP",
+  "reference_conversion": {
+    "form": "gate-level-verilog",
+    "library": "gf180mcu_fd_sc_mcu9t5v0",
+    "pdk": "gf180mcuD",
+    "pdk_root": null,
+    "pin_order_files": null
+  },
+  "parameter_tolerance": null,
+  "options": {
+    "combine_devices": false,
+    "combine_devices_per_circuit": null,
+    "combine_devices_max_attempts": 25,
+    "flatten_layout": false,
+    "flatten_reference": false,
+    "netgen_setup": null,
+    "parameter_tolerance": null,
+    "compare_parameters": null,
+    "power_connectivity": {
+      "expected_nets": {
+        "VDD": "VDD",
+        "VSS": "VSS"
+      }
+    },
+    "anchor_top_level_pins": null,
+    "strict_top_level_pin_count": false,
+    "compare_mos_flavour": false,
+    "ignore_mos_bulk": false,
+    "supply_nets": [
+      "GND",
+      "VCC",
+      "VDD",
+      "VGND",
+      "VPWR",
+      "VSS"
+    ],
+    "finfet_bulk": null,
+    "normalize_stacks": false
+  },
+  "hints_applied": null,
+  "constant_nets_applied": null,
+  "status": "match",
+  "power_connectivity": {
+    "status": "match",
+    "reason": null,
+    "power_pins": [
+      "VDD",
+      "VSS"
+    ],
+    "power_pins_derivation": {
+      "rule": "declared-by-every-instantiated-master",
+      "masters": [
+        "GF180MCU_FD_SC_MCU9T5V0__AND2_1",
+        "GF180MCU_FD_SC_MCU9T5V0__AND2_2",
+        "GF180MCU_FD_SC_MCU9T5V0__AND2_4",
+        "GF180MCU_FD_SC_MCU9T5V0__AND3_1",
+        "GF180MCU_FD_SC_MCU9T5V0__AND3_2",
+        "GF180MCU_FD_SC_MCU9T5V0__AND3_4",
+        "GF180MCU_FD_SC_MCU9T5V0__AND4_1",
+        "GF180MCU_FD_SC_MCU9T5V0__AND4_2",
+        "GF180MCU_FD_SC_MCU9T5V0__AOI211_1",
+        "GF180MCU_FD_SC_MCU9T5V0__AOI211_2",
+        "GF180MCU_FD_SC_MCU9T5V0__AOI21_1",
+        "GF180MCU_FD_SC_MCU9T5V0__AOI21_2",
+        "GF180MCU_FD_SC_MCU9T5V0__AOI21_4",
+        "GF180MCU_FD_SC_MCU9T5V0__AOI221_1",
+        "GF180MCU_FD_SC_MCU9T5V0__AOI221_2",
+        "GF180MCU_FD_SC_MCU9T5V0__AOI221_4",
+        "GF180MCU_FD_SC_MCU9T5V0__AOI22_1",
+        "GF180MCU_FD_SC_MCU9T5V0__AOI22_4",
+        "GF180MCU_FD_SC_MCU9T5V0__BUF_2",
+        "GF180MCU_FD_SC_MCU9T5V0__BUF_4",
+        "GF180MCU_FD_SC_MCU9T5V0__BUF_8",
+        "GF180MCU_FD_SC_MCU9T5V0__CLKINV_1",
+        "GF180MCU_FD_SC_MCU9T5V0__CLKINV_12",
+        "GF180MCU_FD_SC_MCU9T5V0__CLKINV_2",
+        "GF180MCU_FD_SC_MCU9T5V0__CLKINV_20",
+        "GF180MCU_FD_SC_MCU9T5V0__CLKINV_3",
+        "GF180MCU_FD_SC_MCU9T5V0__DFFNRNQ_1",
+        "GF180MCU_FD_SC_MCU9T5V0__DFFQ_2",
+        "GF180MCU_FD_SC_MCU9T5V0__DFFRNQ_1",
+        "GF180MCU_FD_SC_MCU9T5V0__DFFSNQ_1",
+        "GF180MCU_FD_SC_MCU9T5V0__DLYC_1",
+        "GF180MCU_FD_SC_MCU9T5V0__INV_1",
+        "GF180MCU_FD_SC_MCU9T5V0__INV_2",
+        "GF180MCU_FD_SC_MCU9T5V0__INV_3",
+        "GF180MCU_FD_SC_MCU9T5V0__INV_4",
+        "GF180MCU_FD_SC_MCU9T5V0__INV_8",
+        "GF180MCU_FD_SC_MCU9T5V0__MUX2_1",
+        "GF180MCU_FD_SC_MCU9T5V0__MUX2_2",
+        "GF180MCU_FD_SC_MCU9T5V0__NAND2_1",
+        "GF180MCU_FD_SC_MCU9T5V0__NAND2_2",
+        "GF180MCU_FD_SC_MCU9T5V0__NAND2_4",
+        "GF180MCU_FD_SC_MCU9T5V0__NAND3_1",
+        "GF180MCU_FD_SC_MCU9T5V0__NAND3_2",
+        "GF180MCU_FD_SC_MCU9T5V0__NAND3_4",
+        "GF180MCU_FD_SC_MCU9T5V0__NAND4_1",
+        "GF180MCU_FD_SC_MCU9T5V0__NAND4_2",
+        "GF180MCU_FD_SC_MCU9T5V0__NAND4_4",
+        "GF180MCU_FD_SC_MCU9T5V0__NOR2_2",
+        "GF180MCU_FD_SC_MCU9T5V0__NOR2_4",
+        "GF180MCU_FD_SC_MCU9T5V0__NOR3_1",
+        "GF180MCU_FD_SC_MCU9T5V0__NOR3_2",
+        "GF180MCU_FD_SC_MCU9T5V0__NOR3_4",
+        "GF180MCU_FD_SC_MCU9T5V0__NOR4_1",
+        "GF180MCU_FD_SC_MCU9T5V0__NOR4_2",
+        "GF180MCU_FD_SC_MCU9T5V0__OAI211_1",
+        "GF180MCU_FD_SC_MCU9T5V0__OAI21_1",
+        "GF180MCU_FD_SC_MCU9T5V0__OAI21_2",
+        "GF180MCU_FD_SC_MCU9T5V0__OAI21_4",
+        "GF180MCU_FD_SC_MCU9T5V0__OAI221_1",
+        "GF180MCU_FD_SC_MCU9T5V0__OAI22_1",
+        "GF180MCU_FD_SC_MCU9T5V0__OAI22_2",
+        "GF180MCU_FD_SC_MCU9T5V0__OAI31_1",
+        "GF180MCU_FD_SC_MCU9T5V0__OAI32_1",
+        "GF180MCU_FD_SC_MCU9T5V0__OR2_1",
+        "GF180MCU_FD_SC_MCU9T5V0__OR2_2",
+        "GF180MCU_FD_SC_MCU9T5V0__OR2_4",
+        "GF180MCU_FD_SC_MCU9T5V0__OR4_1",
+        "GF180MCU_FD_SC_MCU9T5V0__TIEL",
+        "GF180MCU_FD_SC_MCU9T5V0__XNOR2_1",
+        "GF180MCU_FD_SC_MCU9T5V0__XOR2_1",
+        "GF180MCU_FD_SC_MCU9T5V0__XOR2_2",
+        "GF180MCU_FD_SC_MCU9T5V0__XOR3_1"
+      ],
+      "master_count": 72,
+      "corroborated": true,
+      "reason": null
+    },
+    "instance_count": 50627,
+    "expected_nets": {
+      "VDD": "VDD",
+      "VSS": "VSS"
+    },
+    "unchecked_expected_pins": [],
+    "excluded_pins": [],
+    "well_pin_method": null,
+    "findings": [],
+    "finding_count": 0,
+    "substrate_pin_method": null
+  },
+  "body_verification": {
+    "status": "unchecked",
+    "reason": "no MOS device was eligible for the body check: the layout's selected top circuit and the subcircuits it instantiates hold no 'nfet' or 'pfet' device, under either the deck's generic class names or their compare_mos_flavour-suffixed variants (e.g. 'nfet__<flavour>'), so there was no body terminal to inspect and this run verified nothing about the device bodies",
+    "device_classes": [],
+    "device_count": 0,
+    "inspected_count": 0,
+    "findings": [],
+    "finding_count": 0
+  },
+  "top_level_pin_anchoring": {
+    "enabled": true,
+    "anchored_pin_count": 50
+  },
+  "device_parameter_coverage": [],
+  "mismatches_omitted": false,
+  "mismatch_count": 13,
+  "error_count": 0,
+  "category_counts": {
+    "topology": 3,
+    "topology.power_only_pruned": 1,
+    "topology.reference_port_alias_joined": 8,
+    "topology.top_level_pins_anchored": 1
+  },
+  "category_error_counts": {},
+  "counts": {
+    "nets": {
+      "layout": 11132,
+      "reference": 11044,
+      "matched": 11458
+    },
+    "devices": {
+      "layout": 0,
+      "reference": 0,
+      "matched": 0
+    },
+    "pins": {
+      "layout": 60,
+      "reference": 58,
+      "matched": 472
+    }
+  },
+  "pin_set_difference": {
+    "deck_synthesized_layout_pins": [],
+    "layout_only_pins": [
+      "VDD",
+      "VSS"
+    ],
+    "layout_only_pins_count": 2,
+    "layout_only_pins_truncated": false,
+    "reference_only_pins": [],
+    "reference_only_pins_count": 0,
+    "reference_only_pins_truncated": false
+  },
+  "ignored_layers": [
+    {
+      "layer": 0,
+      "datatype": 0,
+      "shapes": 81
+    },
+    {
+      "layer": 21,
+      "datatype": 10,
+      "shapes": 78
+    },
+    {
+      "layer": 63,
+      "datatype": 63,
+      "shapes": 320
+    },
+    {
+      "layer": 204,
+      "datatype": 10,
+      "shapes": 78
+    }
+  ],
+  "warnings": [],
+  "device_classes": [
+    "nfet",
+    "pfet",
+    "bjt",
+    "cap_mim_2f0_m4m5_noshield",
+    "cap_nmos_03v3",
+    "cap_nmos_03v3_dn",
+    "cap_pmos_03v3",
+    "cap_pmos_03v3_dn",
+    "cap_nmos_06v0",
+    "cap_nmos_06v0_dn",
+    "cap_pmos_06v0",
+    "cap_pmos_06v0_dn",
+    "cap_nmos_03v3_b",
+    "cap_pmos_03v3_b",
+    "cap_nmos_06v0_b",
+    "cap_pmos_06v0_b",
+    "resistor",
+    "diode_nd2ps_06v0",
+    "diode_pd2nw_06v0",
+    "diode_nd2ps_03v3",
+    "diode_pd2nw_03v3",
+    "sc_diode",
+    "inductor",
+    "inductor3"
+  ],
+  "environment": {
+    "engine": "klayout",
+    "engine_version": "0.30.14",
+    "netgen_binary": null,
+    "layout_sha256": "ae6ec3c4d3697e43e3aae3484e791a79df92932d183b2bf46cdf444c842eaa93",
+    "reference_sha256": "0d64bf0f7a9ea1cc21ca92aba7b5578500431e0684e1ebbf5cc6cfacfc69c459",
+    "extracted_netlist": {
+      "path": "flow/.klt/lvs/eth_10_100_top.spice",
+      "scope": "repo"
+    }
+  },
+  "provenance": {
+    "klt_version": "0.10.19.dev89+g06bb4cc12fd0",
+    "klt_git_commit": "06bb4cc12fd01971cc89b779c90e9310501f7488",
+    "klt_reinstall_spec": "klayout-tools @ git+https://github.com/2AMLogic/klayout-tools@06bb4cc12fd01971cc89b779c90e9310501f7488",
+    "klayout_version": "0.30.14",
+    "pdk": {
+      "name": "gf180mcuD",
+      "source": "search root: ~/.ciel",
+      "version": "open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+      "ambiguous_sources": [
+        "search root: ~/.volare"
+      ],
+      "install": {
+        "sha256": "307fa030469edc6d1f7b3b8fa42d10dc41d19525bad49cb26a8572bf45fa4918",
+        "version": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+        "via": "artifact-broker",
+        "synced": "2026-11-23T06:49:35Z"
+      },
+      "store_layout": "manager_family"
+    },
+    "deck": {
+      "name": "gf180mcu",
+      "content_hash": "sha256:01aea04ae9e055addf96fdc0a5f8caa67120381c9cb60773048829b1a4ebded2",
+      "released": false,
+      "options": {
+        "metal_top": "9K",
+        "mim_cap": "cap_mim_2f0_m4m5_noshield",
+        "poly_res": "1k"
+      },
+      "options_explicit": {
+        "metal_top": false,
+        "mim_cap": false,
+        "poly_res": false
+      },
+      "options_hash": "sha256:6a7dc7660a470994263c5ca8ace6d8ac8c605d77e6876a9c5490949de6e7cb05"
+    },
+    "input": {
+      "content_hash": "sha256:ae6ec3c4d3697e43e3aae3484e791a79df92932d183b2bf46cdf444c842eaa93",
+      "role": "layout"
+    },
+    "klayout_version_mismatch": false,
+    "pin_order_sources": [
+      {
+        "library": "gf180mcu_fd_sc_mcu9t5v0",
+        "path": "$PDK_ROOT/ciel/gf180mcu/versions/f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu9t5v0/spice/gf180mcu_fd_sc_mcu9t5v0.spice",
+        "cells": 229,
+        "sha256": "415d693a8eb35efd744495484c162b8926e7f72c1d4995d7ce16952c8a58d658"
+      }
+    ]
+  },
+  "mismatches": [
+    {
+      "category": "topology",
+      "severity": "warning",
+      "description": "device class has no counterpart on the other side, but no devices of this class were extracted either -- not a real topology mismatch: 'bjt'",
+      "side": "layout",
+      "net": null,
+      "device": {
+        "layout": null,
+        "reference": null,
+        "class": "bjt"
+      },
+      "property": null,
+      "details": null,
+      "circuit": null,
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology",
+      "severity": "warning",
+      "description": "device class has no counterpart on the other side, but no devices of this class were extracted either -- not a real topology mismatch: 'nfet'",
+      "side": "layout",
+      "net": null,
+      "device": {
+        "layout": null,
+        "reference": null,
+        "class": "nfet"
+      },
+      "property": null,
+      "details": null,
+      "circuit": null,
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology",
+      "severity": "warning",
+      "description": "device class has no counterpart on the other side, but no devices of this class were extracted either -- not a real topology mismatch: 'pfet'",
+      "side": "layout",
+      "net": null,
+      "device": {
+        "layout": null,
+        "reference": null,
+        "class": "pfet"
+      },
+      "property": null,
+      "details": null,
+      "circuit": null,
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology.power_only_pruned",
+      "severity": "warning",
+      "description": "removed layout-side circuit(s) whose every declared pin is a power/ground pin of the reference library (a pin the library declares but the gate-level-Verilog reference never carries), and every instance of them, before comparing -- 8 circuit(s): gf180mcu_fd_sc_mcu9t5v0__endcap, gf180mcu_fd_sc_mcu9t5v0__fill_1, gf180mcu_fd_sc_mcu9t5v0__fill_16, gf180mcu_fd_sc_mcu9t5v0__fill_2, gf180mcu_fd_sc_mcu9t5v0__fill_32, gf180mcu_fd_sc_mcu9t5v0__fill_4, gf180mcu_fd_sc_mcu9t5v0__fill_8, gf180mcu_fd_sc_mcu9t5v0__filltie (see docs/cli/lvs.md, \"topology.power_only_pruned\")",
+      "side": "layout",
+      "net": null,
+      "device": null,
+      "property": null,
+      "details": null,
+      "circuit": null,
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology.reference_port_alias_joined",
+      "severity": "warning",
+      "description": "reference circuit 'eth_10_100_top' declared port(s) full_duplex via a plain 'assign <port> = ...;' alias (request.reference.form: \"gate-level-verilog\") -- joined onto the same net as 'an_full_duplex' before comparing, matching a layout with a single physical net for these names, instead of reporting them as unmatched (see docs/cli/lvs.md, \"topology.reference_port_alias_joined\")",
+      "side": "reference",
+      "net": null,
+      "device": null,
+      "property": null,
+      "details": {
+        "canonical_net": "an_full_duplex",
+        "aliased_ports": [
+          "full_duplex"
+        ]
+      },
+      "circuit": {
+        "layout": null,
+        "reference": "eth_10_100_top"
+      },
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology.reference_port_alias_joined",
+      "severity": "warning",
+      "description": "reference circuit 'eth_10_100_top' declared port(s) speed_100 via a plain 'assign <port> = ...;' alias (request.reference.form: \"gate-level-verilog\") -- joined onto the same net as 'mode100' before comparing, matching a layout with a single physical net for these names, instead of reporting them as unmatched (see docs/cli/lvs.md, \"topology.reference_port_alias_joined\")",
+      "side": "reference",
+      "net": null,
+      "device": null,
+      "property": null,
+      "details": {
+        "canonical_net": "mode100",
+        "aliased_ports": [
+          "speed_100"
+        ]
+      },
+      "circuit": {
+        "layout": null,
+        "reference": "eth_10_100_top"
+      },
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology.reference_port_alias_joined",
+      "severity": "warning",
+      "description": "reference circuit 'eth_10_100_top' declared port(s) tx_100_en via a plain 'assign <port> = ...;' alias (request.reference.form: \"gate-level-verilog\") -- joined onto the same net as 'tx_100_en_r' before comparing, matching a layout with a single physical net for these names, instead of reporting them as unmatched (see docs/cli/lvs.md, \"topology.reference_port_alias_joined\")",
+      "side": "reference",
+      "net": null,
+      "device": null,
+      "property": null,
+      "details": {
+        "canonical_net": "tx_100_en_r",
+        "aliased_ports": [
+          "tx_100_en"
+        ]
+      },
+      "circuit": {
+        "layout": null,
+        "reference": "eth_10_100_top"
+      },
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology.reference_port_alias_joined",
+      "severity": "warning",
+      "description": "reference circuit 'eth_10_100_top' declared port(s) tx_100_level[0] via a plain 'assign <port> = ...;' alias (request.reference.form: \"gate-level-verilog\") -- joined onto the same net as 'tx_100_level_r[0]' before comparing, matching a layout with a single physical net for these names, instead of reporting them as unmatched (see docs/cli/lvs.md, \"topology.reference_port_alias_joined\")",
+      "side": "reference",
+      "net": null,
+      "device": null,
+      "property": null,
+      "details": {
+        "canonical_net": "tx_100_level_r[0]",
+        "aliased_ports": [
+          "tx_100_level[0]"
+        ]
+      },
+      "circuit": {
+        "layout": null,
+        "reference": "eth_10_100_top"
+      },
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology.reference_port_alias_joined",
+      "severity": "warning",
+      "description": "reference circuit 'eth_10_100_top' declared port(s) tx_100_level[1] via a plain 'assign <port> = ...;' alias (request.reference.form: \"gate-level-verilog\") -- joined onto the same net as 'tx_100_level_r[1]' before comparing, matching a layout with a single physical net for these names, instead of reporting them as unmatched (see docs/cli/lvs.md, \"topology.reference_port_alias_joined\")",
+      "side": "reference",
+      "net": null,
+      "device": null,
+      "property": null,
+      "details": {
+        "canonical_net": "tx_100_level_r[1]",
+        "aliased_ports": [
+          "tx_100_level[1]"
+        ]
+      },
+      "circuit": {
+        "layout": null,
+        "reference": "eth_10_100_top"
+      },
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology.reference_port_alias_joined",
+      "severity": "warning",
+      "description": "reference circuit 'eth_10_100_top' declared port(s) tx_10_en via a plain 'assign <port> = ...;' alias (request.reference.form: \"gate-level-verilog\") -- joined onto the same net as 'tx_10_en_r' before comparing, matching a layout with a single physical net for these names, instead of reporting them as unmatched (see docs/cli/lvs.md, \"topology.reference_port_alias_joined\")",
+      "side": "reference",
+      "net": null,
+      "device": null,
+      "property": null,
+      "details": {
+        "canonical_net": "tx_10_en_r",
+        "aliased_ports": [
+          "tx_10_en"
+        ]
+      },
+      "circuit": {
+        "layout": null,
+        "reference": "eth_10_100_top"
+      },
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology.reference_port_alias_joined",
+      "severity": "warning",
+      "description": "reference circuit 'eth_10_100_top' declared port(s) tx_10_level via a plain 'assign <port> = ...;' alias (request.reference.form: \"gate-level-verilog\") -- joined onto the same net as 'tx_10_level_r' before comparing, matching a layout with a single physical net for these names, instead of reporting them as unmatched (see docs/cli/lvs.md, \"topology.reference_port_alias_joined\")",
+      "side": "reference",
+      "net": null,
+      "device": null,
+      "property": null,
+      "details": {
+        "canonical_net": "tx_10_level_r",
+        "aliased_ports": [
+          "tx_10_level"
+        ]
+      },
+      "circuit": {
+        "layout": null,
+        "reference": "eth_10_100_top"
+      },
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology.reference_port_alias_joined",
+      "severity": "warning",
+      "description": "reference circuit 'eth_10_100_top' declared port(s) tx_pulse via a plain 'assign <port> = ...;' alias (request.reference.form: \"gate-level-verilog\") -- joined onto the same net as 'tx_pulse_r' before comparing, matching a layout with a single physical net for these names, instead of reporting them as unmatched (see docs/cli/lvs.md, \"topology.reference_port_alias_joined\")",
+      "side": "reference",
+      "net": null,
+      "device": null,
+      "property": null,
+      "details": {
+        "canonical_net": "tx_pulse_r",
+        "aliased_ports": [
+          "tx_pulse"
+        ]
+      },
+      "circuit": {
+        "layout": null,
+        "reference": "eth_10_100_top"
+      },
+      "instance": null,
+      "subcircuit": null
+    },
+    {
+      "category": "topology.top_level_pins_anchored",
+      "severity": "warning",
+      "description": "50 top-level pin name(s) declared on both sides were anchored by name before comparing (options.anchor_top_level_pins): each one's layout net is asserted to match the reference net of the same-named pin, which the comparer's own topology-only net pairing does not otherwise require. Without it, two boundary nets with identical topology (e.g. two bits of a black-box macro's bus) are interchangeable and a swap between them compares clean -- see docs/cli/lvs.md, \"Top-level pin anchoring\"",
+      "side": "both",
+      "net": null,
+      "device": null,
+      "property": null,
+      "details": {
+        "pins": [
+          "CRS_DV",
+          "LINE_CLK",
+          "LINK_UP",
+          "MDC",
+          "MDIO_I",
+          "MDIO_O",
+          "MDIO_OE",
+          "REF_CLK",
+          "REF_READY",
+          "RST_N",
+          "RXD[0]",
+          "RXD[1]",
+          "RX_ER",
+          "RX_SAMPLES[0]",
+          "RX_SAMPLES[10]",
+          "RX_SAMPLES[11]",
+          "RX_SAMPLES[12]",
+          "RX_SAMPLES[13]",
+          "RX_SAMPLES[14]",
+          "RX_SAMPLES[15]"
+        ],
+        "pin_count": 50,
+        "pins_truncated": true,
+        "layout_only_pins": [
+          "AN_FULL_DUPLEX",
+          "MODE100",
+          "TX_100_EN_R",
+          "TX_100_LEVEL_R[0]",
+          "TX_100_LEVEL_R[1]",
+          "TX_10_EN_R",
+          "TX_10_LEVEL_R",
+          "TX_PULSE_R",
+          "VDD",
+          "VSS"
+        ],
+        "layout_only_pin_count": 10,
+        "layout_only_pins_truncated": false
+      },
+      "circuit": null,
+      "instance": null,
+      "subcircuit": null
+    }
+  ],
+  "net_correspondence_omitted": true,
+  "net_correspondence_count": 11458,
+  "net_correspondence": [],
+  "device_correspondence": [],
+  "timing": {
+    "stages": {
+      "reference_conversion": 3.526,
+      "extract_layout": 149.194,
+      "reference_preparation": 15.475,
+      "netlist_preparation": 0.08,
+      "compare": 7.703
+    },
+    "total_seconds": 180.662,
+    "unattributed_seconds": 4.683,
+    "extract_layout": {
+      "stages": {
+        "read_layout": 1.372,
+        "l2n_extract_netlist": 31.464,
+        "region_preparation": 9.941,
+        "abstract_cell_pin_joins": 39.851,
+        "abstract_cell_tied_pin_check": 1.601,
+        "abstract_cell_wiring": 43.372,
+        "netlist_postprocess": 13.438,
+        "device_extraction": 0.0,
+        "diagnostics": 0.0,
+        "unsupported_devices": 0.265,
+        "unmodeled_marker_diagnostic": 0.0,
+        "extract_layout": 7.889
+      },
+      "total_seconds": 149.194,
+      "unattributed_seconds": 0.0
+    }
+  }
+}

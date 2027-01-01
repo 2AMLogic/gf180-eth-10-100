@@ -3,7 +3,17 @@
   "engine": "openroad",
   "netlist": ".klt/synthesize/eth_10_100_top/eth_10_100_top_synth.v",
   "hdl_toplevel": "eth_10_100_top",
-  "pdk": { "cell_library": "gf180mcu_fd_sc_mcu9t5v0", "corner": "tt_025C_3v30" },
+  "pdk": {
+    "cell_library": "gf180mcu_fd_sc_mcu9t5v0",
+    "corner": "tt_025C_3v30",
+    "sweep_corners": [
+      "tt_025C_3v30",
+      "ff_n40C_3v60",
+      "ff_125C_3v60",
+      "ss_n40C_3v00",
+      "ss_125C_3v00"
+    ]
+  },
   "floorplan": {
     "method": "utilization",
     "utilization_pct": 35,
@@ -19,23 +29,109 @@
     "power_net": "VDD",
     "ground_net": "VSS",
     "straps": [
-      { "layer": "Metal1", "width_um": 0.9, "pitch_um": 5.04, "offset_um": 0, "followpins": true },
-      { "layer": "Metal4", "width_um": 4.48, "pitch_um": 44.8, "offset_um": 22.4, "spacing_um": 0.56 },
-      { "layer": "Metal5", "width_um": 4.48, "pitch_um": 89.6, "offset_um": 44.8 }
+      {
+        "layer": "Metal1",
+        "width_um": 0.9,
+        "pitch_um": 5.04,
+        "offset_um": 0,
+        "followpins": true
+      },
+      {
+        "layer": "Metal4",
+        "width_um": 4.48,
+        "pitch_um": 44.8,
+        "offset_um": 22.4,
+        "spacing_um": 0.56
+      },
+      {
+        "layer": "Metal5",
+        "width_um": 4.48,
+        "pitch_um": 89.6,
+        "offset_um": 44.8
+      }
     ],
     "connects": [
-      { "layers": ["Metal1", "Metal4"], "max_columns": 5, "ongrid": ["Metal2", "Metal3", "Metal4"], "split_cuts": { "layer": "Metal3", "width_um": 0.128 } }
+      {
+        "layers": [
+          "Metal1",
+          "Metal4"
+        ],
+        "max_columns": 5,
+        "ongrid": [
+          "Metal2",
+          "Metal3",
+          "Metal4"
+        ]
+      }
     ]
   },
   "constraints": {
     "clocks": [
-      { "port": "ref_clk", "period_ns": 20.0 },
-      { "port": "line_clk", "period_ns": 8.0 },
-      { "port": "ten_clk", "period_ns": 10.0 },
-      { "port": "mdc", "period_ns": 50.0 }
+      {
+        "port": "ref_clk",
+        "period_ns": 20.0
+      },
+      {
+        "port": "line_clk",
+        "period_ns": 8.0
+      },
+      {
+        "port": "ten_clk",
+        "period_ns": 10.0
+      },
+      {
+        "port": "mdc",
+        "period_ns": 50.0
+      }
     ],
-    "clock_groups": [["ref_clk"], ["line_clk"], ["ten_clk"], ["mdc"]]
+    "clock_groups": [
+      [
+        "ref_clk"
+      ],
+      [
+        "line_clk"
+      ],
+      [
+        "ten_clk"
+      ],
+      [
+        "mdc"
+      ]
+    ],
+    "input_delays": {
+      "txd[0]": {
+        "min_ns": 2.0,
+        "max_ns": 16.0
+      },
+      "txd[1]": {
+        "min_ns": 2.0,
+        "max_ns": 16.0
+      },
+      "tx_en": {
+        "min_ns": 2.0,
+        "max_ns": 16.0
+      }
+    },
+    "output_delays": {
+      "rxd[0]": {
+        "min_ns": -2.0,
+        "max_ns": 6.0
+      },
+      "rxd[1]": {
+        "min_ns": -2.0,
+        "max_ns": 6.0
+      },
+      "crs_dv": {
+        "min_ns": -2.0,
+        "max_ns": 6.0
+      },
+      "rx_er": {
+        "min_ns": -2.0,
+        "max_ns": 6.0
+      }
+    }
   },
   "seed": 1,
-  "target_stage": "route"
+  "target_stage": "route",
+  "portable_paths": true
 }

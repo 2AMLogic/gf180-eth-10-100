@@ -1,0 +1,17 @@
+{
+  "_comment": "Routing parasitics for the post-route STA of issue #208: OpenROAD OpenRCX over request-par.json's routed DEF (klt extract engine openrcx, LibreLane's rcx.tcl recipe). The PDK paths name the install `klt pdk find --pdk gf180mcuD` resolves (~/.ciel here); open_pdks f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7. Re-run: klt extract request-openrcx.json --format json",
+  "schema": "klt.extract.request/1",
+  "engine": "openrcx",
+  "file": ".klt/place-and-route/eth_10_100_top.def",
+  "lefs": ["~/.ciel/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu9t5v0/lef/gf180mcu_fd_sc_mcu9t5v0.lef"],
+  "corners": {
+    "nom": {
+      "tech_lef": "~/.ciel/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu9t5v0/techlef/gf180mcu_fd_sc_mcu9t5v0__nom.tlef",
+      "rules": "~/.ciel/gf180mcuD/libs.tech/librelane/rules.openrcx.gf180mcuD.nom"
+    },
+    "max": {
+      "tech_lef": "~/.ciel/gf180mcuD/libs.ref/gf180mcu_fd_sc_mcu9t5v0/techlef/gf180mcu_fd_sc_mcu9t5v0__max.tlef",
+      "rules": "~/.ciel/gf180mcuD/libs.tech/librelane/rules.openrcx.gf180mcuD.max"
+    }
+  }
+}

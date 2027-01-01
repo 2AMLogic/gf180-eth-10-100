@@ -4,7 +4,7 @@
   "pdk": "gf180mcu",
   "partition_boundary": {
     "analog": "10/100BASE-TX transmit line driver and receive front-end on the external 1:1 transformer side, and the analog half of clock generation and clock/data recovery; gf180mcuD 3.3 V devices, drawn as xschem schematics under design/ and simulated by the testbenches under sim/. Nets, pins and cells are named here as each schematic lands.",
-    "digital": "PCS and MAC-interface logic: 4B/5B coding, the MLT-3 and Manchester symbol encoding, the RMII/MII interface, and the digital half of clock/data recovery; Verilog under rtl/ (digital toplevel eth_10_100_top, synthesized by flow/; place-and-route pending), verified by the cocotb testbenches under verification/."
+    "digital": "PCS and MAC-interface logic: 4B/5B coding, the MLT-3 and Manchester symbol encoding, the RMII/MII interface, and the digital half of clock/data recovery; Verilog under rtl/ (digital toplevel eth_10_100_top, synthesized and place-and-routed by flow/ -- the first recorded route with its PDN, LVS, ERC and DRC is flow/records/20270101-143346-e68bc63-route.md; slow-corner post-route timing open), verified by the cocotb testbenches under verification/."
   },
   "evidence": {
     "10": {

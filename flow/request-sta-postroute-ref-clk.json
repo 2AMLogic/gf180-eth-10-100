@@ -1,0 +1,48 @@
+{
+  "schema": "klt.sta.request/1",
+  "def": ".klt/place-and-route/eth_10_100_top.def",
+  "spef": ".klt/openrcx/eth_10_100_top.max.spef",
+  "hdl_toplevel": "eth_10_100_top",
+  "pdk": {
+    "cell_library": "gf180mcu_fd_sc_mcu9t5v0",
+    "corner": "ss_125C_3v00"
+  },
+  "geometry_source": "routed",
+  "constraints": {
+    "clock_port": "ref_clk",
+    "clock_period_ns": 20.0,
+    "propagated_clock": true,
+    "input_delays": {
+      "txd[0]": {
+        "min_ns": 2.0,
+        "max_ns": 16.0
+      },
+      "txd[1]": {
+        "min_ns": 2.0,
+        "max_ns": 16.0
+      },
+      "tx_en": {
+        "min_ns": 2.0,
+        "max_ns": 16.0
+      }
+    },
+    "output_delays": {
+      "rxd[0]": {
+        "min_ns": -2.0,
+        "max_ns": 6.0
+      },
+      "rxd[1]": {
+        "min_ns": -2.0,
+        "max_ns": 6.0
+      },
+      "crs_dv": {
+        "min_ns": -2.0,
+        "max_ns": 6.0
+      },
+      "rx_er": {
+        "min_ns": -2.0,
+        "max_ns": 6.0
+      }
+    }
+  }
+}
