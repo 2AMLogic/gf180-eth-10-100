@@ -34,7 +34,7 @@ The three gates, and where each is read:
    island per supply and zero `missing_tie`.
 
 `request-par.json` in this directory is the request that routed the digital top
-`eth_10_100_top` (issue #208) — gate 1 above — and its `power` block carries
+`eth_10_100_top` for issue #213. Its `power` block carries
 this PDK's PDN strap geometry (`power_net`/`ground_net` plus `straps[]`, layers
 listed bottom-to-top: a `Metal1` follow-pin rail, `Metal4` and `Metal5` straps,
 the via stack between `Metal1` and `Metal4` tuned with `max_columns 5` and
@@ -56,19 +56,40 @@ fix (#50). `ref_clk` is the primary clock, so the RMII pin delays of
 sees them. Gates 2 and 3 have their own committed inputs: `request-lvs.json`
 (a `klt lvs` request with `reference.form: "gate-level-verilog"` and
 `options.power_connectivity`) and `erc-supply-spec.json` (a `klt erc` supply
-spec). The route itself is recorded next.
+spec).
 
-## Place and route of `eth_10_100_top` (issue #208)
+## Slow-corner repair of `eth_10_100_top` (issue #213)
+
+Synthesis still maps at `tt_025C_3v30`. Placement, CTS and repair now target
+`ss_125C_3v00`. The five-corner sweep reports timing. Only the slow, hot
+3.00 V corner drives repair. The request uses a 50 % floorplan, estimated
+wire RC of 0.32 Ω/µm and 0.21 fF/µm, and `buf_12` clock buffers. The
+0.6 ns setup and 0.35 ns hold margins guide the resizer. The STA checks
+keep the four original periods and all seven rising-edge pin budgets.
+
+In a fresh run, follow `klt place-and-route` with [repair-route.sh](repair-route.sh).
+It checks the input DEF hash before each sizing pass, archives the incoming
+route, reroutes the changes and regenerates the GDS and SPEFs. The edits
+depend on this netlist, placement and toolchain. Regenerate them from
+extracted paths when the DEF changes. Use the final DEF, Verilog and GDS
+in `.klt/place-and-route/` for the three gates and DRC.
+
+[report-postroute.sh](report-postroute.sh) runs propagated-clock STA on that
+DEF with slow/max RC and fast/min RC, then times all four asynchronous
+domains together at slow/max RC. It saves reports and endpoint lists in
+`.klt/reports/`. The single-clock runs isolate the paths of each domain.
+
+## First route of `eth_10_100_top` (issue #208)
 
 The first recorded route is
 [`records/20270101-143346-e68bc63-route.md`](records/20270101-143346-e68bc63-route.md),
 on the `917a63f` netlist (SHA-256 `330ecee9…`). The RTL and synthesis request are
 those of `e68bc63` and the other requests are PR #211's; `8b176f8` holds both, so
-reproduce from that commit. `main` has since moved to #207's netlist (`aa319a0e…`), which
-has not been routed. The result: **zero
+reproduce from that commit. The following settings and results describe
+that first route. It had **zero
 unrouted nets, zero routing DRC errors, zero antenna violations, a
 `klt drc`-clean GDS, and all three power gates passing.** The slow-corner
-post-route timing misses and is recorded, not waived (below).
+post-route timing misses are recorded below.
 
 ### Floorplan
 
@@ -152,9 +173,8 @@ meet (route stage setup +1.494 ns, hold +0.412 ns, 0 violators) and the slow
 corner does not; the `ref_clk` hold miss is the RMII input against a
 propagated tree (4.30 ns of latency versus the MAC's 2 ns hold), which the
 ideal-clock pre-route estimate could not see. `ref_clk` and `ten_clk` already
-missed setup pre-route on this netlist (−0.88 and −4.35 ns). Closing the
-post-route misses is issue #213's: multi-corner repair (`pdk.repair_corners`)
-or a slow-corner target. `fmax` at the slow corner: 34.2 / 76.7 / 54.9 MHz against 50 / 125 /
+missed setup pre-route on this netlist (−0.88 and −4.35 ns).
+Slow-corner `fmax` was 34.2 / 76.7 / 54.9 MHz against 50 / 125 /
 100 MHz, and 60.0 MHz for the 20 MHz `mdc`.
 
 **Reading the status.** The route's `status` is `ok_partial`: OpenROAD's LEF
@@ -186,9 +206,11 @@ parser declines the four info-level `LEF58_EOLENCLOSURE` properties on
   requires the dfflibmap exclusion fix in klayout-tools #12003. The
   synthesis response reports the cells actually excluded and mapped.
   The request defines `GF180_RMII_OUTPUT_DELAY` (#207) so the digital top
-  instantiates one `dlyd_4` after each rising-edge receive register
+  instantiates one `dlyc_4` after each rising-edge receive register
   (`rxd[1:0]`, `crs_dv`, `rx_er`). These four explicit cells supply the
-  minimum pin delay even without an external load. The PDK-free RTL benches
+  minimum pin delay even without an external load. The shorter cell
+  replaced #207's `dlyd_4` to allow for the routed clock insertion delay.
+  The PDK-free RTL benches
   use the equivalent non-inverting connections without timing delays.
 - `request-sta-{ref-clk,line-clk,ten-clk,mdc}.json` — `klt sta` of that
   netlist at `ss_125C_3v00`, one request per clock: each declares its one
