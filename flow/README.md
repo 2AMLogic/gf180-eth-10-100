@@ -61,8 +61,11 @@ spec). The route itself is recorded next.
 ## Place and route of `eth_10_100_top` (issue #208)
 
 The first recorded route is
-[`records/20260101-143346-e68bc63-route.md`](records/20260101-143346-e68bc63-route.md),
-measured at `e68bc63` on the `917a63f` netlist (SHA-256 `330ecee9…`): **zero
+[`records/20270101-143346-e68bc63-route.md`](records/20270101-143346-e68bc63-route.md),
+on the `917a63f` netlist (SHA-256 `330ecee9…`). The RTL and synthesis request are
+those of `e68bc63` and the other requests are PR #211's; `8b176f8` holds both, so
+reproduce from that commit. `main` has since moved to #207's netlist (`aa319a0e…`), which
+has not been routed. The result: **zero
 unrouted nets, zero routing DRC errors, zero antenna violations, a
 `klt drc`-clean GDS, and all three power gates passing.** The slow-corner
 post-route timing misses and is recorded, not waived (below).
@@ -148,9 +151,10 @@ Synthesis and repair ran at the typical corner, so the nominal in-flow numbers
 meet (route stage setup +1.494 ns, hold +0.412 ns, 0 violators) and the slow
 corner does not; the `ref_clk` hold miss is the RMII input against a
 propagated tree (4.30 ns of latency versus the MAC's 2 ns hold), which the
-ideal-clock pre-route estimate could not see. Closing these is #207's and a
-follow-up's: multi-corner repair (`pdk.repair_corners`) or a slow-corner
-target. `fmax` at the slow corner: 34.2 / 76.7 / 54.9 MHz against 50 / 125 /
+ideal-clock pre-route estimate could not see. `ref_clk` and `ten_clk` already
+missed setup pre-route on this netlist (−0.88 and −4.35 ns). Closing the
+post-route misses is issue #213's: multi-corner repair (`pdk.repair_corners`)
+or a slow-corner target. `fmax` at the slow corner: 34.2 / 76.7 / 54.9 MHz against 50 / 125 /
 100 MHz, and 60.0 MHz for the 20 MHz `mdc`.
 
 **Reading the status.** The route's `status` is `ok_partial`: OpenROAD's LEF

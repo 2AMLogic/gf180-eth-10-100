@@ -23,9 +23,11 @@ import pytest
 
 FLOW = Path(__file__).resolve().parents[1]
 RECORDS = FLOW / "records"
-#: the record this suite reads; the glob finds it by stem so a later record
-#: supersedes it by adding files, never by editing these.
-STEM = "20260101-143346-e68bc63"
+#: the record this suite reads. A later record supersedes it by adding files
+#: and pointing this stem at them, never by editing the old ones.
+STEM = "20270101-143346-e68bc63"
+#: the pre-route record of the same netlist, which the route record compares with.
+PRE_ROUTE_STEM = "20261229-234402-917a63f"
 
 
 def record(kind: str) -> Path:
@@ -42,9 +44,9 @@ def route() -> dict:
 
 
 def test_the_record_names_the_committed_requests():
-    """The record's synthesis and route ran on requests that still say what
-    they said: the netlist the route consumed is the one the synthesis
-    request writes, and the README cites the record by name."""
+    """The route consumed the netlist of the record's own synthesis, its clocks
+    and seed are the committed route request's, and the README cites the record
+    by name."""
     synthesis, route = load("synthesis"), load("route")
     assert synthesis["status"] == "ok" and synthesis["instance_count"] == 12162
     netlist_sha = synthesis["netlist_sha256"]
@@ -54,6 +56,19 @@ def test_the_record_names_the_committed_requests():
     assert [c["port"] for c in route["clock_roots"]] == [c["port"] for c in request["constraints"]["clocks"]]
     readme = (FLOW / "README.md").read_text()
     assert f"records/{STEM}-route.md" in readme
+
+
+def test_the_record_is_dated_after_the_synthesis_it_builds_on():
+    """A stem is a UTC timestamp, so records sort in the order they were made:
+    a route cannot predate another record's synthesis of the same netlist."""
+    netlist_sha = load("synthesis")["netlist_sha256"]
+    earlier = [
+        path.name
+        for path in RECORDS.glob("*-synthesis.json")
+        if not path.name.startswith(STEM) and json.loads(path.read_text()).get("netlist_sha256") == netlist_sha
+    ]
+    assert earlier, "the pre-route synthesis record of this netlist"
+    assert all(name < STEM for name in earlier), earlier
 
 
 def test_gate_1_the_response_reports_a_pdn_and_names_the_tapcell(route):
@@ -161,7 +176,49 @@ def test_every_report_is_tied_to_the_same_artifacts(route):
     for digest in (gds, as_built, def_sha.pop().removeprefix("sha256:"), spef.pop().removeprefix("sha256:")):
         assert digest in by_digest, digest
     for entry in manifest["entries"]:
+        assert entry["name"].startswith(f"route-{STEM}/")
         assert entry["uri"].startswith("artifact:evidence/") and entry["size"] > 0
+
+
+def test_the_openrcx_response_ties_the_spef_to_the_routed_def():
+    """The extraction read the DEF the STA reports read, over every net they
+    annotate. Its SPEF hashes are not the STA's: the response is a
+    re-extraction, and the SPEF's ``*DATE`` line changes on every run."""
+    rcx, sta = load("openrcx"), load("sta-postroute-ref-clk")
+    assert rcx["engine"] == "openrcx"
+    assert rcx["def"]["sha256"] == sta["provenance"]["input"]["content_hash"]
+    assert rcx["engine_version"] == sta["engine_version"]
+    assert rcx["corners"]["max"]["net_count"] == sta["spef_annotation"]["design_nets_total"]
+
+
+@pytest.mark.parametrize("clock", ["ref-clk", "line-clk", "ten-clk", "mdc"])
+def test_the_pre_route_comparison_is_what_the_two_reports_say(clock):
+    """The record's pre -> post table and its worst-path table, for each clock,
+    read back from the pre-route and post-route STA reports."""
+    pre = json.loads((RECORDS / f"{PRE_ROUTE_STEM}-sta-{clock}.json").read_text())
+    post = load(f"sta-postroute-{clock}")
+    assert pre["provenance"]["input"]["content_hash"] == f"sha256:{load('synthesis')['netlist_sha256']}"
+    assert pre["provenance"]["deck"]["content_hash"] == post["provenance"]["deck"]["content_hash"]
+
+    def signed(value: float) -> str:
+        return f"{value:+.3f}".replace("-", "\N{MINUS SIGN}")
+
+    text = (RECORDS / f"{STEM}-route.md").read_text()
+    name = clock.replace("-", "_")
+    assert (
+        f"| `{name}` | {signed(pre['worst_slack_ns'])} → {signed(post['worst_slack_ns'])}"
+        f" | {pre['setup_violation_count']} → {post['setup_violation_count']}"
+        f" | {signed(pre['worst_hold_slack_ns'])} → {signed(post['worst_hold_slack_ns'])}"
+        f" | {pre['hold_violation_count']} → {post['hold_violation_count']} |"
+    ) in text
+    if clock == "mdc":
+        return  # meets both ways; the record names no path for it
+    (row,) = [line for line in text.splitlines() if line.startswith(f"| `{name}` |") and "/D`" in line]
+    for cell, report in zip(row.split("|")[2:4], (pre, post)):
+        path = report["worst_setup_path"]
+        start, end = cell.split("→")
+        assert f"`{path['startpoint']}`" in start, row
+        assert f"{path['endpoint'].rsplit('/', 2)[-2]}/D`" in end, row
 
 
 @pytest.mark.parametrize("clock, period", [("ref-clk", 20.0), ("line-clk", 8.0), ("ten-clk", 10.0), ("mdc", 50.0)])

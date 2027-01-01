@@ -52,7 +52,7 @@
     "                         klt's).",
     "2027-01-01, issue #208 (first recorded route of the digital top): the pin is now real.",
     "klt_install / klt_last_verified_commit name the commit the route, LVS, ERC, DRC and",
-    "post-route STA of flow/records/20260101-143346-e68bc63-route.md were run with",
+    "post-route STA of flow/records/20270101-143346-e68bc63-route.md were run with",
     "(klt 0.10.19.dev89+g06bb4cc12fd0), and klt_required_commands lists every `klt` verb",
     "that record's fresh-checkout commands invoke. OpenROAD 26Q3-1510-g6cb3f2b704,",
     "KLayout 0.30.14 (the pip package floor is unchanged at klt's own >=0.30), open_pdks",
