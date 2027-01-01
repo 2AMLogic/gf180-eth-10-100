@@ -71,7 +71,8 @@ def test_deck_check_refuses_another_code_wait_or_mode():
         s = ct.schedule(mode, wait)
         meta = {"kind": kind, "mode": mode, "code": 18, "code100": 30, "code10": 30, "timing": s, "fragment": "f.spice"}
         deck = "\n".join(['.include "f.spice"', ".param code100=30", ".param code10=30", f"  tran 1p {s['end']:g}n 0 1p",
-                          f"  meas tran first_p FIND v(mdi) AT={s['pattern'] + (92 if mode == '100' else 25):g}n",
+                          *([x for a in ct.analyses(mode, wait) for x in [f"  {a}"] if "first_" in a or "late_" in a] if mode == "100"
+                            else [f"  meas tran first_p FIND v(mdi) AT={s['pattern'] + 25:g}n"]),
                           f"  meas tran dis_pos MAX v(mdi) FROM=20n TO={t_en - 1:g}n"])
         ct.check_deck("u", meta, deck, text)
         with pytest.raises(ValueError):  # a reference bit ends at the wrong level
@@ -83,10 +84,58 @@ def test_deck_check_refuses_another_code_wait_or_mode():
         with pytest.raises(ValueError):  # another code
             ct.check_deck("u", {**meta, "code": 17}, deck, text)
         with pytest.raises(ValueError):  # the deck measures elsewhere
-            ct.check_deck("u", meta, deck.replace("meas tran first_p FIND v(mdi) AT=", "meas tran first_p FIND v(mdi) AT=1n "), text)
+            ct.check_deck("u", meta, deck.replace("meas tran first_p FIND v(mdi) AT=", "meas tran first_p FIND v(mdi) AT=1"), text)
+        if mode == "100":
+            with pytest.raises(ValueError):  # a lobe timed from another run's edge
+                ct.check_deck("u", meta, deck.replace(f"FROM={s['pattern'] + 72:g}n", f"FROM={s['pattern'] + 128:g}n"), text)
+            with pytest.raises(ValueError):  # a sample that is not 2.5 UI after the entry
+                ct.check_deck("u", meta, deck.replace("enter_first_p + 20n", "enter_first_p + 15n"), text)
         if kind == "first":
             with pytest.raises(ValueError):  # an amplitude word left at its B source
                 ct.check_deck("u", meta, deck, text.replace("Vt100_0 t100_0 0 PWL(", "Btb100_0 t100_0 0 PWL("))
+
+
+def mlt3_runs():
+    """Every driven run of the committed MLT-3 pattern: polarity, start and length in ns from the pattern."""
+    source = ct.fragment(committed("100"), "100", "first", 350.0, 18, {"code100": 41, "code10": 30})
+    runs = []
+    for name, pol in (("Vpon pon", "n"), ("Vnon non", "p")):  # pon drives the negative MDI level
+        t = pwl_times(next(l for l in source.splitlines() if l.startswith(name)))
+        mids = [(a + b) / 2 - ct.schedule("100", 250.0)["pattern"] for a, b in zip(t[::2], t[1::2])]
+        runs += [(pol, a, b - a) for a, b in zip(mids[::2], mids[1::2])]
+    return sorted(runs, key=lambda r: r[1])
+
+
+def test_each_mlt3_sample_follows_its_own_runs_entering_edge():
+    runs = mlt3_runs()
+    for name, (start, uis) in ct.RUNS.items():
+        assert (name[-1], start, uis * ct.UI_NS) in [(p, pytest.approx(a), pytest.approx(d)) for p, a, d in runs]
+        # first: the first run of at least three UI of its polarity; late: the last of the same length
+        alike = [a for p, a, d in runs if p == name[-1] and (d > 2.5 * ct.UI_NS if name.startswith("first") else abs(d - uis * ct.UI_NS) < 1e-6)]
+        assert start == pytest.approx(min(alike) if name.startswith("first") else max(alike))
+        # no other run of that polarity can be entered inside the window that times this one
+        assert [a for p, a, _ in runs if p == name[-1] and start <= a <= start + ct.ENTER_WINDOW_NS] == [pytest.approx(start)]
+    assert ct.RUNS["first_p"][1] == ct.RUNS["late_p"][1] and ct.RUNS["first_n"][1] == ct.RUNS["late_n"][1]
+    for wait in ct.WAITS_NS:
+        lines, t_p = ct.analyses("100", wait), ct.schedule("100", wait)["pattern"]
+        for name, (start, _) in ct.RUNS.items():
+            level, edge = ("0.5", "RISE") if name[-1] == "p" else ("-0.5", "FALL")
+            entry = lines.index(f"meas tran enter_{name} WHEN v(mdi)={level} {edge}=1 FROM={t_p + start:g}n TO={t_p + start + 12:g}n")
+            assert lines[entry + 1:entry + 3] == [f"let at_{name} = enter_{name} + 20n", f"meas tran {name} FIND v(mdi) AT=$&at_{name}"]
+        assert not any(re.search(r"meas tran (first|late|hold)_\S+ .*=\d", l) for l in lines)  # nothing at a fixed time
+
+
+def test_sample_offset_is_the_committed_graders():
+    from measure import tx_waveform
+    t = [k * 0.1e-9 for k in range(1200)]
+
+    def v(x):  # 0, +1 for three UI entered at 30 ns, 0, -1 for four UI entered at 70 ns, 0
+        ramp = lambda at: min(max((x * 1e9 - at) / 4 + 0.5, 0), 1)
+        return ramp(30) - ramp(54) - ramp(70) + ramp(102)
+    found = tx_waveform.measure(t, [v(x) for x in t], levels=3).edges
+    holds = tx_waveform.find_holds(t, [v(x) for x in t], found, ui=ct.UI_NS * 1e-9)
+    assert [round((h.t_sample - h.t_enter) * 1e9, 6) for h in holds] == [ct.SAMPLE_NS] * 2
+    assert [h.t_enter * 1e9 for h in holds] == pytest.approx([30, 70], abs=1e-3)  # the ±0.5 V crossings
 
 
 def sample(mode="100", **over):
@@ -95,7 +144,8 @@ def sample(mode="100", **over):
     m.update(dis_pos=1e-7, dis_neg=-1e-7, ref_pre=2e-3, ref_at_en=2.39e-3, ref_late=2.39e-3, ready_min=2.38e-3, ready_max=2.40e-3,
              t_ready=3e-7, t_emit_p=s["pattern"] * 1e-9 + 90e-9, t_emit_n=s["pattern"] * 1e-9 + 36e-9, transient_end=s["end"] * 1e-9)
     if mode == "100":
-        m.update(first_p=1.01, first_n=-0.97, late_p=1.0, late_n=-1.0, hold_p_max=1.012, hold_n_min=-0.975)
+        m.update(first_p=1.01, first_n=-0.97, late_p=1.0, late_n=-1.0, hold_p_min=1.009, hold_p_max=1.012, hold_n_min=-0.975,
+                 hold_n_max=-0.968, **{f"enter_{n}": (s["pattern"] + start + 5) * 1e-9 for n, (start, _) in ct.RUNS.items()})
     else:
         m.update(first_p=2.5, first_n=-2.4, late_p=2.5, late_n=-2.4, nlp_v=2.45, nlp_max=2.51)
     m.update(over)
@@ -129,7 +179,7 @@ def test_screens_read_inhibition_readiness_and_each_first_lobe():
 
 
 @pytest.mark.parametrize("field,value", [
-    ("ref_pre", 1.9e-3), ("transient_end", 1e-9), ("ref_late", 0.0), ("t_emit_p", 90e-9), ("t_ready", 2e-6),
+    ("ref_pre", 1.9e-3), ("transient_end", 1e-9), ("ref_late", 0.0), ("t_emit_p", 90e-9), ("t_ready", 2e-6), ("enter_first_p", 7.3e-7), ("enter_late_n", 1e-7),
     ("first_p", float("nan")),
 ])
 def test_scalars_need_a_finished_run_from_a_settled_start(field, value):
@@ -157,6 +207,7 @@ def test_plan_covers_m81_both_modes_transitions_and_waits(tmp_path, monkeypatch)
         assert campaign.file_sha256(path) == meta["deck_sha256"]
         assert all(campaign.file_sha256(tmp_path / name) == value for name, value in meta["includes"].items())
         deck = path.read_text()
+        assert (ct.carried(uid, meta, stamp) is None) == (meta["mode"] == "100")  # only the unchanged decks carry forward
         assert ".options method=gear" in deck and ".options wnflag=1" in deck
         assert f'.include "{meta["fragment"]}"' in deck
         assert (f"  tran 10p {meta['timing']['end']:g}n 0 50p" in deck) == (meta["mode"] == "100")
@@ -239,7 +290,6 @@ def test_collect_counts_receipted_units_and_recheck_reproduces_the_record(tmp_pa
         ct.recheck(archive)
     # Restore the rejected unit, then move it to another pre-commit code.
     saved["units"][uid] = {**units[uid], "rejected": "ValueError: pre-commit current differs"}
-    saved["units"][uid]["from"] = 31
     saved["units"][uid]["from"] = 31
     archive.write_text(json.dumps(saved))
     with pytest.raises(ValueError, match="differs from plan"):

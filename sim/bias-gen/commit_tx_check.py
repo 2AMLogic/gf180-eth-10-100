@@ -471,7 +471,7 @@ def provenance(units: dict, git: dict) -> list[str]:
               f"[{CARRIED.stem}]({CARRIED.with_suffix('.md').name}) (JSON SHA-256 `{CARRIED_SHA256}`; jobs {', '.join(jobs[False])})."]
     return [*L, f"- **Supersedes** the 100BASE-TX lobe readings of [{CARRIED.stem}]({CARRIED.with_suffix('.md').name}). That record sampled "
             "the MLT-3 lobes at fixed times from the scheduled pattern: the first + lobe about 15 ns after its 50 % entry, in its "
-            "second UI, and the first − lobe 4 ns later after its scheduled edge than the late one it was compared with. Its statement that the plateau extrema "
+            "second UI, and the first − lobe 24 ns after its scheduled edge against 20 ns for the late one. Its statement that the plateau extrema "
             "bound the difference was wrong (they held only the largest magnitude), and its column \"First + lobe against its late "
             "value\" held the worse of both polarities. Here each MLT-3 lobe is read 2.5 UI after its own measured entering edge.", ""]
 
@@ -542,9 +542,9 @@ def plateau_table(units: dict) -> list[str]:
     """100BASE-TX: when each first run is entered, and the least magnitude in the half UI before its sample."""
     L = ["## 100BASE-TX sample points", "",
          "Entry: the ±0.5 V crossing after the run's scheduled edge. Least magnitude: over the first half of the third UI, "
-         "16 to 20 ns after entry, where the sample is the last point. Spread: largest less least magnitude there, worst unit.", "",
+         "16 to 20 ns after entry, the sample included. Spread: largest less least magnitude there, worst unit.", "",
          "| Transition | Wait (ns) | First + entry (ns) | First − entry (ns) | + lobe least magnitude (V) | − lobe least magnitude (V) | "
-         "+ lobe spread (mV) | − lobe spread (mV) | Units below 0.95 V before the sample |", "|---|---|---|---|---|---|---|---|---|"]
+         "+ lobe spread (mV) | − lobe spread (mV) | Units below 0.95 V in that window |", "|---|---|---|---|---|---|---|---|---|"]
     for kind in KINDS:
         for wait in WAITS_NS:
             ok = good(units, kind, "100", wait)
@@ -554,9 +554,11 @@ def plateau_table(units: dict) -> list[str]:
             for p in "pn":
                 late = [u["measurements"][f"enter_first_{p}"] * 1e9 - u["timing"]["pattern"] - RUNS[f"first_{p}"][0] for u in ok.values()]
                 row.append(f"{min(late):.2f} to {max(late):.2f}")
-                ends = {uid: sorted(abs(u["measurements"][f"hold_{p}_{x}"]) for x in ("min", "max")) for uid, u in ok.items()}
+                # the sample is interpolated at the window's end, so it can lie outside the two extrema
+                ends = {uid: sorted(abs(u["measurements"][n]) for n in (f"hold_{p}_min", f"hold_{p}_max", f"first_{p}"))
+                        for uid, u in ok.items()}
                 low[p] = {uid: e[0] for uid, e in ends.items()}
-                spread[p] = max(e[1] - e[0] for e in ends.values())
+                spread[p] = max(e[-1] - e[0] for e in ends.values())
             below = sorted(uid for uid in ok if min(low["p"][uid], low["n"][uid]) < WINDOW["100"][0])
             L.append(f"| {kind} | {wait:g} | {row[0]} | {row[1]} | {min(low['p'].values()):.4f} | {min(low['n'].values()):.4f} | "
                      f"{1e3 * spread['p']:.2f} | {1e3 * spread['n']:.2f} | {', '.join(below) or 'none'} |")
