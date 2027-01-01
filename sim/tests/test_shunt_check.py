@@ -176,7 +176,7 @@ def test_summary_counts_only_releases_with_all_four_settings():
         sh.summary({"record_id": "rid", "stamp_sha256": stamp, "units": units})
 
 
-def test_collect_rebuilds_plan_and_recheck_binds_the_archived_result(tmp_path, monkeypatch):
+def test_collect_adds_the_first_launch_and_recheck_binds_both(tmp_path, monkeypatch):
     monkeypatch.setattr(sh, "BUILD", tmp_path)
     monkeypatch.setattr(campaign, "points", lambda: [campaign.typ_point()])
     monkeypatch.setattr(sh, "CODES", (28,))
@@ -184,20 +184,32 @@ def test_collect_rebuilds_plan_and_recheck_binds_the_archived_result(tmp_path, m
     stage = tmp_path / "stage"
     stage.mkdir()
     stamp, units = sh.plan(campaign.pinned_pdk(), stage)
-    uid, meta = next(iter(units.items()))
+    (base, first_meta), (uid, meta) = units.items()
+    assert (first_meta["reltol"], meta["reltol"]) == sh.TOLS
+    # The first launch had the same default-tolerance deck and another one at the tighter tolerance.
+    _, original = sh.plan(campaign.pinned_pdk(), start={})
+    assert original[base] == first_meta and original[uid]["deck_sha256"] != meta["deck_sha256"]
     _, lines = sample()
     for line in lines:
         line[2] = meta["baseline_a"]
     data = raw(lines)
+    pdk = {"variant": "gf180mcuD", "stamp_sha256": stamp}
+
+    def receipt_of(name, unit):
+        result = {"id": name, "status": "pass", "exit_code": 0, "outputs": [sh.TABLE],
+                  "deck_sha256": unit["deck_sha256"], "missing_outputs": [], "duration_s": 41.0}
+        key = {"deck": f"{name}.spice", "deck_sha256": unit["deck_sha256"], "includes": unit["includes"], "outputs": [sh.TABLE]}
+        return {"key": key, "result": result, "worker_pdk": pdk,
+                "output_sha256": {sh.TABLE: hashlib.sha256(data.encode()).hexdigest()}}
+
+    earlier = {"job_id": "klt-sim-4567", "receipt": receipt_of(base, first_meta), "outputs": {sh.TABLE: data}}
+    first = {"units": {base: {**first_meta, "execution": earlier}, uid: {**original[uid], "rejected": "ValueError: no DC start"}}}
+    monkeypatch.setattr(sh, "first_launch", lambda: first)
     tree = tmp_path / "out" / uid
     tree.mkdir(parents=True)
     (tree / sh.TABLE).write_text(data)
-    pdk = {"variant": "gf180mcuD", "stamp_sha256": stamp}
-    result = {"id": uid, "status": "pass", "exit_code": 0, "outputs": [sh.TABLE],
-              "deck_sha256": meta["deck_sha256"], "missing_outputs": []}
-    key = {"deck": f"{uid}.spice", "deck_sha256": meta["deck_sha256"], "includes": meta["includes"], "outputs": [sh.TABLE]}
-    receipt = {"key": key, "result": result, "worker_pdk": pdk,
-               "output_sha256": {sh.TABLE: hashlib.sha256(data.encode()).hexdigest()}}
+    receipt = receipt_of(uid, meta)
+    result, key = receipt["result"], receipt["key"]
     (tree / "unit.json").write_text(json.dumps(receipt))
     remote = {"job_id": "klt-sim-0123", "worker_environment": {"pdk": pdk}}
     (tmp_path / "report.json").write_text(json.dumps({"environment": {"remote": remote}, "units": [result]}))
@@ -212,22 +224,70 @@ def test_collect_rebuilds_plan_and_recheck_binds_the_archived_result(tmp_path, m
 
     monkeypatch.setattr(campaign, "publish_record", publish)
     sh.collect()
-    assert "1 of 2 planned" in path.read_text() and "rt3_vdb reached -0.31 V" in path.read_text()
+    text = path.read_text()
+    assert "2 of 2 planned" in text and "7 misses" in text and "optran 0 0 0 100n 500u 0" in text
     archive = path.with_suffix(".json")
-    sh.recheck(archive)
     saved = json.loads(archive.read_text())
+    assert list(saved["units"]) == [uid] and saved["first_launch"] == {"record": sh.FIRST.stem, "sha256": sh.FIRST_SHA256}
+    sh.recheck(archive)
+    summary = sh.summary(saved)
+    assert "| 3.30 | 2 | 2 | 7 | 7 / 0 / 63 |" in summary
+    assert "It rejected 1 of 1, counted below" in summary and "ValueError: no DC start (1)" in summary
+    assert "| 27 | 0 of 0 | 1 of 1 | 0 of 0 |" in summary and "No unit verified from both starts." in summary
+    # Where the first launch also ran the tighter tolerance from DC, the two starts are compared.
+    shifted = [list(line) for line in lines]
+    columns = ["end_s", *sh.measurements("100")]
+    shifted[3][columns.index("rt3_vdb_min")] += 2e-6
+    shifted[5][columns.index("rt2_ibs_max")] += 3e-9
+    shifted[0][columns.index("pre_a")] *= 1 + 5e-6
+    moved = raw(shifted)
+    from_dc = receipt_of(uid, original[uid])
+    from_dc["output_sha256"][sh.TABLE] = hashlib.sha256(moved.encode()).hexdigest()
+    first["units"][uid] = {**original[uid], "execution": {"job_id": "klt-sim-4567", "receipt": from_dc, "outputs": {sh.TABLE: moved}}}
+    summary = sh.summary(saved)
+    assert "It rejected 0 of 1, counted below" in summary and "Both starts verified at 1 units, 14 transients." in summary
+    assert "| Starting live current from DC against the walk's settled current (ppm) | 5 |" in summary
+    assert "| Junction minimum between the starts, any drain or source (µV) | 2 |" in summary
+    assert "| Peak model diode current between the starts (nA) | 3 |" in summary
+    assert "| Time below the screen between the starts (ps) | 0 |" in summary and "between the two starts: 0." in summary
+    # The second launch's archive cannot carry or replace a unit of the first.
+    saved["units"][base] = first["units"][base]
+    archive.write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match="did not run"):
+        sh.recheck(archive)
+    del saved["units"][base]
     saved["units"][uid]["from"] = 26
     archive.write_text(json.dumps(saved))
     with pytest.raises(ValueError, match="differs from plan"):
         sh.recheck(archive)
+    # A changed first unit no longer matches the plan either.
+    first["units"][base] = {**first_meta, "deck_sha256": "0" * 64, "execution": earlier}
+    saved["units"][uid]["from"] = 28
+    archive.write_text(json.dumps(saved))
+    with pytest.raises(ValueError, match="differs from plan"):
+        sh.recheck(archive)
+    first["units"][base] = {**first_meta, "execution": earlier}
+    sh.recheck(archive)
     # A consistent staged deck, receipt and report cannot substitute a wrong deck.
     deck = stage / f"{uid}.spice"
-    deck.write_text(deck.read_text().replace("reltol=1e-3", "reltol=0.1"))
+    deck.write_text(deck.read_text().replace("reltol=1e-5", "reltol=0.1"))
     result["deck_sha256"] = key["deck_sha256"] = campaign.file_sha256(deck)
     (tree / "unit.json").write_text(json.dumps(receipt))
     (tmp_path / "report.json").write_text(json.dumps({"environment": {"remote": remote}, "units": [result]}))
     sh.collect()
-    assert "0 of 2 planned" in path.read_text()
+    assert "1 of 2 planned" in path.read_text()
+
+
+def test_first_launch_archive_rechecks_and_lost_only_tighter_tolerance_units():
+    sh.recheck(sh.FIRST)
+    units = sh.first_launch()["units"]
+    refused = {uid: unit["rejected"] for uid, unit in units.items() if "rejected" in unit}
+    assert len(units) == 81 * 2 * 4 * 2 and len(refused) == 179
+    assert all("-1e-5_" in uid and "DC pre-step current differs" in why for uid, why in refused.items())
+    assert {units[uid]["point"]["temp_c"] for uid in refused} == {27.0, 125.0}
+    # Every default-tolerance unit is there for the second launch to compare against.
+    carried = sh.with_first({})
+    assert len(carried) == 648 and all(unit["reltol"] == "1e-3" and "execution" in unit for unit in carried.values())
 
 
 def test_local_debug_archive_currents_durations_and_classifications():

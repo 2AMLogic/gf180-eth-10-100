@@ -22,6 +22,7 @@ import json
 import math
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 import campaign as c
@@ -39,6 +40,9 @@ TOLS = ("1e-3", "1e-5")
 #: which has not settled. Those units start each transient from a 500 us transient op without the DC
 #: attempts. The command sets the circuit's own options, so it follows `reset`.
 SETTLED = {"1e-5": ["optran 0 0 0 100n 500u 0"]}
+#: The first launch, every transient from DC. Its default-tolerance units are this plan's, deck for deck.
+FIRST = c.RECORDS / "20270101-145416-acefc9d-shunts.json"
+FIRST_SHA256 = "5b173c95060c474e82d24a93af3bcd87d5e4e59cf7f171e5905fef1d574794b5"
 STEPS_PS = (40, 10)
 START_PS, STOP_PS = 10000, 40000
 BITS = range(RT_BITS)
@@ -139,7 +143,20 @@ def pairs_archive() -> dict:
     return json.loads(raw)
 
 
-def plan(pdk, stage: Path | None = None) -> tuple[str, dict]:
+def first_launch() -> dict:
+    raw = FIRST.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != FIRST_SHA256:
+        raise ValueError("the first launch's archive changed")
+    return json.loads(raw)
+
+
+def with_first(units: dict) -> dict:
+    """The first launch's default-tolerance units, then this launch's."""
+    return {**{uid: unit for uid, unit in first_launch()["units"].items() if unit["reltol"] not in SETTLED}, **units}
+
+
+def plan(pdk, stage: Path | None = None, start: dict = SETTLED) -> tuple[str, dict]:
+    """Every unit of both tolerances. An empty ``start`` gives the first launch's decks."""
     pairs = pairs_archive()
     tb = testbench.load(c.SIM / tc.EXPERIMENT / "testbench")
     files = {str(p): p.name for p in (tb.netlist, *tb.subckts)}
@@ -159,7 +176,7 @@ def plan(pdk, stage: Path | None = None) -> tuple[str, dict]:
             hashes = {**includes, name: hashlib.sha256(blob).hexdigest()}
             params = {"rtrim": code, "edge": "1p", **{f"at{k}": f"{START_PS}p" for k in BITS}}
             for tol in TOLS:
-                bench = dataclasses.replace(tb, params=params, analyses=analyses(mode, code, SETTLED.get(tol, [])),
+                bench = dataclasses.replace(tb, params=params, analyses=analyses(mode, code, start.get(tol, [])),
                                             measure={}, checks={}, options=[*tb.options, f"reltol={tol}"])
                 for point in c.points():
                     uid = f"shunt-{mode}-{code}-{tol}_{point.corner_id}"
@@ -246,7 +263,7 @@ def compare(values: list[float]) -> str:
     return "uncertain"
 
 
-def results(units: dict, stamp: str) -> str:
+def results(units: dict, stamp: str, settled: bool = False) -> str:
     """Compare corresponding junctions only where both reltols and both steps ran."""
     lines = ["| PVT | Mode | Release | Shape | Junction | Result | Min range (V) | Peak I range (nA) | Time below (ps) |",
              "|---|---|---|---|---|---|---|---|---|"]
@@ -291,6 +308,12 @@ def results(units: dict, stamp: str) -> str:
         "in the order of `columns`. Per starting code the row order is given by `stimuli`, 40 then 10 ps per release. "
         "The supply is already up. DC live current must agree within 1% with the corresponding "
         f"[pairs walk]({PAIRS.name}). Each release starts at 10 ns and observation ends at 40 ns."),
+        *(["", (f"The {TOLS[0]} units are the [first launch]({FIRST.with_suffix('.md').name})'s, verified again here from "
+           f"its archive (SHA-256 `{FIRST_SHA256}`). Each of their transients starts at its DC operating point. "
+           f"At {TOLS[1]} that launch lost units to a DC start that did not converge. The {TOLS[1]} units here are a "
+           f"second launch of the same decks with `{SETTLED[TOLS[1]][0]}` before each transient, so each starts from "
+           "the end of a 500 us transient operating point with no DC attempt. Only they are in the companion JSON.")]
+          if settled else []),
         "", ("For each junction, expand the range of minima across all four solver settings by its width "
         "at each end. An interval wholly below −0.30 V is a miss. One wholly at or above is inside. "
         "The rest are uncertain. This sensitivity check gives no error guarantee or qualification "
@@ -302,8 +325,9 @@ def results(units: dict, stamp: str) -> str:
         "", "## Missing or rejected units", "", *(rejected or ["None."]), ""])
 
 
-def metadata(stamp: str) -> dict:
-    return {"pdk_variant": c.PDK_VARIANT, "stamp_sha256": stamp, "source_sha256": tc.SLOT_TIMED_SHA256,
+def metadata(stamp: str, settled: bool = False) -> dict:
+    return {**({"first_launch": {"record": FIRST.stem, "sha256": FIRST_SHA256}} if settled else {}),
+            "pdk_variant": c.PDK_VARIANT, "stamp_sha256": stamp, "source_sha256": tc.SLOT_TIMED_SHA256,
             "columns": ["end_s", *measurements("100")],
             "steps_ps": list(STEPS_PS),
             "stimuli": {str(code): [{"shape": shape, "edge_ps": edge,
@@ -323,6 +347,8 @@ def collect() -> None:
         raise ValueError(f"unexpected units {sorted(unexpected)}")
     units = {}
     for uid, meta in expected.items():
+        if meta["reltol"] not in SETTLED:
+            continue  # From the first launch's archive.
         try:
             data = c.verified_check_outputs(uid, meta, found, stamp, BUILD, [TABLE])
             execution = c.execution_evidence(uid, found, BUILD, data)
@@ -331,21 +357,24 @@ def collect() -> None:
         except (ValueError, KeyError, TypeError, OSError) as exc:
             units[uid] = {**meta, "rejected": f"{type(exc).__name__}: {exc}"}
     git = report.git_provenance(c.REPO)
-    text = results(units, stamp)
+    text = results(with_first(units), stamp, True)
     rid, bundle, path = c.reserve_record(git, "-shunts")
-    c.publish_record(bundle, path, text, {**metadata(stamp), "record_id": rid, "git": git, "units": units})
+    c.publish_record(bundle, path, text, {**metadata(stamp, True), "record_id": rid, "git": git, "units": units})
 
 
 def recheck(path: Path) -> None:
     """Run at the recording revision, with the pinned PDK configuration but no host PDK."""
     record = c.read_json(path)
-    stamp, expected = plan(c.pinned_pdk())
-    units = record["units"]
+    settled = "first_launch" in record
+    stamp, expected = plan(c.pinned_pdk(), start=SETTLED if settled else {})
+    if settled and any(unit.get("reltol") not in SETTLED for unit in record["units"].values()):
+        raise ValueError("the second launch's archive holds a unit it did not run")
+    units = with_first(record["units"]) if settled else record["units"]
     commit = record["git"]["commit"]
     if (not re.fullmatch(r"[0-9a-f]{40}", commit) or not report.RECORD_ID_RE.fullmatch(record["record_id"])
             or not record["record_id"].endswith("-" + commit[:7])):
         raise ValueError("archive ID does not match the recorded revision")
-    if units.keys() != expected.keys() or any(record[key] != value for key, value in metadata(stamp).items()):
+    if units.keys() != expected.keys() or any(record.get(key) != value for key, value in metadata(stamp, settled).items()):
         raise ValueError("the recorded plan or PDK differs")
     for uid, meta in expected.items():
         unit = units[uid]
@@ -353,7 +382,7 @@ def recheck(path: Path) -> None:
             raise ValueError(f"{uid} differs from plan")
         if "rejected" in unit and ("execution" in unit or not unit["rejected"]):
             raise ValueError(f"{uid} has ambiguous status")
-    if results(units, stamp) != path.with_suffix(".md").read_text():
+    if results(units, stamp, settled) != path.with_suffix(".md").read_text():
         raise ValueError("archive does not reproduce the filed results")
     print(f"{path}: plan, counted executions and report rechecked")
 
@@ -446,9 +475,55 @@ def walk_minima() -> dict[tuple[str, str, int], float]:
     return found
 
 
+def start_check(units: dict, stamp: str) -> list[str]:
+    """The first launch's tighter-tolerance units, each transient from DC, against this launch's."""
+    first = {uid: unit for uid, unit in first_launch()["units"].items() if unit["reltol"] in SETTLED}
+    refused = [unit for unit in first.values() if "rejected" in unit]
+
+    def share(temp: float, vdd: float) -> str:
+        here = [unit for unit in first.values() if (unit["point"]["temp_c"], unit["point"]["vdd"]) == (temp, vdd)]
+        return f"{sum('rejected' in unit for unit in here)} of {len(here)}"
+
+    L = ["### Transient-op start against the DC start", "",
+         (f"The [first launch]({FIRST.with_suffix('.md').name}) ran the {TOLS[1]} units from DC. It rejected "
+          f"{len(refused)} of {len(first)}, counted below by temperature and supply out of the units planned there. "
+          "Reasons: " + "; ".join(f"{why} ({n})" for why, n in sorted(Counter(u["rejected"] for u in refused).items())) + "."), ""]
+    L += table(["Temperature (°C)", *(f"{vdd:.2f} V" for vdd in SUPPLIES)],
+               [[f"{temp:g}", *(share(temp, vdd) for vdd in SUPPLIES)]
+                for temp in sorted({unit["point"]["temp_c"] for unit in first.values()})])
+    pairs = []  # One transient from each start, with the walk's settled current.
+    both = 0
+    for uid, unit in first.items():
+        if "execution" in unit and "execution" in units.get(uid, {}):
+            both += 1
+            settled = verified(uid, units[uid], units[uid]["execution"], stamp)
+            pairs += [(dc, settled[key], unit["baseline_a"]) for key, dc in verified(uid, unit, unit["execution"], stamp).items()]
+    if not pairs:
+        return [*L, "No unit verified from both starts.", ""]
+
+    def most(scale: float, *endings: str) -> str:
+        names = [name for name in pairs[0][0] if name.endswith(endings)]
+        return f"{scale * max(abs(dc[name] - op[name]) for dc, op, _ in pairs for name in names):.4g}"
+
+    split = sum((dc[f"rt{k}_v{j}b_min"] < tc.JUNCTION_V) != (op[f"rt{k}_v{j}b_min"] < tc.JUNCTION_V)
+                for dc, op, _ in pairs for k, j in JUNCTIONS)
+    L += [f"Both starts verified at {both} units, {len(pairs)} transients. Largest difference for one transient:", ""]
+    L += table(["Quantity", "Largest difference"],
+               [["Starting live current from DC against the walk's settled current (ppm)",
+                 f"{1e6 * max(abs(dc['pre_a'] / base - 1) for dc, _, base in pairs):.4g}"],
+                ["Starting live current from the transient op against the walk's settled current (ppm)",
+                 f"{1e6 * max(abs(op['pre_a'] / base - 1) for _, op, base in pairs):.4g}"],
+                ["Junction minimum between the starts, any drain or source (µV)", most(1e6, "_vdb_min", "_vsb_min")],
+                ["Peak model diode current between the starts (nA)", most(1e9, "_ibd_max", "_ibs_max")],
+                ["Time below the screen between the starts (ps)", most(1e12, "b_below_s")]])
+    L += [f"Junction minima on opposite sides of the screen between the two starts: {split}.", ""]
+    return L
+
+
 def summary(record: dict) -> str:
     """Tables by supply, release shape, transition, PVT point and device from a collected record."""
-    units, stamp = record["units"], record["stamp_sha256"]
+    settled, stamp = "first_launch" in record, record["stamp_sha256"]
+    units = with_first(record["units"]) if settled else record["units"]
     rows, found = comparisons(units, stamp)
     if not found:
         raise ValueError("no release has all four solver settings")
@@ -504,7 +579,7 @@ def summary(record: dict) -> str:
            "miss / uncertain / inside / not compared."), ""]
     walk, body = walk_minima(), []
     for code in CODES:
-        for mode, name in NAMES.items():
+        for mode in tc.MODES:
             flagged = {point for (point, m, k), volts in walk.items() if (m, k) == (mode, code) and volts < tc.JUNCTION_V}
             direct = {}
             for entry in found:
@@ -513,11 +588,13 @@ def summary(record: dict) -> str:
             grade = {point: next(v for v in ("miss", "uncertain", "inside") if v in seen) for point, seen in direct.items()}
             split = [sum(grade.get(point, "not compared") == v for point in flagged) for v in ("miss", "uncertain", "inside", "not compared")]
             lows = [min(entry["volts"]) for entry in found if entry["case"][1:] == (mode, code, "fast")]
-            body.append([f"{code}→0", name, len(flagged), number(min(v for (_, m, k), v in walk.items() if (m, k) == (mode, code)), 4),
+            body.append([f"{code}→0", NAMES[mode], len(flagged), number(min(v for (_, m, k), v in walk.items() if (m, k) == (mode, code)), 4),
                          " / ".join(map(str, split)), sum(v == "miss" for point, v in grade.items() if point not in flagged),
                          number(min(lows), 4) if lows else "—"])
     L += table(["Release", "Mode", "Walk points below", "Walk lowest (V)", "Those points here", "Other points with a miss here",
                 "Lowest here (V)"], body)
+    if settled:
+        L += start_check(record["units"], stamp)
     L += ["### Devices", "", "All supplies. D is the drain junction and S the source junction. MNrt(k) S is MNrt(k−1) D, and MNrt0 S is ground.", ""]
     L += table(["Junction", "Miss / uncertain / inside", "Lowest (V)", "Lowest at", "Peak (nA)", "Below (ps)"],
                [[name, verdicts(mine), *worst(mine, "point", "mode", "release", "shape")]

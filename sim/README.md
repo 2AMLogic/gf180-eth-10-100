@@ -227,20 +227,27 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   [solver sensitivity note](bias-gen/records/20270101-092425-b0ed219-transitions-sensitivity.md)
   before using the junction-screen counts.
   `bias-gen/shunt_check.py` isolates releases from 24, 25, 26 and 28 to 0.
-  `stage` writes 1,296 decks under `bias-gen/_build/shunts`. Each M81 point
-  runs both speed modes at two relative tolerances, with each release
-  repeated at 40 and 10 ps maximum timestep. The [diagnostic record](bias-gen/records/20270101-123635-f9dee39-shunt-debug.md)
-  defines the grouped and uneven shapes. `local <unit-id>` runs one diagnostic.
-  `submit` launches the fleet plan. `collect` checks each receipt against
-  the rebuilt deck and includes and keeps the output table in the JSON.
-  `recheck <record.json>` reproduces the plan and Markdown at the recording
-  revision. Only releases with all four solver settings enter the comparison.
+  Each M81 point runs both speed modes at two relative tolerances, with each
+  release repeated at 40 and 10 ps maximum timestep, 1,296 units in all. The
+  [diagnostic record](bias-gen/records/20270101-123635-f9dee39-shunt-debug.md)
+  defines the grouped and uneven shapes. The
+  [first launch](bias-gen/records/20270101-145416-acefc9d-shunts.md) started
+  every transient at DC with TX disabled. At `reltol=1e-5` it rejected 179
+  units whose DC start did not converge. Its default-tolerance units are
+  pinned by checksum. `stage` writes the 648 tighter-tolerance decks under
+  `bias-gen/_build/shunts-settled`, each transient from a 500 us transient
+  operating point. `local <unit-id>` runs one of them on this host and
+  `submit` launches them all. `collect` checks each receipt against the
+  rebuilt deck and includes, keeps the output table in the JSON and compares
+  with the first launch's default-tolerance units.
+  `recheck <record.json>` reproduces the plan and Markdown of either launch.
+  Only releases with all four solver settings enter the comparison.
   `summary <record.json>` prints that comparison by supply, release shape,
   transition, PVT point and junction, beside the points the pairs walk
-  flagged, with each shunt's signed extrema and the largest differences
-  between solver settings.
-  Direct steps start at DC with TX disabled and need the same settled current
-  to within 1% as the checksum-pinned pairs walk.
+  flagged and the first launch's DC starts, with each shunt's signed
+  extrema and the largest differences between solver settings.
+  Each transient needs the same starting current to within 1% as the
+  checksum-pinned pairs walk.
   `python3 sim/bias-gen/signed_vgd.py` prints the [signed output-sink
   screen](bias-gen/records/20270101-123635-f9dee39-signed-vgd.md) from the
   archived trim sweeps. It needs the original Git history and matching
