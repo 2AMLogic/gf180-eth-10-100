@@ -109,20 +109,7 @@ def submit(resume: bool) -> int:
 
 def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
     """The scalars of one verified fleet unit, or ``ValueError``."""
-    reported = next((u for u in found.get("units") or [] if u.get("id") == uid), None)
-    status, why = batch.unit_verdict(reported)
-    if status != "ok":
-        raise ValueError(why)
-    tree = BUILD / "out" / uid
-    receipt = c.read_json(tree / "unit.json")
-    if {reported["deck_sha256"], c.file_sha256(STAGE / f"{uid}.spice")} != {meta["deck_sha256"]}:
-        raise ValueError("report is not of the staged deck")
-    if receipt["key"]["includes"] != meta["includes"]:
-        raise ValueError("the simulated includes are not the staged files")
-    if c.file_sha256(tree / "scalars.txt") != receipt["output_sha256"]["scalars.txt"]:
-        raise ValueError("scalars.txt does not match its recorded digest")
-    if c.unit_stamp(found, uid) != stamp:
-        raise ValueError("worker PDK stamp is missing or differs")
+    tree = c.verified_check_tree(uid, meta, found, stamp, BUILD, [batch.SCALARS])
     m = runner.parse_measurements((tree / "scalars.txt").read_text(errors="replace"))
     if why_not := c.incomplete(m, [*SCALAR_NAMES, *EXTREMA]):
         raise ValueError(why_not)

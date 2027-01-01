@@ -24,6 +24,7 @@ import dataclasses
 import datetime as dt
 import hashlib
 import json
+import math
 import shutil
 import sys
 from pathlib import Path
@@ -43,6 +44,9 @@ BANDGAP_LINE = "Xbg bvdd 0 vref bandgap_top"
 #: A sample is off-nominal when the swept bandgap's vref is this far from the
 #: operating point's.
 VREF_TOL_V = 0.01
+# The two wrdata vectors share the bench's dc Vf 0 2.0 0.005 grid.
+VFB_STEP_V = 0.005
+VFB_SAMPLES = 401
 
 
 def ambiguous(record: dict) -> list[str]:
@@ -56,8 +60,41 @@ def held_fragment(text: str) -> str:
     return text.replace(BANDGAP_LINE, "Vref vref 0 {vref_val}")
 
 
-def crossings(rows: list[tuple[float, float]]) -> list[float]:
-    return [x1 - y1 * (x1 - x0) / (y1 - y0) for (x0, y0), (x1, y1) in zip(rows, rows[1:]) if (y0 > 0) != (y1 > 0)]
+def crossing_evidence(rows: list[tuple], indices: list[int] | range) -> tuple[list[float], list[dict]]:
+    """Interpolate only between adjacent samples. Retain sign changes across holes as brackets."""
+    crossings, gaps = [], []
+    for left, right in zip(indices, indices[1:]):
+        x0, i0 = rows[left][:2]
+        x1, i1 = rows[right][:2]
+        if (i0 > 0) == (i1 > 0):
+            continue
+        if right == left + 1:
+            crossings.append(x1 - i1 * (x1 - x0) / (i1 - i0))
+        else:
+            gaps.append({"from_v": x0, "to_v": x1, "excluded_samples": right - left - 1})
+    return crossings, gaps
+
+
+def sweep_evidence(trace: str, nominal_vref: float) -> dict:
+    """Check every coordinate and both vectors before interpreting the forcing current."""
+    rows = [tuple(map(float, line.split())) for line in trace.splitlines() if line.strip()]
+    if len(rows) != VFB_SAMPLES or not math.isfinite(nominal_vref):
+        raise ValueError("expected a finite operating-point vref and 401 sweep samples")
+    nominal, off = [], []
+    for index, row in enumerate(rows):
+        expected = index * VFB_STEP_V
+        if (len(row) != 4 or not all(math.isfinite(x) for x in row)
+                or any(abs(row[col] - expected) > 1e-9 for col in (0, 2))):
+            raise ValueError(f"expected two finite wrdata vectors at vfb={expected:g} V")
+        vfb, current, _, vref = row
+        if abs(vref - nominal_vref) > VREF_TOL_V:
+            off.append({"vfb_v": vfb, "vref_v": vref, "i_vf_a": current})
+        else:
+            nominal.append(index)
+    all_crossings, _ = crossing_evidence(rows, range(len(rows)))
+    observed, gaps = crossing_evidence(rows, nominal)
+    return {"samples": len(rows), "equilibria_v": all_crossings, "equilibria_vref_nominal_v": observed,
+            "vref_gap_brackets": gaps, "vref_off": off}
 
 
 def stage() -> None:
@@ -116,30 +153,10 @@ def submit(resume: bool) -> int:
 
 def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
     """The sweep of one verified fleet unit, or ``ValueError``."""
-    reported = next((u for u in found.get("units") or [] if u.get("id") == uid), None)
-    status, why = batch.unit_verdict(reported)
-    if status != "ok":
-        raise ValueError(why)
-    tree = BUILD / "out" / uid
-    receipt = c.read_json(tree / "unit.json")
-    if {reported["deck_sha256"], c.file_sha256(STAGE / f"{uid}.spice")} != {meta["deck_sha256"]}:
-        raise ValueError("report is not of the staged deck")
-    if receipt["key"]["includes"] != meta["includes"]:
-        raise ValueError("the simulated includes are not the staged files")
-    for name in ("eq.txt", "scalars.txt"):
-        if c.file_sha256(tree / name) != receipt["output_sha256"][name]:
-            raise ValueError(f"{name} does not match its recorded digest")
-    if c.unit_stamp(found, uid) != stamp:
-        raise ValueError("worker PDK stamp is missing or differs")
-    rows = [tuple(map(float, line.split())) for line in (tree / "eq.txt").read_text().splitlines() if line.strip()]
+    tree = c.verified_check_tree(uid, meta, found, stamp, BUILD, ["eq.txt", batch.SCALARS])
+    evidence = sweep_evidence((tree / "eq.txt").read_text(), meta["vref_v"])
     log = "".join((tree / name).read_text(errors="replace") for name in ("stdout.bin", "stderr.bin") if (tree / name).is_file())
-    vref = [r[3] for r in rows]
-    off = [i for i, v in enumerate(vref) if abs(v - meta["vref_v"]) > VREF_TOL_V]
-    current = [(r[0], r[1]) for r in rows]
-    return {"samples": len(rows), "equilibria_v": crossings(current),
-            "equilibria_vref_nominal_v": crossings([p for i, p in enumerate(current) if i not in set(off)]),
-            "vref_off": [{"vfb_v": current[i][0], "vref_v": vref[i], "i_vf_a": current[i][1]} for i in off],
-            "stepping_failures": log.count("stepping failed")}
+    return {**evidence, "stepping_failures": log.count("stepping failed")}
 
 
 def collect() -> int:
@@ -170,22 +187,24 @@ def collect() -> int:
         f"- **Units**: {len(passed)} of {len(units)} verified.", "",
         f"`bg`: bandgap supplies vref, `v(vref)` written at every sample (off-nominal: more than {1e3 * VREF_TOL_V:g} mV from the operating point's). "
         "`held`: ideal vref at the operating point's value.", "",
-        "| point | source count | bg count | bg off-nominal vref samples (vfb V: vref V) | bg count without those samples | held count | held equilibrium, V | stepping failures bg / held |",
-        "|---|---|---|---|---|---|---|---|"]
+        "| point | source count | bg count | bg off-nominal vref samples (vfb V: vref V) | bg crossings between adjacent nominal samples | opposite signs across excluded samples (bracket, V) | held count | held equilibrium, V | stepping failures bg / held |",
+        "|---|---|---|---|---|---|---|---|---|"]
     by = {(u["source_unit"], u["variant"]): u for u in units.values()}
     for source in dict.fromkeys(u["source_unit"] for u in units.values()):
         a, b = by[source, "bg"], by[source, "held"]
         ok_a, ok_b = a["status"] == "pass", b["status"] == "pass"
         off = ("; ".join(f"{s['vfb_v']:.3f}: {s['vref_v']:.4f}" for s in a["vref_off"][:6])
                + (f"; ... ({len(a['vref_off'])} in all)" if len(a["vref_off"]) > 6 else "") or "none") if ok_a else a["status"]
+        gaps = ("; ".join(f"{g['from_v']:.3f}–{g['to_v']:.3f} ({g['excluded_samples']} excluded)"
+                          for g in a["vref_gap_brackets"]) or "none") if ok_a else "not run"
         lines.append(
             f"| {a['point']['corner_id']} | {len(a['source_equilibria_v'])} | {len(a['equilibria_v']) if ok_a else 'not run'} | {off} | "
-            f"{len(a['equilibria_vref_nominal_v']) if ok_a else 'not run'} | {len(b['equilibria_v']) if ok_b else 'not run'} | "
+            f"{len(a['equilibria_vref_nominal_v']) if ok_a else 'not run'} | {gaps} | {len(b['equilibria_v']) if ok_b else 'not run'} | "
             f"{', '.join(f'{x:.5f}' for x in b['equilibria_v'][:5]) if ok_b else b['status']} | "
             f"{a.get('stepping_failures', 'n/a')} / {b.get('stepping_failures', 'n/a')} |")
     single = sum(len(u["equilibria_v"]) == 1 for u in held)
     lines += ["", f"- With vref held: {single} of {len(held)} verified points have exactly one equilibrium.",
-              f"- With the bandgap in the sweep: {sum(len(u['equilibria_vref_nominal_v']) == 1 for u in bg)} of {len(bg)} verified points have exactly one once off-nominal-vref samples are left out.",
+              f"- With the bandgap in the sweep: {sum(len(u['equilibria_vref_nominal_v']) == 1 for u in bg)} of {len(bg)} verified points have exactly one crossing between adjacent nominal-vref samples. Gap brackets are reported separately.",
               "- Not established: whether the off-nominal vref samples are a solver artefact or a second bandgap operating state. "
               "The bandgap is a pinned third-party block (reuse.lock.json) and this check does not characterize it.", ""]
     md.write_text("\n".join(lines))

@@ -370,14 +370,9 @@ def deck_issue(deck: str, point: dict) -> str | None:
     return None
 
 
-def verified_scalars(uid: str, meta: dict, tree: Path, reported: dict) -> str:
-    """The scalar output of a completed run of exactly this staged unit, or ``ValueError``.
-
-    The report's unit and the receipt beside the outputs must both show a
-    completed run of the staged deck; the receipt's include map and the staged
-    files must be the netlists captured at ``stage``; every declared output must
-    have the digest the run recorded; and the benches and netlists in this
-    checkout must still be the staged ones.
+def verify_outputs(uid: str, meta: dict, tree: Path, reported: dict | None, stage: Path, outputs: list[str]) -> None:
+    """Require the report and receipt to attest a completed run of this PVT deck,
+    its staged includes and the digest of each required output.
     """
     receipt = read_json(tree / "unit.json")
     try:
@@ -386,22 +381,40 @@ def verified_scalars(uid: str, meta: dict, tree: Path, reported: dict) -> str:
             status, why = batch.unit_verdict(entry)
             if status != "ok":
                 raise ValueError(why)
-        deck = BUILD / "stage" / f"{uid}.spice"
+        deck = stage / f"{uid}.spice"
         digests = {file_sha256(deck), meta["deck_sha256"], key["deck_sha256"], result["deck_sha256"], reported["deck_sha256"]}
         if len(digests) != 1 or {uid} != {result["id"], reported["id"]} or key["deck"] != deck.name:
             raise ValueError("receipt or report is not of the staged deck")
         if key["includes"] != meta["includes"] or any(file_sha256(deck.parent / name) != digest for name, digest in meta["includes"].items()):
             raise ValueError("the simulated includes are not the netlists captured at `stage`")
-        if any(file_sha256(REPO / name) != digest for name, digest in meta["inputs"].items()):
-            raise ValueError("bench or netlist changed since `stage`")
         expected = {point.corner_id: point.as_dict() for point in points()}
         if issue := point_issue(uid, meta["point"], expected) or deck_issue(deck.read_text(), meta["point"]):
             raise ValueError(issue)
-        if any(file_sha256(tree / name) != receipt["output_sha256"][name] for name in outputs_of(meta["experiment"])):
+        if any(file_sha256(tree / name) != receipt["output_sha256"][name] for name in outputs):
             raise ValueError("an output does not match its recorded digest")
+    except (KeyError, TypeError, AttributeError, OSError) as exc:
+        raise ValueError(f"no usable receipt: {type(exc).__name__}: {exc}") from exc
+
+
+def verified_scalars(uid: str, meta: dict, tree: Path, reported: dict) -> str:
+    """Scalar output of a verified run whose bench and netlists still match this checkout."""
+    verify_outputs(uid, meta, tree, reported, BUILD / "stage", outputs_of(meta["experiment"]))
+    try:
+        if any(file_sha256(REPO / name) != digest for name, digest in meta["inputs"].items()):
+            raise ValueError("bench or netlist changed since `stage`")
         return (tree / batch.SCALARS).read_text(errors="replace")
     except (KeyError, TypeError, AttributeError, OSError) as exc:
         raise ValueError(f"no usable receipt: {type(exc).__name__}: {exc}") from exc
+
+
+def verified_check_tree(uid: str, meta: dict, found: dict, stamp: str, build: Path, outputs: list[str]) -> Path:
+    """Verify a follow-up check against its request's PDK and its returned receipt."""
+    reported = next((u for u in found.get("units") or [] if u.get("id") == uid), None)
+    tree = build / "out" / uid
+    verify_outputs(uid, meta, tree, reported, build / "stage", outputs)
+    if not stamp or unit_stamp(found, uid) != stamp:
+        raise ValueError("worker PDK stamp is missing or differs")
+    return tree
 
 
 def unit_shard(report_: dict, uid: str) -> dict:

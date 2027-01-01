@@ -13,6 +13,7 @@ Both polarities of all 64 codes of both modes are in the record's JSON
 from __future__ import annotations
 
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -22,15 +23,17 @@ VGD_MODES = ("100", "10")
 #: The issue #149 cases.
 TOP_CODES = (60, 61, 62, 63)
 TOP_CORNER, TOP_VDD = "ff", 3.63
+VGD_NAMES = [f"vgd{mode}_{tag}_c{code}" for mode in VGD_MODES for tag in c.SINK_TAGS for code in range(64)]
 
 
 def vgd(m: dict, mode: str, code: int) -> dict[str, float]:
     """Every output sink's VGD at one code of one mode's sweep, the parked bank's included."""
-    return {tag: m[f"vgd{mode}_{tag}_c{code}"] for tag in c.SINK_TAGS}
+    return {tag: value for tag in c.SINK_TAGS
+            if isinstance(value := m.get(f"vgd{mode}_{tag}_c{code}"), (int, float)) and math.isfinite(value)}
 
 
 def beyond(m: dict, mode: str) -> list[int]:
-    return [code for code in range(64) if any(abs(v) > c.GATE_CEILING_V for v in vgd(m, mode, code).values())]
+    return [code for code in range(64) if any(v < -c.GATE_CEILING_V for v in vgd(m, mode, code).values())]
 
 
 def ranges(codes: list[int]) -> str:
@@ -43,14 +46,54 @@ def ranges(codes: list[int]) -> str:
     return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in out)
 
 
+def provenance_issue(unit: dict) -> str | None:
+    if not unit:
+        return "unit absent"
+    if not unit.get("expected_stamp"):
+        return "missing archived expected PDK stamp"
+    if not c.pinned(unit):
+        return "fleet status or worker stamp does not match the archived campaign"
+    return None
+
+
+def verified_trim(unit: dict, experiment: str, point: dict, references: dict) -> bool:
+    return (unit.get("experiment") == experiment and unit.get("point") == point
+            and c.counts_for_row10(unit, references))
+
+
+def held_reference(point: dict, units: dict, references: dict) -> tuple[list[str], str | None]:
+    """Join the real sweep to the startup samples at the same calibrated code and full PVT."""
+    pid = point["corner_id"]
+    real = c.TRIM_BENCHES["real"]
+    trim = units.get(f"{real}_{pid}", {})
+    if not verified_trim(trim, real, point, references):
+        return ["n/a"] * 3, "real sweep lacks matching PVT or verified reference calibration"
+    code = str(trim["params"]["rtrim"])
+    startup = units.get(f"bias-gen-startup_{pid}", {})
+    m = startup.get("measurements") or {}
+    if (startup.get("point") != point or startup.get("experiment") != "bias-gen-startup"
+            or not c.pinned(startup) or not c.reference_matches(startup, references)):
+        return [code, "n/a", "n/a"], "startup lacks matching PVT or verified reference calibration"
+    if (c.incomplete(m, ["f100", "f10", "transient_end"])
+            or m["transient_end"] < c.STARTUP_END_US * 1e-6 - 1e-12):
+        return [code, "n/a", "n/a"], "held-code startup measurements incomplete"
+    return [code, f"{1e3 * m['f100']:.4g}", f"{1e3 * m['f10']:.4g}"], None
+
+
 def text(record: dict) -> str:
     units = record["units"]
+    stamps = {u["expected_stamp"] for u in units.values() if u.get("expected_stamp")}
+    if len(stamps) > 1:
+        raise ValueError("conflicting archived expected PDK stamps")
     references = c.verified_references(units)
     L = [f"# Bias generator -- row 10 and output-sink VGD by point ({record['record_id']})", "",
          f"Derived from `{record['record_id']}.json` by `sim/bias-gen/row10_report.py`. Schematic evidence; scores no spec row. "
          "Both polarities of all 64 codes of both modes are in that JSON.", "",
+         f"Archived expected PDK stamp `{next(iter(stamps), 'missing')}`. "
+         f"{sum(not u.get('expected_stamp') for u in units.values())} units lack this provenance.", "",
          "## Held reference code, current and row 10 verdict", "",
-         "`code` is the held reference code; `iref100` / `iref10` are the operating-point currents at it. Each verdict cell is "
+         "`code` is the real trim sweep's verified reference code. Currents come from the matching "
+         "`bias-gen-startup_<point>` unit at that code, using `f100` at 399 µs and `f10` at 499 µs. Each verdict cell is "
          "`result (range below / above, %; largest step, %)` under `grade_trim` into the nominal load. `not counted` means the unit "
          "is absent, ungraded, without a verified worker stamp or (real bias) off the verified calibration.", "",
          "| point | code | iref100, mA | iref10, mA | real 100 | real 10 | ideal 100 | ideal 10 |", "|---|---|---|---|---|---|---|---|"]
@@ -58,18 +101,18 @@ def text(record: dict) -> str:
     issues = []
     for point in c.points():
         pid = point.corner_id
-        op = units.get(f"bias-gen-op_{pid}", {})
-        m = op.get("measurements", {})
-        code = op.get("params", {}).get("rtrim", "n/a")
-        current = lambda key: f"{1e3 * m[key]:.4g}" if key in m else "n/a"  # noqa: E731
+        held, why = held_reference(point.as_dict(), units, references)
+        if why:
+            issues.append(f"- {pid}, held reference: {why}.")
         cells = []
         for bias, exp in c.TRIM_BENCHES.items():
             u = units.get(f"{exp}_{pid}", {})
             for mode in VGD_MODES:
                 v = u.get("trim", {}).get(mode)
-                if v is None or not c.counts_for_row10(u, references):
+                if v is None or not verified_trim(u, exp, point.as_dict(), references):
                     cells.append("not counted")
-                    issues.append(f"- {pid}, {bias}, mode {mode}: not counted ({u.get('trim_error') or u.get('status', 'absent')}).")
+                    reason = provenance_issue(u) or u.get("trim_error") or "grade, PVT or calibration unavailable"
+                    issues.append(f"- {pid}, {bias}, mode {mode}: not counted ({reason}).")
                     continue
                 tally[bias][0] += v["passed"]
                 tally[bias][1] += 1
@@ -77,18 +120,25 @@ def text(record: dict) -> str:
                              f"{100 * v['largest_step_frac']:.2f})")
                 if not v["passed"]:
                     issues.append(f"- {pid}, {bias}, mode {mode}: **FAIL** ({'; '.join(v['failures'])}); cause not established here.")
-        L.append(f"| {pid} | {code} | {current('i100_m100')} | {current('i10_m10')} | " + " | ".join(cells) + " |")
+        L.append("| " + " | ".join([pid, *held, *cells]) + " |")
     L += ["", f"Point-modes counted: real {tally['real'][0]} of {tally['real'][1]} pass (162 planned); "
               f"ideal {tally['ideal'][0]} of {tally['ideal'][1]} pass (162 planned).",
           "", "## Failed or uncounted results", "", *(issues or ["None."])]
 
-    sweeps = {(bias, point.corner_id): units.get(f"{exp}_{point.corner_id}", {}).get("measurements") or {}
-              for bias, exp in c.TRIM_BENCHES.items() for point in c.points()}
-    complete = {k: m for k, m in sweeps.items()
-                if all(f"vgd{mode}_{tag}_c{code}" in m for mode in VGD_MODES for tag in c.SINK_TAGS for code in range(64))}
+    sweeps, complete = {}, {}
+    for bias, exp in c.TRIM_BENCHES.items():
+        for point in c.points():
+            key = bias, point.corner_id
+            u = units.get(f"{exp}_{point.corner_id}", {})
+            m = sweeps[key] = u.get("measurements") or {}
+            if (verified_trim(u, exp, point.as_dict(), references)
+                    and "unfinished" not in u and not c.stopped_short(exp, m) and not c.incomplete(m, VGD_NAMES)):
+                complete[key] = m
     L += ["", f"## Output-sink VGD at the trim extremes (DR-0001 D10, {c.GATE_CEILING_V:g} V gate ceiling)", "",
           f"Lowest VGD of the four sinks over the complete sweeps, split into the sinks of the swept mode (driven) and of the "
-          f"other mode (parked). {len(complete)} of {len(sweeps)} sweeps are complete.", "",
+          f"other mode (parked). {len(complete)} of {len(sweeps)} sweeps are verified, reached the requested transient end "
+          "and have finite minima for every sink and code. The bench measures signed minima over devices and time. "
+          "The positive VGD limit remains unmeasured.", "",
           "| bias | mode | code | driven: min VGD, V (point) | parked: min VGD, V (point) |", "|---|---|---|---|---|"]
     for bias in c.TRIM_BENCHES:
         for mode in VGD_MODES:
@@ -101,18 +151,24 @@ def text(record: dict) -> str:
                     cells.append(f"{min(values)[0]:+.4f} ({min(values)[1]})" if values else "n/a")
                 L.append(f"| {bias} | {mode} | {code} | " + " | ".join(cells) + " |")
     L += ["", "### D10 excursions by code", "",
-          f"Codes at which any sink's |VGD| exceeds {c.GATE_CEILING_V:g} V.", "",
-          "| bias | point | 100 mode codes | 10 mode codes | lowest VGD, V |", "|---|---|---|---|---|"]
-    found = 0
-    for (bias, pid), m in complete.items():
+          f"All observed signed minima below −{c.GATE_CEILING_V:g} V, including measurements from incomplete sweeps.", "",
+          "| bias | point | sweep | 100 mode codes | 10 mode codes | lowest VGD, V |", "|---|---|---|---|---|---|"]
+    complete_over = partial_over = 0
+    for (bias, pid), m in sweeps.items():
         over = {mode: beyond(m, mode) for mode in VGD_MODES}
         if any(over.values()):
-            found += 1
+            if (bias, pid) in complete:
+                status = "complete"
+                complete_over += 1
+            else:
+                status = "incomplete or unverified"
+                partial_over += 1
             low = min(v for mode in VGD_MODES for code in range(64) for v in vgd(m, mode, code).values())
-            L.append(f"| {bias} | {pid} | {ranges(over['100']) or 'none'} | {ranges(over['10']) or 'none'} | {low:+.4f} |")
-    if not found:
-        L.append("| none | | | | |")
-    L += ["", f"{found} of {len(complete)} complete sweeps have an excursion.",
+            L.append(f"| {bias} | {pid} | {status} | {ranges(over['100']) or 'none'} | {ranges(over['10']) or 'none'} | {low:+.4f} |")
+    if not (complete_over or partial_over):
+        L.append("| none observed | | | | | |")
+    L += ["", f"{complete_over} of {len(complete)} complete sweeps cross the negative limit. "
+          f"{len(sweeps) - len(complete)} sweeps lack full verified coverage, of which {partial_over} show a measured excursion.",
           "", f"### {TOP_CORNER} / {TOP_VDD} V, 10BASE-T codes {TOP_CODES[0]}-{TOP_CODES[-1]} (issue #149)", "",
           "| bias | point | code | " + " | ".join(c.SINK_TAGS) + " |", "|---|---|---|" + "---|" * len(c.SINK_TAGS)]
     for (bias, pid), m in complete.items():
@@ -126,9 +182,6 @@ def text(record: dict) -> str:
 if __name__ == "__main__":
     source = Path(sys.argv[1])
     record = json.loads(source.read_text())
-    stamp = c.campaign_models()["pdk_expect"]["stamp_sha256"]
-    for unit in record["units"].values():
-        unit["expected_stamp"] = stamp
     out = source.with_name(f"{record['record_id']}-row10-points.md")
     if len(sys.argv) > 2:
         out = Path(sys.argv[2])
