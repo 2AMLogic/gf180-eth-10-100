@@ -547,10 +547,10 @@ def archived_execution_issue(uid: str, unit: dict, stamp: str, outputs: list[str
 def attach_followup(request: Path, build: Path, job: str, max_units: int) -> int:
     """Collect a finished fleet job of a staged follow-up request. Launches nothing.
 
-    Without the submit's own receipt klt does not compare the job with the
-    request, so this alone proves nothing: ``collect`` binds each unit to its
-    staged deck through the worker's receipt. An existing tree is kept, never
-    overlaid with another execution's files.
+    Without the submit's own receipt klt compares the job's deck ids with the
+    request's and nothing of their content, so this alone does not tie a
+    result to a staged deck: ``collect`` does, through the worker's receipt.
+    An existing tree is kept, never overlaid with another execution's files.
     """
     if not re.fullmatch(r"klt-sim-[0-9a-f]+", job):
         raise SystemExit("attach needs the fleet job id, klt-sim-<hex>")
