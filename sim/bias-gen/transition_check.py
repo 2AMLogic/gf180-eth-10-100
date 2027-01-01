@@ -38,6 +38,7 @@ import math
 import re
 import shutil
 import sys
+from collections import Counter
 from pathlib import Path
 
 import campaign as c
@@ -92,6 +93,8 @@ class Step:
     edge_s: float = FAST_EDGE_S
     delays_s: tuple[float, ...] = (0.0,) * RT_BITS
     label: str = "1 ps edge"
+    #: One of the `edges` walk's variants, not a step that only moves to the next pair.
+    varied: bool = False
 
     @property
     def last_edge_s(self) -> float:
@@ -121,16 +124,17 @@ def variants(a: int, b: int) -> list[Step]:
     """The step from ``a`` to ``b`` on each edge and each skew."""
     rising = [k for k in range(RT_BITS) if not a >> k & 1 and b >> k & 1]
     falling = [k for k in range(RT_BITS) if a >> k & 1 and not b >> k & 1]
-    steps = [Step(b), *(Step(b, edge_s=e, label=f"{1e9 * e:g} ns edge") for e in EDGES_S)]
+    steps = [Step(b, varied=True), *(Step(b, edge_s=e, label=f"{1e9 * e:g} ns edge", varied=True) for e in EDGES_S)]
     for skew in SKEWS_S:
         ns = f"{1e9 * skew:g} ns"
         if rising and falling:
             orders = ((f"rising bits {ns} late", rising), (f"falling bits {ns} late", falling))
-            steps += [Step(b, delays_s=tuple(skew if k in late else 0.0 for k in range(RT_BITS)), label=label)
+            steps += [Step(b, delays_s=tuple(skew if k in late else 0.0 for k in range(RT_BITS)), label=label, varied=True)
                       for label, late in orders]
         else:
-            steps += [Step(b, delays_s=tuple(k * skew / (RT_BITS - 1) for k in range(RT_BITS)), label=f"bit 0 first, bit 4 {ns} late"),
-                      Step(b, delays_s=tuple((RT_BITS - 1 - k) * skew / (RT_BITS - 1) for k in range(RT_BITS)), label=f"bit 4 first, bit 0 {ns} late")]
+            steps += [Step(b, delays_s=tuple(k * skew / (RT_BITS - 1) for k in range(RT_BITS)), label=f"bit 0 first, bit 4 {ns} late", varied=True),
+                      Step(b, delays_s=tuple((RT_BITS - 1 - k) * skew / (RT_BITS - 1) for k in range(RT_BITS)), label=f"bit 4 first, bit 0 {ns} late",
+                           varied=True)]
     return steps
 
 
@@ -336,7 +340,7 @@ def derive(meta: dict, outputs: dict[str, str]) -> dict:
             "d10_misses": r10.misses(m),
             # the same code reached from every other one: how much the settled value depends on where it came from
             "arrival_spread": max(max(v) / min(v) - 1 for v in arrivals.values()),
-            "steps": [{"from": a, "to": b, "label": step.label, "last_edge_s": step.last_edge_s, **row,
+            "steps": [{"from": a, "to": b, "label": step.label, "varied": step.varied, "last_edge_s": step.last_edge_s, **row,
                        "over": over, "under": under}
                       for (a, b), step, row, begin in zip(transitions(steps), steps, rows, start)
                       for over, under in [overshoot(row, begin)]]}
@@ -435,6 +439,12 @@ def pairs_lines(good: dict, mode: str) -> list[str]:
               f"- Below that screen: {len(below)} of {len(every)} timed transitions, in {len({pair(s) for s, _ in below})} distinct "
               f"transitions at {len({u for _, u in below})} of {len(units)} points"
               + (f". The first commit is among them at {sum(s is units[u]['results']['steps'][0] for s, u in below)} points." if below else "."),
+              *([f"- By transition: " + ", ".join(f"{name} at {n} points" for name, n in Counter(pair(s) for s, _ in below).most_common()) + "."]
+                if below else []),
+              "- Lowest by supply: " + "; ".join(
+                  f"{vdd:.2f} V, {s['node_min_v']:+.4f} V ({pair(s)}, {point(u)})"
+                  for vdd in sorted({units[u]["point"]["vdd"] for u in units})
+                  for s, u in [min(((s, u) for s, u in every if units[u]["point"]["vdd"] == vdd), key=lambda x: x[0]["node_min_v"])]) + ".",
               f"- Settled current by origin: a code reached from each of the other 31 reads the same within "
               f"{1e6 * units[spread]['results']['arrival_spread']:.0f} ppm at every point (largest at {point(spread)}), "
               f"so {SETTLED_US} us is long enough to read it."]
@@ -482,8 +492,9 @@ def edges_lines(good: dict, mode: str) -> list[str]:
     point = lambda u: units[u]["point"]["corner_id"]  # noqa: E731
     keyed: dict[tuple[int, int, str], list[tuple[dict, str]]] = {}
     for u, v in units.items():
-        for s in v["results"]["steps"][1:]:
-            keyed.setdefault((s["from"], s["to"], s["label"]), []).append((s, u))
+        for s in v["results"]["steps"]:
+            if s["varied"]:
+                keyed.setdefault((s["from"], s["to"], s["label"]), []).append((s, u))
     lines = [f"{len(units)} of 81 points verified. Times are the longest over those points.", "",
              "| transition | edge or skew | from the first bit's edge, us (point) | from the last bit's edge, us | largest overshoot, % | largest undershoot, % | lowest shunt node, V (point) | points below the screen |",
              "|---|---|---|---|---|---|---|---|"]

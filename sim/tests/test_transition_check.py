@@ -64,7 +64,8 @@ def test_the_edges_walk_takes_each_varied_pair_both_ways_on_every_variant():
     # the steps between the varied pairs are plain commits
     linking = [(move, s) for move, s in moves if tuple(sorted(move)) not in tc.VARIED]
     assert [move for move, _ in linking] == [(0, 18), (18, 0), (0, 15), (15, 10), (10, 0)]
-    assert all(s.label == "1 ps edge" for _, s in linking)
+    assert all(s.label == "1 ps edge" and not s.varied for _, s in linking)
+    assert sum(s.varied for s in steps) == len(steps) - len(linking) == 2 * 9 * len(tc.VARIED)
     # starting at a varied pair's first code adds no step to itself
     assert tc.transitions(tc.edge_steps(0))[1] == (0, 31)
 
@@ -313,7 +314,17 @@ def test_collect_counts_only_delivered_units_and_the_record_rechecks(tmp_path, m
     assert "1 of 81 points verified, 992 recommits and 1 first commits timed." in text
     assert "| every recommit (992 pairs) | 992 | 0.0310 (" in text
     assert "| 15 to 16 | rising bits 10 ns late |" in text and "## Not verified" in text
+    assert "- Lowest by supply: 3.30 V, -0.0310 V (" in text and "- By transition:" not in text
     assert tc.recheck(path) == []
+
+
+def test_a_step_that_only_moves_to_a_varied_pair_is_not_one_of_its_variants():
+    # at code 28 the walk leaves the first commit by 28 to 0, the pair it later varies
+    meta = {**meta_of("edges", "10", 28), "point": {"corner_id": "res_ss_27c_3.30v"}}
+    results = tc.derive(meta, outputs(meta))
+    assert [(s["from"], s["to"], s["varied"]) for s in results["steps"][:3]] == [(0, 28, False), (28, 0, False), (0, 31, True)]
+    text = "\n".join(tc.edges_lines({"unit": {**meta, "results": results}}, "10"))
+    assert text.count("| 28 to 0 |") == text.count("| 0 to 28 |") == 9 and "| 28 to 0 | 1 ps edge |" in text
 
 
 def test_pairs_are_split_by_whether_bits_move_both_ways():
