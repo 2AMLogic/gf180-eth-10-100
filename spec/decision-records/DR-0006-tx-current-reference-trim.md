@@ -138,8 +138,8 @@ qualifying the revised DUT over the grid.
 
 **Scoping only.** The `nfet_06v0` shunts and the `ppolyf_u_1k_6p0` gate
 resistors are not qualified devices. On the netlist with the gate resistors
-(`29b0838c`) the start-up and shunt-voltage benches have run over M81 (records
-`20270101-002943-56f239b` and `20270101-030242-a2c3bac`, schematic); junction current, duration, mismatch
+(`29b0838c`) the start-up and shunt-voltage benches have run over M81 (schematic record
+`20270101-002943-56f239b`); junction current, duration, mismatch
 and layout are not covered. The choice stands for further evaluation.
 
 The gate resistor is also not sized against a physical edge rate. The 1 ps
@@ -202,8 +202,8 @@ The startup bench commits the process case's code from reset in 100BASE-TX,
 then recommits the string's end codes. In 10BASE-T the transitions are the
 selected code to 31 (27 to 31 at `ss`) and 31 to 0. In 100BASE-TX they are 0 to
 31, 31 to 0 and 0 to 31. That bench does not exercise 0 to 31 in 10BASE-T;
-[a separate check](../../sim/bias-gen/records/20270101-030242-a2c3bac-recommit10.md)
-runs that direction over M81. It times each recommit into the
+the [separate M81 recommit check](../../sim/bias-gen/records/20270101-040954-69e45d2-followup-checks.md)
+awaits fleet receipt verification. It times each recommit into the
 ±1 % band of the live output. At
 `ss` / 27 °C / 3.30 V, a local single-point run (debug, not evidence) settles
 every recommit within 0.42 µs. The M81 runs of the bench are listed under
@@ -343,11 +343,12 @@ reference code is simply re-measured after it.
   - speed change: the first emission passes at 81 of 81 points in each
     direction with a 2.1 µs wait, on the schematic MDI load.
 - Record [`20270101-033940-702f662`](../../sim/bias-gen/records/20270101-033940-702f662.md)
-  ([per-point tables](../../sim/bias-gen/records/20270101-033940-702f662-row10-points.md)) adds, on the
+  ([per-point tables](../../sim/bias-gen/records/20270101-033940-702f662-row10-points-corrected.md)) adds, on the
   same netlist:
   - row 10: 162 of 162 point-modes pass with the real bias and 162 of 162 with
-    the ideal bias over M81; no sink VGD exceeds 6 V at any code of either mode,
-    parked bank included;
+    the ideal bias over M81. At all 64 codes in both modes, including parked
+    sinks, the signed VGD minima stay above −6 V (−5.5656 V real and
+    −5.5786 V ideal). The positive VGD extreme remains unmeasured;
   - loaded RX with the held code: 54 of 54 `ff` and 51 of 54 `ss` units (three
     `ss` / 27 C DC/AC benches timed out). The equalizer tail current is as low
     as about 104 µA at `ss` / -40 C / 2.97 V, about half its `ff` value, with
@@ -355,16 +356,17 @@ reference code is simply re-measured after it.
     this is a receive qualification gap, not a pass;
   - reset code 0 at tt / 27 C / 3.30 V only; its comparison DC/AC bench at the
     provisioned code timed out. The reset code over M81 is not run.
-- Loop equilibrium, [forced-`vfb` check](../../sim/bias-gen/records/20270101-030238-a69add9-eq-vref-check.md):
-  with `vref` held by an ideal source, all 12 ambiguous points have exactly one
-  equilibrium. With the bandgap in the sweep, `vref` leaves its nominal value
-  at isolated or scattered samples, which produce the extra sign changes at 11
-  of the 12 points (`ff` / -40 C / 3.30 V keeps five without those samples).
-  Whether those samples are solver artefacts or a second bandgap state is not
-  established.
-- [0 to 31 in 10BASE-T](../../sim/bias-gen/records/20270101-030242-a2c3bac-recommit10.md): 81 of 81
-  settle within 0.46 µs (reference current only), with the shunt terminals
-  inside the D10 screen.
+- The [equilibrium and recommit review](../../sim/bias-gen/records/20270101-040954-69e45d2-followup-checks.md)
+  leaves both fleet checks provisional pending verification of the original receipts.
+  With vref held, the saved summaries report one crossing at each of the 12
+  ambiguous points. At FF / −40 °C / 3.30 V, a single-point bandgap replay
+  reproduces four sign changes between adjacent nominal-vref samples. Five
+  excluded samples separate opposite signs at 1.815 and 1.845 V. Whether the
+  off-nominal samples represent a solver artefact or a second bandgap state
+  remains open.
+- For the 0 to 31 10BASE-T recommit, the archived reference-current scalars
+  give a maximum settling time of 0.4536 µs and the shunt extrema fall within
+  the D10 screens. Attribution to the 81 PVT points awaits the same receipt check.
 - Still open on that netlist: the DC/AC units above, reset-code RX over M81,
   and the first permitted loaded-MDI emission measured against a commit. The
   length of the post-commit wait is still not fixed here.
