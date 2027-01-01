@@ -15,7 +15,14 @@ whether the bandgap has a second operating state.
 
   python3 sim/bias-gen/eq_check.py stage
   python3 sim/bias-gen/eq_check.py submit [--resume]
-  python3 sim/bias-gen/eq_check.py collect
+  python3 sim/bias-gen/eq_check.py attach <job-id>
+  python3 sim/bias-gen/eq_check.py collect [--note TEXT]
+  python3 sim/bias-gen/eq_check.py recheck <record.json>
+
+``attach`` collects a job the fleet already ran for this stage, launching
+nothing. ``collect`` keeps each counted unit's receipt and output text in the
+record, and ``recheck`` repeats the receipt match and the crossing count from a
+committed record alone.
 """
 
 from __future__ import annotations
@@ -36,6 +43,8 @@ SOURCE = c.RECORDS / "20270101-002943-56f239b.json"
 BUILD = c.BUILD / "eqcheck"
 STAGE = BUILD / "stage"
 EXPERIMENT = "bias-gen-eq"
+OUTPUTS = ["eq.txt", batch.SCALARS]
+MAX_UNITS = 24
 FRAGMENT = "bias_gen_eq.spice"
 HELD = "bias_gen_eq_held.spice"
 BANDGAP_LINE = "Xbg bvdd 0 vref bandgap_top"
@@ -182,13 +191,17 @@ def submit(resume: bool) -> int:
     code, _ = batch.run_fleet(
         BUILD / "eq.request.json", c.REPO, outdir=BUILD / "out", report_path=BUILD / "report.json",
         transcript=BUILD / "transcript.log", stdout_path=BUILD / "stdout.json",
-        job_flags=("--max-units-per-job", "24", *(["--resume"] if resume else [])), append=True)
+        job_flags=("--max-units-per-job", str(MAX_UNITS), *(["--resume"] if resume else [])), append=True)
     return code
+
+
+def attach(job: str) -> int:
+    return c.attach_followup(BUILD / "eq.request.json", BUILD, job, MAX_UNITS)
 
 
 def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
     """The sweep of one verified fleet unit, or ``ValueError``."""
-    data = c.verified_check_outputs(uid, meta, found, stamp, BUILD, ["eq.txt", batch.SCALARS])
+    data = c.verified_check_outputs(uid, meta, found, stamp, BUILD, OUTPUTS)
     evidence = sweep_evidence(data["eq.txt"].decode(), meta["vref_v"])
     if meta["variant"] == "held" and evidence["vref_off"]:
         raise ValueError(f"held vref off nominal at {len(evidence['vref_off'])} samples")
@@ -199,7 +212,29 @@ def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
                        for name in ("stdout.bin", "stderr.bin"))
     except OSError:
         failures = None
-    return {**evidence, "stepping_failures": failures}
+    return {**evidence, "stepping_failures": failures, "execution": c.execution_evidence(uid, found, BUILD, data)}
+
+
+def recheck(path: Path) -> list[str]:
+    """Problems with a committed record's counted units, from its archived receipts and traces alone."""
+    record = json.loads(path.read_text())
+    problems = []
+    for uid, unit in record["units"].items():
+        if unit.get("status") != "pass":
+            continue
+        issue = c.archived_execution_issue(uid, unit, record.get("stamp_sha256"), OUTPUTS)
+        if not issue:
+            try:
+                again = sweep_evidence(unit["execution"]["outputs"]["eq.txt"], unit["vref_v"])
+                if any(unit[key] != value for key, value in again.items()):
+                    issue = "the archived trace does not give the recorded crossings"
+                elif unit["variant"] == "held" and again["vref_off"]:
+                    issue = "held vref off nominal"
+            except (ValueError, KeyError, TypeError) as exc:
+                issue = f"{type(exc).__name__}: {exc}"
+        if issue:
+            problems.append(f"{uid}: {issue}")
+    return problems
 
 
 def stepping_count(unit: dict) -> str:
@@ -207,7 +242,7 @@ def stepping_count(unit: dict) -> str:
     return "unknown" if count is None else str(count)
 
 
-def collect() -> int:
+def collect(note: str | None = None) -> int:
     found = c.read_json(BUILD / "report.json")
     staged = json.loads((BUILD / "units.json").read_text())
     stamp = c.followup_stamp(BUILD / "eq.request.json")
@@ -238,7 +273,10 @@ def collect() -> int:
         f"Each counted unit matched worker PDK `{c.PDK_VARIANT}` and model stamp `{stamp[:16]}`.",
         "- **Verified inputs** (sha256): " + ("; ".join(f"{n} {d[:16]}" for n, d in sorted(inputs.items())) or "none") + ".",
         "- **Fleet jobs**: " + ", ".join(str(s.get("job_id")) for s in (found.get("environment", {}).get("remote", {}).get("shards") or [found.get("environment", {}).get("remote", {})])) + ".",
-        f"- **Units**: {len(passed)} of {len(units)} verified.", "",
+        f"- **Units**: {len(passed)} of {len(units)} verified: the report row, the worker's receipt and both outputs are of one "
+        "completed run of the staged deck and includes at the unit's PVT point. The JSON keeps each receipt and output text "
+        "(`eq_check.py recheck`). The stepping counts come from the collected solver logs, which this runner's receipt does not hash.",
+        *([f"- **Note**: {note}"] if note else []), "",
         f"`bg`: bandgap supplies vref, `v(vref)` written at every sample (off-nominal: more than {1e3 * VREF_TOL_V:g} mV from the operating point's). "
         "`held`: every sample must stay within the same tolerance of the operating point. "
         "The stepping failure count is unknown if either solver log is unavailable.", "",
@@ -263,18 +301,24 @@ def collect() -> int:
               "- Not established: whether the off-nominal vref samples are a solver artefact or a second bandgap operating state. "
               "The bandgap is a pinned third-party block (reuse.lock.json) and this check does not characterize it.", ""]
     c.publish_record(bundle, md, "\n".join(lines),
-                     {"record_id": record_id, "git": git, "source_record": SOURCE.name,
+                     {"record_id": record_id, "git": git, "note": note, "source_record": SOURCE.name,
                       "source_sha256": digest, "pdk_variant": c.PDK_VARIANT, "stamp_sha256": stamp, "units": units})
     return 0
 
 
 if __name__ == "__main__":
-    command = sys.argv[1] if len(sys.argv) > 1 else ""
-    if command == "stage":
+    command, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
+    if command == "stage" and not args:
         stage()
-    elif command == "submit":
-        sys.exit(submit("--resume" in sys.argv))
-    elif command == "collect":
-        sys.exit(collect())
+    elif command == "submit" and args in ([], ["--resume"]):
+        sys.exit(submit(bool(args)))
+    elif command == "attach" and len(args) == 1:
+        sys.exit(attach(args[0]))
+    elif command == "collect" and (not args or (len(args) == 2 and args[0] == "--note")):
+        sys.exit(collect(*args[1:]))
+    elif command == "recheck" and len(args) == 1:
+        problems = recheck(Path(args[0]))
+        print("\n".join(problems) or f"{args[0]}: every unit rechecks")
+        sys.exit(1 if problems else 0)
     else:
         sys.exit(__doc__)

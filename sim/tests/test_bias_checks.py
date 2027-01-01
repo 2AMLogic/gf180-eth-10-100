@@ -96,6 +96,9 @@ def followup_unit(tmp_path, monkeypatch, check, variant="bg", trace=None):
     return uid, meta, found, tree
 
 
+JOB = "klt-sim-0123456789ab"
+
+
 def deliver(tree, meta, stamp, trace=None):
     uid = tree.name
     tree.mkdir(parents=True)
@@ -111,7 +114,10 @@ def deliver(tree, meta, stamp, trace=None):
     receipt = {"result": entry, "key": key, "output_sha256": {p.name: campaign.file_sha256(p) for p in tree.iterdir()}}
     (tree / "unit.json").write_text(json.dumps(receipt))
     worker = {"pdk": {"variant": "gf180mcuD", "stamp_sha256": stamp}}
-    return {"units": [entry], "environment": {"remote": {"worker_environment": worker}}}
+    # klt adds the collecting worker's stamp to the receipt it downloads.
+    receipt["worker_pdk"] = {"variant": "gf180mcuD", "stamp_sha256": stamp}
+    (tree / "unit.json").write_text(json.dumps(receipt))
+    return {"units": [entry], "environment": {"remote": {"job_id": JOB, "worker_environment": worker}}}
 
 
 @pytest.mark.parametrize("check", [eq_check, recommit10_check])
@@ -121,8 +127,9 @@ def test_followup_requires_the_units_worker_variant_and_stamp(tmp_path, monkeypa
     env = found["environment"]
     worker = env["remote"]["worker_environment"]["pdk"]
     if split:
-        env["remote"] = {"shards": [{"unit_ids": [uid], "remote": env["remote"]},
-                                    {"unit_ids": ["other"], "worker_environment": {"pdk": dict(worker)}}]}
+        env["remote"] = {"shards": [{"unit_ids": [uid], "job_id": JOB, "remote": env["remote"]},
+                                    {"unit_ids": ["other"], "job_id": "klt-sim-ffffffffffff",
+                                     "worker_environment": {"pdk": dict(worker)}}]}
     assert check.read_unit(uid, meta, found, "stamp")
     with pytest.raises(ValueError, match="worker PDK"):
         check.read_unit(uid, meta, found, "another stamp")
@@ -174,7 +181,7 @@ def test_only_new_results_use_the_current_workers_stamp(tmp_path, monkeypatch, c
     with pytest.raises(ValueError, match="worker PDK"):
         check.read_unit(uid, meta, found, "stamp")
     env["resume"] = {"resumed_ids": ["cached"]}
-    shard = {"unit_ids": ["ff"], "remote": env["remote"]}
+    shard = {"unit_ids": ["ff"], "job_id": JOB, "remote": env["remote"]}
     env["remote"] = {"shards": [shard]}
     with pytest.raises(ValueError, match="worker PDK"):
         check.read_unit(uid, meta, found, "stamp")
@@ -200,6 +207,116 @@ def test_stepping_diagnostics_require_both_streams(tmp_path, monkeypatch):
     assert eq_check.read_unit(uid, meta, found, "stamp")["stepping_failures"] == 258
     (tree / "stderr.bin").write_bytes(b"")
     assert eq_check.read_unit(uid, meta, found, "stamp")["stepping_failures"] == 0
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+@pytest.mark.parametrize("split", [False, True])
+def test_counted_units_keep_the_receipt_and_outputs_of_their_job(tmp_path, monkeypatch, check, split):
+    uid, meta, found, tree = followup_unit(tmp_path, monkeypatch, check)
+    remote = found["environment"]["remote"]
+    if split:
+        found["environment"]["remote"] = {"shards": [{"unit_ids": [uid], "job_id": JOB, "remote": remote}]}
+    execution = check.read_unit(uid, meta, found, "stamp")["execution"]
+    assert execution["job_id"] == JOB
+    assert execution["receipt"] == campaign.read_json(tree / "unit.json")
+    assert {name: (tree / name).read_text() for name in check.OUTPUTS} == execution["outputs"]
+    assert execution["collected_streams_sha256"] == {"stdout.bin": None, "stderr.bin": None}
+    (tree / "stderr.bin").write_bytes(b"")
+    streams = check.read_unit(uid, meta, found, "stamp")["execution"]["collected_streams_sha256"]
+    assert streams == {"stdout.bin": None, "stderr.bin": campaign.hashlib.sha256(b"").hexdigest()}
+    assert campaign.archived_execution_issue(uid, {**meta, "execution": execution}, "stamp", check.OUTPUTS) is None
+    (remote if not split else found["environment"]["remote"]["shards"][0]).pop("job_id")
+    with pytest.raises(ValueError, match="fleet job"):
+        check.read_unit(uid, meta, found, "stamp")
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+def test_an_output_that_is_not_text_is_not_counted(tmp_path, monkeypatch, check):
+    uid, meta, found, tree = followup_unit(tmp_path, monkeypatch, check)
+    (tree / "scalars.txt").write_bytes((tree / "scalars.txt").read_bytes() + b"\xff")
+    receipt = campaign.read_json(tree / "unit.json")
+    receipt["output_sha256"]["scalars.txt"] = campaign.file_sha256(tree / "scalars.txt")
+    (tree / "unit.json").write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match="decode"):
+        check.read_unit(uid, meta, found, "stamp")
+
+
+def archived(tmp_path, monkeypatch, check):
+    uid, meta, found, _ = followup_unit(tmp_path, monkeypatch, check)
+    return uid, {**meta, **check.read_unit(uid, meta, found, "stamp")}
+
+
+def edit(unit, path, value):
+    *parents, last = path
+    for key in parents:
+        unit = unit[key]
+    if value is None:
+        del unit[last]
+    else:
+        unit[last] = value
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+@pytest.mark.parametrize(("path", "value", "why"), [
+    (("execution", "outputs", "scalars.txt"), "m_rf = 2\n", "digest"),
+    (("execution", "receipt", "output_sha256", "scalars.txt"), "0" * 64, "digest"),
+    (("execution", "outputs", "extra.txt"), "", "same outputs"),
+    (("execution", "receipt", "key", "outputs"), [], "same outputs"),
+    (("deck_sha256",), "another-deck", "recorded deck"),
+    (("execution", "receipt", "key", "deck_sha256"), "another-deck", "recorded deck"),
+    (("execution", "receipt", "result", "deck_sha256"), "another-deck", "recorded deck"),
+    (("execution", "receipt", "key", "deck"), "another.spice", "recorded deck"),
+    (("includes",), {"bias_gen.spice": "another"}, "recorded includes"),
+    (("execution", "receipt", "result", "id"), "recommit10_ss_27c_3.30v", "completed run of this unit"),
+    (("execution", "receipt", "result", "status"), "error", "unit status"),
+    (("execution", "receipt", "result", "exit_code"), 1, "exit code"),
+    (("execution", "receipt", "result", "timed_out"), True, "timed out"),
+    (("execution", "receipt", "result", "missing_outputs"), ["scalars.txt"], "completed run of this unit"),
+    (("execution", "receipt", "worker_pdk", "stamp_sha256"), "another stamp", "model stamp"),
+    (("execution", "receipt", "worker_pdk", "variant"), "gf180mcuC", "model stamp"),
+    (("execution", "receipt", "worker_pdk"), None, "model stamp"),
+    (("execution", "job_id"), "", "fleet job"),
+    (("point", "vdd"), 3.63, "campaign point"),
+    (("execution", "receipt"), None, "no usable archived receipt"),
+    (("execution",), None, "no usable archived receipt"),
+])
+def test_an_archived_unit_is_bound_to_its_receipt(tmp_path, monkeypatch, check, path, value, why):
+    uid, unit = archived(tmp_path, monkeypatch, check)
+    assert campaign.archived_execution_issue(uid, unit, "stamp", check.OUTPUTS) is None
+    edit(unit, path, value)
+    assert why in campaign.archived_execution_issue(uid, unit, "stamp", check.OUTPUTS)
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+def test_an_archived_unit_needs_the_records_stamp_and_its_own_name(tmp_path, monkeypatch, check):
+    uid, unit = archived(tmp_path, monkeypatch, check)
+    assert "model stamp" in campaign.archived_execution_issue(uid, unit, "another stamp", check.OUTPUTS)
+    assert "model stamp" in campaign.archived_execution_issue(uid, unit, None, check.OUTPUTS)
+    other = uid.replace("tt_27c_3.30v", "ss_27c_3.30v")
+    assert campaign.archived_execution_issue(other, unit, "stamp", check.OUTPUTS)
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+def test_attach_collects_a_named_job_and_never_overlays_a_run(tmp_path, monkeypatch, check):
+    monkeypatch.setattr(check, "BUILD", tmp_path)
+    calls = []
+    monkeypatch.setattr(campaign.batch, "run_fleet", lambda request, cwd, **kw: calls.append((request, kw)) or (0, ""))
+    assert check.attach(JOB) == 0
+    (request, kw), = calls
+    assert request.parent == tmp_path and request.name.endswith(".request.json")
+    assert kw["job_flags"] == ("--max-units-per-job", str(check.MAX_UNITS), "--attach", JOB)
+    assert "--resume" not in kw["job_flags"]
+    assert (kw["outdir"], kw["report_path"]) == (tmp_path / "out", tmp_path / "report.json")
+    for job in ("", "--resume", "sim/bias-gen/_build/batch-shards.json"):
+        with pytest.raises(SystemExit, match="job id"):
+            check.attach(job)
+    for name in ("out", "report.json"):
+        path = tmp_path / name
+        path.mkdir()
+        with pytest.raises(SystemExit, match="existing run"):
+            check.attach(JOB)
+        path.rmdir()
+    assert len(calls) == 1
 
 
 def followup_build(tmp_path, monkeypatch, check, variant="gf180mcuD"):
@@ -296,6 +413,26 @@ def test_both_sweeps_use_the_verified_operating_point(tmp_path, monkeypatch):
         assert unit["source_sha256"] == record["source_sha256"]
     bg = record["units"][BG]
     assert len(bg["equilibria_vref_nominal_v"]) == 4 and len(bg["vref_off"]) == 84
+    assert "2 of 24 verified" in path.with_suffix(".md").read_text()
+    assert eq_check.recheck(path) == []
+    for uid, change in ((BG, lambda u: u["equilibria_vref_nominal_v"].pop()),
+                        (HELD, lambda u: u.update(vref_v=u["vref_v"] + 0.02)),
+                        (BG, lambda u: u["execution"]["outputs"].update({"eq.txt": u["execution"]["outputs"]["eq.txt"][1:]})),
+                        (HELD, lambda u: u["execution"]["receipt"]["key"].update(deck_sha256="another-deck"))):
+        damaged = json.loads(path.read_text())
+        change(damaged["units"][uid])
+        copy = tmp_path / "damaged.json"
+        copy.write_text(json.dumps(damaged))
+        problem, = eq_check.recheck(copy)
+        assert problem.startswith(f"{uid}: ")
+
+
+def test_equilibrium_collect_carries_a_note(tmp_path, monkeypatch):
+    equilibrium_pair(tmp_path, monkeypatch)
+    assert eq_check.collect("Collected again from the original job.") == 0
+    md, = campaign.RECORDS.glob("*.md")
+    assert "- **Note**: Collected again from the original job." in md.read_text()
+    assert campaign.read_json(md.with_suffix(".json"))["note"] == "Collected again from the original job."
 
 
 @pytest.mark.parametrize(("uid", "change"), [
@@ -388,6 +525,27 @@ def test_recommit_uses_and_records_the_verified_calibration(tmp_path, monkeypatc
     assert saved["units"][uid]["status"] == "pass"
     for point in ("27c_3.63v", "27c_2.97v", "125c_3.30v"):
         assert "does not match the calibration" in saved["units"][f"recommit10_tt_{point}"]["status"]
+    # The one counted point has its own row and each shunt's extrema. The rest are named with their cause.
+    text = path.with_suffix(".md").read_text()
+    assert "1 of 81 verified" in text and text.count("| tt_27c_3.30v | ") == 1 + recommit10_check.RT_BITS
+    assert "| tt_27c_3.30v | 18 | " in text and "### MNrt4: signed minimum / maximum" in text
+    assert text.count("\n- recommit10_") == 80 and "- recommit10_tt_27c_3.63v: rejected: ValueError" in text
+    assert check.recheck(path) == []
+    saved["units"][uid]["measurements"]["rc"] = 0.0007
+    path.write_text(json.dumps(saved))
+    assert check.recheck(path) == [f"{uid}: the archived scalars do not give the recorded measurements"]
+    saved["units"][uid]["execution"]["outputs"]["scalars.txt"] = "m_rf = 1\n"
+    path.write_text(json.dumps(saved))
+    assert check.recheck(path) == [f"{uid}: an archived output does not match the receipt's digest"]
+
+
+def test_recommit_margin_is_the_smallest_distance_from_a_d10_limit():
+    m = {name: 0.0 for name in recommit10_check.EXTREMA}
+    assert recommit10_check.margin(m)[0] == pytest.approx(0.3)  # vdb and vsb may go 0.3 V below the body
+    m.update(rt3_vgd_min=-5.9, rt2_vsb_min=-0.25)
+    assert recommit10_check.margin(m) == (pytest.approx(0.05), "rt2_vsb_min")
+    m["rt4_vgs_max"] = 6.5
+    assert recommit10_check.margin(m) == (pytest.approx(-0.5), "rt4_vgs_max")
 
 
 def test_recommit_rejects_a_code_inconsistent_with_the_source_measurements(tmp_path, monkeypatch):
