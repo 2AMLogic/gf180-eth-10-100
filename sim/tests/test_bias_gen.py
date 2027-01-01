@@ -996,7 +996,7 @@ def test_the_record_writes_its_trim_ranges_from_verified_units():
 
 
 def test_a_lost_shard_does_not_unstamp_the_units_of_the_others():
-    ran = {"worker_environment": {"pdk": {"stamp_sha256": "a"}}}
+    ran = {"worker_environment": {"pdk": {"variant": "gf180mcuD", "stamp_sha256": "a"}}}
     report = {"environment": {"remote": {"shards": [{"unit_ids": ["u"], "remote": ran},
                                                     {"unit_ids": ["lost"], "remote": {}}]}}}
     assert campaign.unit_stamp(report, "u") == "a"

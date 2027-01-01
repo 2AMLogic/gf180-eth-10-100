@@ -61,7 +61,8 @@ from collections import Counter
 from decimal import Decimal
 from pathlib import Path
 
-os.environ.setdefault("GF180_PDK_PATH", str(Path.home() / ".ciel" / "gf180mcuD"))
+PDK_VARIANT = "gf180mcuD"
+os.environ.setdefault("GF180_PDK_PATH", str(Path.home() / ".ciel" / PDK_VARIANT))
 
 HERE = Path(__file__).resolve().parent
 SIM = HERE.parent
@@ -196,15 +197,20 @@ def amplitude_words(codes: dict | None, bias: str, corner: str, mode: str, activ
     return calibrated_pair(codes, bias, corner) or {"code100": 0, "code10": 0, f"code{mode}": active}
 
 
-def stage(codes: dict | None, rcodes: dict | None = None) -> None:
+def staging_pdk() -> pdk_mod.Pdk:
+    """Pin the process variant as well as SOURCES, which several variants share."""
     pdk = pdk_mod.find_pdk(SIM)
-    if pdk.variant != "gf180mcuD":
-        raise SystemExit(f"the PDK found is {pdk.variant}, not gf180mcuD")
+    if pdk.variant != PDK_VARIANT:
+        raise SystemExit(f"the PDK found is {pdk.variant}, expected {PDK_VARIANT}")
+    return batch.pin_pdk_sources(pdk)
+
+
+def stage(codes: dict | None, rcodes: dict | None = None) -> None:
+    pdk = staging_pdk()
     planned = plan(codes, rcodes)
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
-    pdk = batch.pin_pdk_sources(pdk)
     models = batch.request_models(pdk)
     files: dict[str, Path] = {}
     decks: dict[str, list] = {g: [] for g in GROUPS}
@@ -415,13 +421,47 @@ def verified_scalars(uid: str, meta: dict, tree: Path, reported: dict) -> str:
         raise ValueError(f"no usable receipt: {type(exc).__name__}: {exc}") from exc
 
 
+def followup_stamp(request: Path) -> str:
+    """Only a request pinned to the campaign variant can qualify a follow-up."""
+    models = read_json(request).get("models") or {}
+    stamp = (models.get("pdk_expect") or {}).get("stamp_sha256")
+    if models.get("pdk") != PDK_VARIANT or not stamp:
+        raise SystemExit(f"{request}: expected {PDK_VARIANT} and a pinned model stamp")
+    return stamp
+
+
+def worker_stamp(pdk: dict | None) -> str | None:
+    """A SOURCES hash alone cannot distinguish gf180mcuC from gf180mcuD."""
+    return pdk.get("stamp_sha256") if pdk and pdk.get("variant") == PDK_VARIANT else None
+
+
+def followup_source(path: Path, stamp: str) -> tuple[str, dict]:
+    """Read and hash the same source snapshot. Its bias jobs supplied the OP and equilibrium units."""
+    raw = path.read_bytes()
+    record = json.loads(raw)
+    if record.get("record_id") != path.stem:
+        raise SystemExit(f"{path}: source record ID mismatch")
+    jobs = [record.get("jobs", {}).get("bias", {})]
+    jobs.extend(job for job in record.get("extra_builds", []) if job.get("group") == "bias")
+    for job in jobs:
+        # The calibration build also retains individual shards. Its summary
+        # grouped workers by SOURCES alone, so check their variants directly.
+        workers = [job.get("worker_pdk")]
+        if remote := job.get("remote"):
+            workers.extend(((shard.get("remote") or shard).get("worker_environment") or {}).get("pdk")
+                           for shard in remote.get("shards") or [remote])
+        if any(worker_stamp(worker) != stamp for worker in workers):
+            raise SystemExit(f"{path}: bias worker does not match {PDK_VARIANT} and the requested model stamp")
+    return hashlib.sha256(raw).hexdigest(), record["units"]
+
+
 def verified_check_outputs(uid: str, meta: dict, found: dict, stamp: str, build: Path, outputs: list[str]) -> dict[str, bytes]:
     """Verify a follow-up check against its request's PDK and its returned receipt."""
     rows = [u for u in found.get("units") or [] if u.get("id") == uid]
     if len(rows) != 1:
         raise ValueError("expected exactly one report entry for the unit")
     if not stamp or unit_stamp(found, uid) != stamp:
-        raise ValueError("worker PDK stamp is missing or differs")
+        raise ValueError(f"worker PDK variant or stamp is missing or differs from the {PDK_VARIANT} request")
     return verified_outputs(uid, meta, build / "out" / uid, rows[0], build / "stage", outputs)
 
 
@@ -447,8 +487,7 @@ def unit_stamp(report_: dict, uid: str) -> str | None:
         remote = shard.get("remote") or shard
     elif "unit_ids" in remote and uid not in (remote["unit_ids"] or []):
         return None
-    pdk = worker_pdk({"environment": {"remote": remote}})
-    return (pdk or {}).get("stamp_sha256")
+    return worker_stamp((remote.get("worker_environment") or {}).get("pdk"))
 
 
 def grade_reference_sweep(res: dict, m: dict) -> None:

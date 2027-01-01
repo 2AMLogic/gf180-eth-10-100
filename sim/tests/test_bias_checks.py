@@ -110,7 +110,28 @@ def deliver(tree, meta, stamp, trace=None):
     key = {"deck_sha256": meta["deck_sha256"], "deck": f"{uid}.spice", "includes": meta["includes"], "outputs": sorted(outputs)}
     receipt = {"result": entry, "key": key, "output_sha256": {p.name: campaign.file_sha256(p) for p in tree.iterdir()}}
     (tree / "unit.json").write_text(json.dumps(receipt))
-    return {"units": [entry], "environment": {"remote": {"worker_environment": {"pdk": {"stamp_sha256": stamp}}}}}
+    worker = {"pdk": {"variant": "gf180mcuD", "stamp_sha256": stamp}}
+    return {"units": [entry], "environment": {"remote": {"worker_environment": worker}}}
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+@pytest.mark.parametrize("split", [False, True])
+def test_followup_requires_the_units_worker_variant_and_stamp(tmp_path, monkeypatch, check, split):
+    uid, meta, found, _ = followup_unit(tmp_path, monkeypatch, check)
+    env = found["environment"]
+    worker = env["remote"]["worker_environment"]["pdk"]
+    if split:
+        env["remote"] = {"shards": [{"unit_ids": [uid], "remote": env["remote"]},
+                                    {"unit_ids": ["other"], "worker_environment": {"pdk": dict(worker)}}]}
+    assert check.read_unit(uid, meta, found, "stamp")
+    with pytest.raises(ValueError, match="worker PDK"):
+        check.read_unit(uid, meta, found, "another stamp")
+    worker["variant"] = "gf180mcuC"  # Same SOURCES stamp, different process variant.
+    with pytest.raises(ValueError, match="worker PDK"):
+        check.read_unit(uid, meta, found, "stamp")
+    del worker["variant"]
+    with pytest.raises(ValueError, match="worker PDK"):
+        check.read_unit(uid, meta, found, "stamp")
 
 
 @pytest.mark.parametrize("check", [eq_check, recommit10_check])
@@ -181,35 +202,162 @@ def test_stepping_diagnostics_require_both_streams(tmp_path, monkeypatch):
     assert eq_check.read_unit(uid, meta, found, "stamp")["stepping_failures"] == 0
 
 
-def test_bad_held_trace_is_excluded_and_missing_logs_are_unknown(tmp_path, monkeypatch):
+def followup_build(tmp_path, monkeypatch, check, variant="gf180mcuD"):
+    monkeypatch.setattr(campaign, "BUILD", tmp_path)
     monkeypatch.setattr(campaign, "RECORDS", tmp_path / "records")
-    bg, a, found, _ = followup_unit(tmp_path, monkeypatch, eq_check)
-    trace = [f"{i/200} {i-100.5} {i/200} 0" for i in range(401)]
-    held, b, other, _ = followup_unit(tmp_path, monkeypatch, eq_check, "held", trace)
+    monkeypatch.setattr(check, "BUILD", tmp_path / check.BUILD.name)
+    monkeypatch.setattr(check, "STAGE", check.BUILD / "stage")
+    source = campaign.read_json(check.SOURCE)
+    snapshot = source["extra_builds"][0]["worker_pdk"]["stamp_text"]
+    pdk = campaign.pdk_mod.Pdk("gf180", tmp_path / variant, variant, "test", "models.lib", sources_snapshot=snapshot)
+    monkeypatch.setattr(campaign.pdk_mod, "find_pdk", lambda _: pdk)
+    return source
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+def test_followup_refuses_another_pdk_variant_before_replacing_the_stage(tmp_path, monkeypatch, check):
+    followup_build(tmp_path, monkeypatch, check, "gf180mcuC")
+    with pytest.raises(SystemExit, match="gf180mcuD"):
+        check.stage()
+    assert not check.STAGE.exists()
+
+
+@pytest.mark.parametrize("check", [eq_check, recommit10_check])
+def test_followup_requires_a_request_pinned_to_d(tmp_path, monkeypatch, check):
+    followup_build(tmp_path, monkeypatch, check)
+    check.stage()
+    path, = check.BUILD.glob("*.request.json")
+    request = campaign.read_json(path)
+    request["models"]["pdk"] = "gf180mcuC"
+    path.write_text(json.dumps(request))
+    with pytest.raises(SystemExit, match="gf180mcuD"):
+        check.collect()
+    assert not campaign.RECORDS.exists()
+
+
+@pytest.mark.parametrize("job", ["main", "extra", "shard"])
+def test_followup_rejects_a_bias_source_from_another_variant(tmp_path, job):
+    source = campaign.read_json(eq_check.SOURCE)
+    bias = source["extra_builds"][0]
+    worker = {"main": source["jobs"]["bias"]["worker_pdk"], "extra": bias["worker_pdk"],
+              "shard": bias["remote"]["shards"][1]["remote"]["worker_environment"]["pdk"]}[job]
+    worker["variant"] = "gf180mcuC"
+    source["units"] = {}
+    path = tmp_path / eq_check.SOURCE.name
+    path.write_text(json.dumps(source))
+    with pytest.raises(SystemExit, match="bias worker"):
+        campaign.followup_source(path, worker["stamp_sha256"])
+
+
+FF = "ff_-40c_3.30v"
+BG, HELD = f"eq-bg_{FF}", f"eq-held_{FF}"
+
+
+def equilibrium_pair(tmp_path, monkeypatch, *, held_vref=None):
+    source = followup_build(tmp_path, monkeypatch, eq_check)
+    eq_check.stage()
+    units = campaign.read_json(eq_check.BUILD / "units.json")
+    assert len(units) == 24
+    op = source["units"][f"bias-gen-op_{FF}"]
+    stamp = op["expected_stamp"]
+    trace = (eq_check.SOURCE.parent / "20270101-040954-69e45d2-ff-vfb.txt").read_text().splitlines()
+    found = deliver(eq_check.BUILD / "out" / BG, units[BG], stamp, trace)
+    if held_vref is None:
+        held_vref = op["measurements"]["vref_m100"]
+    held_trace = [f"{i/200} {i-100.5} {i/200} {held_vref}" for i in range(401)]
+    other = deliver(eq_check.BUILD / "out" / HELD, units[HELD], stamp, held_trace)
     found["units"].extend(other["units"])
-    (tmp_path / "report.json").write_text(json.dumps(found))
-    (tmp_path / "units.json").write_text(json.dumps({bg: a, held: b}))
-    (tmp_path / "eq.request.json").write_text('{"models":{"pdk_expect":{"stamp_sha256":"stamp"}}}')
-    (eq_check.STAGE / eq_check.HELD).write_text("held fragment")
+    (eq_check.BUILD / "report.json").write_text(json.dumps(found))
+    return units
+
+
+def test_bad_held_trace_is_excluded_and_missing_logs_are_unknown(tmp_path, monkeypatch):
+    equilibrium_pair(tmp_path, monkeypatch, held_vref=0)
     assert eq_check.collect() == 0
     md, = campaign.RECORDS.glob("*.md")
     text = md.read_text()
     assert "held vref off nominal at 401 samples" in text and "unknown / unknown" in text
     assert "With vref held: 0 of 0 verified points" in text
     units = campaign.read_json(md.with_suffix(".json"))["units"]
-    assert units[held]["status"].startswith("rejected") and units[bg]["stepping_failures"] is None
+    assert units[HELD]["status"].startswith("rejected") and units[BG]["stepping_failures"] is None
+
+
+def test_both_sweeps_use_the_verified_operating_point(tmp_path, monkeypatch):
+    equilibrium_pair(tmp_path, monkeypatch)
+    assert eq_check.collect() == 0
+    path, = campaign.RECORDS.glob("*.json")
+    record = campaign.read_json(path)
+    assert record["pdk_variant"] == "gf180mcuD"
+    assert record["source_sha256"] == campaign.file_sha256(eq_check.SOURCE)
+    for uid in (BG, HELD):
+        unit = record["units"][uid]
+        assert unit["status"] == "pass" and unit["op_unit"] == f"bias-gen-op_{FF}"
+        assert unit["vref_v"] == 1.2033067083
+        assert unit["source_sha256"] == record["source_sha256"]
+    bg = record["units"][BG]
+    assert len(bg["equilibria_vref_nominal_v"]) == 4 and len(bg["vref_off"]) == 84
+
+
+@pytest.mark.parametrize(("uid", "change"), [
+    (BG, {"vref_v": 1.214}), (HELD, {"vref_v": 1.203}), (HELD, {"params": {"rtrim": 4, "vref_val": 1.203}}),
+    (BG, {"op_unit": "bias-gen-op_ff_-40c_3.63v"}), (HELD, {"source_unit": "bias-gen-eq_ff_-40c_3.63v"}),
+    (BG, {"source_sha256": "stale"}), (HELD, {"variant": "bg"}),
+])
+def test_equilibrium_excludes_drift_from_the_cited_point(tmp_path, monkeypatch, uid, change):
+    units = equilibrium_pair(tmp_path, monkeypatch)
+    units[uid].update(change)
+    (eq_check.BUILD / "units.json").write_text(json.dumps(units))
+    assert eq_check.collect() == 0
+    path, = campaign.RECORDS.glob("*.json")
+    saved = campaign.read_json(path)["units"]
+    assert saved[uid]["status"].startswith("rejected")
+    assert saved[HELD if uid == BG else BG]["status"] == "pass"
+
+
+def test_equilibrium_rechecks_the_source_record_at_collection(tmp_path, monkeypatch):
+    equilibrium_pair(tmp_path, monkeypatch)
+    source = campaign.read_json(eq_check.SOURCE)
+    source["units"][f"bias-gen-op_{FF}"]["measurements"]["vref_m100"] += 0.001
+    monkeypatch.setattr(eq_check, "SOURCE", tmp_path / eq_check.SOURCE.name)
+    eq_check.SOURCE.write_text(json.dumps(source))
+    assert eq_check.collect() == 0
+    path, = campaign.RECORDS.glob("*.json")
+    saved = campaign.read_json(path)["units"]
+    assert all(saved[uid]["status"].startswith("rejected") for uid in (BG, HELD))
+
+
+def test_equilibrium_rechecks_deck_settings_and_included_loads(tmp_path, monkeypatch):
+    units = equilibrium_pair(tmp_path, monkeypatch)
+    deck = eq_check.STAGE / f"{HELD}.spice"
+    deck.write_text(deck.read_text().replace(".param vref_val=1.2033067083", ".param vref_val=1.203"))
+    units[BG]["includes"]["eth_rx_fe.spice"] = "different"
+    (eq_check.BUILD / "units.json").write_text(json.dumps(units))
+    assert eq_check.collect() == 0
+    path, = campaign.RECORDS.glob("*.json")
+    saved = campaign.read_json(path)["units"]
+    assert all("deck does not match" in saved[uid]["status"] for uid in (BG, HELD))
+
+
+@pytest.mark.parametrize(("experiment", "change"), [
+    ("bias-gen-op", {"status": "local"}), ("bias-gen-op", {"point": campaign.typ_point().as_dict()}),
+    ("bias-gen-op", {"pdk_stamp": "other", "expected_stamp": "other"}),
+    ("bias-gen-op", {"measurements": {"vref_m100": float("nan")}}),
+    ("bias-gen-op", {"reference_inputs": {}}), ("bias-gen-op", {"bias_dc_inputs": {}}),
+    ("bias-gen-eq", {"expected_stamp": None}), ("bias-gen-eq", {"bias_dc_inputs": {}}),
+])
+def test_equilibrium_requires_matching_verified_source_units(tmp_path, monkeypatch, experiment, change):
+    source = followup_build(tmp_path, monkeypatch, eq_check)
+    source["units"] = {k: v for k, v in source["units"].items() if k in (f"bias-gen-op_{FF}", f"bias-gen-eq_{FF}")}
+    source["units"][f"{experiment}_{FF}"].update(change)
+    monkeypatch.setattr(eq_check, "SOURCE", tmp_path / eq_check.SOURCE.name)
+    eq_check.SOURCE.write_text(json.dumps(source))
+    with pytest.raises(SystemExit, match=FF):
+        eq_check.stage()
 
 
 def test_recommit_uses_and_records_the_verified_calibration(tmp_path, monkeypatch):
     check = recommit10_check
-    monkeypatch.setattr(campaign, "BUILD", tmp_path)
-    monkeypatch.setattr(campaign, "RECORDS", tmp_path / "records")
-    monkeypatch.setattr(check, "BUILD", tmp_path / "recommit10")
-    monkeypatch.setattr(check, "STAGE", check.BUILD / "stage")
-    source = campaign.read_json(check.SOURCE)
-    pdk = campaign.pdk_mod.Pdk("gf180", tmp_path / "gf180mcuD", "gf180mcuD", "test", "models.lib",
-                              sources_snapshot=source["extra_builds"][0]["worker_pdk"]["stamp_text"])
-    monkeypatch.setattr(check.pdk_mod, "find_pdk", lambda _: pdk)
+    source = followup_build(tmp_path, monkeypatch, check)
     (tmp_path / "rcodes.json").write_text('{"tt":0}')
     check.stage()
     units = campaign.read_json(check.BUILD / "units.json")
@@ -223,7 +371,7 @@ def test_recommit_uses_and_records_the_verified_calibration(tmp_path, monkeypatc
 
     uid = "recommit10_tt_27c_3.30v"
     assert units[uid]["params"]["rtrim"] == 18
-    stamp = campaign.batch.request_models(pdk)["pdk_expect"]["stamp_sha256"]
+    stamp = source["units"][units[uid]["source_unit"]]["expected_stamp"]
     found = deliver(check.BUILD / "out" / uid, units[uid], stamp)
     (check.BUILD / "report.json").write_text(json.dumps(found))
     units["recommit10_tt_27c_3.63v"]["params"]["rtrim"] = 0
@@ -234,6 +382,7 @@ def test_recommit_uses_and_records_the_verified_calibration(tmp_path, monkeypatc
     assert check.collect() == 0
     path, = campaign.RECORDS.glob("*.json")
     saved = campaign.read_json(path)
+    assert saved["pdk_variant"] == "gf180mcuD"
     assert saved["source_record"] == check.SOURCE.name
     assert saved["source_sha256"] == campaign.file_sha256(check.SOURCE)
     assert saved["units"][uid]["status"] == "pass"

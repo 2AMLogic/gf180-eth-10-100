@@ -23,12 +23,13 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
+import re
 import shutil
 import sys
+from pathlib import Path
 
 import campaign as c
 from harness import batch, report, runner
-from harness import pdk as pdk_mod
 from harness import testbench as tb_mod
 
 SOURCE = c.RECORDS / "20270101-002943-56f239b.json"
@@ -46,9 +47,51 @@ VFB_STEP_V = 0.005
 VFB_SAMPLES = 401
 
 
-def ambiguous(record: dict) -> list[str]:
-    return [uid for uid, u in record["units"].items()
-            if u["experiment"] == EXPERIMENT and len(u.get("equilibria_v", [])) != 1]
+def comparison_plan(stamp: str) -> tuple[str, dict]:
+    """Derive both sweeps from one verified operating point, at stage and again at collection."""
+    digest, units = c.followup_source(SOURCE, stamp)
+    points = {p.corner_id: p.as_dict() for p in c.points()}
+    plan = {}
+    for uid, eq in units.items():
+        if eq["experiment"] != EXPERIMENT or len(eq.get("equilibria_v", [])) == 1:
+            continue
+        pid = eq["point"]["corner_id"]
+        op_uid = f"bias-gen-op_{pid}"
+        op = units.get(op_uid, {})
+        vref = op.get("measurements", {}).get("vref_m100")
+        inputs = op.get("bias_dc_inputs") or {}
+        if uid != f"{EXPERIMENT}_{pid}" or pid not in points or "equilibria_v" not in eq:
+            raise SystemExit(f"{SOURCE}: invalid equilibrium sweep {uid}")
+        if op.get("experiment") != "bias-gen-op" or type(vref) not in (float, int) or not math.isfinite(vref):
+            raise SystemExit(f"{SOURCE}: missing or invalid vref_m100 for {op_uid}")
+        if set(inputs) != set(c.BIAS_DC_NETLISTS) or not all(inputs.values()):
+            raise SystemExit(f"{SOURCE}: incomplete DC netlists for {op_uid}")
+        for name, unit in ((op_uid, op), (uid, eq)):
+            if not c.pinned(unit) or unit["pdk_stamp"] != stamp or unit.get("point") != points[pid]:
+                raise SystemExit(f"{SOURCE}: unverified PVT or worker model for {name}")
+            if unit.get("bias_dc_inputs") != inputs or unit.get("reference_inputs") != c.reference_inputs(inputs):
+                raise SystemExit(f"{SOURCE}: inconsistent DC netlists for {name}")
+        # The OP measures the bandgap at reset. Retain the original equilibrium
+        # sweep's applied trim for both follow-ups.
+        for variant in ("bg", "held"):
+            params = {**eq["params"], **({"vref_val": vref} if variant == "held" else {})}
+            plan[f"eq-{variant}_{pid}"] = {
+                "variant": variant, "source_sha256": digest, "source_unit": uid, "op_unit": op_uid,
+                "point": points[pid], "params": params, "vref_v": vref, "bias_dc_inputs": inputs,
+                "source_equilibria_v": eq["equilibria_v"]}
+    return digest, plan
+
+
+def check_deck(uid: str, meta: dict) -> None:
+    """Match the staged circuit, loads and actual settings to the source comparison."""
+    deck = (STAGE / f"{uid}.spice").read_text()
+    held = meta["variant"] == "held"
+    fragment = HELD if held else FRAGMENT
+    if (any(meta["includes"].get(Path(name).name) != sha for name, sha in meta["bias_dc_inputs"].items())
+            or fragment not in meta["includes"] or f'.include "{fragment}"' not in deck.splitlines()
+            or re.findall(r"(?im)^\.param rtrim=(.*)$", deck) != [str(meta["params"]["rtrim"])]
+            or re.findall(r"(?im)^\.param vref_val=(.*)$", deck) != ([str(meta["vref_v"])] if held else [])):
+        raise ValueError(f"{uid} deck does not match the operating point and sweep in {SOURCE.name}")
 
 
 def held_fragment(text: str) -> str:
@@ -95,9 +138,9 @@ def sweep_evidence(trace: str, nominal_vref: float) -> dict:
 
 
 def stage() -> None:
-    record = json.loads(SOURCE.read_text())
-    uids = ambiguous(record)
-    pdk = batch.pin_pdk_sources(pdk_mod.find_pdk(c.SIM))
+    pdk = c.staging_pdk()
+    models = batch.request_models(pdk)
+    _, units = comparison_plan(models["pdk_expect"]["stamp_sha256"])
     if STAGE.exists():
         shutil.rmtree(STAGE)
     STAGE.mkdir(parents=True)
@@ -108,36 +151,31 @@ def stage() -> None:
         files[str(path)] = path.name
     (STAGE / HELD).write_text(held_fragment((STAGE / FRAGMENT).read_text()))
     points = {p.corner_id: p for p in c.points()}
-    units, decks = {}, []
-    for uid in uids:
-        old = record["units"][uid]
-        corner_id = old["point"]["corner_id"]
-        vref = record["units"][f"bias-gen-op_{corner_id}"]["measurements"]["vref_m100"]
-        for variant in ("bg", "held"):
-            name = f"eq-{variant}_{corner_id}"
-            params = {**old["params"], **({"vref_val": vref} if variant == "held" else {})}
-            bench = dataclasses.replace(tb, params={**tb.params, **params})
-            deck, included = batch.relocate(
-                batch.with_scalars(runner.compose_deck(bench, pdk, points[corner_id], num_threads=1), bench.measure), pdk, files)
-            if deck.count("wrdata eq.txt i(vf)") != 1:
-                raise SystemExit("the composed deck no longer writes eq.txt as expected")
-            deck = deck.replace("wrdata eq.txt i(vf)", "wrdata eq.txt i(vf) v(vref)")
-            if variant == "held":
-                if deck.count(f'"{FRAGMENT}"') != 1:
-                    raise SystemExit("the composed deck no longer includes the bench fragment as expected")
-                deck = deck.replace(f'"{FRAGMENT}"', f'"{HELD}"')
-                included = [HELD if x == FRAGMENT else x for x in included]
-            (STAGE / f"{name}.spice").write_text(deck)
-            units[name] = {"variant": variant, "source_unit": uid, "point": old["point"], "params": params, "vref_v": vref,
-                           "source_equilibria_v": old["equilibria_v"], "deck_sha256": c.file_sha256(STAGE / f"{name}.spice"),
-                           "includes": {x: c.file_sha256(STAGE / x) for x in included}}
-            decks.append({"id": name, "deck": f"stage/{name}.spice", "outputs": ["scalars.txt", "eq.txt"], "timeout_s": 600})
-    request = {"backend": "batch", "models": batch.request_models(pdk), "decks": decks,
+    decks = []
+    for uid, meta in units.items():
+        point = points[meta["point"]["corner_id"]]
+        bench = dataclasses.replace(tb, params={**tb.params, **meta["params"]})
+        deck, included = batch.relocate(
+            batch.with_scalars(runner.compose_deck(bench, pdk, point, num_threads=1), bench.measure), pdk, files)
+        if deck.count("wrdata eq.txt i(vf)") != 1:
+            raise SystemExit("the composed deck no longer writes eq.txt as expected")
+        deck = deck.replace("wrdata eq.txt i(vf)", "wrdata eq.txt i(vf) v(vref)")
+        if meta["variant"] == "held":
+            if deck.count(f'"{FRAGMENT}"') != 1:
+                raise SystemExit("the composed deck no longer includes the bench fragment as expected")
+            deck = deck.replace(f'"{FRAGMENT}"', f'"{HELD}"')
+            included = [HELD if x == FRAGMENT else x for x in included]
+        path = STAGE / f"{uid}.spice"
+        path.write_text(deck)
+        meta.update(deck_sha256=c.file_sha256(path), includes={x: c.file_sha256(STAGE / x) for x in included})
+        check_deck(uid, meta)
+        decks.append({"id": uid, "deck": f"stage/{uid}.spice", "outputs": ["scalars.txt", "eq.txt"], "timeout_s": 600})
+    request = {"backend": "batch", "models": models, "decks": decks,
                "options": {"timeout_s": 600, "max_workers": c.POOL, "require_pdk_match": True},
                "batch": {"job_timeout_s": c.JOB_TIMEOUT_S}}
     (BUILD / "eq.request.json").write_text(json.dumps(request, indent=1) + "\n")
     (BUILD / "units.json").write_text(json.dumps(units, indent=1) + "\n")
-    print(f"{len(uids)} points, {len(decks)} decks")
+    print(f"{len(units) // 2} points, {len(decks)} decks")
 
 
 def submit(resume: bool) -> int:
@@ -171,10 +209,17 @@ def stepping_count(unit: dict) -> str:
 
 def collect() -> int:
     found = c.read_json(BUILD / "report.json")
-    units = json.loads((BUILD / "units.json").read_text())
-    stamp = c.read_json(BUILD / "eq.request.json")["models"]["pdk_expect"]["stamp_sha256"]
+    staged = json.loads((BUILD / "units.json").read_text())
+    stamp = c.followup_stamp(BUILD / "eq.request.json")
+    digest, units = comparison_plan(stamp)
     for uid, meta in units.items():
         try:
+            actual = staged[uid]
+            for key, expected in meta.items():
+                if actual.get(key) != expected:
+                    raise ValueError(f"staged {key} differs from {SOURCE.name}")
+            meta.update(deck_sha256=actual["deck_sha256"], includes=actual["includes"])
+            check_deck(uid, meta)
             meta.update(status="pass", **read_unit(uid, meta, found, stamp))
         except (ValueError, KeyError, TypeError, OSError) as exc:
             meta["status"] = f"rejected: {type(exc).__name__}: {exc}"
@@ -183,14 +228,15 @@ def collect() -> int:
     passed = [u for u in units.values() if u["status"] == "pass"]
     held = [u for u in passed if u["variant"] == "held"]
     bg = [u for u in passed if u["variant"] == "bg"]
-    inputs = next(iter(units.values()))["includes"]
+    inputs = {name: sha for u in passed for name, sha in u["includes"].items()}
     lines = [
         f"# Bias generator -- forced-vfb check of the ambiguous points ({record_id})", "",
-        f"- **Issue**: #155. **Source points**: the units of record `{SOURCE.stem}` with other than one sign change.",
+        f"- **Issue**: #155. **Source points**: the units of [`{SOURCE.name}`]({SOURCE.name}) with other than one sign change "
+        f"and their matching `bias-gen-op` values of `vref_m100` (SHA-256 `{digest}`).",
         "- **Evidence class**: schematic; scores no spec row.",
         f"- Git commit `{git['commit'][:12]}` ({'dirty' if git['dirty'] else 'clean'}). "
-        f"Each counted unit matched worker PDK/model stamp `{stamp[:16]}`.",
-        "- **Inputs** (sha256): " + "; ".join(f"{n} {d[:16]}" for n, d in sorted(inputs.items())) + f"; held fragment {c.file_sha256(STAGE / HELD)[:16]}.",
+        f"Each counted unit matched worker PDK `{c.PDK_VARIANT}` and model stamp `{stamp[:16]}`.",
+        "- **Verified inputs** (sha256): " + ("; ".join(f"{n} {d[:16]}" for n, d in sorted(inputs.items())) or "none") + ".",
         "- **Fleet jobs**: " + ", ".join(str(s.get("job_id")) for s in (found.get("environment", {}).get("remote", {}).get("shards") or [found.get("environment", {}).get("remote", {})])) + ".",
         f"- **Units**: {len(passed)} of {len(units)} verified.", "",
         f"`bg`: bandgap supplies vref, `v(vref)` written at every sample (off-nominal: more than {1e3 * VREF_TOL_V:g} mV from the operating point's). "
@@ -218,7 +264,7 @@ def collect() -> int:
               "The bandgap is a pinned third-party block (reuse.lock.json) and this check does not characterize it.", ""]
     c.publish_record(bundle, md, "\n".join(lines),
                      {"record_id": record_id, "git": git, "source_record": SOURCE.name,
-                      "stamp_sha256": stamp, "units": units})
+                      "source_sha256": digest, "pdk_variant": c.PDK_VARIANT, "stamp_sha256": stamp, "units": units})
     return 0
 
 

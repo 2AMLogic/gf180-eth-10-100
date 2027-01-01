@@ -17,7 +17,6 @@ sweeps in 20270101-002943-56f239b.json, independent of local rcodes exports.
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import json
 import re
 import shutil
@@ -26,7 +25,6 @@ from pathlib import Path
 
 import campaign as c
 from harness import batch, report, runner
-from harness import pdk as pdk_mod
 from harness import testbench as tb_mod
 from measure.reference_trim import SHUNT_VOLTAGE_LIMITS, RT_BITS
 
@@ -66,11 +64,7 @@ def bench(tb):
 
 def calibration(stamp: str) -> tuple[str, dict]:
     """Recompute each nominal code and check the cited fleet sweep and model set."""
-    raw = SOURCE.read_bytes()
-    record = json.loads(raw)
-    if record["record_id"] != SOURCE.stem:
-        raise SystemExit(f"{SOURCE}: calibration record ID mismatch")
-    units = record["units"]
+    digest, units = c.followup_source(SOURCE, stamp)
     refs = c.verified_references(units)
     for corner in c.resolve_corners(["m81"]):
         point = c.PvtPoint(corner, *c.TYP[1:])
@@ -82,7 +76,7 @@ def calibration(stamp: str) -> tuple[str, dict]:
                 or ref["pdk_stamp"] != stamp or set(ref["inputs"]) != set(c.REFERENCE_NETLISTS)
                 or grade.get("rtrim_sweep") != op.get("rtrim_sweep")):
             raise SystemExit(f"{SOURCE}: no matching verified calibration for {corner.name}")
-    return hashlib.sha256(raw).hexdigest(), refs
+    return digest, refs
 
 
 def check_calibration(uid: str, meta: dict, digest: str, refs: dict) -> None:
@@ -97,7 +91,7 @@ def check_calibration(uid: str, meta: dict, digest: str, refs: dict) -> None:
 
 
 def stage() -> None:
-    pdk = batch.pin_pdk_sources(pdk_mod.find_pdk(c.SIM))
+    pdk = c.staging_pdk()
     models = batch.request_models(pdk)
     digest, refs = calibration(models["pdk_expect"]["stamp_sha256"])
     if STAGE.exists():
@@ -163,7 +157,7 @@ def misses(m: dict) -> list[str]:
 def collect() -> int:
     found = c.read_json(BUILD / "report.json")
     units = json.loads((BUILD / "units.json").read_text())
-    stamp = c.read_json(BUILD / "recommit10.request.json")["models"]["pdk_expect"]["stamp_sha256"]
+    stamp = c.followup_stamp(BUILD / "recommit10.request.json")
     digest, refs = calibration(stamp)
     for uid, meta in units.items():
         try:
@@ -180,7 +174,7 @@ def collect() -> int:
         f"# Bias generator -- 0 to 31 recommit in 10BASE-T ({record_id})", "",
         "- **Issue**: #155. **Evidence class**: schematic; reference current and shunt terminals only, not the MDI; scores no spec row.",
         f"- Git commit `{git['commit'][:12]}` ({'dirty' if git['dirty'] else 'clean'}). "
-        f"Each counted unit matched worker PDK/model stamp `{stamp[:16]}`.",
+        f"Each counted unit matched worker PDK `{c.PDK_VARIANT}` and model stamp `{stamp[:16]}`.",
         "- **Inputs** (sha256): " + "; ".join(f"{n} {d[:16]}" for n, d in sorted(inputs.items())) + ".",
         "- **Fleet jobs**: " + ", ".join(str(s.get("job_id")) for s in remote.get("shards") or [remote]) + ".",
         f"- **Units**: {len(good)} of {len(units)} verified.",
@@ -212,7 +206,7 @@ def collect() -> int:
         lines += ["", "## Not verified", "", *rejected]
     c.publish_record(bundle, md, "\n".join(lines) + "\n",
                      {"record_id": record_id, "git": git, "source_record": SOURCE.name,
-                      "source_sha256": digest, "stamp_sha256": stamp, "units": units})
+                      "source_sha256": digest, "pdk_variant": c.PDK_VARIANT, "stamp_sha256": stamp, "units": units})
     return 0
 
 
