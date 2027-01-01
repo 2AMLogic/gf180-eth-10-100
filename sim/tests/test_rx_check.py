@@ -255,6 +255,7 @@ def test_collect_counts_receipted_units_and_recheck_reproduces_the_record(tmp_pa
 
 RECORD = SIM / "bias-gen" / "records" / "20270101-173554-f5c5fe0-rx-reset.json"
 CAMPAIGN = SIM / "bias-gen" / "records" / "20270101-033940-702f662.json"
+TRACE = SIM / "bias-gen" / "records" / "20270101-182605-1efbfda-rx-sweep-trace.json"
 
 
 
@@ -507,3 +508,36 @@ def test_the_summary_reads_the_campaign_record_as_it_stands(archive):
     assert m0["params"]["rtrim"] == m1["params"]["rtrim"] == 27 and m0["status"] == m1["status"] == "pass"
     spans = [f"{1e3 * m['measurements'][k]:.1f}" for m in (m0, m1) for k in ("st_min", "st_max")]
     assert spans == ["20.7", "74.0", "17.1", "84.0"] and "20.7 to 74.0 mV" in summary and "17.1 to 84.0 mV" in summary
+
+
+def test_the_sweep_trace_reproduces_and_gives_the_campaign_readings_the_summary_supersedes(archive):
+    record, summary = json.loads(TRACE.read_text()), RECORD.with_name(RECORD.stem + "-summary.md").read_text()
+    assert rx.trace_issues(record) == [] and rx.trace_results(record) == TRACE.with_suffix(".md").read_text()
+    # One clean-tree run of the deck the fleet was sent for that unit, which the fleet record lists as timed out.
+    mine = archive["units"]["reset-dc_tt_27c_3.30v"]
+    assert record["unit_id"] == "reset-dc_tt_27c_3.30v" and not record["git"]["dirty"] and "timed out" in mine["status"]
+    assert all(record["unit"][key] == mine[key] for key in ("deck_sha256", "includes", "params", "point", "experiment"))
+    assert TRACE.name in summary and "It is not a fleet execution and it counts no unit" in summary
+    assert f"{record['duration_s']:.0f}" == "1509" and "It ran for 1509 s on a shared host" in summary
+    # Over every sample it reads what the campaign record holds for the same bench, point and code.
+    old = json.loads(CAMPAIGN.read_text())["units"]["bias-rx-ac-reset_tt_27c_3.30v"]["measurements"]
+    assert {name: record["scalars"][name] for name in rx.TRACE_READINGS} == {name: old[name] for name in rx.TRACE_READINGS}
+    trace = record["trace"]
+    every, solved = trace["readings"]["all"], trace["readings"]["dc_solved"]
+    counts = (trace["samples"], len(trace["substituted"]), len(trace["flipped"]), trace["substituted_at_an_end"])
+    assert counts == (1001, 173, 39, 0) and trace["level_v"] == 1.65
+    assert "replaced 173 of the 1001 samples" in summary and "39 of them read a slicer output" in summary and "Over the 828 samples" in summary
+    assert (every["sp_rises"], every["sn_falls"], solved["sp_rises"], solved["sn_falls"]) == (14, 10, 1, 1)
+    assert (f"{every['th_sn_in_v']:+.4f}", f"{solved['th_sp_in_v']:+.4f}", f"{solved['th_sn_in_v']:+.4f}") == ("-0.4954", "+0.3228", "-0.3228")
+    assert (f"{every['eq_gain_dc']:.3f}", f"{solved['eq_gain_dc']:.3f}") == ("-1.314", "-1.425")
+    assert "at +0.3228 V and −0.3228 V, and the gain is −1.425 V/V" in summary
+    # The first flipped sample, and the two the gain is read from.
+    rows = {round(float(line.split()[0]), 6): [float(x) for x in line.split()] for line in record["sweep"].splitlines()}
+    gone = set(trace["substituted"])
+    assert trace["flipped"][0] == -0.495 and -0.496 not in gone and {0.3, -0.3} <= gone
+    assert (f"{rows[-0.495][3]:.3f}", f"{rows[-0.496][3]:.3f}") == ("0.789", "3.173") and "reads 0.789 V" in summary and "reads 3.173 V" in summary
+    for x in (0.3, -0.3):
+        below, above = max(v for v in rows if v < x and v not in gone), min(v for v in rows if v > x and v not in gone)
+        line = rows[below][5] + (rows[above][5] - rows[below][5]) * (x - below) / (above - below)
+        assert f"{1e3 * abs(rows[x][5] - line):.0f}" == "33"
+    assert "Each is 33 mV off the line through its neighbours" in summary

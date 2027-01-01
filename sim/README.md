@@ -293,7 +293,10 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   of the 81 committed sweeps (the other 18, all at 27 °C, did not finish).
   The [summary](bias-gen/records/20270101-173554-f5c5fe0-rx-reset-summary.md)
   says what it shows and leaves open, above all that the equalizer tail
-  device is out of saturation at 21 of the 81 provisioned points.
+  device is out of saturation at 21 of the 81 provisioned points. The
+  [sweep trace](bias-gen/records/20270101-182605-1efbfda-rx-sweep-trace.md) is the
+  one local diagnostic behind the two campaign readings the summary
+  supersedes.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
   and #55): `gen_benches.py` authors `rx-fe-ac-grid/`, one `tb.json` +
   fragment that instantiates `design/netlist/eth_rx_fe.spice` four times (the

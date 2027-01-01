@@ -487,9 +487,12 @@ reference code is simply re-measured after it.
     code 0 and 104.39 µA at code 27 while `irx` rises from 31.19 to 49.18 µA:
     headroom sets that current, so this reference trim cannot correct it. The
     record defines no limit. It is a receive qualification gap at low supply;
-  - the −0.4954 V `sn` threshold that record
+  - the −0.4954 V `sn` threshold and the −1.314 V/V equalizer DC gain that
+    record
     [`20270101-033940-702f662`](../../sim/bias-gen/records/20270101-033940-702f662.md)
-    lists at code 0 is a substituted sweep sample. The ramp reads −0.3226 V.
+    lists at code 0 are read from sweep samples the solver substituted, as a
+    [local trace of that sweep][rx-trace] shows. The ramp reads −0.3226 V and
+    −1.425 V/V.
 - Still open on that netlist: a decision on the junction-screen misses at
   3.63 V with a current and duration limit, the first permitted loaded-MDI
   emission measured against a commit, and receive qualification where the
@@ -515,3 +518,4 @@ reference code is simply re-measured after it.
 [signed-vgd]: ../../sim/bias-gen/records/20270101-123635-f9dee39-signed-vgd.md
 [rx-reset]: ../../sim/bias-gen/records/20270101-173554-f5c5fe0-rx-reset-summary.md
 [rx-reset-fleet]: ../../sim/bias-gen/records/20270101-173554-f5c5fe0-rx-reset.md
+[rx-trace]: ../../sim/bias-gen/records/20270101-182605-1efbfda-rx-sweep-trace.md

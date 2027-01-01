@@ -21,8 +21,9 @@ Four results:
   points and at 4 of the 81 at code 0, every one at 2.97 V except three `ss`
   points at 3.30 V. The 104.4 µA tail at `ss` / −40 °C / 2.97 V is the worst
   of them, not an isolated point.
-- The campaign record's −0.4954 V `sn` threshold at code 0 is a solver
-  artifact. The value here is −0.3226 V.
+- The campaign record's −0.4954 V `sn` threshold and −1.314 V/V equalizer DC
+  gain at code 0 are read from sweep samples the solver substituted. The
+  values here are −0.3226 V and −1.425 V/V.
 
 ## Counts
 
@@ -162,6 +163,29 @@ rails, which sit at ground.
 The same sweep in this record's launch did not finish in 420 s at that point,
 and its partial log held 57 substituted samples when it was stopped.
 
+A [local trace](20270101-182605-1efbfda-rx-sweep-trace.md) of that sweep
+shows where the readings that moved come from. The trace is one run of the
+staged deck on the dispatch host, with one added line that writes the sweep
+out. It ran for 1509 s on a shared host, where the fleet unit is bounded at
+420 s. It is not a fleet execution and it counts no unit. Its two thresholds
+and its DC gain equal the campaign record's to every digit that record holds.
+
+- ngspice replaced 173 of the 1001 samples by the end of a 10 µs transient
+  operating point.
+- 39 of them read a slicer output on the other side of half supply from the
+  samples solved at DC on both sides. The first is at −0.495 V, where `sn`
+  reads 0.789 V and the sample before it, solved at DC, reads 3.173 V. The
+  deck takes the first fall of `sn` as the threshold, so it reads −0.4954 V.
+- The samples at +0.3 V and −0.3 V, which the DC gain is read from, are both
+  substituted. Each is 33 mV off the line through its neighbours.
+- Over the 828 samples solved at DC each slicer output crosses half supply
+  once, at +0.3228 V and −0.3228 V, and the gain is −1.425 V/V.
+
+The −0.4954 V threshold and the −1.314 V/V gain are substituted samples, not
+properties of the receiver at code 0. `python3 sim/bias-gen/rx_check.py
+retrace sim/bias-gen/records/20270101-182605-1efbfda-rx-sweep-trace.json`
+repeats the reading from the archived log and sweep.
+
 ## The equalizer tail at `ss` / −40 °C / 2.97 V
 
 The equalizer tail device should mirror 4.1 × `irx`. Where its drain (the
@@ -239,6 +263,9 @@ out (`ss` and `sf` at −40 and 27 °C, 2.97 V).
   finish at 27 °C for most process cases. The campaign's carried units are
   bound to that bench, so replacing it is separate work.
 - **Why 27 °C** is the only temperature with DC-stepping failures.
+- **One traced sweep.** The trace is one local unit at `tt` / 27 °C / 3.30 V.
+  The other 17 sweeps that did not finish were not traced, and no
+  sweep-derived value of any of the 18 is used.
 - Mismatch, extraction, the squelch and signal-detect bias, and any limit for
   the equalizer tail. Whether the equalizer needs more headroom at 2.97 V is a
   design question this record raises and does not answer.
