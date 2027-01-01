@@ -172,3 +172,40 @@ def test_collect_rebuilds_plan_and_recheck_binds_the_archived_result(tmp_path, m
     (tmp_path / "report.json").write_text(json.dumps({"environment": {"remote": remote}, "units": [result]}))
     sh.collect()
     assert "0 of 2 planned" in path.read_text()
+
+
+def test_local_debug_archive_currents_durations_and_classifications():
+    archive = json.loads((campaign.RECORDS / "20270101-123635-f9dee39-shunt-debug.json").read_text())
+    assert archive["kind"] == "local debug only"
+    assert archive["source_sha256"] == sh.tc.SLOT_TIMED_SHA256
+    assert archive["columns"] == ["end_s", *sh.measurements("100")]
+    settings = {}
+    for uid, unit in archive["units"].items():
+        receipt = unit["receipt"]
+        key, result = receipt["key"], receipt["result"]
+        assert campaign.batch.unit_verdict(result) == ("ok", "")
+        assert uid == result["id"] == unit["report"]["id"]
+        assert key["deck_sha256"] == result["deck_sha256"] == unit["report"]["deck_sha256"] == unit["deck_sha256"]
+        assert key["includes"] == unit["includes"]
+        raw_table = unit["outputs"][sh.TABLE]
+        assert hashlib.sha256(raw_table.encode()).hexdigest() == receipt["output_sha256"][sh.TABLE]
+        assert unit["from"] == 28 and unit["point"]["vdd"] == 3.63
+        for (shape, ps), m in sh.parse(unit, raw_table).items():
+            case = unit["point"]["corner"], unit["mode"], shape
+            settings.setdefault(case, {})[unit["reltol"], ps] = m
+    assert len(settings) == 28
+    misses = set()
+    for case, group in settings.items():
+        assert len(group) == 4
+        for k in sh.BITS:
+            for j in ("d", "s"):
+                verdict = sh.compare([m[f"rt{k}_v{j}b_min"] for m in group.values()])
+                assert verdict != "uncertain"
+                if verdict == "miss":
+                    misses.add((*case, k, j))
+    assert misses == {("sf", mode, shape, k, j) for mode in ("100", "10")
+                      for shape in ("fast", "1ns", "pair_last", "uneven_last")
+                      for k, j in ((2, "d"), (3, "d"), (3, "s"), (4, "d"), (4, "s"))}
+    worst = settings["sf", "100", "pair_last"]["1e-3", 40]
+    assert worst["rt4_ibs_max"] * 1e9 == pytest.approx(56.9303, abs=0.0001)
+    assert worst["rt4_vsb_below_s"] * 1e12 == pytest.approx(1331.89, abs=0.01)

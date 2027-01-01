@@ -932,3 +932,22 @@ def test_signed_vgd_reports_device_bounds_and_each_high_code(archived_units):
     assert "ideal, ff_27c_3.63v, B100n3.Mbank, whole sweep, inconclusive bound" in table
     assert "ideal, ff_27c_3.63v, Moff10p, whole sweep, measured excursion" in table
     assert "ideal, ff_27c_3.63v, mode 10, code 62, 100n group minimum" in table
+
+
+def test_signed_vgd_requires_a_complete_calibrated_deck(archived_units):
+    point = campaign.typ_point()
+    exp = "bias-tx-trim"
+    unit = archived_units[f"{exp}_{point.corner_id}"]
+    refs = campaign.verified_references(archived_units)
+    tb = campaign.tb_mod.load(SIM / exp / "testbench")
+    pdk = campaign.pinned_pdk()
+
+    def check(**change):
+        return signed.checked_sweep({**unit, **change}, exp, point, refs, tb, pdk)
+
+    m = check()
+    for change in ({"params": {"rtrim": 0}}, {"pdk_stamp": "other"}, {"status": "local"},
+                   {"deck_sha256": "other"}, {"measurements": {**m, "transient_end": 1e-6}},
+                   {"measurements": {**m, "vgd10_100p_c0": float("nan")}}):
+        with pytest.raises(ValueError):
+            check(**change)
