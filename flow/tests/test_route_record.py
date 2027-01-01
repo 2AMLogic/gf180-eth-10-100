@@ -1,0 +1,222 @@
+"""The committed route record of ``eth_10_100_top`` (issue #208) carries what
+``flow/README.md`` claims for it.
+
+Hermetic (standard library only): every number the README states for the first
+route is read back from the committed JSON reports under ``flow/records/`` --
+the three power gates (``power.pdn`` and a tapcell master in the P&R response;
+both ``status`` and ``power_connectivity.status`` a ``match`` in the LVS
+report; one island per supply and zero ``missing_tie`` with both tie checks
+run in the ERC report), zero unrouted nets, a clean DRC, and the same artifact
+hashes tying the reports to one netlist, one DEF, one GDS and one SPEF. The
+post-route STA misses at the slow corner are asserted as misses, so a later
+record that closes them changes this file deliberately rather than slipping
+past it.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+FLOW = Path(__file__).resolve().parents[1]
+RECORDS = FLOW / "records"
+#: the record this suite reads; the glob finds it by stem so a later record
+#: supersedes it by adding files, never by editing these.
+STEM = "20260101-143346-e68bc63"
+
+
+def record(kind: str) -> Path:
+    return RECORDS / f"{STEM}-{kind}.json"
+
+
+def load(kind: str) -> dict:
+    return json.loads(record(kind).read_text())
+
+
+@pytest.fixture(scope="module")
+def route() -> dict:
+    return load("route")
+
+
+def test_the_record_names_the_committed_requests():
+    """The record's synthesis and route ran on requests that still say what
+    they said: the netlist the route consumed is the one the synthesis
+    request writes, and the README cites the record by name."""
+    synthesis, route = load("synthesis"), load("route")
+    assert synthesis["status"] == "ok" and synthesis["instance_count"] == 12162
+    netlist_sha = synthesis["netlist_sha256"]
+    assert route["provenance"]["input"] == {"content_hash": f"sha256:{netlist_sha}", "role": "netlist"}
+    request = json.loads((FLOW / "request-par.json").read_text())
+    assert route["seed"] == request["seed"] and route["hdl_toplevel"] == request["hdl_toplevel"]
+    assert [c["port"] for c in route["clock_roots"]] == [c["port"] for c in request["constraints"]["clocks"]]
+    readme = (FLOW / "README.md").read_text()
+    assert f"records/{STEM}-route.md" in readme
+
+
+def test_gate_1_the_response_reports_a_pdn_and_names_the_tapcell(route):
+    assert route["stage_reached"] == "route" and route["status"] in ("ok", "ok_partial")
+    power = route["power"]
+    assert power["pdn"] is True and power["global_connect"] is True
+    assert power["tapcell_master"] == "gf180mcu_fd_sc_mcu9t5v0__filltie"
+    assert power["endcap_master"] == "gf180mcu_fd_sc_mcu9t5v0__endcap"
+    assert power["power_net"] == "VDD" and power["ground_net"] == "VSS"
+    assert [s["layer"] for s in power["straps"]] == ["Metal1", "Metal4", "Metal5"]
+    placed = power["placed"]
+    assert placed["tapcells"] > 0 and placed["endcaps"] > 0 and placed["fillers"] > 0
+    assert power["unconnected_supplies"]["count"] == 0 and power["crossed_supplies"]["count"] == 0
+
+
+def test_the_route_is_complete_and_explicitly_so(route):
+    completeness = route["congestion"]["completeness"]
+    assert completeness["unrouted_net_count"] == 0, "the README's zero-unrouted claim"
+    assert completeness["partially_routed_net_count"] == 0
+    assert completeness["signal_net_count"] > 0
+    assert completeness["pin_connectivity"]["status"] == "checked"
+    assert completeness["pin_connectivity"]["open_nets"] == []
+    assert route["route_drc_violation_count"] == 0
+    assert route["antenna_violation_count"] == 0
+    assert route["congestion"]["detailed_route"]["converged"] is True
+    assert route["congestion"]["global_route"]["total_overflow"] == 0
+    assert route["timing_coverage"]["unclocked_registers"] == 0
+
+
+def test_the_four_clocks_reached_route_asynchronous(route):
+    ports = {root["port"]: root for root in route["clock_roots"]}
+    assert {p: ports[p]["period_ns"] for p in ports} == {"ref_clk": 20, "line_clk": 8, "ten_clk": 10, "mdc": 50}
+    assert all(ports[p]["clocked_registers"] > 0 for p in ports)
+    request = json.loads((FLOW / "request-par.json").read_text())
+    assert request["constraints"]["clock_groups"] == [[p] for p in ("ref_clk", "line_clk", "ten_clk", "mdc")]
+    assert route["clock_mode"] == "propagated"
+
+
+def test_gate_2_lvs_matches_on_signal_and_power():
+    lvs = load("lvs")
+    assert lvs["status"] == "match" and lvs["error_count"] == 0
+    power = lvs["power_connectivity"]
+    assert power["status"] == "match", power["reason"]
+    assert power["power_pins"] == ["VDD", "VSS"] and power["instance_count"] > 0
+    assert power["expected_nets"] == {"VDD": "VDD", "VSS": "VSS"}
+    assert power["unchecked_expected_pins"] == [] and power["finding_count"] == 0
+    assert lvs["reference_conversion"]["form"] == "gate-level-verilog"
+    assert lvs["reference_conversion"]["library"] == "gf180mcu_fd_sc_mcu9t5v0"
+    assert lvs["reference_conversion"]["pdk"] == "gf180mcuD"
+    assert all(m["severity"] == "warning" for m in lvs["mismatches"])
+
+
+def test_gate_3_erc_reports_one_island_per_supply_and_no_missing_tie():
+    erc = load("erc")
+    assert erc["erc_status"] == "clean" and erc["erc_finding_count"] == 0
+    assert not any(f["rule"] == "erc.missing_tie" for f in erc["erc_findings"])
+    nets = {n["name"]: n for n in erc["nets"]}
+    assert set(nets) == {"VDD", "VSS"}
+    for name, net in nets.items():
+        assert net["matched_islands"] == 1 and net["expected_islands"] == 1, name
+    checked = erc["erc_coverage"]["checked"]
+    for evidence in ('erc.missing_tie:["nwell_tap"]', 'erc.missing_tie:["substrate_tap"]',
+                     'erc.net_connectivity:["VDD"]', 'erc.net_connectivity:["VSS"]'):
+        assert evidence in checked, evidence
+    assert erc["erc_coverage"]["missing_tie_checked"] is True
+    assert erc["erc_coverage"]["nothing_checked"] is False
+
+
+def test_the_committed_erc_spec_is_the_one_the_erc_report_read():
+    spec = json.loads((FLOW / "erc-supply-spec.json").read_text())
+    supplies = {n["name"]: n for n in spec["nets"] if n.get("kind") == "supply"}
+    assert set(supplies) == {"VDD", "VSS"}
+    layers = {entry["name"] for entry in spec["stackup"]}
+    assert {"Metal1", "Metal4", "Metal5"} <= layers, "every strap layer is in the stackup"
+    ties = {t["name"]: t["net"] for t in spec["ties"]}
+    assert ties == {"nwell_tap": "VDD", "substrate_tap": "VSS"}
+    assert erc_report()["spec"] == "erc-supply-spec.json"
+
+
+def erc_report() -> dict:
+    return load("erc")
+
+
+def test_drc_is_clean_on_the_same_gds():
+    drc = load("drc")
+    assert drc["status"] == "clean" and drc["violation_count"] == 0
+    assert len(drc["coverage"]["rules_checked"]) > 0 and drc["coverage"]["unchecked_rules"] == []
+    assert drc["deck"] == "gf180mcu" and drc["top"] == "eth_10_100_top"
+
+
+def test_every_report_is_tied_to_the_same_artifacts(route):
+    """One netlist, one DEF, one GDS, one as-built netlist and one SPEF across
+    the route, LVS, DRC, ERC and the four STA reports -- by each report's own
+    hash of its input."""
+    gds = load("lvs")["environment"]["layout_sha256"]
+    as_built = load("lvs")["environment"]["reference_sha256"]
+    assert load("drc")["provenance"]["input"]["content_hash"] == f"sha256:{gds}"
+    assert load("erc")["provenance"]["input"]["content_hash"] == f"sha256:{gds}"
+    spef = {load(f"sta-postroute-{c}")["spef_content_hash"] for c in ("ref-clk", "line-clk", "ten-clk", "mdc")}
+    assert len(spef) == 1, "one SPEF for the four STA reports"
+    def_sha = {load(f"sta-postroute-{c}")["provenance"]["input"]["content_hash"] for c in ("ref-clk", "line-clk", "ten-clk", "mdc")}
+    assert len(def_sha) == 1, "one DEF for the four STA reports"
+    manifest = json.loads(record("route-artifacts").read_text())
+    by_digest = {entry["sha256"]: entry for entry in manifest["entries"]}
+    for digest in (gds, as_built, def_sha.pop().removeprefix("sha256:"), spef.pop().removeprefix("sha256:")):
+        assert digest in by_digest, digest
+    for entry in manifest["entries"]:
+        assert entry["uri"].startswith("artifact:evidence/") and entry["size"] > 0
+
+
+@pytest.mark.parametrize("clock, period", [("ref-clk", 20.0), ("line-clk", 8.0), ("ten-clk", 10.0), ("mdc", 50.0)])
+def test_postroute_sta_is_the_routed_def_annotated_with_the_spef(clock, period):
+    sta = load(f"sta-postroute-{clock}")
+    assert sta["status"] == "ok" and sta["geometry_source"] == "routed"
+    assert sta["clock_mode"] == "propagated" and sta["timing_status"] == "constrained"
+    assert sta["provenance"]["deck"]["name"] == "gf180mcu_fd_sc_mcu9t5v0__ss_125C_3v00"
+    (declared,) = sta["clock_targets"]["clocks"]
+    assert declared["period_ns"] == period
+    annotation = sta["spef_annotation"]
+    assert annotation["annotation_complete"] is True
+    assert annotation["design_nets_annotated"] == annotation["design_nets_total"] > 0
+    assert sta["electrical_checks"]["parasitics_source"] == "spef"
+    assert sta["clock_propagation"]["clock_sinks"] > 0
+    assert sta["electrical_checks"]["max_transition"]["violation_count"] == 0
+    assert sta["electrical_checks"]["max_capacitance"]["violation_count"] == 0
+
+
+def test_the_postroute_ref_clk_sta_keeps_the_rmii_pin_delays():
+    io = load("sta-postroute-ref-clk")["io_constraints"]
+    pre_route = json.loads((FLOW / "request-sta-ref-clk.json").read_text())["constraints"]
+    assert io["input_delays"] == pre_route["input_delays"]
+    assert io["output_delays"] == pre_route["output_delays"]
+
+
+def test_the_slow_corner_misses_are_recorded_as_misses():
+    """What the README states: only ``mdc`` meets ``ss_125C_3v00`` post-route;
+    ``ref_clk`` also misses hold. A record that closes a domain flips the
+    corresponding assertion here on purpose."""
+    sta = {c: load(f"sta-postroute-{c}") for c in ("ref-clk", "line-clk", "ten-clk", "mdc")}
+    assert sta["mdc"]["worst_slack_ns"] > 0 and sta["mdc"]["setup_violation_count"] == 0
+    assert sta["mdc"]["worst_hold_slack_ns"] > 0 and sta["mdc"]["hold_violation_count"] == 0
+    for clock in ("ref-clk", "line-clk", "ten-clk"):
+        assert sta[clock]["worst_slack_ns"] < 0 and sta[clock]["setup_violation_count"] > 0, clock
+    for clock in ("line-clk", "ten-clk"):
+        assert sta[clock]["worst_hold_slack_ns"] > 0 and sta[clock]["hold_violation_count"] == 0, clock
+    assert sta["ref-clk"]["worst_hold_slack_ns"] < 0 and sta["ref-clk"]["hold_violation_count"] > 0
+    # ... and the README's figures are these, to the precision it prints.
+    readme = (FLOW / "README.md").read_text()
+    assert f"**−9.20 ns / 50**" in readme and f"**−5.04 ns / 192**" in readme
+    assert f"**−8.20 ns / 407**" in readme and f"−1.72 ns / 13" in readme
+    assert f"**−9.20 ns / 50**" in readme and sta["ref-clk"]["setup_violation_count"] == 50
+    assert sta["line-clk"]["setup_violation_count"] == 192 and sta["ten-clk"]["setup_violation_count"] == 407
+    assert sta["ref-clk"]["hold_violation_count"] == 13
+    assert re.search(rf"\*\*−{abs(sta['ref-clk']['worst_slack_ns']):.2f} ns", readme)
+
+
+def test_the_nominal_corner_meets_in_flow(route):
+    assert route["timing_status"] == "constrained"
+    route_stage = route["stages"][-1]
+    assert route_stage["name"] == "route"
+    assert route_stage["worst_slack_ns"] > 0 and route_stage["setup_violation_count"] == 0
+    assert route_stage["nominal_hold_slack_ns"] > 0 and route_stage["hold_violation_count"] == 0
+    corners = {c["name"]: c for c in route["corners"]}
+    assert set(corners) == {"tt_025C_3v30", "ff_n40C_3v60", "ff_125C_3v60", "ss_n40C_3v00", "ss_125C_3v00"}
+    assert corners["ss_125C_3v00"]["setup_slack_ns"] < 0, "the in-flow sweep saw the slow-corner miss too"
+    assert corners["tt_025C_3v30"]["setup_slack_ns"] > 0

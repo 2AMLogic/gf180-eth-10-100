@@ -49,10 +49,27 @@
     "                         (klayout-tools' own pyproject.toml pins a",
     "                         floor of its own; recorded here so a drift",
     "                         in *this* repo's pin is visible next to",
-    "                         klt's)."
+    "                         klt's).",
+    "2027-01-01, issue #208 (first recorded route of the digital top): the pin is now real.",
+    "klt_install / klt_last_verified_commit name the commit the route, LVS, ERC, DRC and",
+    "post-route STA of flow/records/20260101-143346-e68bc63-route.md were run with",
+    "(klt 0.10.19.dev89+g06bb4cc12fd0), and klt_required_commands lists every `klt` verb",
+    "that record's fresh-checkout commands invoke. OpenROAD 26Q3-1510-g6cb3f2b704,",
+    "KLayout 0.30.14 (the pip package floor is unchanged at klt's own >=0.30), open_pdks",
+    "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7 as gf180mcuD. The layout/ runners that",
+    "will import this pin do not exist yet; flow/README.md carries the commands."
   ],
-  "klt_install": "git+https://github.com/2AMLogic/klayout-tools@7e828bd942921e45841a7eec6bd02011212700d8",
-  "klt_required_commands": ["drc"],
-  "klt_last_verified_commit": "7e828bd942921e45841a7eec6bd02011212700d8",
+  "klt_install": "git+https://github.com/2AMLogic/klayout-tools@06bb4cc12fd01971cc89b779c90e9310501f7488",
+  "klt_required_commands": [
+    "drc",
+    "lvs",
+    "erc",
+    "extract",
+    "place-and-route",
+    "sta",
+    "synthesize",
+    "artifact"
+  ],
+  "klt_last_verified_commit": "06bb4cc12fd01971cc89b779c90e9310501f7488",
   "klayout_package_min": "klayout>=0.30"
 }

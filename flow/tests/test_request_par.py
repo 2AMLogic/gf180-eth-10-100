@@ -1,13 +1,21 @@
-"""``flow/request-par.json`` -- the place-and-route starter request -- is a
-valid ``klt.place_and_route.request/1`` document.
+"""``flow/request-par.json`` -- the place-and-route request that routed
+``eth_10_100_top`` (issue #208) -- is a valid ``klt.place_and_route.request/1``
+document, and the requests that check its route name the same artifacts.
 
 Hermetic: ``flow/validate_request.py`` (standard library only) accepts the
 committed request and rejects a planted fault in every field it checks, the
 request's top-level module is one the committed RTL defines, and its
 netlist is the one ``flow/request-synth.json`` writes for that module
-(issue #51: the starter names the integrated top, not the smoke stub, and
+(issue #51: the request names the integrated top, not the smoke stub, and
 every clock the top takes). The corner it names is ``flow/tests/
 test_corners.py``'s business.
+
+The downstream requests -- ``request-lvs.json`` (gate 2),
+``request-drc.json`` and the four ``request-sta-postroute-*.json`` -- all
+read the artifacts ``request-par.json``'s run writes under
+``.klt/place-and-route/``, name the same top and the same standard-cell
+library, and the ``ref_clk`` STA keeps ``rtl/constraints/rmii.sdc``'s pin
+delays byte-identical to the pre-route ``request-sta-ref-clk.json``.
 
 With ``klt`` installed: klt's own request loader (the code ``klt
 place-and-route`` runs before any engine work) accepts the committed request
@@ -81,24 +89,42 @@ def test_the_request_matches_the_committed_rtl_and_the_flow_readme():
     assert Path(doc["netlist"]).name.startswith("eth_10_100_top_")
     rtl = (REPO_ROOT / "rtl" / "eth_10_100_top.v").read_text()
     assert re.search(rf"^module {doc['hdl_toplevel']} #?\(", rtl, re.M)
-    assert doc["pdk"] == {"cell_library": "gf180mcu_fd_sc_mcu9t5v0", "corner": "tt_025C_3v30"}
+    assert doc["pdk"] == {"cell_library": "gf180mcu_fd_sc_mcu9t5v0", "corner": "tt_025C_3v30",
+                          "sweep_corners": list(vr.CORNERS_3V3)}
     # Every clock the top takes, at its period, each asynchronous to the
     # others (rtl/eth_10_100_top.v's header); the MDC at its fastest.
-    assert doc["constraints"] == {
-        "clocks": [{"port": "ref_clk", "period_ns": 20.0}, {"port": "line_clk", "period_ns": 8.0},
-                   {"port": "ten_clk", "period_ns": 10.0}, {"port": "mdc", "period_ns": 50.0}],
-        "clock_groups": [["ref_clk"], ["line_clk"], ["ten_clk"], ["mdc"]],
-    }
+    assert doc["constraints"]["clocks"] == [
+        {"port": "ref_clk", "period_ns": 20.0}, {"port": "line_clk", "period_ns": 8.0},
+        {"port": "ten_clk", "period_ns": 10.0}, {"port": "mdc", "period_ns": 50.0},
+    ]
+    assert doc["constraints"]["clock_groups"] == [["ref_clk"], ["line_clk"], ["ten_clk"], ["mdc"]]
+    # ref_clk is the primary clock, so the RMII pin delays (rtl/constraints/
+    # rmii.sdc's numbers, issue #46) are relative to it: the same map the
+    # pre-route STA request applies, so repair and the record time one budget.
+    pre_route = json.loads((FLOW / "request-sta-ref-clk.json").read_text())["constraints"]
+    assert doc["constraints"]["input_delays"] == pre_route["input_delays"]
+    assert doc["constraints"]["output_delays"] == pre_route["output_delays"]
     assert doc["target_stage"] == "route" and doc["seed"] == 1
-    # The clocks are ports of the committed top.
+    assert "post_route_spef" not in doc, "the record's parasitics come from request-openrcx.json, not the in-flow pass"
+    # The clocks and the constrained pins are ports of the committed top.
     for clock in doc["constraints"]["clocks"]:
         assert re.search(rf"^\s*input\s+wire\s+{clock['port']}\s*,?\s*$", rtl, re.M), clock["port"]
+    for port in [*doc["constraints"]["input_delays"], *doc["constraints"]["output_delays"]]:
+        bus = port.split("[")[0]
+        assert re.search(rf"^\s*(input|output)\s+wire\s+(\[\d+:\d+\]\s+)?{bus}\s*,?\s*$", rtl, re.M), port
     assert set(doc) <= vr.ALLOWED_KEYS and set(vr.REQUIRED_KEYS) <= set(doc)
     power = doc["power"]
     assert power["power_net"] == "VDD" and power["ground_net"] == "VSS"
     assert len(power["straps"]) == 3 and [strap["layer"] for strap in power["straps"]] == ["Metal1", "Metal4", "Metal5"]
+    # The ORFS `-split_cuts {Metal3 0.128}` tuning is measured DRC-dirty on
+    # this deck (klayout-tools #4301) and klt's own gf180mcu_9t_6M preset
+    # omits it; the via-stack tuning kept here is that preset's.
+    (connect,) = power["connects"]
+    assert "split_cuts" not in connect
+    assert connect["layers"] == ["Metal1", "Metal4"] and connect["max_columns"] == 5
+    assert connect["ongrid"] == ["Metal2", "Metal3", "Metal4"]
     readme = (FLOW / "README.md").read_text()
-    assert "`request-par.json` in this directory is a starter request" in readme
+    assert "`request-par.json` in this directory is the request that routed" in readme
 
 
 def test_the_netlist_is_the_one_the_synthesis_request_writes():
@@ -111,9 +137,92 @@ def test_the_netlist_is_the_one_the_synthesis_request_writes():
     directory = synthesis["outputs"]["dir"]
     assert directory.startswith(".klt/synthesize/") and ".." not in directory
     assert starter["netlist"] == f"{directory}/{starter['hdl_toplevel']}_synth.v"
-    assert synthesis["pdk"] == starter["pdk"]
+    assert synthesis["pdk"]["cell_library"] == starter["pdk"]["cell_library"]
+    assert synthesis["pdk"]["corner"] == starter["pdk"]["corner"]
     assert all((FLOW / source).is_file() for source in synthesis["sources"]), "a synthesis source is missing"
     assert (FLOW / synthesis["sources"][0]).name == f"{starter['hdl_toplevel']}.v"
+
+
+#: the artifacts `klt place-and-route` writes for a `"route"` run, relative to
+#: `request-par.json`: the paths the checking requests read.
+ROUTE_DIR = ".klt/place-and-route"
+
+
+def route_artifact(stem: str) -> str:
+    return f"{ROUTE_DIR}/{committed()['hdl_toplevel']}{stem}"
+
+
+def test_the_lvs_request_compares_the_routed_gds_with_the_as_built_netlist():
+    """Gate 2: `klt lvs` reads the run's `gds_path` with every standard cell
+    a black box and its `verilog_path` as a gate-level reference -- the only
+    reference form for which the power half of the compare runs -- and
+    `options.power_connectivity` is on with every supply pin's net declared."""
+    doc = vr.load(FLOW / "request-lvs.json")
+    top = committed()["hdl_toplevel"]
+    library = committed()["pdk"]["cell_library"]
+    assert doc["schema"] == "klt.lvs.request/1" and doc["engine"] == "klayout"
+    layout = doc["layout"]
+    assert layout["file"] == route_artifact(".gds") and layout["top"] == top
+    assert layout["deck"] == "gf180mcu" and layout["def_net_names"] is True
+    assert layout["def_pins"] == route_artifact(".def")
+    assert layout["abstract_cells"] == f"{library}__*"
+    reference = doc["reference"]
+    assert reference["netlist"] == route_artifact(".v") and reference["top"] == top
+    assert reference["form"] == "gate-level-verilog" and reference["library"] == library
+    assert reference["pdk"] == "gf180mcuD"
+    power = committed()["power"]
+    expected = doc["options"]["power_connectivity"]["expected_nets"]
+    # The two Metal1 rails every abstracted cell carries: the well ties
+    # (VNW/VPW) are the ERC spec's `ties[]` to check, not a black-box pin's.
+    assert expected == {power["power_net"]: power["power_net"], power["ground_net"]: power["ground_net"]}
+
+
+def test_the_drc_request_checks_the_same_gds_with_the_gf180mcu_deck():
+    doc = vr.load(FLOW / "request-drc.json")
+    assert doc["schema"] == "klt.drc.request/1"
+    assert doc["file"] == route_artifact(".gds") == vr.load(FLOW / "request-lvs.json")["layout"]["file"]
+    assert doc["deck"] == "gf180mcu" and doc["engine"] == "curated"
+    assert doc["top"] == committed()["hdl_toplevel"] and doc["pdk"] == "gf180mcuD"
+
+
+def test_the_openrcx_request_extracts_the_spef_the_sta_requests_read():
+    """The routing parasitics: OpenROAD OpenRCX over the routed DEF, writing
+    the `max` interconnect corner the four STA requests annotate with."""
+    doc = vr.load(FLOW / "request-openrcx.json")
+    assert doc["schema"] == "klt.extract.request/1" and doc["engine"] == "openrcx"
+    assert doc["file"] == route_artifact(".def")
+    assert set(doc["corners"]) == {"nom", "max"}
+    for corner in doc["corners"].values():
+        assert set(corner) == {"tech_lef", "rules"}
+        assert "gf180mcuD" in corner["tech_lef"] and f"rules.openrcx.gf180mcuD" in corner["rules"]
+    assert all(f"{committed()['pdk']['cell_library']}" in lef for lef in doc["lefs"])
+    stem = Path(committed()["hdl_toplevel"])
+    for clock in ("ref-clk", "line-clk", "ten-clk", "mdc"):
+        sta = vr.load(FLOW / f"request-sta-postroute-{clock}.json")
+        assert sta["spef"] == f".klt/openrcx/{stem}.max.spef"
+        assert sta["def"] == doc["file"]
+
+
+@pytest.mark.parametrize("clock", ["ref-clk", "line-clk", "ten-clk", "mdc"])
+def test_the_postroute_sta_requests_time_the_routed_def_with_its_spef(clock):
+    """One request per clock, as the pre-route pair: the routed `def_path`
+    (the as-built netlist) annotated with this run's `spef_path`, at the slow
+    3.3 V corner, with propagated clocks; the periods are the P&R request's."""
+    doc = vr.load(FLOW / f"request-sta-postroute-{clock}.json")
+    assert doc["schema"] == "klt.sta.request/1"
+    assert doc["def"] == route_artifact(".def") and "verilog" not in doc
+    assert doc["spef"] == f".klt/openrcx/{Path(committed()['hdl_toplevel']).name}.max.spef"
+    assert doc["hdl_toplevel"] == committed()["hdl_toplevel"]
+    assert doc["pdk"] == {"cell_library": committed()["pdk"]["cell_library"], "corner": "ss_125C_3v00"}
+    assert doc["geometry_source"] == "routed"
+    constraints = doc["constraints"]
+    port = clock.replace("-", "_")
+    periods = {entry["port"]: entry["period_ns"] for entry in committed()["constraints"]["clocks"]}
+    assert constraints["clock_port"] == port and constraints["clock_period_ns"] == periods[port]
+    assert constraints["propagated_clock"] is True
+    pre_route = vr.load(FLOW / f"request-sta-{clock}.json")["constraints"]
+    for key in ("input_delays", "output_delays"):
+        assert constraints.get(key) == pre_route.get(key), key
 
 
 def planted(**changes):
