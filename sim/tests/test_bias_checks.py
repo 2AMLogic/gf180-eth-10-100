@@ -738,8 +738,12 @@ def test_record_reservations_preserve_partial_and_concurrent_pairs(tmp_path, mon
         assert not (bundle / campaign.report.INCOMPLETE_MARKER).exists()
 
 
+SETTLED_RECORD = "20270101-072712-e3f2abf-eq-vref-check.json"
+
+
 @pytest.mark.parametrize(("check", "name", "job", "count"), [
     (eq_check, "20270101-070416-ee5d7fb-eq-vref-check.json", "klt-sim-1139ecc26d4e", 24),
+    (eq_check, SETTLED_RECORD, "klt-sim-ed7c34a4e686", 36),
     (recommit10_check, "20270101-070534-2d702f7-recommit10.json", "klt-sim-84e5876358ac", 81),
 ])
 def test_committed_followup_records_recheck_from_their_receipts(tmp_path, check, name, job, count):
@@ -757,6 +761,29 @@ def test_committed_followup_records_recheck_from_their_receipts(tmp_path, check,
     outputs["scalars.txt"] = outputs["scalars.txt"].replace("1", "2", 1)
     (tmp_path / name).write_text(json.dumps(record))
     assert check.recheck(tmp_path / name) == [f"{uid}: an archived output does not match the receipt's digest"]
+
+
+def test_committed_sweeps_have_one_equilibrium_once_substituted_samples_are_set_aside():
+    units = json.loads((campaign.RECORDS / SETTLED_RECORD).read_text())["units"]
+    by = {variant: [u for u in units.values() if u["variant"] == variant] for variant in eq_check.VARIANTS}
+    assert [len(sweeps) for sweeps in by.values()] == [12, 12, 12]
+    aside = {variant: [len(u["converged"]["excluded_vfb_v"]) for u in sweeps] for variant, sweeps in by.items()}
+    # Every sample away from the operating point's vref is one of the log's substituted transient ops.
+    assert aside["bg"] == [u["transient_ops"] for u in by["bg"]] and sum(aside["bg"]) == 101 and max(aside["bg"]) == 86
+    assert sum(aside["settled"]) == sum(aside["held"]) == 0 and [u["transient_ops"] for u in by["settled"]] == [1] * 12
+    for variant in ("bg", "settled"):
+        for unit in by[variant]:
+            found = unit["converged"]
+            assert len(found["equilibria_v"]) == 1 and found["gap_brackets"] == [] and found["vref_residual_v"] < 25e-6
+            assert found["held_sign_differences"] == 0 and found["held_max_abs_di_a"] < 25e-9
+            held = units[f"eq-held_{unit['point']['corner_id']}"]
+            assert held["equilibria_v"] == pytest.approx(found["equilibria_v"], abs=1e-6)
+    assert all(len(u["equilibria_v"]) == 1 for u in by["held"] + by["settled"])
+    # The rerun repeats the original job's traces byte for byte.
+    first = json.loads((campaign.RECORDS / "20270101-070416-ee5d7fb-eq-vref-check.json").read_text())["units"]
+    assert all(units[uid]["execution"]["receipt"]["output_sha256"] == unit["execution"]["receipt"]["output_sha256"]
+               and units[uid]["deck_sha256"] == unit["deck_sha256"] for uid, unit in first.items())
+    assert {u["execution"]["job_id"] for u in first.values()}.isdisjoint(u["execution"]["job_id"] for u in units.values())
 
 
 RECORD = campaign.RECORDS / "20270101-033940-702f662.json"
