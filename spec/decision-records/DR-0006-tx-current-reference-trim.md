@@ -2,15 +2,11 @@
 
 - **Status**: proposed. The netlist of this record is now `29b0838c`, which adds a
   6 V-area series resistor at each shunt gate ([gate resistor record](../../sim/bias-gen/records/20261231-124000-9c7f88c-gate-resistor-6v-area-debug.md)).
-  Only local single-point diagnostics exist on it; the fleet results below and
-  under Consequences are on the netlist before that change. The added
-  resistors are in series with MOS gates and carry no dc current, so the
-  static results (32-code sweeps, selected codes, residuals, the held span and
-  row 10's ladder levels with `rtrim` held) are expected to carry; that is an
-  argument, not a re-simulation. Results that depend on edges or frequency
-  response (start-up, shunt terminal stress, speed changes and traffic, loop
-  stability, RX ac) do not carry. The shunt and gate-resistor device choice of
-  R1 is scoping only until the stress and start-up benches run over M81. On the thick-oxide shunt netlist without the resistors
+  Record [`20270101-002943-56f239b`](../../sim/bias-gen/records/20270101-002943-56f239b.md)
+  re-collects part of the evidence on it (see Consequences); row 10 over the
+  whole of M81, loop equilibrium and loaded RX are not closed there. Fleet
+  results below that do not cite that record are on the netlist before the
+  change. The shunt and gate-resistor device choice of R1 is scoping only. On the thick-oxide shunt netlist without the resistors
   (`bias_gen.spice` sha256 `04669181`), the [held-code record](../../sim/bias-gen/records/20261231-082830-7f80942.md)
   has the nine nominal 32-code sweeps, the reference calibration over M81
   (81 of 81 op units) and row 10 with the real bias at the calibrated code
@@ -141,9 +137,9 @@ qualifying the revised DUT over the grid.
 
 **Scoping only.** The `nfet_06v0` shunts and the `ppolyf_u_1k_6p0` gate
 resistors are not qualified devices. On the netlist with the gate resistors
-(`29b0838c`) there are only local single-point replays and one start-up point;
-the shunt stress and start-up benches have not run over M81. The choice stands
-for further evaluation and may change on those results.
+(`29b0838c`) the start-up and shunt-voltage benches have run over M81 (record
+`20270101-002943-56f239b`, schematic); junction current, duration, mismatch
+and layout are not covered. The choice stands for further evaluation.
 
 The gate resistor is also not sized against a physical edge rate. The 1 ps
 edge is an idealised stimulus, and the records give no excursion without the
@@ -333,10 +329,23 @@ reference code is simply re-measured after it.
   field; the MDIO shadow register map (DR-0001 D8, row 10) must carry it. The
   reset default is the lowest current, so the receive path before
   provisioning is biased below its characterized range (R4).
-- Generator start-up (reset at code 0 included), shunt terminal stress,
-  dead-state recovery and loop equilibrium still need M81 coverage on the
-  revised netlist. The post-commit wait needs the start-up runs. The
-  speed-change wait needs both loaded-MDI transitions over the grid.
+- On the merged netlist `29b0838c`, record
+  [`20270101-002943-56f239b`](../../sim/bias-gen/records/20270101-002943-56f239b.md) covers over M81:
+  - start-up: 81 of 81 points settle (at reset code 0, 25.8 to 44.1 µs from
+    the ramp; after the commit, at most 0.43 µs; after a recommit or speed
+    switch, at most 0.52 µs, current only);
+  - shunt terminal voltages: 81 of 81 within the DR-0001 D10 screen for the
+    transitions that bench exercises;
+  - dead-state recovery: 81 of 81;
+  - speed change: the first emission passes at 81 of 81 points in each
+    direction with a 2.1 µs wait, on the schematic MDI load.
+- Loop equilibrium is not closed. The forced-`vfb` sweep has other than one
+  sign change at 12 of 81 points, and those are the 12 whose sweep reported
+  solver stepping failures. Whether they are extra equilibria or solver
+  artefacts is not established.
+- Still open on that netlist: row 10 over the whole of M81 (the trim sweeps are
+  partial), 0 to 31 in 10BASE-T, and the loaded RX benches. The length of the
+  post-commit wait is still not fixed here.
 - The row 16 return-loss bench uses the `tt` reference code (18) at every
   process corner. Results outside `tt` are diagnostic until the bench
   applies each process case's calibrated code.
