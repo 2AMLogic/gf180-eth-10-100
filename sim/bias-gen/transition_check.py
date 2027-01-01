@@ -438,11 +438,18 @@ def pairs_lines(good: dict, mode: str) -> list[str]:
               f"- Settled current by origin: a code reached from each of the other 31 reads the same within "
               f"{1e6 * units[spread]['results']['arrival_spread']:.0f} ppm at every point (largest at {point(spread)}), "
               f"so {SETTLED_US} us is long enough to read it."]
-    named = [(15, 16), (16, 15), (0, 31), (31, 0)]
-    lines += ["", "| transition | shortest, us (point) | longest, us (point) |", "|---|---|---|"]
-    for a, b in named:
-        got = sorted((s["settle_s"], point(u)) for s, u in recommits if (s["from"], s["to"]) == (a, b))
-        lines.append(f"| {a} to {b} | {us(got[0][0])} ({got[0][1]}) | {us(got[-1][0])} ({got[-1][1]}) |")
+    code = lambda u: units[u]["params"]["rtrim"]  # noqa: E731
+    named = [(f"{a} to {b}", lambda s, u, a=a, b=b: (s["from"], s["to"]) == (a, b)) for a, b in ((15, 16), (16, 15), (0, 31), (31, 0))]
+    named += [("the process case's code to 31", lambda s, u: (s["from"], s["to"]) == (code(u), CODES - 1)),
+              ("31 to the process case's code", lambda s, u: (s["from"], s["to"]) == (CODES - 1, code(u))),
+              ("the process case's code to 0", lambda s, u: (s["from"], s["to"]) == (code(u), c.RTRIM_RESET)),
+              ("the process case's code to the next code up", lambda s, u: (s["from"], s["to"]) == (code(u), code(u) + 1)),
+              ("the process case's code to the next code down", lambda s, u: (s["from"], s["to"]) == (code(u), code(u) - 1))]
+    lines += ["", "| recommit | shortest, us (point) | longest, us (point) |", "|---|---|---|"]
+    for name, wanted in named:
+        got = sorted((s["settle_s"], point(u)) for s, u in recommits if wanted(s, u))
+        if got:
+            lines.append(f"| {name} | {us(got[0][0])} ({got[0][1]}) | {us(got[-1][0])} ({got[-1][1]}) |")
     ranked = sorted(((max((s["settle_s"], point(u)) for s, u in recommits if (s["from"], s["to"]) == key), key)
                      for key in {(s["from"], s["to"]) for s, _ in recommits}), reverse=True)
     lines += ["", "The ten slowest recommits, by their longest time over the points:", "",
