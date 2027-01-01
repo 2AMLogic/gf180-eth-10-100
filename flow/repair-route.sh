@@ -31,6 +31,8 @@ repair() {
 
 repair 1 666e3266529ff87c0b20b5b9a80df31a884054eb623526c14c95a098f59282ad
 repair 2 96d615ce93bbd4d9ba904218cfe91413267d31d692f513104da77b1141d98197
+# Change the Metal1 contact access at u_cdr/receiver/_1408_ (GF180 CO.6a).
+repair 3 1648d39cc1fe95aa244c624880c32db4aa8dd4776eb9a3e340778b8ad7e6ef96
 
 # Rebuild the layout and measure the PDN on the final DEF and GDS.
 klt place-and-route request-par.json --from-def "$pnr/$top.def" \
