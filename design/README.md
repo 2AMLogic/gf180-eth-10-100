@@ -292,9 +292,12 @@ each length, and every code fails at 100 m (their eyes differ).
   the 5-bit code `rtrim`. A high bit shunts its segment. Each gate is driven
   through a `ppolyf_u_1k_6p0` series resistor (1 um x 20 um, under Dualgate
   in layout: its terminals pass 3.3 V). It slows a fast port edge; the shunt
-  junction screen holds on the
-  [replayed transitions](../sim/bias-gen/records/20261231-124000-9c7f88c-gate-resistor-6v-area-debug.md),
-  and other transitions and bit skew are not yet bounded. The 6 V gates
+  junction screen at 3.63 V holds on the sampled releases whose port edges take
+  10 to 20 ns, are never steeper than VDD / 10 ns and start within 10 ns of
+  the commit. An edge of legal length with a steeper segment can miss it.
+  Those limits are a requirement on the `rtrim` driver
+  ([DR-0006 R1](../spec/decision-records/DR-0006-tx-current-reference-trim.md)),
+  which is not designed yet. The 6 V gates
   accommodate undershoot at the switch terminals during mode changes
   with the gate held at 3.63 V. The op bench selects the code nearest
   2.4 mA at 27 C / 3.30 V. `rtrim` resets to 0, the lowest current. The

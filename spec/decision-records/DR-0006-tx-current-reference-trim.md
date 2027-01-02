@@ -120,8 +120,8 @@ misses at 20 and 19 points respectively. Neither order misses at 5 or 50 ns.
 These results establish no safe skew threshold. A local debug replay at 10 ns total
 skew missed when bits 3 and 4 fell together. Grouped and uneven releases
 over M81 are in the [fleet releases][release-fleet]. On 31 → 0 the ripple
-from bit 0 to bit 4 over 10 ns reaches −0.267 V. The present gate resistor
-remains unqualified at the maximum supply.
+from bit 0 to bit 4 over 10 ns reaches −0.267 V. The gate resistor alone does
+not hold the screen at the maximum supply.
 
 The [direct-release diagnostics][release-check] measure diode currents and
 duration at two points in both modes. On 28 → 0 at `sf` / 125 °C / 3.63 V,
@@ -149,10 +149,10 @@ order is the worst case measured, so total skew is not a usable limit. The
 largest peak model diode current is 81.58 nA and the longest time below the
 screen 2.213 ns, both at `ss` / 125 °C / 3.63 V. No current or duration limit
 is characterized. Edges between 1 ns and 10 ns, other release sequences, other
-starting codes under skew and a real driver were not run. The gate resistor
-stays unqualified at the maximum supply. Whether the answer is an ordered or
-slowed release in the driver, a larger gate resistor or a junction-current
-qualification is open.
+starting codes under skew and a real driver were not run. The answer chosen
+is a slowed release in the driver, in the [timing rule](#r1--timing-rule-for-the-rtrim-inputs)
+below. Without it the releases to 0 miss the screen at the maximum supply.
+
 The shunts are `nfet_06v0`, a departure from the device table of DR-0001 D10,
 which lists the 6 V devices for the TX output switches and the RXP/RXN inputs
 only. The thin-oxide shunts exceeded the 3.63 V screen during a mode change
@@ -204,6 +204,131 @@ shown.
 The 5-bit range is provisional too. It rests on corner evidence with no
 mismatch Monte Carlo, with three codes of margin at `res_ss`; mismatch may
 require a different range.
+
+### R1 — Timing rule for the `rtrim` inputs
+
+Issue #221 takes the voltage-screen route with a rule on the driver. The
+netlist stays at `29b0838c`. Nothing here qualifies a current or a duration
+of forward bias, so the −0.30 V screen of DR-0001 D10 still applies as it is.
+
+**The rule.** At the bias generator's `rtrim[4:0]` ports, for every change of
+code while the supply is up:
+
+| Item | Limit |
+|---|---|
+| Edge | Each switching bit takes 10 to 20 ns rail to rail. At no point in its swing is it steeper than the 10 ns ramp, 0.363 V/ns at 3.63 V. |
+| Skew | Every switching bit starts within 10 ns after the commit, so the last has finished 30 ns after it. |
+| Order | Any, for rising and falling bits alike. |
+
+**What the driver must do.** The `rtrim` driver is the top-level level shifter
+and clamp of R4. It is not designed yet. It has to meet the rule by
+construction:
+
+- Each bit has the same output stage with its slew limited by a current or an
+  RC. A plain standard-cell output does not comply. Its edge is about 1 ns,
+  and 1 ns edges miss the screen ([fleet releases][release-fleet]).
+- All five bits are retimed on one clock edge, which is the commit, and have
+  matched paths to the ports. The code does not glitch between commits.
+- A reset or a clamp that forces `rtrim` to 0 while the supply is up is a
+  release like any other and goes through the same slew-limited stage.
+- The driver's own bench shows the limits at the ports, loaded by the gate
+  resistors and shunts, over M81 with mismatch and then extracted. It reports
+  the steepest slew, the longest edge and the largest spread between bits.
+
+Until that bench exists the rule is a requirement on the top level, not a
+demonstrated property of it. The supply ramp, where the gates must be held low
+(R4), is outside the rule.
+
+**Evidence.** The [timing-rule check](../../sim/bias-gen/release_rule.py) ran
+these five groups on the fleet, on the unchanged netlists. Every planned unit
+is verified against its worker's receipt.
+
+| Record | Units | What it shows |
+|---|---|---|
+| [Releases][rule-release] | 432 of 432 | 24, 25, 26 and 28 → 0 from settled starts at the 27 points at 3.63 V in both modes, all 216 combinations. 5,184 releases on a 5 ns lattice of start times that covers every order, with finer starts and slow, mixed and bent edges. Each ran at two relative tolerances and two maximum timesteps. |
+| [Between the lattice points][rule-scan] | 216 of 216 | The same 216 combinations in 9,072 more releases: finer starts and low-bit edges around the lowest lattice release, and 32 seeded random legal releases per code. One solver setting. |
+| [Transition walk][rule-walk] | 486 of 486 | The first commit from reset and all 992 recommits over M81 in both modes, on one fast and two slow stimuli. |
+| [First emission][rule-emit] | 1,944 of 1,944 | TX enabled 250, 500 or 1000 ns after a commit from reset or from code 31, over M81 in both modes, on the two slow stimuli. |
+| [Scrambled IDLE, Manchester and link pulses][rule-traffic] | 1,944 of 1,944 | The first emission again in the corrected #155 bench, 500 or 600 ns after a commit from reset or from code 31, over M81, on the same two stimuli. |
+
+- **Junctions.** All 51,840 junction comparisons of the lattice releases are
+  inside the −0.30 V screen with the solver spread added. None is uncertain.
+  The lowest is −0.2056 V, 94.4 mV inside, on 28 → 0 at `ss` / 125 °C with
+  bits 3 and 4 starting 7.5 ns after bit 2. The four solver settings move no
+  minimum by more than 0.054 mV. Between the lattice points the lowest is
+  −0.2073 V, 92.7 mV inside, with bits 3 and 4 starting 6 to 6.5 ns after
+  bit 2. The lowest random release reaches −0.1504 V. No junction spends time
+  below the screen, and the peak model diode current is 2.911 nA. Every other
+  shunt terminal stays inside its D10 screen.
+- **Other codes.** The walk finds no junction below −0.30 V on any of its
+  482,598 transitions (lowest −0.2050 V, 28 → 0). 30, 29 and 31 → 0 are within
+  8 mV of that. The walk ran at one solver setting, and the fast stimulus is
+  one skew, so these codes are less closely covered than the four above.
+- **Settling.** The walk's 519.2 ns on 31 → 0 is a conservative estimate
+  from interpolating absolute error. The [signed-current replay][rule-settling]
+  puts the last entry into ±1 % at 491.4 ns for that step and 475.7 ns
+  for 30 → 0. Both stay inside from 500 ns through the 4.9 µs reading.
+  **0 → 31** is still outside at 500 ns on both slow orders in 100BASE-TX
+  at `ss` / 125 °C / 2.97 V. The errors are −1.094 % with bit 4 last and
+  −1.090 % with bit 4 first. Both enter at 503.9 ns. The fast stimulus
+  enters at 497.4 ns. These results apply to the walk's Gear
+  settings with default `reltol` and no explicit maximum step. A tighter
+  single-point diagnostic put 0 → 31 inside by 480 ns. That leaves 500 ns
+  unqualified over M81. The first commit from reset takes at most 437.8 ns
+  by the original estimate. R3's candidate remains 600 ns from the commit.
+- **First emission, hand-picked pattern.** At 500 and 1000 ns all 1,296
+  units pass inhibition,
+  readiness and the first-lobe windows. The worst reference error 1 ns before
+  enable is 0.183 % and the least lobe margin 28.5 mV. The reference enters
+  ±1 % by 409.2 ns. At 250 ns, 91 of 648 units are outside ±1 % at 1 ns before
+  enable (up to 11.883 % error), and two of them also miss the row 9 window by
+  up to 7.0 mV. In 89 of the 91 the final ±1 % entry comes after enable. The 1 ps commits failed at that wait too. The wait must stay above
+  250 ns, and R3's candidate does.
+- **First emission, section 2.4 stimuli.** With scrambled IDLE, Manchester or
+  a link pulse first, all 1,944 units pass every screen at 500 and 600 ns:
+  inhibition up to enable, readiness from enable on, first-edge timing, both
+  graded lobes and, in 100BASE-TX, the scheduled holds. The reference makes
+  its last ±1 % entry within 409.1 ns of the commit (`ss` / 125 °C / 2.97 V).
+  Its error at enable is at most 0.178 % at 500 ns and 0.024 % at 600 ns. The first
+  ±50 mV crossing follows enable by 41.6 to 43.7 ns. Sampled from their own
+  entry at the MDI, the lobes keep at least 27.5 mV to the row 9 window and
+  210.8 mV to the row 14 window. These commits go from reset or code 31 to
+  the calibrated code (27 at `ss`). They do not test the walk's 0 → 31
+  recommit with TX enabled.
+
+**Between tested settings.** The lowest release has the fastest legal edges on
+bits 3 and 4, both late and together. Slowing them, or moving them apart,
+raises the minimum: with 20 ns edges on all bits the lowest is −0.0848 V. In 24 → 0
+the two bits are worst together. The scan moved the lowest minimum by 1.7 mV
+from the lattice's, against 92.7 mV of margin. The slew limit matters as much
+as the edge time. In a local debug replay reported in the review of PR #228, a
+28 → 0 release at `ss` / 125 °C / 3.63 V with 10 ns falls that take 98 % of
+the swing in 1 ns reached −0.339 V. The rule excludes that edge. This is sampled evidence and
+not a proof over every waveform the rule allows.
+
+**Earlier cases.** No netlist changed, so each earlier record still matches its
+own inputs. Results with a held code do not depend on the commit edge and
+stand as they are: row 10, start-up before the commit, equilibria, speed
+changes and loaded RX. The simultaneous 10 ns edges of the
+[fleet releases][release-fleet] and the [edge walk][skew-correction] are inside
+the rule, and the new releases repeat the 119.0 mV. The other commits in those
+records, in the start-up bench and in the [first emission][first-emission] use
+edges or skews the rule forbids, mostly 1 ps edges. They describe a driver
+without the rule, and the records above replace them for a driver that meets
+it. The [scrambled-IDLE first emission][first-emission-full]
+commits on 1 ps edges or over 100 ns of skew, both outside the rule. The
+[repeat on the rule's edges][rule-traffic] keeps that bench, its readings and
+its screens and moves only the five reference bits, for the commits from reset
+and from code 31. The hand-picked emission check has no scrambled IDLE, no
+link pulse and no 600 ns wait, and samples 10BASE-T from the schedule. It stands
+only as the diagnostic of the 250 ns wait. The amplitude words still switch on
+1 ps edges at the commit, because the rule covers `rtrim` only.
+
+**Scope.** The rule meets the voltage screen in the merged schematic, with ideal
+sources behind the gate resistors. It qualifies the releases tested here at
+3.63 V, not the shunt or gate-resistor devices. Driver impedance, supply and
+ground bounce, mismatch and extracted parasitics are not modelled. A driver
+that cannot meet the rule reopens this decision.
 
 ### R2 — One code per unit, held
 
@@ -584,9 +709,17 @@ reference code is simply re-measured after it.
   pulses pass inhibition, readiness, first-edge timing and lobe amplitude at
   all 81 points for all three commits. With the 0.5401 µs skew result this
   supports 600 ns as the candidate wait, not 500 ns.
-- Still open on that netlist are a decision on the 3.63 V junction-screen
-  misses with a current and duration limit (issue #221), commits skewed by
-  more than 100 ns or driven by the real register and level shifters, and
+- The 3.63 V junction-screen misses are answered by a timing rule on the
+  `rtrim` driver (R1, issue #221), with no netlist change. Within it
+  [all 216 releases to 0][rule-release] stay at least 94.4 mV inside the
+  screen on the lattice and 92.7 mV [between its points][rule-scan]. The
+  top level must build a slew-limited, retimed driver and show that it meets
+  the rule. On its edges the [first emission][rule-traffic] with scrambled
+  IDLE, Manchester and link pulses passes every screen in all 1,944 units at
+  500 and 600 ns. The [signed-current replay][rule-settling] of the walk
+  still finds 0 → 31 outside ±1 % at 500 ns at the recorded settings.
+- Still open on that netlist are commits skewed by more than 100 ns or driven
+  by the real register and level shifters, and
   receive qualification where the equalizer tail runs out of headroom (issue
   #222). The 18 committed zero-input sweeps at
   code 0 and 27 °C still time out; the ramp replaces them. The length of the
@@ -617,4 +750,10 @@ reference code is simply re-measured after it.
 [first-emission-restated]: ../../sim/bias-gen/records/20270102-053740-a4fae9d-commit-tx-restated.md
 [first-emission-edges]: ../../sim/bias-gen/records/20270102-080505-ad7b18b-first-emission.md
 [first-emission-idle]: ../../sim/bias-gen/records/20270102-101155-d9dd170-first-emission-restated.md
+[rule-release]: ../../sim/bias-gen/records/20270102-164719-f61b89b-rule-release.md
+[rule-scan]: ../../sim/bias-gen/records/20270102-170503-b012ebf-rule-scan.md
+[rule-walk]: ../../sim/bias-gen/records/20270102-170421-babb32d-rule-walk.md
+[rule-settling]: ../../sim/bias-gen/records/20270102-194346-aa07dca-walk-settling.md
+[rule-emit]: ../../sim/bias-gen/records/20270102-171617-9627415-rule-emit.md
+[rule-traffic]: ../../sim/bias-gen/records/20270102-190109-8ccb185-rule-traffic.md
 [first-emission-full]: ../../sim/bias-gen/records/20270102-134313-6145bfa-first-emission.md
