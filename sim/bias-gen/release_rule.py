@@ -318,7 +318,10 @@ def walk_steps(code: int, stimulus: str) -> list[tc.Step]:
             for s in tc.pair_steps(code)]
 
 
-def walk_plan(pdk, stage: Path | None) -> tuple[str, dict, dict[str, bytes]]:
+ABSOLUTE_WALK = "20270102-170421-babb32d"
+
+
+def walk_plan(pdk, stage: Path | None, *, legacy_abs: bool = False) -> tuple[str, dict, dict[str, bytes]]:
     stamp = sc.pairs_archive()["stamp_sha256"]
     source_digest, refs = r10.calibration(stamp)
     tb = testbench.load(c.SIM / tc.EXPERIMENT / "testbench")
@@ -333,7 +336,7 @@ def walk_plan(pdk, stage: Path | None) -> tuple[str, dict, dict[str, bytes]]:
                 if name not in benches:
                     steps = walk_steps(ref["code"], stimulus)
                     blobs[name] = tc.fragment(tb.captured_netlist().decode(), mode, steps).encode()
-                    benches[name] = tc.bench(tb, mode, steps)
+                    benches[name] = tc.bench(tb, mode, steps, legacy_abs=legacy_abs)
                 bench = benches[name]
                 deck, included = batch.relocate(batch.with_scalars(runner.compose_deck(
                     dataclasses.replace(bench, params={**bench.params, "rtrim": ref["code"]}), pdk, point, num_threads=1),
@@ -355,8 +358,11 @@ def read_walk(meta: dict, outputs: dict[str, str]) -> dict:
     edge, delays = STIMULI[meta["stimulus"]]
     arrivals = {}
     for (a, b), row in zip(tc.transitions(steps), rows, strict=True):
-        if not 0 < row["settle_s"] <= tc.SETTLED_US * 1e-6:
+        if not 0 <= row["settle_s"] <= tc.SETTLED_US * 1e-6:
             raise ValueError(f"{a} to {b} has no settling time inside its segment")
+        if row["settle_s"] == 0 and (row["min_a"] < (1 - tc.BAND) * row["settled_a"]
+                                     or row["max_a"] > (1 + tc.BAND) * row["settled_a"]):
+            raise ValueError(f"{a} to {b} has zero settling time despite an excursion")
         over, under = tc.overshoot(row, start)
         done = max(delays[k] for k in BITS if (a ^ b) >> k & 1) + edge
         out.append({"from": a, "to": b, "settle_s": row["settle_s"], "after_last_s": row["settle_s"] - done * 1e-12,
@@ -630,7 +636,12 @@ def recheck(path: Path) -> dict:
     """Rebuild the plan offline, match every receipt and reproduce the Markdown."""
     record = c.read_json(path)
     group, units, commit = record["group"], record["units"], record["git"]["commit"]
-    stamp, expected, _ = PLAN[group](c.pinned_pdk(), None)
+    # Rebuild the exact deck covered by each receipt, including the original
+    # walk's absolute-error measurement. New walks interpolate signed current.
+    if group == "walk" and record["record_id"] == ABSOLUTE_WALK:
+        stamp, expected, _ = walk_plan(c.pinned_pdk(), None, legacy_abs=True)
+    else:
+        stamp, expected, _ = PLAN[group](c.pinned_pdk(), None)
     if (not re.fullmatch(r"[0-9a-f]{40}", commit) or not report.RECORD_ID_RE.fullmatch(record["record_id"])
             or not record["record_id"].endswith("-" + commit[:7]) or path.name != f"{record['record_id']}-rule-{group}.json"):
         raise ValueError("archive ID does not match the recorded revision")

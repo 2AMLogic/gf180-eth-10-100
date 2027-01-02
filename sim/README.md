@@ -270,6 +270,11 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   [walk](bias-gen/records/20270102-170421-babb32d-rule-walk.md),
   [emit](bias-gen/records/20270102-171617-9627415-rule-emit.md) and
   [traffic](bias-gen/records/20270102-190109-8ccb185-rule-traffic.md).
+  Use the [settling correction](bias-gen/records/20270102-194346-aa07dca-walk-settling.md)
+  for the 500 ns decision. The original walk interpolated absolute error,
+  which can delay a crossing when samples straddle the settled current.
+  New walks interpolate signed current through the last boundary crossed.
+  `recheck` rebuilds the original measurement for the two archived walks.
   `python3 sim/bias-gen/signed_vgd.py` prints the [signed output-sink
   screen](bias-gen/records/20270101-123635-f9dee39-signed-vgd.md) from the
   archived trim sweeps. It needs the original Git history and matching

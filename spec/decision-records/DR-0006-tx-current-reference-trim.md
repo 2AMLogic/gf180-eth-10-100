@@ -264,10 +264,18 @@ is verified against its worker's receipt.
   482,598 transitions (lowest −0.2050 V, 28 → 0). 30, 29 and 31 → 0 are within
   8 mV of that. The walk ran at one solver setting, and the fast stimulus is
   one skew, so these codes are less closely covered than the four above.
-- **Settling.** Timed from the commit, the reference current enters ±1 %
-  within 0.5192 µs (31 → 0, 100BASE-TX, `ss` / 125 °C / 2.97 V) and a first
-  commit from reset within 0.4378 µs. That leaves 80.8 ns at the candidate
-  600 ns wait of R3, and 500 ns is not enough.
+- **Settling.** The walk's 519.2 ns on 31 → 0 is a conservative estimate
+  from interpolating absolute error. The [signed-current replay][rule-settling]
+  puts the last entry into ±1 % at 491.4 ns for that step and 475.7 ns
+  for 30 → 0. Both stay inside from 500 ns through the 4.9 µs reading.
+  **0 → 31** is still outside at 500 ns on both slow orders in 100BASE-TX
+  at `ss` / 125 °C / 2.97 V. The errors are −1.094 % with bit 4 last and
+  −1.090 % with bit 4 first. Both enter at 503.9 ns. The fast stimulus
+  enters at 497.4 ns. These results apply to the walk's Gear
+  settings with default `reltol` and no explicit maximum step. A tighter
+  single-point diagnostic put 0 → 31 inside by 480 ns. That leaves 500 ns
+  unqualified over M81. The first commit from reset takes at most 437.8 ns
+  by the original estimate. R3's candidate remains 600 ns from the commit.
 - **First emission, hand-picked pattern.** At 500 and 1000 ns all 1,296
   units pass inhibition,
   readiness and the first-lobe windows. The worst reference error 1 ns before
@@ -284,9 +292,9 @@ is verified against its worker's receipt.
   Its error at enable is at most 0.178 % at 500 ns and 0.024 % at 600 ns. The first
   ±50 mV crossing follows enable by 41.6 to 43.7 ns. Sampled from their own
   entry at the MDI, the lobes keep at least 27.5 mV to the row 9 window and
-  210.8 mV to the row 14 window. These commits start at reset or code 31. The
-  slowest step of the walk, 31 → 0, was not run with TX enabled, and it is
-  what rules out 500 ns.
+  210.8 mV to the row 14 window. These commits go from reset or code 31 to
+  the calibrated code (27 at `ss`). They do not test the walk's 0 → 31
+  recommit with TX enabled.
 
 **Between tested settings.** The lowest release has the fastest legal edges on
 bits 3 and 4, both late and together. Slowing them, or moving them apart,
@@ -708,7 +716,8 @@ reference code is simply re-measured after it.
   top level must build a slew-limited, retimed driver and show that it meets
   the rule. On its edges the [first emission][rule-traffic] with scrambled
   IDLE, Manchester and link pulses passes every screen in all 1,944 units at
-  500 and 600 ns.
+  500 and 600 ns. The [signed-current replay][rule-settling] of the walk
+  still finds 0 → 31 outside ±1 % at 500 ns at the recorded settings.
 - Still open on that netlist are commits skewed by more than 100 ns or driven
   by the real register and level shifters, and
   receive qualification where the equalizer tail runs out of headroom (issue
@@ -744,6 +753,7 @@ reference code is simply re-measured after it.
 [rule-release]: ../../sim/bias-gen/records/20270102-164719-f61b89b-rule-release.md
 [rule-scan]: ../../sim/bias-gen/records/20270102-170503-b012ebf-rule-scan.md
 [rule-walk]: ../../sim/bias-gen/records/20270102-170421-babb32d-rule-walk.md
+[rule-settling]: ../../sim/bias-gen/records/20270102-194346-aa07dca-walk-settling.md
 [rule-emit]: ../../sim/bias-gen/records/20270102-171617-9627415-rule-emit.md
 [rule-traffic]: ../../sim/bias-gen/records/20270102-190109-8ccb185-rule-traffic.md
 [first-emission-full]: ../../sim/bias-gen/records/20270102-134313-6145bfa-first-emission.md

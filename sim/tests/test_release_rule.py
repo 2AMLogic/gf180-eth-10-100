@@ -71,6 +71,9 @@ def test_plan_covers_its_grid(group, count, tmp_path, monkeypatch):
         mine = [name for name in meta["includes"] if name.startswith("rule_")]
         assert len(mine) == 1 and f'"{mine[0]}"' in deck
         assert {name: hashlib.sha256(blobs[name]).hexdigest() for name in meta["includes"]} == meta["includes"]
+        if group == "walk":
+            assert deck.count("let boundary = ") == 993
+            assert "abs(c-rf" not in deck
         if group in ("release", "scan"):
             assert f".options reltol={meta['reltol']}" in deck and f"foreach step {'40p 10p' if group == 'release' else '40p'}\n" in deck
             assert ("optran 0 0 0 100n 200u 0" in deck) == (meta["reltol"] == "1e-5")
@@ -191,6 +194,55 @@ def test_walk_times_from_the_commit_and_takes_every_pair():
         text = " ".join(rr.tc.sources(steps))
         start = 200 + delays[1] * 1e-6
         assert f"{start:.6f}u 0 {start + edge * 1e-6:.6f}u {{vdd_val}}" in text.split("Vrt1 ")[1].split("Vrt2 ")[0]
+
+
+def test_walk_distinguishes_a_step_already_in_band_from_a_missing_measurement():
+    tc = rr.tc
+    meta = {"params": {"rtrim": 27}, "stimulus": rr.EMIT_STIMULI[0]}
+    scalars = dict.fromkeys(tc.EXTREMA, 0)
+    scalars.update(f0=0.002, f0_early=0.002, rtpre=0, transient_end=5165e-6)
+    outputs = {rr.batch.SCALARS: "".join(f"m_{key} = {value}\n" for key, value in scalars.items())}
+    outputs[tc.TABLE] = "0 0.002 0.002 0.002 0\n" * 993
+    assert rr.read_walk(meta, outputs)["steps"][0]["settle_s"] == 0
+    with pytest.raises(ValueError, match="despite an excursion"):
+        rr.read_walk(meta, {**outputs, tc.TABLE: outputs[tc.TABLE].replace("0.002 0.002 0.002", "0.002 0.003 0.002", 1)})
+    outputs[tc.TABLE] = f"{tc.MISSING}" + outputs[tc.TABLE][1:]
+    with pytest.raises(ValueError, match="did not run"):
+        rr.read_walk(meta, outputs)
+
+
+def test_signed_replay_checks_every_walk_reading_at_or_above_500_ns():
+    replay = campaign.read_json(campaign.RECORDS / "20270102-194346-aa07dca-walk-settling.json")
+    source = campaign.RECORDS / f"{rr.ABSOLUTE_WALK}-rule-walk.json"
+    assert replay["source_sha256"] == campaign.file_sha256(source)
+    walk = campaign.read_json(source)
+    assert replay["stamp_sha256"] == walk["stamp_sha256"]
+    candidates = {(uid, str(i)) for uid, u in walk["units"].items()
+                  for i, row in enumerate(u["execution"]["outputs"][rr.tc.TABLE].splitlines())
+                  if float(row.split()[0]) >= 500e-9}
+    assert len(candidates) == 5
+    assert candidates == {(uid, i) for uid, trace in replay["traces"].items() for i in trace["segments"]}
+
+    def current(samples, t):
+        for (a, x), (b, y) in itertools.pairwise(samples):
+            if a <= t <= b:
+                return x + (t - a) * (y - x) / (b - a)
+        pytest.fail(f"trace does not bracket {t}")
+
+    # Extrema on the closed interval give an independent check of both signed boundaries.
+    missed = set()
+    for uid, i in candidates:
+        unit, trace = walk["units"][uid], replay["traces"][uid]
+        assert trace["source_deck_sha256"] == unit["deck_sha256"]
+        steps = rr.walk_steps(unit["params"]["rtrim"], unit["stimulus"])
+        start = rr.tc.times_us(steps)[int(i)] * 1e-6
+        wait, end = start + 500e-9, start + rr.tc.SETTLED_US * 1e-6
+        samples = trace["segments"][i]
+        target = current(samples, end)
+        window = [current(samples, wait), *(x for t, x in samples if wait < t < end), target]
+        if min(window) < 0.99 * target or max(window) > 1.01 * target:
+            missed.add((unit["stimulus"], rr.tc.transitions(steps)[int(i)]))
+    assert missed == {("slow, bit 4 last", (0, 31)), ("slow, bit 4 first", (0, 31))}
 
 
 def sample(code=28, group="release"):

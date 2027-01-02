@@ -218,7 +218,30 @@ def fragment(text: str, mode: str, steps: list[Step]) -> str:
                       *sources(steps)]) + "\n"
 
 
-def bench(tb, mode: str, steps: list[Step]):
+def absolute_entry(k: int, at: int, read: str) -> list[str]:
+    """Only for rebuilding the original fleet decks, which interpolated absolute error."""
+    return [f"let o = (time lt {at}u) + (time ge {at}u)*(abs(c-rf{k})-{BAND}*rf{k})",
+            f"meas tran rc{k} when o=0 cross=last from={at - 1}u to={read}"]
+
+
+def signed_entry(k: int, at: int, read: str) -> list[str]:
+    """Interpolate the last return through either band boundary on the signed trace.
+
+    The last outside sample selects the boundary. Its neighbour can be on the
+    opposite side of the target, so taking magnitudes before interpolation
+    would delay the crossing. Index zero precedes every commit.
+    """
+    return [f"let err = c-rf{k}",
+            f"let n = vecmax(vector(length(time))*(time ge {at}u)*(time lt {read})*(abs(err) gt {BAND}*rf{k}))",
+            "if n > 0",
+            f"let boundary = (2*(err[n] gt 0)-1)*{BAND}*rf{k}",
+            f"let rc{k} = time[n]+(time[n+1]-time[n])*(boundary-err[n])/(err[n+1]-err[n])",
+            "else",
+            f"let rc{k} = {at}e-6",
+            "end"]
+
+
+def bench(tb, mode: str, steps: list[Step], *, legacy_abs: bool = False):
     """Time every step of the walk, and keep the start-up bench's shunt extrema."""
     times = times_us(steps)
     keep = [a for a in tb.analyses if re.match(r"(meas tran \S+ \S+ rt\d_|let rt\d_)", a)]
@@ -229,12 +252,11 @@ def bench(tb, mode: str, steps: list[Step]):
                 f"meas tran rtpre max rts from=0 to={COMMIT_US - 0.1}u",
                 # the lowest drain or source of the five shunts, sample by sample
                 f"let low = {nodes[0]}", *(f"let low = 0.5*(low+{n}-abs(low-{n}))" for n in nodes[1:])]
+    entry = absolute_entry if legacy_abs else signed_entry
     for k, at in enumerate(times):
         read = f"{at + SETTLED_US:g}u"
         analyses += [f"meas tran rf{k} find c at={read}",
-                     # held outside the band before the step, so the last crossing is the last entry
-                     f"let o = (time lt {at}u) + (time ge {at}u)*(abs(c-rf{k})-{BAND}*rf{k})",
-                     f"meas tran rc{k} when o=0 cross=last from={at - 1}u to={read}",
+                     *entry(k, at, read),
                      f"meas tran rp{k} max c from={at}u to={read}",
                      f"meas tran rn{k} min c from={at}u to={read}",
                      f"meas tran lo{k} min low from={at}u to={read}"]
@@ -253,7 +275,8 @@ def unit_id(kind: str, mode: str, corner_id: str) -> str:
     return f"tr-{kind}-{mode}_{corner_id}"
 
 
-def plan(pdk, digest: str, refs: dict, stage: Path | None = None, *, sim_dir: Path | None = None) -> dict:
+def plan(pdk, digest: str, refs: dict, stage: Path | None = None, *, sim_dir: Path | None = None,
+         legacy_abs: bool = False) -> dict:
     """Compose the expected units independently of units.json, optionally writing their inputs."""
     tb = tb_mod.load((sim_dir or c.SIM) / EXPERIMENT / "testbench")
     source = tb.captured_netlist().decode()
@@ -277,7 +300,7 @@ def plan(pdk, digest: str, refs: dict, stage: Path | None = None, *, sim_dir: Pa
                     hashes[mine] = hashlib.sha256(walk).hexdigest()
                     if stage is not None:
                         (stage / mine).write_bytes(walk)
-                    variants_by_name[mine] = bench(tb, mode, steps)
+                    variants_by_name[mine] = bench(tb, mode, steps, legacy_abs=legacy_abs)
                 variant = variants_by_name[mine]
                 name = unit_id(kind, mode, point.corner_id)
                 deck, included = batch.relocate(batch.with_scalars(runner.compose_deck(
@@ -297,13 +320,13 @@ def plan(pdk, digest: str, refs: dict, stage: Path | None = None, *, sim_dir: Pa
     return units
 
 
-def expected_units(stamp: str, *, sim_dir: Path | None = None) -> tuple[str, dict]:
+def expected_units(stamp: str, *, sim_dir: Path | None = None, legacy_abs: bool = False) -> tuple[str, dict]:
     """Rebuild the receipt keys offline. Relocation removes the local PDK path."""
     source = sim_dir / "bias-gen" / "records" / r10.SOURCE.name if sim_dir else r10.SOURCE
     sim_dir = sim_dir or c.SIM
     digest, refs = r10.calibration(stamp, source=source)
     pdk = c.pinned_pdk(sim_dir)
-    return digest, plan(pdk, digest, refs, sim_dir=sim_dir)
+    return digest, plan(pdk, digest, refs, sim_dir=sim_dir, legacy_abs=legacy_abs)
 
 
 def archived_plan(commit: str, stamp: str) -> tuple[str, dict]:
@@ -343,7 +366,7 @@ def recorded_plan(record: dict) -> tuple[str, dict]:
             target = root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(blob)
-        return expected_units(stamp, sim_dir=root / "sim")
+        return expected_units(stamp, sim_dir=root / "sim", legacy_abs=rid == SLOT_TIMED_RECORD)
 
 
 def check_inputs(uid: str, meta: dict, expected: dict) -> None:

@@ -1,8 +1,10 @@
-"""The reference-code transition walks, their bench and their record (issue #155). No simulator."""
+"""The reference-code transition walks, their bench and their record (issues #155 and #221)."""
 
 import hashlib
 import json
 import math
+import shutil
+import subprocess
 import sys
 from importlib import import_module
 from pathlib import Path
@@ -156,8 +158,8 @@ def test_the_bench_times_every_step_and_writes_one_row_each():
     last = len(steps) - 1
     at = 200 + 5 * last
     assert f"meas tran rf{last} find c at={at + 4.9:g}u" in a
-    assert f"let o = (time lt {at}u) + (time ge {at}u)*(abs(c-rf{last})-0.01*rf{last})" in a
-    assert f"meas tran rc{last} when o=0 cross=last from={at - 1}u to={at + 4.9:g}u" in a
+    assert not any("abs(c-rf" in line for line in a)
+    assert f"let boundary = (2*(err[n] gt 0)-1)*0.01*rf{last}" in a
     assert f"let settle_s[{last}] = tran1.rc{last}-{at}e-6" in a and f"let node_min_v[{last}] = tran1.lo{last}" in a
     assert f"let settle_s = vector({len(steps)})*0-9" in a
     # the table's first vector is its plot's scale, so wrdata names the other four
@@ -165,6 +167,28 @@ def test_the_bench_times_every_step_and_writes_one_row_each():
                                                 "wrdata transitions.txt settled_a max_a min_a node_min_v", "set numdgt=10", "setplot tran1"]
     assert bench.measure["transient_end"] == "vecmax(tran1.time)" and bench.checks == {}
     assert set(bench.measure) == {*tc.SCALAR_NAMES, *tc.EXTREMA} and len(tc.EXTREMA) == 60
+
+
+@pytest.mark.simulator
+@pytest.mark.skipif(shutil.which("ngspice") is None, reason="ngspice is not installed")
+@pytest.mark.parametrize(("left", "right", "expected_ns"), [
+    (1.02028, 0.99481, 491.4452),  # 31 -> 0 in the R1 walk, about 519 ns with absolute error
+    (0.97972, 1.00519, 491.4452),
+    (1.02000, 0.98000, 601.0840),  # crosses both boundaries, then returns from below
+    (1.00000, 1.00000, 0.0),
+])
+def test_signed_entry_interpolates_the_last_outside_segment(tmp_path, left, right, expected_ns):
+    # Explicit samples keep the solver from inserting extra points between the two errors.
+    times = [199.9, 200, 200.451084, 200.551084, 200.651084, 204.9, 205]
+    values = [1.5, 1, left, right, 1, 1, 1.5]
+    lines = ["* walk timing", "R1 a 0 1k", ".control", "setplot new", "set numdgt=12", "let rf0 = 1",
+             f"let time = vector({len(times)})", f"let c = vector({len(times)})",
+             *(f"let time[{i}] = {t}u" for i, t in enumerate(times)),
+             *(f"let c[{i}] = {v}" for i, v in enumerate(values)),
+             *tc.signed_entry(0, 200, "204.9u"), "let ns = (rc0-200u)*1e9", "print ns > ns.txt", "quit", ".endc", ".end"]
+    (tmp_path / "entry.spice").write_text("\n".join(lines) + "\n")
+    subprocess.run(["ngspice", "-b", "entry.spice"], cwd=tmp_path, capture_output=True, check=True, timeout=10)
+    assert float((tmp_path / "ns.txt").read_text().split()[-1]) == pytest.approx(expected_ns, abs=0.0001)
 
 
 def row(settle=1e-7, settled=2e-3, high=None, low=None, node=0.0) -> str:
@@ -231,6 +255,8 @@ def test_a_settled_value_that_depends_on_its_origin_shows_as_arrival_spread():
 
 def stage_sample(tmp_path, monkeypatch, ids):
     """Stage the same points as a small subset of the committed receipt archive."""
+    # These fixtures deliver historical receipts. Stage the measurement those workers ran.
+    monkeypatch.setattr(tc, "signed_entry", tc.absolute_entry)
     record = campaign.read_json(campaign.RECORDS / RECORD)
     record["units"] = {uid: record["units"][uid] for uid in ids}
     points = [p for p in campaign.points() if any(uid.endswith("_" + p.corner_id) for uid in ids)]
