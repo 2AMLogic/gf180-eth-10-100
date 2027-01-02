@@ -468,6 +468,18 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   deck and worker PDK stamp. The loaded-bias terminal results under
   `bias-gen/records/` (`bias-rx-term*`) taken before it used the 1 V drive
   and have not been re-run.
+  [20270102-121357-9d4861d](rx-front-end/records/20270102-121357-9d4861d.md)
+  supersedes that record's junction currents. Its terminal decks, and the
+  earlier ones, did not save the device currents before the transient, so
+  ngspice kept the last time point alone and the recorded extrema were that
+  point. The decks now save them, a unit is graded only when each history has
+  one value per time point, and the 30 terminal units ran again: the
+  equalizer pair's drain-body diodes carry at most 6.34 pA in reverse and its
+  source-body diodes 4.36 pA. The terminal voltages and the 145 attached
+  units repeat the earlier values. The record also adds the VDD header the
+  D10 tables lacked, compares each control instance with the boost code its
+  own deck gives it, and grades a fleet unit only when its worker's PDK stamp
+  is the one its launch pinned.
   `bias_reach_check.py` replays the 100 m pin waveform at the 21 provisioned
   points where the equalizer tail is below saturation (issue #222), on the
   bias generator and on 50 uA, at the three launch levels. At 1.00 V it adds

@@ -265,7 +265,7 @@ each length, and every code fails at 100 m (their eyes differ).
 (issue #224), the tail-current comparisons included: those decks drove a
 boost select set to 1 at 1 V instead of AVDD, so its NMOS switch was only
 partly on, and close to off at the higher supplies. With the selects at the rails
-([20270102-111149-b3ab0be](../sim/rx-front-end/records/20270102-111149-b3ab0be.md),
+([20270102-121357-9d4861d](../sim/rx-front-end/records/20270102-121357-9d4861d.md),
 on the netlist with the output bleeds), at tt / 27 C / 3.30 V and 100 m
 codes 01 and 10 both make 0 errors, with slicing margins of -31.8 mV and -380.9 mV; at 50 m codes 00,
 01, 10 and 11 make 9, 2, 106 and 180 errors. Over the 45 points at 100 m,
@@ -347,7 +347,8 @@ remain pending on the trimmed generator:
   TX has to stay disabled until the reference has settled.
 - A 10/100 mode switch takes about 0.4 us to reach 1 %.
 - RX equalizer tail minimum with the mirrored tail: 0.184 V (100BASE-TX) and
-  0.100 V (10BASE-T launch) on the terminal bench.
+  0.100 V (10BASE-T launch) on the terminal bench. Historical: that bench drove
+  the boost selects of code 11 at 1 V, not AVDD, and has not been re-run.
 
 ## 100BASE-TX signal detect (issue #67)
 

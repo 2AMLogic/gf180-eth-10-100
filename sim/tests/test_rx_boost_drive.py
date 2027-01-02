@@ -131,7 +131,7 @@ def test_ngspice_resolves_the_written_sources_to_the_rails(sequence_benches, tmp
 
 
 def test_the_corrected_record_holds_every_unit_and_what_row_17_says():
-    record = SIM_DIR / "rx-front-end" / "records" / "20270102-111149-b3ab0be.json"
+    record = SIM_DIR / "rx-front-end" / "records" / "20270102-121357-9d4861d.json"
     doc = json.loads(record.read_text())
     units = doc["units"]
     groups = {g: [u for u in units.values() if u["group"] == g] for g in ("replay", "full", "term", "ac", "line")}
@@ -148,6 +148,22 @@ def test_the_corrected_record_holds_every_unit_and_what_row_17_says():
     assert {c: len(p) for c, p in clean.items()} == {"00": 0, "01": 39, "10": 34, "11": 0}
     assert {c: len(p) for c, p in both.items()} == {"00": 0, "01": 17, "10": 0, "11": 0}
     assert all(u["terminal"]["within_limits"] for u in groups["term"])
+    # Each control ran the code its deck gives it and fails where that code passes.
+    controls = {uid: (u["transient"]["control"], u["transient"]["codes"]) for uid, u in units.items() if "transient" in u}
+    assert {uid for uid, (control, _) in controls.items() if control["code"] != "11"} == {"full0m_tt"}
+    assert all(control["errors"] > codes[control["code"]]["sequence"]["errors"] for control, codes in controls.values())
+    # The junction currents are extrema over the run, not its last point.
+    worst = {"ijbd": 0.0, "ijbs": 0.0}
+    for uid in (uid for uid, u in units.items() if u["group"] == "term"):
+        m = units[uid]["measurements"]
+        assert {m[name] for name in m if name.startswith("points_")} == {m["points_time"]} and m["points_time"] > 1000, uid
+        for quantity, tag in ((q, t) for q in worst for t in ("mep", "men")):
+            low, high = m[f"{quantity}_{tag}_min_a"], m[f"{quantity}_{tag}_max_a"]
+            assert low < high < 0, uid
+            worst[quantity] = min(worst[quantity], low)
+    assert {q: round(-1e12 * low, 2) for q, low in worst.items()} == {"ijbd": 6.34, "ijbs": 4.36}
     rows = {line.split(" | ")[0]: line for line in (SIM_DIR / "spec-coverage.md").read_text().splitlines()}
     assert "code 01 makes 0 errors at 39 of 45 M45 points and code 10 at 34" in rows["| 17"]
+    assert "at most 6.34 pA" in rows["| 26"] and "at most 4.36 pA" in rows["| 26"]
+    assert f"| `{doc['git']['short']}` |" in rows["| 17"], "the DUT commit is the grading commit of the linked record"
     assert all(record.stem in rows[row] and "interim (schematic)" in rows[row] for row in ("| 17", "| 26"))
