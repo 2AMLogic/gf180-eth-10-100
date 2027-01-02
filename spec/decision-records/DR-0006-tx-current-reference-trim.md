@@ -360,7 +360,44 @@ is unmeasured. The least margin as read is 150.8 mV at 250 ns and
 With TX enabled, the reference enters its final ±1 % band within 393.4 ns of
 a first commit and 302.8 ns of a recommit from 31. The walk's slowest steps,
 0 to 31 and the skewed commits to 0.5401 µs, were not run with TX enabled,
-and nothing between 500 and 1000 ns was. The wait is not fixed here.
+and that record has no wait between 500 and 1000 ns.
+
+A [later run][first-emission-edges] reads the MDI and the reference up to the
+start of the enable ramp at waits of 500 and 600 ns from the first committed
+edge. It commits all three codes from reset, from `rtrim` 31 with complementary
+amplitude words, and from the complement of all three codes with edge starts
+spread over 100 ns. The inputs request a link pulse and then data while TX is
+disabled. The last request ends 56 or 60 ns before enable in 100BASE-TX and
+70 ns before enable in 10BASE-T, measured at the input midpoints. In the
+original run |MDI| stays below 15 µV from 20 ns into the transient until
+enable. The reference settles within 445.1 ns of the first committed edge.
+
+The [correction][first-emission-idle] retains all 972 matching 10BASE-T fleet
+executions. The first ±50 mV crossing follows enable by 42.0–43.7 ns, after
+the first driven edge at 40 ns and before its 1.25 V crossing. Timed from each
+lobe's own entering edge, the first Manchester half-bits, the link pulse and a
+pulse at the next FLP position meet the section 2.4 windows with at least
+210.8 mV of margin. These runs time |MDI|, so the crossing carries no sign.
+The original MLT-3 stimulus used hand-picked runs. Its 0.9785–1.0198 V
+magnitudes across both signs cannot establish the row 9 margin in scrambled
+IDLE.
+
+The [complete record][first-emission-full] adds the 486 corrected 100BASE-TX
+units, which drive scrambled IDLE from the PCS reset seed, so all 1,458 planned
+fleet units are verified. Every unit passes every screen at both waits. In
+100BASE-TX the first ±50 mV crossing follows enable by 41.6–43.0 ns with the
+sign of the first driven level. The first holds of at least three UIs of each
+sign read 0.9776–1.0209 V, at least 27.6 mV inside the row 9 window. The
+reference settles within 445.0 ns of the first committed edge, and is within
+0.36 % of its late value at enable.
+
+For simultaneous 1 ps edges the walk reaches the provisioned code from any
+of the other 31 codes within 0.4210 µs. The longest time for the edges and
+skews through 100 ns it tested is 0.5401 µs. That exceeds 500 ns and leaves
+59.9 ns at 600 ns. **The candidate wait is 600 ns from the first committed
+edge**, for edge starts that span at most 100 ns. This record does not fix it.
+The bench uses the nominal section 4.2 load, ideal code sources and no mismatch
+or extraction.
 
 A later speed change activates the parked TX current mirror even when the
 committed reference code and both amplitude codes stay fixed. The speed
@@ -592,13 +629,16 @@ reference code is simply re-measured after it.
   1 ns before enable. At that endpoint 36 references exceed 1 % error for
   the 250 ns wait. At 500 and 1000 ns all references are within 1 % and the
   first lobes as read are inside the row 9 and row 14 windows.
+- At 500 and 600 ns, the [complete first-emission record][first-emission-full]
+  verifies all 1,458 planned fleet units. Scrambled IDLE, Manchester and link
+  pulses pass inhibition, readiness, first-edge timing and lobe amplitude at
+  all 81 points for all three commits. With the 0.5401 µs skew result this
+  supports 600 ns as the candidate wait, not 500 ns.
 - Still open on that netlist are a decision on the 3.63 V junction-screen
-  misses with a current and duration limit, inhibition in the last 1 ns before
-  enable, reference error at enable, the first lobes in both modes at the
-  spec section 2.4 sample points, the first permitted loaded-MDI
-  emission after a skewed or slowed commit, between 500 and 1000 ns and from
-  the other 30 pre-codes, and receive qualification where the
-  equalizer tail runs out of headroom. The 18 committed zero-input sweeps at
+  misses with a current and duration limit (issue #221), commits skewed by
+  more than 100 ns or driven by the real register and level shifters, and
+  receive qualification where the equalizer tail runs out of headroom (issue
+  #222). The 18 committed zero-input sweeps at
   code 0 and 27 °C still time out; the ramp replaces them. The length of the
   post-commit wait is still not fixed here.
 - The row 16 return-loss bench uses the `tt` reference code (18) at every
@@ -625,3 +665,6 @@ reference code is simply re-measured after it.
 [rx-replacement]: ../../sim/bias-gen/records/20270101-211737-742af76-rx-reset.md
 [first-emission]: ../../sim/bias-gen/records/20270101-223827-5c29a57-commit-tx.md
 [first-emission-restated]: ../../sim/bias-gen/records/20270102-053740-a4fae9d-commit-tx-restated.md
+[first-emission-edges]: ../../sim/bias-gen/records/20270102-080505-ad7b18b-first-emission.md
+[first-emission-idle]: ../../sim/bias-gen/records/20270102-101155-d9dd170-first-emission-restated.md
+[first-emission-full]: ../../sim/bias-gen/records/20270102-134313-6145bfa-first-emission.md

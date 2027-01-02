@@ -267,6 +267,36 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   archived trim sweeps. It needs the original Git history and matching
   inputs. It bounds each bank sink from the selector drain and the shared
   TX pin in the same transient, without rerunning the fleet.
+  `bias-gen/first_emission_check.py` measures the first emission at the loaded
+  MDI after a commit of the three trim codes (issue #155). The plan covers
+  reset, a recommit that moves all three codes and a commit skewed over
+  100 ns. Each drives scrambled IDLE, Manchester or the first two pulses of
+  an FLP burst at waits of 500 and 600 ns, for 1,458 units over M81. Input
+  requests stop 56–70 ns before enable. The MDI measurement continues to
+  the enable ramp. The first ±50 mV crossing must follow the first driven
+  edge and precede its half-step crossing. The amplitude probes use each
+  lobe's own entering edge.
+  In 100BASE-TX that first crossing must also have the sign of the first
+  driven level, and each of the 28 scheduled ±0.5 V crossings through the late
+  holds must follow its own edge. A graded hold that breaks up fails even if its
+  sample reads well. The 10BASE-T runs time |MDI| without its sign.
+  `stage` writes the decks to `bias-gen/_build/first-emission-idle` and
+  requests only units without a matching archived execution. For the
+  corrected IDLE sequence (PCS reset seed `0x7ff`), that means 486 units.
+  The two recommit decks that needed a longer transient operating point
+  already include it. Run `submit` on a batch host, then `collect`
+  once. If the client was interrupted, run `attach <job-id>...` with every job of
+  that launch instead. It launches nothing, sets the earlier tree, shard map and
+  report aside and works on any batch host after `stage`. There is no
+  `submit --resume`, because klt returns the units it already holds without the
+  worker that ran them and `collect` cannot verify those. `local <unit-id>` runs one requested debug point. `restate` checks the
+  original archive alone and leaves changed units pending. `recheck <record.json>`
+  rebuilds a corrected report, or verifies the digests and receipts of an
+  earlier record. The original two-launch record rebuilds at `ad7b18b` and
+  its first restatement at `ed3c574`. The
+  [complete record](bias-gen/records/20270102-134313-6145bfa-first-emission.md)
+  verifies all 1,458 units, its 486 IDLE units collected with `attach`.
+  The earlier `bias-gen/commit_tx_check.py` record covers 250 and 1000 ns.
   `bias-gen/rx_check.py` runs the loaded RX benches at the reset reference
   code 0 and at each process case's provisioned code over M81 (issue #155),
   with `stage [--ramps-only]`, `submit [--resume]`, `attach`, `collect [--note TEXT]`,
@@ -315,9 +345,10 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   Of the 395 verified executions in the
   [original fleet record](bias-gen/records/20270101-173554-f5c5fe0-rx-reset.md),
   eleven ramp decks used solver fallback with a source that could drive
-  −0.5 V during DC or AC. Their operating points and AC measurements
-  await replacement on the fleet. The correction separates the remaining
-  73 reset and 78 provisioned points from the eleven local diagnostics.
+  −0.5 V during DC or AC. The correction separates the remaining
+  73 reset and 78 provisioned points from the eleven local diagnostics. The
+  [replacement ramps](bias-gen/records/20270101-211737-742af76-rx-reset.md)
+  then ran on the fleet at all 81 points of both codes.
   The [original summary](bias-gen/records/20270101-173554-f5c5fe0-rx-reset-summary.md)
   compares the ramp thresholds with the committed sweep.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
@@ -462,6 +493,18 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   points, the closest equalizer drain 37 mV below AVDD. The terminal bench
   now also records row 26's excursion duration and the pair's junction
   currents in the same decks.
+  `bias_reach_check.py` replays the 100 m pin waveform at the 21 provisioned
+  points where the equalizer tail is below saturation (issue #222), on the
+  bias generator and on 50 uA, at the three launch levels. At 1.00 V it adds
+  an ideal full tail current, a split-tail candidate and the older benches'
+  1 V boost gates. Its commands are `stage main|split`,
+  `submit main|split [--resume]`, `collect [--note TEXT] [--findings FILE]`,
+  `recheck <record.json>` and `local <unit-id>` for one debug unit. `stage`
+  reads the 100 m line bench's waveform: run `campaign.py stage`, then
+  `campaign.py attach line klt-sim-d62101629386`. In the
+  [record](rx-front-end/records/20270102-093417-14c1026-bias-reach.md)
+  the two bias cases pass the same codes at all 63 pairs, and most misses are
+  overshoot of the zero level past the threshold, not the lost tail current.
 - `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
   row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
   fleet (`submit`; `local` for one unit) and `collect.py` replays each
