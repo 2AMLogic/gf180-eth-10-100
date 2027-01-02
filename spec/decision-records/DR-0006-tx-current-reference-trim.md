@@ -279,25 +279,32 @@ only.
 The [first-emission record][first-emission] enables the real driver into
 the section 4.2 load 250, 500 or 1000 ns after the commit, from reset and
 from code 31, in both modes at all 81 points (972 of 972 fleet units
-verified). TX stays inhibited through every commit and wait: the MDI never
-left 0.67 µV. At 250 ns the reference is more than 1 % from its settled
-value at enable at 36 of the 324 units: 29 first commits at `ss` and
-`res_ss`, the most 10.084 % at `ss` / 125 °C / 2.97 V, and 7 recommits from
-31 at `ff` and `res_ff`. The first emission follows enable by 74 ns in
-100BASE-TX and 42 ns in 10BASE-TX. At 500 ns and 1000 ns every point is
-within 1 % at enable (at most 0.135 %). The first +, − and NLP lobes as read
-lie inside the row 9 and row 14 windows at all three waits, with at least
-0.9 mV to spare at 250 ns and 28.4 mV at 500 and 1000 ns. The
-[restated report][first-emission-restated] corrects that record: the
-100BASE-TX lobes were read at fixed times from the schedule, not 20 ns after
-the entering edge as spec section 2.4 asks (at two debug points, 14.8 and
-17.0 ns for the first + lobe, 18.8 and 21.0 ns for the first − lobe), and
-nothing bounds the difference. Their section 2.4
-reading is open, and the 0.9 mV at 250 ns supports no claim there. The
+verified). The [restated report][first-emission-restated] places the MDI
+extrema from 20 ns to 1 ns before enable. Over that interval |MDI| stayed
+below 0.67 µV. The ±50 mV emission search starts with the enable ramp,
+leaving the final 1 ns of inhibition unchecked. The first crossings follow
+enable by 73.6–75.0 ns in 100BASE-TX and 42.0–43.7 ns in 10BASE-T.
+
+The reference error was sampled 1 ns before enable (349, 599 or 1099 ns
+from transient start). At the 250 ns wait, 36 of 324 samples exceed 1 %
+error, including 29 first commits at `ss` and `res_ss` and 7 recommits from
+31 at `ff` and `res_ff`. The worst error is 10.084 % at `ss` / 125 °C /
+2.97 V. At 500 and 1000 ns the worst errors round to 0.135 % and 0.001 %.
+Independently, the last entry into the final ±1 % band occurred by enable
+for the same 288, 324 and 324 units out of 324. The archive gives no error
+value at enable.
+
+The first +, − and NLP lobes as read lie inside the row 9 and row 14 windows
+at all three waits. The least margins round to 0.9 mV at 250 ns and 28.4 mV
+at 500 and 1000 ns. The 100BASE-TX samples followed the schedule. Spec
+section 2.4 calls for 20 ns after the entering edge. At two debug points,
+the first + lobe was read 14.8 and 17.0 ns after entry and the first − lobe
+18.8 and 21.0 ns after entry. Nothing bounds the difference, so the 0.9 mV
+at 250 ns supports no claim at the section 2.4 point. The
 10BASE-TX lobes were also read at fixed times, 25 ns after the scheduled
 half-bit boundary and 50 ns after the scheduled pulse start, so the line
 delay puts them earlier in each lobe than section 2.4 asks. That difference
-is not measured; the least margin as read is 150.8 mV at 250 ns and
+is unmeasured. The least margin as read is 150.8 mV at 250 ns and
 211.6 mV at 500 and 1000 ns.
 
 With TX enabled, the reference enters its final ±1 % band within 393.4 ns of
@@ -530,16 +537,15 @@ reference code is simply re-measured after it.
     −1.425 V/V.
 - The [first emission after the commit][first-emission] is measured at the
   loaded MDI over M81 (972 of 972 fleet units verified, from reset and from
-  code 31, both modes, waits of 250, 500 and 1000 ns). Inhibition holds at
-  every unit (|MDI| at most 0.67 µV). At 500 ns and 1000 ns the reference is
-  within 1 % at enable and the first +, − and NLP lobes as read are inside the
-  row 9 and row 14 windows at all 81 points of each transition and mode, the
-  100BASE-TX lobes [not at the section 2.4 point][first-emission-restated]; at 250 ns
-  36 units are not ready at enable, 29 first commits at `ss` and `res_ss`
-  and 7 recommits at `ff` and `res_ff`.
+  code 31, both modes, waits of 250, 500 and 1000 ns). The [corrected
+  timings][first-emission-restated] show |MDI| below 0.67 µV from 20 ns to
+  1 ns before enable. At that endpoint 36 references exceed 1 % error for
+  the 250 ns wait. At 500 and 1000 ns all references are within 1 % and the
+  first lobes as read are inside the row 9 and row 14 windows.
 - Still open on that netlist are a decision on the 3.63 V junction-screen
-  misses with a current and duration limit, the first 100BASE-TX lobes at the
-  spec section 2.4 sample point, the first permitted loaded-MDI
+  misses with a current and duration limit, inhibition in the last 1 ns before
+  enable, reference error at enable, the first lobes in both modes at the
+  spec section 2.4 sample points, the first permitted loaded-MDI
   emission after a skewed or slowed commit, between 500 and 1000 ns and from
   the other 30 pre-codes, and receive qualification where the
   equalizer tail runs out of headroom. The 18 committed zero-input sweeps at
@@ -568,4 +574,4 @@ reference code is simply re-measured after it.
 [rx-trace]: ../../sim/bias-gen/records/20270101-182605-1efbfda-rx-sweep-trace.md
 [rx-replacement]: ../../sim/bias-gen/records/20270101-211737-742af76-rx-reset.md
 [first-emission]: ../../sim/bias-gen/records/20270101-223827-5c29a57-commit-tx.md
-[first-emission-restated]: ../../sim/bias-gen/records/20270101-232525-b5b9da5-commit-tx-restated.md
+[first-emission-restated]: ../../sim/bias-gen/records/20270102-053740-a4fae9d-commit-tx-restated.md

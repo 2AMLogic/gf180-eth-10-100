@@ -365,13 +365,15 @@ def test_rejected_unit_with_a_grade_cannot_pass_recheck_or_complete_a_wait(tmp_p
 
 
 RECORD = ct.CARRIED
-RESTATED = campaign.RECORDS / "20270101-232525-b5b9da5-commit-tx-restated.json"
+RESTATED = campaign.RECORDS / "20270102-053740-a4fae9d-commit-tx-restated.json"
 
 
 def test_the_restatement_corrects_the_timestamps_and_preserves_the_polarity_table():
     saved = json.loads(RESTATED.read_text())
     assert saved["corrects_sha256"] == ct.CARRIED_SHA256 and saved["git"]["dirty"] is False
-    text = ct.restated(saved["git"])
+    assert saved["corrects"] == RECORD.name and saved["supersedes"] == ct.FIRST_RESTATEMENT.name
+    text = RESTATED.with_suffix(".md").read_text()
+    assert ct.restated(saved["git"]) == text
     assert "from 20 ns to 1 ns before enable" in text and "final 1 ns of inhibition unchecked" in text
     assert "| 250 | 350 | 349 | -0.6682 to 0.5002 | 10.084 % | 288 of 324 | 288 of 324 |" in text
     assert "| 500 | 600 | 599 | -0.6682 to 0.5002 | 0.135 % | 324 of 324 | 324 of 324 |" in text
@@ -412,8 +414,11 @@ def test_the_coverage_index_cites_the_first_emission_only_for_what_it_read():
     index = (campaign.SIM / "spec-coverage.md").read_text()
     rows = {int(m[1]): m[0] for m in re.finditer(r"(?m)^\| (\d+) \|.*$", index)}
     original, restated = (f"bias-gen/records/{path.stem}.md" for path in (RECORD, RESTATED))
-    # The MLT-3 lobes were not read at the section 2.4 point: a row that cites them links the correction.
-    for n in (9, 10):
+    for n in (9, 10, 14):
         assert original in rows[n] and restated in rows[n] and "as read" in rows[n]
+        assert "20 ns to 1 ns before enable" in rows[n] and "section 2.4" in rows[n]
+        assert "within 1 % at enable" not in rows[n] and "inhibited through every commit" not in rows[n]
+    dr = (campaign.REPO / "spec/decision-records/DR-0006-tx-current-reference-trim.md").read_text()
+    assert restated in dr and "reference error was sampled 1 ns before enable" in dr
     # The check grades no symmetry.
     assert original not in rows[11] and restated not in rows[11]
