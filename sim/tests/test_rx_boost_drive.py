@@ -9,6 +9,7 @@ and ``b1`` nets, by the netlist's port order, and the source on each net.
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import re
@@ -127,3 +128,26 @@ def test_ngspice_resolves_the_written_sources_to_the_rails(sequence_benches, tmp
     done = subprocess.run(["ngspice", "-b", str(deck)], capture_output=True, text=True, check=False, timeout=60)
     got = {m[1]: float(m[2]) for m in re.finditer(r"^v\((\w+)\) = (\S+)$", done.stdout, re.M)}
     assert got == pytest.approx(want), done.stderr
+
+
+def test_the_corrected_record_holds_every_unit_and_what_row_17_says():
+    record = SIM_DIR / "rx-front-end" / "records" / "20270102-111149-b3ab0be.json"
+    doc = json.loads(record.read_text())
+    units = doc["units"]
+    groups = {g: [u for u in units.values() if u["group"] == g] for g in ("replay", "full", "term", "ac", "line")}
+    assert {g: len(us) for g, us in groups.items()} == {"replay": 95, "full": 2, "term": 30, "ac": 45, "line": 3}
+    dut = hashlib.sha256(DUT.read_bytes()).hexdigest()
+    for uid, unit in units.items():
+        ran = unit["provenance"]
+        assert unit["status"] == "pass (exit 0)" and "ungraded" not in unit and ran["job_id"].startswith("klt-sim-"), uid
+        assert ran["worker_pdk"]["stamp_sha256"] == ran["pinned_pdk_stamp"], uid
+        assert unit["group"] == "line" or ran["includes"]["eth_rx_fe.spice"] == dut, uid
+    far = [u for u in groups["replay"] if u["len_m"] == 100 and u["amp"] == 1.0]
+    clean = {c: {u["point"]["corner_id"] for u in far if u["transient"]["codes"][c]["sequence"]["errors"] == 0} for c in CODES}
+    both = {c: {p for p in clean[c] if next(u for u in far if u["point"]["corner_id"] == p)["transient"]["codes"][c]["eye"]["margin_v"] > 0} for c in CODES}
+    assert {c: len(p) for c, p in clean.items()} == {"00": 0, "01": 39, "10": 34, "11": 0}
+    assert {c: len(p) for c, p in both.items()} == {"00": 0, "01": 17, "10": 0, "11": 0}
+    assert all(u["terminal"]["within_limits"] for u in groups["term"])
+    rows = {line.split(" | ")[0]: line for line in (SIM_DIR / "spec-coverage.md").read_text().splitlines()}
+    assert "code 01 makes 0 errors at 39 of 45 M45 points and code 10 at 34" in rows["| 17"]
+    assert all(record.stem in rows[row] and "interim (schematic)" in rows[row] for row in ("| 17", "| 26"))

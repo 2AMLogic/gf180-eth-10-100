@@ -452,6 +452,22 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   points, the closest equalizer drain 37 mV below AVDD. The terminal bench
   now also records row 26's excursion duration and the pair's junction
   currents in the same decks.
+  [20270102-111149-b3ab0be](rx-front-end/records/20270102-111149-b3ab0be.md)
+  supersedes the results of boost codes 01, 10 and 11 in both of those
+  records (issue #224): their transient and terminal decks drove a select
+  set to 1 at 1 V, where the AC bench used AVDD, so the switches were only
+  partly on and the codes did little at the higher supplies. Every bench
+  now drives a 1 at AVDD and a 0 at ground (`tests/test_rx_boost_drive.py`).
+  All 175 units are graded: the replay, full and terminal decks ran again,
+  and the AC grid and line benches, whose decks did not change, are
+  attached. At 100 m code 01 has zero errors at 39 of 45 points and code 10
+  at 34, with a positive slicing margin beside the zero errors at 17, all
+  code 01. At tt / 27 C / 3.30 V no code has both, and at 50 m every code
+  has errors. The terminal grid stays inside D10 at 15 of 15 points per
+  launch. The record also ties each unit to its fleet job, receipt, staged
+  deck and worker PDK stamp. The loaded-bias terminal results under
+  `bias-gen/records/` (`bias-rx-term*`) taken before it used the 1 V drive
+  and have not been re-run.
 - `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
   row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
   fleet (`submit`; `local` for one unit) and `collect.py` replays each

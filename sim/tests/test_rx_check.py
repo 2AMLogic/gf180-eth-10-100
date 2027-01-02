@@ -86,6 +86,19 @@ def test_each_variant_is_the_committed_bench_with_only_its_stated_change(plan):
     assert "rtrim" not in units["ideal-dc_ss_27c_2.97v"]["params"]
 
 
+def test_the_archived_terminal_units_are_checked_on_the_fragment_they_ran_and_new_ones_on_the_bench(plan):
+    """Issue #224: the original launch drove the boost selects at 1 V. Its
+    receipts name that fragment; a new plan stages the corrected one."""
+    stage, units = plan
+    uid, name = "reset-term-m0_tt_27c_3.63v", "bias_rx_term.spice"
+    committed = (SIM / rx.TERM / "testbench" / name).read_bytes()
+    assert (stage / name).read_bytes() == committed and b"Vb1 b1 0 {vdd_val*code_b1}" in committed
+    ran = json.loads(RECORD.read_text())["units"][uid]["includes"][name]
+    assert hashlib.sha256(rx.original_term(committed)).hexdigest() == ran != units[uid]["includes"][name]
+    with pytest.raises(SystemExit, match="boost selects"):
+        rx.original_term(rx.original_term(committed))
+
+
 def test_a_deck_of_another_variant_or_code_is_refused(plan):
     stage, units = plan
     uid = "prov-ramp_ss_27c_3.30v"
