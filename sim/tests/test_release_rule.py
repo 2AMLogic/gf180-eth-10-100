@@ -149,13 +149,15 @@ def test_collect_needs_the_receipt_and_recheck_refuses_an_edited_record(tmp_path
     for name, data in blobs.items():
         (here / "stage" / name).write_bytes(data)
     pdk = {"variant": "gf180mcuD", "stamp_sha256": stamp}
-    reported = []
+    (here / "rule.request.json").write_text(json.dumps({"models": {"pdk": "gf180mcuD", "pdk_expect": pdk},
+                                                        "decks": [{"id": uid} for uid in units]}))
+    part, reported = rr.part_dir("release", "0"), []
     for uid, meta in units.items():
         _, lines = sample()
         for line in lines:
             line[rr.columns("100").index("pre_a")] = meta["baseline_a"]
         data = raw(lines)[rr.TABLE]
-        tree = here / "out" / uid
+        tree = part / "out" / uid
         tree.mkdir(parents=True)
         (tree / rr.TABLE).write_text(data)
         result = {"id": uid, "status": "pass", "exit_code": 0, "outputs": [rr.TABLE], "deck_sha256": meta["deck_sha256"],
@@ -165,8 +167,7 @@ def test_collect_needs_the_receipt_and_recheck_refuses_an_edited_record(tmp_path
                                                     "output_sha256": {rr.TABLE: hashlib.sha256(data.encode()).hexdigest()}}))
         reported.append(result)
     remote = {"job_id": "klt-sim-0123", "worker_environment": {"pdk": pdk}}
-    (here / "report.json").write_text(json.dumps({"environment": {"remote": remote}, "units": reported}))
-    (here / "rule.request.json").write_text(json.dumps({"models": {"pdk": "gf180mcuD", "pdk_expect": pdk}}))
+    (part / "report.json").write_text(json.dumps({"environment": {"remote": remote}, "units": reported}))
     monkeypatch.setattr(rr.report, "git_provenance", lambda repo: {"commit": "a" * 40})
     path = tmp_path / "20270102-012345-aaaaaaa-rule-release.md"
     monkeypatch.setattr(campaign, "reserve_record", lambda *args: ("20270102-012345-aaaaaaa", None, path))
@@ -190,7 +191,7 @@ def test_collect_needs_the_receipt_and_recheck_refuses_an_edited_record(tmp_path
         with pytest.raises(ValueError):
             rr.recheck(archive)
     # An output the receipt does not cover is a rejection, and its releases lose their comparison.
-    (here / "out" / uid / rr.TABLE).write_text("0\n")
+    (part / "out" / uid / rr.TABLE).write_text("0\n")
     rr.collect("release")
     assert "1 of 2 planned fleet units verified, 1 rejected" in path.read_text()
     assert "No release has all four solver settings." in path.read_text()
