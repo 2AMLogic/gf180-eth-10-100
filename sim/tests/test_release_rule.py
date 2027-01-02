@@ -171,6 +171,9 @@ def test_traffic_reader_and_tables():
     text = "\n".join(rr.traffic_text(units, found))
     assert text.count("| 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |") == 4 and text.count("| 1 | 1 | 1 | 1 | 1 | 1 | — | 1 |") == 8
     assert text.rstrip().endswith("None.")
+    # A literal pipe in a heading splits its cell, and the table no longer renders.
+    for table in re.findall(r"(?:^\|.*\n?)+", text, re.M):
+        assert len({row.count("|") for row in table.splitlines()}) == 1
     uid = next(uid for uid, u in units.items() if u["pattern"] == "mlt3")
     # A last entry after enable fails readiness even when the sample at enable is inside the band.
     late = {**found, uid: read(units[uid], first_n=-0.943, t_ready=701e-9)}

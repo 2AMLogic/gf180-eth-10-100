@@ -852,7 +852,7 @@ def traffic_text(units: dict, found: dict) -> list[str]:
                           f"{1e3 * mine[low]['grade']['margins'][name]:.1f} ({units[low]['point']['corner_id']})"])
     head = ["Commit", "First emission", "Stimulus", "Wait (ns)"]
     L += sc.table([*head, "Planned", "Verified", "Inhibited", "Ready", "On time", "In window", "Held", "All"], screens)
-    L += ["## Inhibition and timing", "", *sc.table([*head, "Largest |MDI| inhibited (µV)", "Slowest last entry into ±1 % (ns)", "Least settling margin (ns)",
+    L += ["## Inhibition and timing", "", *sc.table([*head, "Largest inhibited MDI magnitude (µV)", "Slowest last entry into ±1 % (ns)", "Least settling margin (ns)",
                                                      "Worst reference error at enable (%)", "Commit to first ±50 mV (ns)", "Enable to first ±50 mV (ns)"], times)]
     L += ["## Graded lobes", "", *sc.table([*head, "Lobe", "MDI (V)", "Least margin (mV)"], lobes)]
     bad = [f"- `{uid}`: " + ", ".join(k for k in fe.screens(units[uid]["pattern"]) if not r["grade"][k]) + f" not met. Reference error {100 * r['grade']['ready_error']:.3f} %, "
