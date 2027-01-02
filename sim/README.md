@@ -283,7 +283,9 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   original archive alone and leaves changed units pending. `recheck <record.json>`
   rebuilds a corrected report, or verifies the digests and receipts of an
   earlier record. The original two-launch record rebuilds at `ad7b18b` and
-  its first restatement at `ed3c574`.
+  its first restatement at `ed3c574`. The
+  [complete record](bias-gen/records/20270102-134313-6145bfa-first-emission.md)
+  verifies all 1,458 units, its 486 IDLE units collected with `attach`.
   The earlier `bias-gen/commit_tx_check.py` record covers 250 and 1000 ns.
   `bias-gen/rx_check.py` runs the loaded RX benches at the reset reference
   code 0 and at each process case's provisioned code over M81 (issue #155),

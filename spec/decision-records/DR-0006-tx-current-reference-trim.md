@@ -330,14 +330,24 @@ pulse at the next FLP position meet the section 2.4 windows with at least
 210.8 mV of margin. These runs time |MDI|, so the crossing carries no sign.
 The original MLT-3 stimulus used hand-picked runs. Its 0.9785–1.0198 V
 magnitudes across both signs cannot establish the row 9 margin in scrambled
-IDLE. All 486 corrected 100BASE-TX units remain pending over M81.
+IDLE.
+
+The [complete record][first-emission-full] adds the 486 corrected 100BASE-TX
+units, which drive scrambled IDLE from the PCS reset seed, so all 1,458 planned
+fleet units are verified. Every unit passes every screen at both waits. In
+100BASE-TX the first ±50 mV crossing follows enable by 41.6–43.0 ns with the
+sign of the first driven level. The first holds of at least three UIs of each
+sign read 0.9776–1.0209 V, at least 27.6 mV inside the row 9 window. The
+reference settles within 445.0 ns of the first committed edge, and is within
+0.36 % of its late value at enable.
 
 For simultaneous 1 ps edges the walk reaches the provisioned code from any
 of the other 31 codes within 0.4210 µs. The longest time for the edges and
 skews through 100 ns it tested is 0.5401 µs. That exceeds 500 ns and leaves
-59.9 ns at 600 ns. **The wait remains open** until the first emissions in
-both modes have been measured with the required patterns. The bench uses
-the nominal section 4.2 load, ideal code sources and no mismatch or extraction.
+59.9 ns at 600 ns. **The candidate wait is 600 ns from the first committed
+edge**, for edge starts that span at most 100 ns. This record does not fix it.
+The bench uses the nominal section 4.2 load, ideal code sources and no mismatch
+or extraction.
 
 A later speed change activates the parked TX current mirror even when the
 committed reference code and both amplitude codes stay fixed. The speed
@@ -569,11 +579,11 @@ reference code is simply re-measured after it.
   1 ns before enable. At that endpoint 36 references exceed 1 % error for
   the 250 ns wait. At 500 and 1000 ns all references are within 1 % and the
   first lobes as read are inside the row 9 and row 14 windows.
-- At 500 and 600 ns, the [corrected first-emission record][first-emission-idle]
-  covers 972 of 1,458 planned fleet units. The 10BASE-T units pass inhibition,
-  readiness, first-edge timing and lobe amplitude at all 81 points for all
-  three commits. The 486 scrambled-IDLE units are pending on #155, so the
-  record cannot yet support the 600 ns wait.
+- At 500 and 600 ns, the [complete first-emission record][first-emission-full]
+  verifies all 1,458 planned fleet units. Scrambled IDLE, Manchester and link
+  pulses pass inhibition, readiness, first-edge timing and lobe amplitude at
+  all 81 points for all three commits. With the 0.5401 µs skew result this
+  supports 600 ns as the candidate wait, not 500 ns.
 - Still open on that netlist are a decision on the 3.63 V junction-screen
   misses with a current and duration limit (issue #221), commits skewed by
   more than 100 ns or driven by the real register and level shifters, and
@@ -607,3 +617,4 @@ reference code is simply re-measured after it.
 [first-emission-restated]: ../../sim/bias-gen/records/20270102-053740-a4fae9d-commit-tx-restated.md
 [first-emission-edges]: ../../sim/bias-gen/records/20270102-080505-ad7b18b-first-emission.md
 [first-emission-idle]: ../../sim/bias-gen/records/20270102-101155-d9dd170-first-emission-restated.md
+[first-emission-full]: ../../sim/bias-gen/records/20270102-134313-6145bfa-first-emission.md
