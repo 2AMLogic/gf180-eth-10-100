@@ -325,8 +325,9 @@ enable. The reference settles within 445.1 ns of the first committed edge.
 The [correction][first-emission-idle] retains all 972 matching 10BASE-T fleet
 executions. The first ±50 mV crossing follows enable by 42.0–43.7 ns, after
 the first driven edge at 40 ns and before its 1.25 V crossing. Timed from each
-lobe's own entering edge, the first Manchester half-bits, link pulse and next
-FLP pulse meet the section 2.4 windows with at least 210.8 mV of margin.
+lobe's own entering edge, the first Manchester half-bits, the link pulse and a
+pulse at the next FLP position meet the section 2.4 windows with at least
+210.8 mV of margin. These runs time |MDI|, so the crossing carries no sign.
 The original MLT-3 stimulus used hand-picked runs. Its 0.9785–1.0198 V
 magnitudes across both signs cannot establish the row 9 margin in scrambled
 IDLE. All 486 corrected 100BASE-TX units remain pending over M81.
