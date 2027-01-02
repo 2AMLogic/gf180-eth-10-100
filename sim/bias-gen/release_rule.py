@@ -30,7 +30,7 @@ Four groups of fleet units check it on the merged netlists:
   python3 sim/bias-gen/release_rule.py stage <group>
   python3 sim/bias-gen/release_rule.py submit <group> <part>
   python3 sim/bias-gen/release_rule.py attach <group> <part> <job-id>
-  python3 sim/bias-gen/release_rule.py collect <group>
+  python3 sim/bias-gen/release_rule.py collect <group> [--note TEXT]
   python3 sim/bias-gen/release_rule.py recheck <record.json>
   python3 sim/bias-gen/release_rule.py local <group> <unit-id>
 
@@ -82,7 +82,7 @@ SETTLED_BAND = 1e-4
 TABLE = "release.txt"
 #: group: outputs, units per job, unit timeout in s. Few wide jobs: a fleet instance has 16 cores, and every
 #: shard costs this host a launcher.
-LAUNCH = {"release": ([TABLE], 72, 1800), "scan": ([TABLE], 108, 1800), "walk": (tc.OUTPUTS, 81, 900), "emit": (ct.OUTPUTS, 972, 900)}
+LAUNCH = {"release": ([TABLE], 72, 1800), "scan": ([TABLE], 108, 1800), "walk": (tc.OUTPUTS, 81, 900), "emit": (ct.OUTPUTS, 486, 900)}
 WORKERS = 16
 TITLE = {"release": "Reference shunt releases under the driver timing rule (#221)",
          "scan": "Reference shunt releases between the lattice points of the driver timing rule (#221)",
@@ -514,7 +514,7 @@ def read_all(group: str, units: dict, stamp: str) -> dict:
     return found
 
 
-def render(group: str, units: dict, stamp: str, git: dict) -> str:
+def render(group: str, units: dict, stamp: str, git: dict, note: str) -> str:
     found = read_all(group, units, stamp)
     refused = [f"- `{uid}` — {unit['rejected']}" for uid, unit in units.items() if "rejected" in unit]
     ran = [units[uid]["execution"] for uid in found]
@@ -526,13 +526,13 @@ def render(group: str, units: dict, stamp: str, git: dict) -> str:
          f"- Fleet jobs: {', '.join(sorted({x['job_id'] for x in ran})) or 'none'}.",
          f"- Netlists: {', '.join(f'`{name}` `{sha[:8]}`' for name, sha in netlists) or 'none'}.",
          f"- The rule: each switching bit takes {FAST_PS / 1000:g} to {SLOW_PS / 1000:g} ns rail to rail and never slews faster than the "
-         f"{FAST_PS / 1000:g} ns ramp, starts within {SKEW_PS / 1000:g} ns after the commit, in any order.", ""]
+         f"{FAST_PS / 1000:g} ns ramp, starts within {SKEW_PS / 1000:g} ns after the commit, in any order.", "", *([note, ""] if note else [])]
     if found:
         L += {"release": release_text, "scan": scan_text, "walk": walk_text, "emit": emit_text}[group](units, found)
     return "\n".join([*L, "## Rejected units", "", *(refused or ["None."]), ""])
 
 
-def collect(group: str) -> None:
+def collect(group: str, note: str = "") -> None:
     stamp, expected, _ = PLAN[group](c.pinned_pdk(), None)
     if c.followup_stamp(request_path(group)) != stamp:
         raise ValueError("staged worker stamp differs from the reference walk")
@@ -554,9 +554,9 @@ def collect(group: str) -> None:
         else:
             units[uid] = {**meta, "rejected": "; ".join(reasons) or "no attached part holds this unit"}
     git = report.git_provenance(c.REPO)
-    text = render(group, units, stamp, git)
+    text = render(group, units, stamp, git, note)
     rid, bundle, path = c.reserve_record(git, f"-rule-{group}")
-    c.publish_record(bundle, path, text, {**metadata(group, stamp), "record_id": rid, "git": git, "units": units})
+    c.publish_record(bundle, path, text, {**metadata(group, stamp), "record_id": rid, "git": git, "note": note, "units": units})
 
 
 def recheck(path: Path) -> dict:
@@ -575,7 +575,7 @@ def recheck(path: Path) -> dict:
             raise ValueError(f"{uid} differs from plan")
         if unit.keys() - meta.keys() not in ({"execution"}, {"rejected"}) or unit.get("rejected") == "":
             raise ValueError(f"{uid} has ambiguous status")
-    if render(group, units, stamp, record["git"]) != path.with_suffix(".md").read_text():
+    if render(group, units, stamp, record["git"], record["note"]) != path.with_suffix(".md").read_text():
         raise ValueError("archive does not reproduce the filed results")
     print(f"{path}: plan, counted executions and report rechecked")
     return record
@@ -762,8 +762,8 @@ if __name__ == "__main__":
         sys.exit(submit(args[0], args[1]))
     elif command == "attach" and len(args) == 3:
         sys.exit(attach(args[0], args[1], args[2]))
-    elif command == "collect" and len(args) == 1:
-        collect(args[0])
+    elif command == "collect" and (len(args) == 1 or len(args) == 3 and args[1] == "--note"):
+        collect(args[0], *args[2:])
     elif command == "local" and len(args) == 2:
         sys.exit(batch.run_local(request_path(args[0]), args[1], cwd=c.REPO, drop_pdk_match=True))
     else:

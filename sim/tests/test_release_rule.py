@@ -200,10 +200,11 @@ def test_collect_needs_the_receipt_and_recheck_refuses_an_edited_record(tmp_path
         md.with_suffix(".json").write_text(json.dumps(record))
 
     monkeypatch.setattr(campaign, "publish_record", publish)
-    rr.collect("release")
+    rr.collect("release", "One job was lost.")
     archive = path.with_suffix(".json")
     assert "2 of 2 planned fleet units verified, 0 rejected" in path.read_text()
     assert "| All releases | 28 | 0 / 0 / 280 | -0.2000 |" in path.read_text()
+    assert "\nOne job was lost.\n" in path.read_text()
     rr.recheck(archive)
     saved = json.loads(archive.read_text())
     for edit in (lambda u: u.update(baseline_a=1.0), lambda u: u["execution"]["outputs"].update({rr.TABLE: "0\n"}),
