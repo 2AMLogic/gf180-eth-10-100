@@ -111,6 +111,7 @@ COMMON = ("dis_max", "dis_min", "armed_max", "armed_min", "ref_pre", "ref_at_en"
 DIS_LIMIT_V, EMIT_V = ct.DIS_LIMIT_V, ct.EMIT_V
 #: The skewed-edge walk's record, whose corrected maximum is quoted beside this bench's commits.
 SKEW_RECORD = "20270101-092425-b0ed219-transitions-corrected.md"
+SKEW_MAX_NS = 540.1
 
 
 def unit_id(kind: str, pattern: str, wait: float, corner_id: str) -> str:
@@ -549,7 +550,12 @@ def wait_section(units: dict) -> list[str]:
         t, code, uid = arrivals(mode)
         L += [f"- **Codes not run here, {ct.MODES[mode]}**: in the [pairs walk](20270101-092425-b0ed219-transitions.md) the slowest arrival at the provisioned code "
               f"from any of the other 31 codes takes {1e9 * t:.1f} ns (from {code}, `{uid.split('_', 1)[1]}`). Edges there are simultaneous and 1 ps."]
-    return [*L, f"- **Other skews**: the walk's [corrected maximum]({SKEW_RECORD}) is 540.1 ns for the edges and skews through 100 ns it tested.", "",
+    L += [f"- **Other skews**: the walk's [corrected maximum]({SKEW_RECORD}) is {SKEW_MAX_NS:g} ns for the edges and skews through 100 ns it tested."]
+    supported = [w for w, yes in full.items() if yes and w > SKEW_MAX_NS]
+    L += ["", (f"**Candidate: {min(supported):g} ns from the first committed edge.** It is the shortest wait run here that passes everywhere and exceeds every "
+               f"settling time above, by {min(supported) - SKEW_MAX_NS:.1f} ns. It holds only for commits whose edges start within 100 ns." if supported
+               else "**No candidate.** No wait run here both passes everywhere and exceeds every settling time above.")]
+    return [*L, "",
             "## Left open", "",
             "- The wait itself. DR-0006 is proposed, and rows 9 and 14 are proposed.",
             "- Skews above 100 ns, other bit orders with TX enabled, and a real register and level-shifter driver.",

@@ -257,6 +257,18 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   archived trim sweeps. It needs the original Git history and matching
   inputs. It bounds each bank sink from the selector drain and the shared
   TX pin in the same transient, without rerunning the fleet.
+  `bias-gen/first_emission_check.py` measures the first emission at the loaded
+  MDI after a commit of the three trim codes (issue #155). Three commits (from
+  reset, a recommit that moves all three codes, and one skewed over 100 ns)
+  meet three first emissions (MLT-3, Manchester, a link pulse with the next
+  pulse of an FLP burst) at waits of 500 and 600 ns, 1,458 units over M81. The
+  driver's inputs request pulses while TX is disabled. The MDI and the
+  reference are read up to the enable ramp, and each lobe is sampled from its
+  own entering edge. It has `stage [--restarts]`, `submit [--restarts]
+  [--resume]`, `local <unit-id>`, `collect` and `recheck <record.json>`.
+  `--restarts` handles the two units whose DC start fails. It replaces the
+  earlier `bias-gen/commit_tx_check.py`, whose record stands for the 250 and
+  1000 ns waits.
   `bias-gen/rx_check.py` runs the loaded RX benches at the reset reference
   code 0 and at each process case's provisioned code over M81 (issue #155),
   with `stage [--ramps-only]`, `submit [--resume]`, `attach`, `collect [--note TEXT]`,
@@ -305,9 +317,10 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   Of the 395 verified executions in the
   [original fleet record](bias-gen/records/20270101-173554-f5c5fe0-rx-reset.md),
   eleven ramp decks used solver fallback with a source that could drive
-  −0.5 V during DC or AC. Their operating points and AC measurements
-  await replacement on the fleet. The correction separates the remaining
-  73 reset and 78 provisioned points from the eleven local diagnostics.
+  −0.5 V during DC or AC. The correction separates the remaining
+  73 reset and 78 provisioned points from the eleven local diagnostics. The
+  [replacement ramps](bias-gen/records/20270101-211737-742af76-rx-reset.md)
+  then ran on the fleet at all 81 points of both codes.
   The [original summary](bias-gen/records/20270101-173554-f5c5fe0-rx-reset-summary.md)
   compares the ramp thresholds with the committed sweep.
 - `rx-front-end/` — the 100BASE-TX receive front end benches (issues #49
