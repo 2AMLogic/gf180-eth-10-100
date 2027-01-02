@@ -456,8 +456,8 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   supersedes the results of boost codes 01, 10 and 11 in both of those
   records (issue #224): their transient and terminal decks drove a select
   set to 1 at 1 V, where the AC bench used AVDD, so the switches were only
-  partly on and the codes did little at the higher supplies. Every bench
-  now drives a 1 at AVDD and a 0 at ground (`tests/test_rx_boost_drive.py`).
+  partly on and the codes did little at the higher supplies. The benches
+  now drive a 1 at AVDD and a 0 at ground (`tests/test_rx_boost_drive.py`).
   All 175 units are graded: the replay, full and terminal decks ran again,
   and the AC grid and line benches, whose decks did not change, are
   attached. At 100 m code 01 has zero errors at 39 of 45 points and code 10
@@ -468,6 +468,18 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   deck and worker PDK stamp. The loaded-bias terminal results under
   `bias-gen/records/` (`bias-rx-term*`) taken before it used the 1 V drive
   and have not been re-run.
+  `bias_reach_check.py` replays the 100 m pin waveform at the 21 provisioned
+  points where the equalizer tail is below saturation (issue #222), on the
+  bias generator and on 50 uA, at the three launch levels. At 1.00 V it adds
+  an ideal full tail current, a split-tail candidate and the older benches'
+  1 V boost gates. Its commands are `stage main|split`,
+  `submit main|split [--resume]`, `collect [--note TEXT] [--findings FILE]`,
+  `recheck <record.json>` and `local <unit-id>` for one debug unit. `stage`
+  reads the 100 m line bench's waveform: run `campaign.py stage`, then
+  `campaign.py attach line klt-sim-d62101629386`. In the
+  [record](rx-front-end/records/20270102-093417-14c1026-bias-reach.md)
+  the two bias cases pass the same codes at all 63 pairs, and most misses are
+  overshoot of the zero level past the threshold, not the lost tail current.
 - `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
   row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
   fleet (`submit`; `local` for one unit) and `collect.py` replays each
