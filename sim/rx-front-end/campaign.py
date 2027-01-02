@@ -119,6 +119,8 @@ ATTACH_MISMATCH = "attach_request_mismatch"
 RAN_DECKS = re.compile(r"ran decks (\[[^\]]*\]) but this request declares")
 #: Refusals the fleet makes before it admits anything, after the capacity wait.
 CAPACITY_REFUSALS = ("batch_no_capacity", "batch_concurrency_cap")
+#: klt's code for a launch it gave up confirming: not a refusal, since the job may still start.
+LAUNCH_UNKNOWN = "batch_launch_unknown"
 #: What the record says of a launch whose passed units all left trees of
 #: another staging (``collect`` grades none of them); ``launch`` keeps the
 #: summary of the launch itself.
@@ -810,6 +812,10 @@ def fleet_line(s: dict | None) -> str:
     if s.get("status") == "refused" and not s.get("code"):
         return (f"LAUNCH FAILED -- {s.get('message')}: no report came back; nothing from this launch is graded and "
                 "its points are pending, not passed.")
+    if s.get("status") == "refused" and s.get("code") == LAUNCH_UNKNOWN:
+        job = re.search(r"klt-sim-[0-9a-f]+", s.get("message") or "")
+        return (f"OUTCOME UNKNOWN -- `{LAUNCH_UNKNOWN}`: the fleet did not confirm the launch in time and it may have started"
+                + (f" as job {job[0]}" if job else "") + "; no report came back and nothing from this launch is graded.")
     if s.get("status") == "refused":
         tail = (s.get("message") or "").partition("(capacity wait budget")[2]
         message = "capacity wait budget" + (tail[:-1] if tail.endswith(")") else tail)

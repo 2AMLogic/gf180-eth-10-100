@@ -990,6 +990,9 @@ def test_a_refusal_written_as_the_report_is_still_a_refusal(campaign):
     campaign.rotate("replay")
     _, refused = campaign.earlier_launches("replay")
     assert campaign.fleet_line(refused).startswith("REFUSED -- `batch_no_capacity` (shared_vcpu_budget)")
+    # A launch klt gave up confirming may have run: the record must not say it did not.
+    unknown = campaign.fleet_line({"status": "refused", "code": "batch_launch_unknown", "message": "timed out. Job klt-sim-8a084ab3f2d3 may still start."})
+    assert unknown.startswith("OUTCOME UNKNOWN") and "klt-sim-8a084ab3f2d3" in unknown and "nothing ran" not in unknown
 
 
 def test_the_record_ties_every_unit_to_its_job_receipt_and_worker(campaign, monkeypatch, tmp_path):
