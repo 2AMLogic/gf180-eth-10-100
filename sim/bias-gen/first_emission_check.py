@@ -14,21 +14,22 @@ holds a commit, a first emission, a wait and a PVT point:
   skewed     the complement of all three codes, so all 17 bits switch, lowest
              bit first on 10 ns edges that start over 100 ns
 
-  mlt3       the MLT-3 runs of the 100BASE-TX bench
+  mlt3       scrambled IDLE from the PCS reset state, encoded as MLT-3
   manchester the Manchester bytes of the 10BASE-T bench
   link       one 100 ns link pulse as the first emission (an NLP or the first
              clock pulse of an FLP burst) and the burst's next pulse 62.5 us on
 
-Times count from the first committed edge. Throughout the wait the driver's
-inputs request a 100 ns link pulse and then data, up to 50 ns before enable.
+Times count from the first committed edge. During the wait the driver's inputs
+request a 100 ns link pulse and then data, ending 56–70 ns before enable.
 The MDI extrema run from 20 ns to the start of the enable ramp, and the
 reference error is read there. Lobes are sampled at the section 2.4 points,
 timed from the entering edge at the MDI.
 
-  python3 sim/bias-gen/first_emission_check.py stage [--restarts]
-  python3 sim/bias-gen/first_emission_check.py submit [--restarts] [--resume]
+  python3 sim/bias-gen/first_emission_check.py stage
+  python3 sim/bias-gen/first_emission_check.py submit [--resume]
   python3 sim/bias-gen/first_emission_check.py local <unit-id>
   python3 sim/bias-gen/first_emission_check.py collect
+  python3 sim/bias-gen/first_emission_check.py restate
   python3 sim/bias-gen/first_emission_check.py recheck <record.json>
 
 ``collect`` counts a unit only on the worker's receipt of the staged deck and
@@ -36,9 +37,11 @@ requires the currents before the commit and at the end to agree within 1 % with
 the pairs walk at the same codes. The units of :data:`RESTARTS` failed that in
 the first launch, because DC stepping failed and ngspice started them from the
 end of its default 10 us transient operating point. Their decks allow 500 us.
-``--restarts`` stages or launches those units alone, and ``collect`` takes them
-from that launch and keeps the first launch's reason. ``recheck`` rebuilds the plan, repeats the
-receipt match and reproduces the Markdown, at the recording revision.
+They run directly with that allowance. The original two launches are recorded
+in CARRIED. Only units whose plan changed are submitted. Matching executions
+are checked again against their receipts and graded from their output text.
+``restate`` applies the corrected plan to the archive alone, leaving changed
+units pending. ``recheck`` repeats the checks and reproduces the new reports.
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ import json
 import re
 import shutil
 import sys
+from itertools import groupby
 from pathlib import Path
 
 import campaign as c
@@ -59,8 +63,13 @@ import transition_check as tc
 from harness import batch, report, runner, testbench
 from measure.reference_trim import RT_BITS
 
-BUILD = c.BUILD / "first-emission"
-RESTART_BUILD = BUILD / "restarts"
+sys.path.insert(0, str(c.REPO / "verification"))
+import pcs_line_model as pcs  # noqa: E402
+
+BUILD = c.BUILD / "first-emission-idle"
+CARRIED = c.RECORDS / "20270102-080505-ad7b18b-first-emission.json"
+CARRIED_SHA256 = "50fb1b1407ece36a5dc3750f3a665dca741a9d019cde0437581999165e011bb8"
+CARRIED_MD_SHA256 = "8e70054be3cd79ca4b20946c560dae712de45075fa8aea24a85b476b30956072"
 REQUEST = "first_emission.request.json"
 OUTPUTS = [batch.SCALARS]
 MAX_UNITS = 122
@@ -76,13 +85,16 @@ PATTERNS = {"mlt3": "100", "manchester": "10", "link": "10"}
 #: Units whose DC start fails, and the line that lets their transient operating point settle (as in rx_check.py).
 RESTARTS = tuple(f"fe-recommit-mlt3-w{w:g}_ss_-40c_3.63v" for w in WAITS_NS)
 RESTART_LINE = "optran 1 1 1 100n 500u 0"
-#: Enable to the pattern's first edge, and the last request's distance from enable.
+#: Enable to the pattern's first edge, and the last request's minimum distance from enable.
 PATTERN_NS, REQUEST_END_NS = 40.0, 50.0
 #: Clause 28: FLP pulse positions are 62.5 us apart.
 FLP_SPACING_NS = 62500.0
 PULSE_NS = 100.0
+#: Twelve /I/ code groups give two runs of at least three UIs on each rail.
+IDLE_UI = 60
+IDLE_SEED = pcs.SCRAMBLER_RESET_STATE
 #: End of the transient in ns from the pattern.
-END_NS = {"mlt3": 480.0, "manchester": 900.0, "link": FLP_SPACING_NS + 200.0}
+END_NS = {"mlt3": IDLE_UI * ct.UI_NS, "manchester": 900.0, "link": FLP_SPACING_NS + 200.0}
 STEP = {"mlt3": ("10p", "50p"), "manchester": ("0.5n", "0.5n"), "link": ("0.5n", "5n")}
 
 
@@ -96,17 +108,45 @@ class Lobe:
     sign: int
 
 
+def idle_runs() -> list[tuple[int, float, float]]:
+    """Driven pin spans as (MDI sign, start ns, end ns), including the short levels."""
+    runs, start = [], 0
+    levels, _ = pcs.mlt3_encode(pcs.scrambled_idle(IDLE_UI, IDLE_SEED))
+    for level, group in groupby(levels):
+        end = start + len(list(group))
+        if level:
+            # As in tx-line-driver/gen_benches.py, +1 selects pon. It sinks TXP, driving the MDI negative.
+            runs.append((-level, start * ct.UI_NS, end * ct.UI_NS))
+        start = end
+    return runs
+
+
+IDLE_RUNS = idle_runs()
+
+
+def idle_lobes() -> dict[str, Lobe]:
+    """Section 2.4 applies to the first qualifying hold of each sign, not necessarily the first edge."""
+    lobes = {}
+    for sign, suffix in ((1, "p"), (-1, "n")):
+        starts = [a for level, a, b in IDLE_RUNS if level == sign and b - a >= 3 * ct.UI_NS]
+        if len(starts) < 2:
+            raise ValueError(f"need distinct first and late holds for MLT-3 level {sign}")
+        for which, start in (("first", starts[0]), ("late", starts[-1])):
+            lobes[f"{which}_{suffix}"] = Lobe(start, sign * ct.HALF_V, ct.SAMPLE_NS, ct.ENTER_WINDOW_NS, sign)
+    return lobes
+
+
 #: Section 2.4. Half the nominal step: 0.5 V for an MLT-3 run, 1.25 V for a lobe entered from idle and
 #: 0 V between Manchester half-bits. The late lobes are read the same way once the reference is settled.
 LOBES = {
-    "mlt3": {name: Lobe(start, ct.HALF_V if name.endswith("_p") else -ct.HALF_V, ct.SAMPLE_NS, ct.ENTER_WINDOW_NS,
-                        1 if name.endswith("_p") else -1) for name, (start, _) in ct.RUNS.items()},
+    "mlt3": idle_lobes(),
     "manchester": {"first_p": Lobe(0, 1.25, 25, 25, 1), "first_n": Lobe(50, 0, 25, 25, -1),
                    "late_p": Lobe(700, 0, 25, 25, 1), "late_n": Lobe(750, 0, 25, 25, -1)},
     "link": {"pulse_1": Lobe(0, 1.25, 50, 50, 1), "pulse_2": Lobe(FLP_SPACING_NS, 1.25, 50, 50, 1)},
 }
 #: The lobes graded against the row 9 or row 14 window. Every one is a first emission or the burst's next pulse.
 GRADED = {"mlt3": ("first_p", "first_n"), "manchester": ("first_p", "first_n"), "link": ("pulse_1", "pulse_2")}
+SCREENS = ("inhibited", "ready", "on_time", "in_window")
 COMMON = ("dis_max", "dis_min", "armed_max", "armed_min", "ref_pre", "ref_at_en", "ref_late", "t_ready", "t_emit")
 DIS_LIMIT_V, EMIT_V = ct.DIS_LIMIT_V, ct.EMIT_V
 #: The skewed-edge walk's record, whose corrected maximum is quoted beside this bench's commits.
@@ -163,6 +203,11 @@ def requests(mode: str, t_en: float) -> dict[str, list[tuple[float, float]]]:
     return out
 
 
+def idle_spans(pin: str, start: float) -> list[tuple[float, float]]:
+    sign = 1 if pin == "non" else -1
+    return [(start + a, start + b) for level, a, b in IDLE_RUNS if level == sign]
+
+
 def fragment(source: str, kind: str, pattern: str, wait: float, post: dict[str, int]) -> str:
     """The committed real-bias bench with this unit's commit, requests, enable and first emission."""
     mode, s, pre, asked = PATTERNS[pattern], schedule(pattern, wait), codes(kind, post), requests(PATTERNS[pattern], T_COMMIT_NS + wait)
@@ -184,9 +229,13 @@ def fragment(source: str, kind: str, pattern: str, wait: float, post: dict[str, 
             line = f"Ven en 0 PWL(0 0 {s['enable']:g}n 0 {s['enable'] + 1:g}n {{vdd_val}})"
             seen.append("en")
         elif m := re.fullmatch(r"V(pon|non) (?:pon|non) 0 PWL\(0 0 (.*)\)", line):
-            pin, emitted = m[1], ct.shift_ns(m[2], s["enable"] - ct.COMMITTED_EN_NS)
-            if pattern == "link":
+            pin = m[1]
+            if pattern == "mlt3":
+                emitted = pulses(idle_spans(pin, s["pattern"]))
+            elif pattern == "link":
                 emitted = pulses([(s["pattern"] + at, s["pattern"] + at + PULSE_NS) for at in (0.0, FLP_SPACING_NS)]) if pin == "non" else ""
+            else:
+                emitted = ct.shift_ns(m[2], s["enable"] - ct.COMMITTED_EN_NS)
             line = f"V{pin} {pin} 0 PWL(0 0 {' '.join(filter(None, (pulses(asked[pin]), emitted)))})"
             seen.append(pin)
         out.append(line)
@@ -214,6 +263,9 @@ def analyses(pattern: str, wait: float) -> list[str]:
     lines = [f"tran {step} {end:g}n 0 {most}", "let mdi = v(mdi_p) - v(mdi_m)", "let size = abs(mdi)"]
     for name, lobe in LOBES[pattern].items():
         lines += lobe_lines(name, lobe, t_p)
+    if pattern == "mlt3":
+        # The first IDLE level lasts only one UI. Its entry precedes both amplitude probes.
+        lines += [f"meas tran enter_launch WHEN v(mdi)={-ct.HALF_V:g} FALL=1 FROM={t_p:g}n TO={t_p + ct.UI_NS:g}n"]
     if pattern == "link":  # what is left of the first pulse just before the next
         lines += [f"meas tran rest FIND v(mdi) AT={t_p + FLP_SPACING_NS - 10:g}n"]
     return [*lines,
@@ -228,7 +280,8 @@ def analyses(pattern: str, wait: float) -> list[str]:
 
 
 def names(pattern: str) -> list[str]:
-    return [*COMMON, *(x for name in LOBES[pattern] for x in (f"enter_{name}", name)), *(["rest"] if pattern == "link" else []), "transient_end"]
+    extra = {"mlt3": ["enter_launch"], "manchester": [], "link": ["rest"]}
+    return [*COMMON, *(x for name in LOBES[pattern] for x in (f"enter_{name}", name)), *extra[pattern], "transient_end"]
 
 
 def bench(tb, uid: str, pattern: str, wait: float, post: dict[str, int]):
@@ -276,12 +329,14 @@ def check_deck(uid: str, meta: dict, deck: str, text: str) -> None:
         asked = [p for p in driven[pin] if p[0] < s["enable"]]
         if not asked or asked[0][0] < s["commit"] or asked[-1][1] > s["enable"] - REQUEST_END_NS:
             raise ValueError(f"{uid}: {pin} is not exercised during the wait alone")
+        if pattern == "mlt3" and [p for p in driven[pin] if p[0] >= s["enable"]] != idle_spans(pin, s["pattern"]):
+            raise ValueError(f"{uid}: {pin} does not drive scrambled IDLE")
     for name, lobe in LOBES[pattern].items():
         pin = "non" if lobe.sign > 0 else "pon"
         if not any(abs(a - s["pattern"] - lobe.start) < 1e-6 for a, _ in driven[pin]):
             raise ValueError(f"{uid}: {pin} does not start {name}")
-    if min(a for p in driven.values() for a, _ in p if a > s["enable"]) < s["pattern"]:
-        raise ValueError(f"{uid}: the pattern starts early")
+    if min(a for p in driven.values() for a, _ in p if a >= s["enable"]) != s["pattern"]:
+        raise ValueError(f"{uid}: wrong first driven edge")
     lines = [line.strip() for line in deck.splitlines()]
     want = [f'.include "{meta["fragment"]}"', *(f".param {k}={post[k]}" for k in ("code100", "code10")), *analyses(pattern, s["enable"] - s["commit"])]
     if missing := [line for line in want if lines.count(line) != 1]:
@@ -358,29 +413,45 @@ def plan(pdk, stage: Path | None = None) -> tuple[str, dict]:
     return stamp, units
 
 
-def stage(build: Path) -> None:
-    """Stage every unit, or the restarts alone in their own build."""
+@functools.cache
+def carried_record() -> dict:
+    raw = CARRIED.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != CARRIED_SHA256:
+        raise ValueError("the original first-emission record changed")
+    return json.loads(raw)
+
+
+def carried(uid: str, meta: dict, stamp: str) -> dict | None:
+    """Regrade a receipted execution only when every field of the current plan matches."""
+    old = carried_record()["units"].get(uid, {})
+    if "execution" not in old or any(old.get(k) != v for k, v in meta.items()):
+        return None
+    return {**reread(uid, old, stamp), "carried_from": CARRIED.name}
+
+
+def stage() -> None:
+    """Request only the decks without a matching, verified execution."""
     pdk = c.staging_pdk()
     models = batch.request_models(pdk)
-    if (build / "stage").exists():
-        shutil.rmtree(build / "stage")
-    (build / "stage").mkdir(parents=True)
-    stamp, units = plan(pdk, build / "stage")
+    if (BUILD / "stage").exists():
+        shutil.rmtree(BUILD / "stage")
+    (BUILD / "stage").mkdir(parents=True)
+    stamp, units = plan(pdk, BUILD / "stage")
     if models["pdk_expect"]["stamp_sha256"] != stamp:
         raise ValueError("the staged PDK differs from the reference walk")
     request = {"backend": "batch", "models": models,
                "decks": [{"id": uid, "deck": f"stage/{uid}.spice", "outputs": OUTPUTS, "timeout_s": UNIT_TIMEOUT_S}
-                         for uid in (RESTARTS if build == RESTART_BUILD else units)],
+                         for uid, meta in units.items() if carried(uid, meta, stamp) is None],
                "options": {"timeout_s": UNIT_TIMEOUT_S, "max_workers": c.POOL, "require_pdk_match": True},
                "batch": {"job_timeout_s": c.JOB_TIMEOUT_S}}
-    (build / REQUEST).write_text(json.dumps(request, indent=1) + "\n")
+    (BUILD / REQUEST).write_text(json.dumps(request, indent=1) + "\n")
     print(f"{len(request['decks'])} decks")
 
 
-def submit(build: Path, resume: bool) -> int:
+def submit(resume: bool) -> int:
     code, _ = batch.run_fleet(
-        build / REQUEST, c.REPO, outdir=build / "out", report_path=build / "report.json",
-        transcript=build / "transcript.log", stdout_path=build / "stdout.json",
+        BUILD / REQUEST, c.REPO, outdir=BUILD / "out", report_path=BUILD / "report.json",
+        transcript=BUILD / "transcript.log", stdout_path=BUILD / "stdout.json",
         job_flags=("--max-units-per-job", str(MAX_UNITS), "--max-concurrent-jobs", str(c.MAX_CONCURRENT_JOBS),
                    *(["--resume"] if resume else [])), append=True)
     return code
@@ -400,8 +471,10 @@ def scalars(meta: dict, text: str) -> dict:
     for name, key in (("ref_pre", "before_a"), ("ref_late", "after_a")):
         if abs(m[name] / meta[key] - 1) > tc.BAND:
             raise ValueError(f"{name} differs from the settled walk by more than 1 %")
-    windows = {"t_ready": (s["commit"], s["end"]), "t_emit": (s["enable"], s["pattern"] + 100),
+    windows = {"t_ready": (s["commit"], s["end"]), "t_emit": (s["enable"], s["end"]),
                **{f"enter_{n}": (s["pattern"] + l.start, s["pattern"] + l.start + l.window) for n, l in LOBES[pattern].items()}}
+    if pattern == "mlt3":
+        windows["enter_launch"] = (s["pattern"], s["pattern"] + ct.UI_NS)
     for name, (low, high) in windows.items():
         if not low * 1e-9 - 1e-15 <= m[name] <= high * 1e-9 + 1e-15:
             raise ValueError(f"{name} lies outside its window")
@@ -409,21 +482,24 @@ def scalars(meta: dict, text: str) -> dict:
 
 
 def grade(meta: dict, m: dict) -> dict:
-    """The three screens, and the times from the first committed edge."""
+    """Grade the first crossing independently of the later amplitude samples."""
     s, pattern = meta["timing"], meta["pattern"]
     t_c, t_en = s["commit"] * 1e-9, s["enable"] * 1e-9
     low, high = ct.WINDOW[meta["mode"]]
     peaks = {n: m[n] * LOBES[pattern][n].sign for n in GRADED[pattern]}
     margins = {n: min(v - low, high - v) for n, v in peaks.items()}
     error = abs(m["ref_at_en"] / m["ref_late"] - 1)
-    return {"inhibited": max(m["dis_max"], -m["dis_min"]) <= DIS_LIMIT_V,
+    entry = {"mlt3": "enter_launch", "manchester": "enter_first_p", "link": "enter_pulse_1"}[pattern]
+    # Search from enable, so a glitch anywhere before the first driven edge cannot hide behind a good lobe.
+    on_time = max(m["armed_max"], -m["armed_min"]) < EMIT_V and s["pattern"] * 1e-9 <= m["t_emit"] <= m[entry]
+    return {"inhibited": max(m["dis_max"], -m["dis_min"]) <= DIS_LIMIT_V, "on_time": on_time,
             "ready": error <= tc.BAND and m["t_ready"] <= t_en, "ready_error": error,
             "in_window": all(x >= 0 for x in margins.values()), "margins": margins,
             "settle_s": m["t_ready"] - t_c, "commit_to_emit_s": m["t_emit"] - t_c, "enable_to_emit_s": m["t_emit"] - t_en}
 
 
 def passes(unit: dict) -> bool:
-    return all(unit["grade"][k] for k in ("inhibited", "ready", "in_window"))
+    return all(unit["grade"][k] for k in SCREENS)
 
 
 def reread(uid: str, unit: dict, stamp: str) -> dict:
@@ -434,20 +510,9 @@ def reread(uid: str, unit: dict, stamp: str) -> dict:
     return {"measurements": m, "grade": grade(unit, m), "execution": unit["execution"]}
 
 
-def read_unit(uid: str, meta: dict, found: dict, stamp: str, build: Path) -> dict:
-    data = c.verified_check_outputs(uid, meta, found, stamp, build, OUTPUTS)
-    return reread(uid, {**meta, "execution": c.execution_evidence(uid, found, build, data)}, stamp)
-
-
-def first_start(uid: str, meta: dict, found: dict) -> dict:
-    """The first launch's run of a restarted unit: its job, deck and the start that disqualified it."""
-    receipt = c.read_json(BUILD / "out" / uid / "unit.json")
-    text = (BUILD / "out" / uid / batch.SCALARS).read_text()
-    if receipt["output_sha256"][batch.SCALARS] != hashlib.sha256(text.encode()).hexdigest() or receipt["key"]["deck_sha256"] == meta["deck_sha256"]:
-        raise ValueError(f"{uid}: no receipted first launch of another deck")
-    return {"job_id": c.unit_job(found, uid), "deck_sha256": receipt["key"]["deck_sha256"],
-            "ref_pre": runner.parse_measurements(text)["ref_pre"], "before_a": meta["before_a"],
-            "transient_op": b"Transient op started" in (BUILD / "out" / uid / "stderr.bin").read_bytes()}
+def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
+    data = c.verified_check_outputs(uid, meta, found, stamp, BUILD, OUTPUTS)
+    return reread(uid, {**meta, "execution": c.execution_evidence(uid, found, BUILD, data)}, stamp)
 
 
 # ---------------------------------------------------------------------------
@@ -471,37 +536,48 @@ def groups(units: dict):
                 yield kind, pattern, wait, mine, {uid: u for uid, u in mine.items() if ct.verified(u)}
 
 
-def results(units: dict, stamp: str, git: dict, first: dict) -> str:
+def results(units: dict, stamp: str, git: dict) -> str:
     ok = {uid: u for uid, u in units.items() if ct.verified(u)}
-    jobs = sorted({u["execution"]["job_id"] for u in ok.values()})
-    L = ["# First emission after a commit, through enable and at the section 2.4 points (#155)", "",
+    jobs = sorted({u["execution"]["job_id"] for u in ok.values() if "carried_from" not in u})
+    reused = sum("carried_from" in u for u in ok.values())
+    pending = sum("pending" in u for u in units.values())
+    title = "Correction to first-emission evidence" if pending else "First emission with scrambled IDLE, Manchester and link pulses"
+    L = [f"# {title} after a trim commit (#155)", "",
          f"Schematic evidence. No spec row scored. {len(ok)} of {len(units)} planned fleet units verified on gf180mcuD `{stamp}`.", "",
-         f"- Git commit `{git['commit'][:12]}`{' (dirty)' if git.get('dirty') else ''}. Fleet jobs: {', '.join(jobs) or 'none'}.",
-         f"- This run supersedes the scheduled lobe samples and the pre-enable window of [{ct.CARRIED.stem}]({ct.CARRIED.with_suffix('.md').name}) "
-         "at the waits it covers. That record stands for the 250 and 1000 ns waits and for the NLP that follows data.", "",
-         "Every time counts from the first committed edge. The units start at the DC operating point of the codes held before the "
-         "commit, with the supply up and TX disabled.", "",
-         "- **first**: reset codes (all 0) to the provisioned set, 17 bits together on 1 ps edges.",
-         "- **recommit**: `rtrim` 31 and the complement of both provisioned words to the provisioned set, together on 1 ps edges.",
-         "- **skewed**: the complement of all three codes to the provisioned set, so every bit switches, lowest bit first on 10 ns edges "
-         "whose starts span 100 ns.", "",
-         "While TX is disabled the driver's inputs request a 100 ns link pulse and then data until 50 ns before enable. The pattern starts "
-         "40 ns after enable.", "", "## Screens", "",
-         "- **Inhibited**: |MDI| at most 10 mV from 20 ns into the run to the start of the enable ramp.",
-         "- **Ready**: the live reference is within 1 % of its late value at the start of the enable ramp and does not leave that band again.",
-         "- **In window**: both graded lobes have the driven sign and a magnitude in the row 9 (0.95–1.05 V) or row 14 (2.2–2.8 V) window "
-         "at the section 2.4 point, timed from the entering edge at the MDI. MLT-3: 20 ns after ±0.5 V. Manchester: 25 ns after 1.25 V for the "
-         "first half-bit from idle and after the zero crossing for the next. Link pulses: 50 ns after 1.25 V.", ""]
-    L += table(["Commit", "First emission", "Wait (ns)", "Planned", "Verified", "Inhibited", "Ready", "In window", "All three"],
-               [[k, p, f"{w:g}", len(mine), len(good), *(sum(u["grade"][x] for u in good.values()) for x in ("inhibited", "ready", "in_window")),
+         f"- Git commit `{git['commit'][:12]}`{' (dirty)' if git.get('dirty') else ''}. " +
+         (f"New fleet jobs were {', '.join(jobs)}." if jobs else "No new fleet jobs counted."),
+         f"- This corrects the [original report]({CARRIED.with_suffix('.md').name}). Its hand-picked MLT-3 pattern was not scrambled IDLE. "
+         "The first-lobe magnitudes across both signs were 0.9785–1.0198 V. Those samples cannot establish the row 9 margin or the proposed 600 ns wait.",
+         f"- {reused} matching executions regraded from [the original archive]({CARRIED.name}) (SHA-256 `{CARRIED_SHA256}`). "
+         "Each counted execution matches the complete plan, including the deck, all includes, calibration, PVT and worker stamp."]
+    if pending:
+        L += [f"- **{pending} units pending.** This restatement uses archived executions only. All points of each unverified group below need "
+              "new fleet measurements. No local results count toward the grid."]
+    L += ["", "## Stimulus", "",
+         "The supply is up and TX disabled at the start of the transient. All three commits select the provisioned codes. "
+         "The wait counts from the first committed edge, 100 ns into the transient.", "",
+         "- **first** commits from reset (all zeros) on simultaneous 1 ps edges.",
+         "- **recommit** starts at `rtrim` 31 and the complement of each provisioned amplitude word, also with simultaneous 1 ps edges.",
+         "- **skewed** starts at the complement of all three codes. All 17 bits switch, lowest bit first in each field, "
+         "on 10 ns edges whose starts span 100 ns.", "",
+         "During inhibition the inputs request a 100 ns link pulse starting 30 ns after the commit, then data. The last request ends "
+         "56 or 60 ns before enable in 100BASE-TX (500 or 600 ns wait) and 70 ns before enable in 10BASE-T, at the input midpoints. "
+         "The MDI measurement continues to the start of the enable ramp. The first driven edge follows 40 ns later.", "",
+         f"100BASE-TX uses {IDLE_UI} UIs of scrambled IDLE from seed `{IDLE_SEED:#05x}` and MLT-3 state 0. PCS +1 selects `pon` and drives the "
+         f"MDI negative. The first level lasts one UI. The first holds of at least three UIs start {LOBES['mlt3']['first_n'].start:g} ns "
+         f"(negative) and {LOBES['mlt3']['first_p'].start:g} ns (positive) after the pattern begins.", "",
+         "The two recommit decks at `ss_-40c_3.63v` in 100BASE-TX allow 500 µs for the transient operating point on the initial launch. "
+         "The original report preserves the two rejected starts and their reruns.", "", "## Screens", "",
+         "- **Inhibited** requires |MDI| at most 10 mV from 20 ns into the run to the start of the enable ramp.",
+         "- **Ready** requires the live reference to stay within 1 % of its late value from the start of the enable ramp onward.",
+         "- **On time** requires the first ±50 mV crossing after enable to fall between the first driven edge and its measured half-step crossing. "
+         "The MDI extrema from enable to 1 ns before the pattern must also stay below 50 mV in magnitude.",
+         "- **In window** requires both graded lobes to have the driven sign and a magnitude in the row 9 (0.95–1.05 V) or row 14 (2.2–2.8 V) window "
+         "at the section 2.4 point. Sample MLT-3 20 ns after ±0.5 V. Sample Manchester 25 ns after 1.25 V for the first half-bit from idle "
+         "and after the zero crossing for the next. Sample link pulses 50 ns after 1.25 V.", ""]
+    L += table(["Commit", "First emission", "Wait (ns)", "Planned", "Verified", "Inhibited", "Ready", "On time", "In window", "All four"],
+               [[k, p, f"{w:g}", len(mine), len(good), *(sum(u["grade"][x] for u in good.values()) for x in SCREENS),
                  sum(map(passes, good.values()))] for k, p, w, mine, good in groups(units)])
-    if first:
-        L += ["## Restarted units", "",
-              "In the first launch DC stepping failed for these units. ngspice started them from the end of its default 10 µs transient operating "
-              "point, where the reference had not settled, and the 1 % start check rejected them. Their decks now allow 500 µs "
-              f"(`{RESTART_LINE}`), and the tables count that second run. No other unit's deck carries that line.", "",
-              *(f"- `{uid}`: first launch {f['job_id']} started at {1e3 * f['ref_pre']:.3f} mA against {1e3 * f['before_a']:.3f} mA settled."
-                for uid, f in first.items()), ""]
     L += ["## Inhibition and timing", "",
           "MDI extrema are in µV. The second range runs from enable to 1 ns before the pattern. Emission is the first ±50 mV crossing after enable.", ""]
     body = []
@@ -533,7 +609,7 @@ def results(units: dict, stamp: str, git: dict, first: dict) -> str:
     if rest:
         L += [f"The MDI is within {1e3 * max(rest):.3f} mV of zero 10 ns before the second pulse of the burst.", ""]
     L += wait_section(units)
-    bad = [f"- `{uid}`: " + ", ".join(x for x in ("inhibited", "ready", "in_window") if not u["grade"][x]) + " not met" for uid, u in sorted(ok.items()) if not passes(u)]
+    bad = [f"- `{uid}`: " + ", ".join(x for x in SCREENS if not u["grade"][x]) + " not met" for uid, u in sorted(ok.items()) if not passes(u)]
     L += ["## Failures", "", *(bad or ["None."]), "", "## Rejected units", "",
           *([f"- `{uid}`: {u['rejected']}" for uid, u in sorted(units.items()) if "rejected" in u] or ["None."]), ""]
     return "\n".join(L)
@@ -544,17 +620,21 @@ def wait_section(units: dict) -> list[str]:
     full = {w: all(len(good) == len(mine) == len(c.points()) and all(map(passes, good.values()))
                    for _, _, x, mine, good in groups(units) if x == w) for w in WAITS_NS}
     L = ["## Candidate wait", ""]
-    L += [f"- **{w:g} ns**: " + ("every unit of all three commits and first emissions passes all three screens at all points."
-                                 if yes else "not supported. Some planned units failed a screen or were not verified.") for w, yes in full.items()]
-    for mode in ct.MODES:
+    for w, yes in full.items():
+        runs = [u for u in units.values() if u["wait_ns"] == w]
+        count = sum(ct.verified(u) and passes(u) for u in runs)
+        L += [f"- At **{w:g} ns**, {count} of {len(runs)} planned units pass all four screens." +
+              ("" if yes else " Coverage is incomplete or a screen failed.")]
+    for mode, label in (("100", "100BASE-TX"), ("10", "10BASE-T")):
         t, code, uid = arrivals(mode)
-        L += [f"- **Codes not run here, {ct.MODES[mode]}**: in the [pairs walk](20270101-092425-b0ed219-transitions.md) the slowest arrival at the provisioned code "
-              f"from any of the other 31 codes takes {1e9 * t:.1f} ns (from {code}, `{uid.split('_', 1)[1]}`). Edges there are simultaneous and 1 ps."]
-    L += [f"- **Other skews**: the walk's [corrected maximum]({SKEW_RECORD}) is {SKEW_MAX_NS:g} ns for the edges and skews through 100 ns it tested."]
+        L += [f"- For {label} the [pairs walk](20270101-092425-b0ed219-transitions.md) reaches the provisioned code "
+              f"from any of the other 31 codes within {1e9 * t:.1f} ns (slowest from {code}, `{uid.split('_', 1)[1]}`). Edges there are simultaneous and 1 ps."]
+    L += [f"- The walk's [corrected maximum]({SKEW_RECORD}) is {SKEW_MAX_NS:g} ns for the edges and skews through 100 ns it tested."]
     supported = [w for w, yes in full.items() if yes and w > SKEW_MAX_NS]
-    L += ["", (f"**Candidate: {min(supported):g} ns from the first committed edge.** It is the shortest wait run here that passes everywhere and exceeds every "
-               f"settling time above, by {min(supported) - SKEW_MAX_NS:.1f} ns. It holds only for commits whose edges start within 100 ns." if supported
-               else "**No candidate.** No wait run here both passes everywhere and exceeds every settling time above.")]
+    L += ["", (f"**The candidate wait is {min(supported):g} ns from the first committed edge.** It is the shortest tested wait that passes everywhere "
+               f"and exceeds the walk maximum, by {min(supported) - SKEW_MAX_NS:.1f} ns. The tested edge starts span at most 100 ns." if supported
+               else f"**No candidate.** A 500 ns wait falls short of the {SKEW_MAX_NS:g} ns skew result. A 600 ns wait leaves {600 - SKEW_MAX_NS:.1f} ns "
+               "above it but still requires passing first emissions in both modes at every point.")]
     return [*L, "",
             "## Left open", "",
             "- The wait itself. DR-0006 is proposed, and rows 9 and 14 are proposed.",
@@ -567,44 +647,86 @@ def wait_section(units: dict) -> list[str]:
 
 def metadata(stamp: str) -> dict:
     return {"pdk_variant": c.PDK_VARIANT, "stamp_sha256": stamp, "source_sha256": ct.pairs_walk()["source_sha256"], "words_sha256": ct.WORDS_SHA256,
+            "idle_seed": IDLE_SEED, "idle_ui": IDLE_UI, "carried_sha256": CARRIED_SHA256,
             "waits_ns": list(WAITS_NS), "window": {k: list(v) for k, v in ct.WINDOW.items()},
             "lobes": {p: {n: dataclasses.asdict(l) for n, l in lobes.items()} for p, lobes in LOBES.items()}}
 
 
-def collect() -> int:
-    stamp, expected = plan(c.pinned_pdk())
-    found = {build: c.read_json(build / "report.json") for build in (BUILD, RESTART_BUILD)}
-    for build, ids in ((BUILD, expected.keys()), (RESTART_BUILD, set(RESTARTS) & expected.keys())):
-        if c.followup_stamp(build / REQUEST) != stamp:
-            raise ValueError("staged worker stamp differs from the reference walk")
-        if {u["id"] for u in found[build].get("units") or []} - ids:
-            raise ValueError(f"{build.name}: unexpected units")
-    units, first = {}, {}
+def restated(stamp: str, expected: dict) -> tuple[dict, dict]:
+    """Rebuild the matching part from the pinned archive. Record the plan digest instead of copying executions."""
+    units = {}
     for uid, meta in expected.items():
-        build = RESTART_BUILD if uid in RESTARTS else BUILD
-        if uid in RESTARTS:
-            first[uid] = first_start(uid, meta, found[BUILD])
-        try:
-            units[uid] = {**meta, **read_unit(uid, meta, found[build], stamp, build)}
-        except (ValueError, KeyError, TypeError, OSError) as exc:
-            units[uid] = {**meta, "rejected": f"{type(exc).__name__}: {exc}"}
+        units[uid] = {**meta, **(carried(uid, meta, stamp) or {"pending": True})}
+    return units, {"corrects": CARRIED.name, "plan_sha256": hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest(),
+                   "pending": sorted(uid for uid, u in units.items() if "pending" in u)}
+
+
+def collect(*, archive_only: bool = False) -> int:
+    stamp, expected = plan(c.pinned_pdk())
+    if archive_only:
+        units, data = restated(stamp, expected)
+    else:
+        if c.followup_stamp(BUILD / REQUEST) != stamp:
+            raise ValueError("staged worker stamp differs from the reference walk")
+        found = c.read_json(BUILD / "report.json")
+        returned = {u["id"] for u in found.get("units") or []}
+        if not returned or returned - expected.keys():
+            raise ValueError("empty fleet report or unexpected units")
+        units = {}
+        for uid, meta in expected.items():
+            try:
+                kept = None if uid in returned else carried(uid, meta, stamp)
+                units[uid] = {**meta, **(kept or read_unit(uid, meta, found, stamp))}
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                units[uid] = {**meta, "rejected": f"{type(exc).__name__}: {exc}"}
+        data = {"units": units}
     git = report.git_provenance(c.REPO)
-    text = results(units, stamp, git, first)
-    rid, bundle, path = c.reserve_record(git, "-first-emission")
-    c.publish_record(bundle, path, text, {**metadata(stamp), "record_id": rid, "git": git, "first_launch": first, "units": units})
+    text = results(units, stamp, git)
+    rid, bundle, path = c.reserve_record(git, "-first-emission-restated" if archive_only else "-first-emission")
+    c.publish_record(bundle, path, text, {**metadata(stamp), "record_id": rid, "git": git, **data})
     return 0
+
+
+def check_original(path: Path) -> None:
+    """Verify the immutable two-launch record separately. Its original plan and renderer live at ad7b18b."""
+    if c.file_sha256(path) != CARRIED_SHA256 or c.file_sha256(path.with_suffix(".md")) != CARRIED_MD_SHA256:
+        raise ValueError("the original first-emission record changed")
+    record = carried_record()
+    for uid, u in record["units"].items():
+        if issue := c.archived_execution_issue(uid, u, record["stamp_sha256"], OUTPUTS):
+            raise ValueError(f"{uid}: {issue}")
+        if runner.parse_measurements(u["execution"]["outputs"][batch.SCALARS]) != u["measurements"]:
+            raise ValueError(f"{uid}: original scalars differ")
+    print(f"{path}: original two-launch archive, report digests and receipts checked")
 
 
 def recheck(path: Path) -> None:
     """Run at the recording revision, with the pinned PDK configuration but no host PDK."""
     record = c.read_json(path)
+    if "first_launch" in record:
+        check_original(path)
+        return
     stamp, expected = plan(c.pinned_pdk())
-    units, commit = record["units"], record["git"]["commit"]
+    commit = record["git"]["commit"]
     if (not re.fullmatch(r"[0-9a-f]{40}", commit) or not report.RECORD_ID_RE.fullmatch(record["record_id"])
             or not record["record_id"].endswith("-" + commit[:7])):
         raise ValueError("archive ID does not match the recorded revision")
-    if units.keys() != expected.keys() or any(record.get(k) != v for k, v in metadata(stamp).items()):
+    if "corrects" in record:
+        units, data = restated(stamp, expected)
+    else:
+        units = record["units"]
+        check_units(units, expected, stamp)
+        data = {"units": units}
+    if record != {**metadata(stamp), "record_id": record["record_id"], "git": record["git"], **data}:
         raise ValueError("the recorded plan or PDK differs")
+    if results(units, stamp, record["git"]) != path.with_suffix(".md").read_text():
+        raise ValueError("archive does not reproduce the filed results")
+    print(f"{path}: plan, counted executions and report rechecked")
+
+
+def check_units(units: dict, expected: dict, stamp: str) -> None:
+    if units.keys() != expected.keys():
+        raise ValueError("the recorded units differ from plan")
     for uid, meta in expected.items():
         unit = units[uid]
         if any(unit.get(k) != v for k, v in meta.items()):
@@ -612,24 +734,25 @@ def recheck(path: Path) -> None:
         if "rejected" in unit:
             if not isinstance(unit["rejected"], str) or not unit["rejected"].strip() or unit.keys() - meta.keys() != {"rejected"}:
                 raise ValueError(f"{uid} has ambiguous status")
+        elif "carried_from" in unit:
+            if carried(uid, meta, stamp) != {k: v for k, v in unit.items() if k not in meta}:
+                raise ValueError(f"{uid} differs from its source execution")
         elif unit != {**meta, **reread(uid, unit, stamp)}:
             raise ValueError(f"{uid} does not re-read")
-    if results(units, stamp, record["git"], record["first_launch"]) != path.with_suffix(".md").read_text():
-        raise ValueError("archive does not reproduce the filed results")
-    print(f"{path}: plan, counted executions and report rechecked")
 
 
 if __name__ == "__main__":
     command, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
-    build = RESTART_BUILD if "--restarts" in args else BUILD
-    if command == "stage" and args in ([], ["--restarts"]):
-        stage(build)
-    elif command == "submit" and args in ([], ["--resume"], ["--restarts"], ["--restarts", "--resume"]):
-        sys.exit(submit(build, "--resume" in args))
+    if command == "stage" and not args:
+        stage()
+    elif command == "submit" and args in ([], ["--resume"]):
+        sys.exit(submit("--resume" in args))
     elif command == "local" and len(args) == 1:
         sys.exit(batch.run_local(BUILD / REQUEST, args[0], cwd=c.REPO, drop_pdk_match=True))
     elif command == "collect" and not args:
         sys.exit(collect())
+    elif command == "restate" and not args:
+        sys.exit(collect(archive_only=True))
     elif command == "recheck" and len(args) == 1:
         recheck(Path(args[0]))
     else:

@@ -258,17 +258,24 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   inputs. It bounds each bank sink from the selector drain and the shared
   TX pin in the same transient, without rerunning the fleet.
   `bias-gen/first_emission_check.py` measures the first emission at the loaded
-  MDI after a commit of the three trim codes (issue #155). Three commits (from
-  reset, a recommit that moves all three codes, and one skewed over 100 ns)
-  meet three first emissions (MLT-3, Manchester, a link pulse with the next
-  pulse of an FLP burst) at waits of 500 and 600 ns, 1,458 units over M81. The
-  driver's inputs request pulses while TX is disabled. The MDI and the
-  reference are read up to the enable ramp, and each lobe is sampled from its
-  own entering edge. It has `stage [--restarts]`, `submit [--restarts]
-  [--resume]`, `local <unit-id>`, `collect` and `recheck <record.json>`.
-  `--restarts` handles the two units whose DC start fails. It replaces the
-  earlier `bias-gen/commit_tx_check.py`, whose record stands for the 250 and
-  1000 ns waits.
+  MDI after a commit of the three trim codes (issue #155). The plan covers
+  reset, a recommit that moves all three codes and a commit skewed over
+  100 ns. Each drives scrambled IDLE, Manchester or the first two pulses of
+  an FLP burst at waits of 500 and 600 ns, for 1,458 units over M81. Input
+  requests stop 56–70 ns before enable. The MDI measurement continues to
+  the enable ramp. The first ±50 mV crossing must follow the first driven
+  edge and precede its half-step crossing. The amplitude probes use each
+  lobe's own entering edge.
+  `stage` writes the decks to `bias-gen/_build/first-emission-idle` and
+  requests only units without a matching archived execution. For the
+  corrected IDLE sequence (PCS reset seed `0x7ff`), that means 486 units.
+  The two recommit decks that needed a longer transient operating point
+  already include it. Run `submit [--resume]` on a batch host, then `collect`
+  once. `local <unit-id>` runs one requested debug point. `restate` checks the
+  original archive alone and leaves changed units pending. `recheck <record.json>`
+  rebuilds a corrected report, or verifies the digests and receipts of the
+  original two-launch record. To rebuild the original decks use `ad7b18b`.
+  The earlier `bias-gen/commit_tx_check.py` record covers 250 and 1000 ns.
   `bias-gen/rx_check.py` runs the loaded RX benches at the reset reference
   code 0 and at each process case's provisioned code over M81 (issue #155),
   with `stage [--ramps-only]`, `submit [--resume]`, `attach`, `collect [--note TEXT]`,
