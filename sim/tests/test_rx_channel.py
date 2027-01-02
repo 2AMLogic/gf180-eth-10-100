@@ -15,6 +15,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import json
+import re
 import math
 import sys
 from pathlib import Path
@@ -239,6 +240,18 @@ def require_tools():
     return found
 
 
+def test_the_terminal_bench_saves_every_device_current_it_reduces():
+    """Without a save by name before the transient, ngspice keeps only the last
+    point of a device current and its extrema are that point."""
+    doc = json.loads((SIM_DIR / "rx-fe-terminal" / "testbench" / "tb.json").read_text())
+    *before, transient = doc["analyses"]
+    assert transient.startswith("tran ")
+    saved = {name for line in before for name in line.split()[1:]}
+    reduced = {name for expr in doc["measure"].values() for name in re.findall(r"@[\w.]+\[\w+\]", expr)}
+    assert "all" in saved and len(reduced) == 8 and reduced <= saved
+    assert {name for name in reduced if f"length({name})" in doc["measure"].values()} == reduced
+
+
 @simulator
 @pytest.mark.parametrize(("mode10", "launch"), ((1, 2.80), (0, 1.05)))
 def test_the_terminal_bench_at_one_point_keeps_both_stages_inside_the_d10_limits(tmp_path, mode10, launch):
@@ -267,9 +280,12 @@ def test_the_terminal_bench_at_one_point_keeps_both_stages_inside_the_d10_limits
     outside = [name for name, spec in tb.checks.items()
                if ("max" in spec and m[name] > spec["max"]) or ("min" in spec and m[name] < spec["min"])]
     assert outside == [], outside
+    # Every reduced device current holds the whole run, not its last point.
+    assert m[gen.TIME_POINTS] > 1000 and {m[name] for name in gen.CURRENT_HISTORIES} == {m[gen.TIME_POINTS]}
     # The bleeds of issue #64 hold the cut-off output below the rail, so neither
     # equalizer drain rises above AVDD at all: the row 26 excursion is empty and
     # its junction currents are the reverse leakage of picoamperes.
     for tag in ("mep", "men"):
         assert m[f"over_{tag}_max_v"] < -0.02 and m[f"over_{tag}_ns"] == 0 and m[f"over_{tag}_stress_ns"] == 0, tag
+        assert m[f"ijbd_{tag}_min_a"] < m[f"ijbd_{tag}_max_a"] and m[f"ijbs_{tag}_min_a"] < m[f"ijbs_{tag}_max_a"], tag
         assert m[f"ijbd_{tag}_max_a"] <= 0 < 1e-9 and m[f"ijbs_{tag}_max_a"] <= 0 < 1e-9, tag

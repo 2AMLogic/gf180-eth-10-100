@@ -86,8 +86,11 @@ def db(x: str) -> str:
     return f"20*log10({x})"
 
 
-def level(bit: int) -> str:
-    """A boost gate's voltage: the rail for a set bit, ground for a clear one."""
+def level(bit: int | str) -> str:
+    """A boost gate's voltage: the point's AVDD for a set bit, ground for a
+    clear one. ``bit`` is 0 or 1, or the name of a bench parameter holding it."""
+    if isinstance(bit, str):
+        return f"{{vdd_val*{bit}}}"
     return "{vdd_val}" if bit else "0"
 
 
@@ -268,18 +271,19 @@ def instances() -> list[str]:
     its own tracking reference pair."""
     out = ["* Five instances of the front end share the pins and the bias: the four boost codes and one",
            "* negative control. Each instance's vrefp / vrefn is an IDEAL pair centred on that instance's",
-           f"* own equalizer output common mode at +/- {VTH} V.",
+           f"* own equalizer output common mode at +/- {VTH} V. A boost select set to 1 is driven to AVDD, one",
+           "* set to 0 to ground.",
            "* Instance x is the control: its reference pair is swapped, so sp fires while v(eqp) - v(eqn) is",
            f"* below +{THRESHOLD_MV} mV and sn while it is above -{THRESHOLD_MV} mV: each threshold sits on the wrong side of the",
            "* zero level, and a sequence comparison against it must fail."]
     for tag, b1, b0 in CODES:
-        out += [f"Vb1_{tag} b1_{tag} 0 {b1}", f"Vb0_{tag} b0_{tag} 0 {b0}",
+        out += [f"Vb1_{tag} b1_{tag} 0 {level(b1)}", f"Vb0_{tag} b0_{tag} 0 {level(b0)}",
                 f"Brefp_{tag} vrefp_{tag} 0 V='0.5*(v(eqp{tag})+v(eqn{tag}))+{VTH}'",
                 f"Brefn_{tag} vrefn_{tag} 0 V='0.5*(v(eqp{tag})+v(eqn{tag}))-{VTH}'",
                 f"Iib_{tag} avdd ibias_{tag} {I_BIAS}",
                 f"Xd{tag} rxp rxn avdd vss vrefp_{tag} vrefn_{tag} b0_{tag} b1_{tag} eqp{tag} eqn{tag} sp{tag} sn{tag} ibias_{tag} eth_rx_fe"]
     tag = SABOTAGE
-    out += [f"Vb1_{tag} b1_{tag} 0 {{sab_b1}}", f"Vb0_{tag} b0_{tag} 0 {{sab_b0}}",
+    out += [f"Vb1_{tag} b1_{tag} 0 {level('sab_b1')}", f"Vb0_{tag} b0_{tag} 0 {level('sab_b0')}",
             f"Brefp_{tag} vrefp_{tag} 0 V='0.5*(v(eqp{tag})+v(eqn{tag}))-{VTH}'",
             f"Brefn_{tag} vrefn_{tag} 0 V='0.5*(v(eqp{tag})+v(eqn{tag}))+{VTH}'",
             f"Iib_{tag} avdd ibias_{tag} {I_BIAS}",
@@ -414,7 +418,7 @@ def replay_fragment(diff: list[tuple[float, float]], amplitude: float, tstart: f
         f"* {name} -- the channel-and-magnetics pin waveform replayed into the receive front end (issue #55)",
         "* Netlist FRAGMENT: the harness supplies models, corners, .temp, the .control block and .end.",
         "* Harness parameters: vdd_val, vdd_nom, temp_c. Bench parameters: len_m (metres, 0 = none),",
-        "* amp (loaded launch peak, V), sab_b1 / sab_b0 (the control instance's boost code).",
+        "* amp (loaded launch peak, V), sab_b1 / sab_b0 (the control instance's boost code, as bits).",
         "* Schematic evidence (spec section 2.3): no extraction, no mismatch; scores no row; row 17 is not claimed.",
         "* Stage 2 of the transient benches: the line bench (rx_fe_line_*) drove the section 4.4 launch through",
         "* the channel and the DUT's RX transformer and termination once -- they are linear and do not depend",
@@ -470,6 +474,26 @@ def write_replay(directory: Path, diff: list[tuple[float, float]], len_m: float,
                "The magnetics and termination are at their nominal section 4.1 / 4.3 values; no tolerance sweep."])
 
 
+def device_current(tag: str, quantity: str) -> str:
+    """ngspice's name for a current of a device of the terminal bench's DUT."""
+    return f"@m.xd00.xm{tag[1:]}.m0[{quantity}]"
+
+
+#: The device currents the terminal bench reduces over the run: the channel
+#: current of every measured device and the two body diodes of the equalizer
+#: pair, each under the measurement that counts its points. ngspice keeps a
+#: device current's history only when it is saved by name before the analysis;
+#: otherwise the vector holds the last point alone and its "extrema" are that
+#: point. The counts must equal ``TIME_POINTS`` (the campaign refuses a unit
+#: where they do not).
+TIME_POINTS = "points_time"
+CURRENT_HISTORIES = {
+    f"points_{quantity}_{tag}": device_current(tag, quantity)
+    for quantity, tags in (("id", ("mfp", "mfn", "mep", "men")), ("ibd", ("mep", "men")), ("ibs", ("mep", "men")))
+    for tag in tags
+}
+
+
 def terminal_measurements() -> tuple[dict[str, str], dict]:
     """Signed terminal extrema of the pin-facing followers (MFP / MFN, 6 V
     devices) and of the equalizer pair (MEP / MEN, 3.3 V devices), and the
@@ -499,9 +523,10 @@ def terminal_measurements() -> tuple[dict[str, str], dict]:
                 checks[f"{term}_{tag}_min"] = {"min": -limit, "description": f"{term.upper()} min of {what}: {rule}"}
     measure.update(PIN_EXTREMA)
     measure.update(MDI_EXTREMA)
-    measure.update({"i_mfp_max": "vecmax(abs(@m.xd00.xmfp.m0[id]))", "i_mfn_max": "vecmax(abs(@m.xd00.xmfn.m0[id]))",
-                    "i_mep_max": "vecmax(abs(@m.xd00.xmep.m0[id]))", "i_men_max": "vecmax(abs(@m.xd00.xmen.m0[id]))"})
+    measure.update({f"i_{tag}_max": f"vecmax(abs({device_current(tag, 'id')}))" for tag in devices})
     measure.update(excursions(("mep", "eqp"), ("men", "eqn")))
+    measure[TIME_POINTS] = "length(time)"
+    measure.update({name: f"length({vector})" for name, vector in CURRENT_HISTORIES.items()})
     return measure, checks
 
 
@@ -521,13 +546,13 @@ def excursions(*devices: tuple[str, str]) -> dict[str, str]:
     condition holds."""
     measure: dict[str, str] = {}
     for tag, drain in devices:
-        m = f"@m.xd00.xm{tag[1:]}.m0"
+        ibd, ibs = device_current(tag, "ibd"), device_current(tag, "ibs")
         measure.update({
             f"over_{tag}_max_v": f"vecmax(v({drain})-v(avdd))",
             f"over_{tag}_ns": f"vecmax(integ(v({drain}) > v(avdd)))*1e9",
             f"over_{tag}_stress_ns": f"vecmax(integ(v({drain})-v(avdd) > {EXCURSION_FLOOR_V:g}))*1e9",
-            f"ijbd_{tag}_min_a": f"vecmin({m}[ibd])", f"ijbd_{tag}_max_a": f"vecmax({m}[ibd])",
-            f"ijbs_{tag}_min_a": f"vecmin({m}[ibs])", f"ijbs_{tag}_max_a": f"vecmax({m}[ibs])",
+            f"ijbd_{tag}_min_a": f"vecmin({ibd})", f"ijbd_{tag}_max_a": f"vecmax({ibd})",
+            f"ijbs_{tag}_min_a": f"vecmin({ibs})", f"ijbs_{tag}_max_a": f"vecmax({ibs})",
         })
     return measure
 
@@ -545,7 +570,7 @@ def terminal_fragment() -> tuple[list[str], list[str], dict[str, str], dict, dic
         "* pin-facing followers and the equalizer pair (issue #55; DR-0001 D9 and D10)",
         "* Netlist FRAGMENT: the harness supplies models, corners, .temp, the .control block and .end.",
         "* Harness parameters: vdd_val, vdd_nom, temp_c. Bench parameters: mode10 (0: 100BASE-TX, 1: 10BASE-TX),",
-        "* code_b1 / code_b0 (the instance's boost code).",
+        "* code_b1 / code_b0 (the instance's boost code, as bits: 1 drives the select to AVDD, 0 to ground).",
         "* Schematic evidence (spec section 2.3): no extraction, no mismatch; scores no row; row 26 is not claimed.",
         "* IDEAL elements: 50 uA into each instance's ibias port (standing for the bias generator, which",
         "* these benches leave out; the DUT's tails mirror it) and the threshold",
@@ -567,14 +592,15 @@ def terminal_fragment() -> tuple[list[str], list[str], dict[str, str], dict, dic
               "Xsrc mdi 0 in 0 eth_mdi_thevenin",
               "Xrx rxp rxn avdd mdi 0 eth_xfmr_ct",
               "Xterm rxp rxn avdd eth_ct_termination",
-              "Vb1 b1 0 {code_b1}",
-              "Vb0 b0 0 {code_b0}",
+              f"Vb1 b1 0 {level('code_b1')}",
+              f"Vb0 b0 0 {level('code_b0')}",
               f"Brefp vrefp 0 V='0.5*(v(eqp)+v(eqn))+{VTH}'",
               f"Brefn vrefn 0 V='0.5*(v(eqp)+v(eqn))-{VTH}'",
               f"Iib_00 avdd ibias_00 {I_BIAS}",
               "Xd00 rxp rxn avdd vss vrefp vrefn b0 b1 eqp eqn sp sn ibias_00 eth_rx_fe"]
     measure, checks = terminal_measurements()
-    return lines, [f"tran 0.5n {tstop:g}n"], measure, checks, {"mode10": "0", "code_b1": "1", "code_b0": "1"}
+    save = " ".join(["save all", *CURRENT_HISTORIES.values()])
+    return lines, [save, f"tran 0.5n {tstop:g}n"], measure, checks, {"mode10": "0", "code_b1": "1", "code_b0": "1"}
 
 
 def generate_all(directory: Path | None = None) -> list[Path]:

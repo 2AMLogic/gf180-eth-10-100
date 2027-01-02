@@ -119,6 +119,8 @@ ATTACH_MISMATCH = "attach_request_mismatch"
 RAN_DECKS = re.compile(r"ran decks (\[[^\]]*\]) but this request declares")
 #: Refusals the fleet makes before it admits anything, after the capacity wait.
 CAPACITY_REFUSALS = ("batch_no_capacity", "batch_concurrency_cap")
+#: klt's code for a launch it gave up confirming: not a refusal, since the job may still start.
+LAUNCH_UNKNOWN = "batch_launch_unknown"
 #: What the record says of a launch whose passed units all left trees of
 #: another staging (``collect`` grades none of them); ``launch`` keeps the
 #: summary of the launch itself.
@@ -269,20 +271,29 @@ def parse_line_waveform(uid: str, tree: Path, data: bytes) -> list[tuple[float, 
 
 def line_waveform(uid: str, expected_digest: str | None = None) -> LineWaveform | None:
     """Select a line stimulus and its identity from the same verified bytes."""
-    fleet, reports, _ = load_fleet("line")
+    fleet, _, attempt = load_fleet("line")
+    history = launch_history("line", (fleet, attempt)) if fleet else earlier_reports("line")
+    listed = next((u for launch in history for u in launch.report.get("units", []) if u["id"] == uid), None)
     for tree in unit_trees(uid, "line"):
-        if fleet == UNREADABLE and tree.parent == OUT / "line":
+        local = tree.parent.name == f"local-{uid}"
+        if fleet == UNREADABLE and not local:
             continue
         receipt = staged_receipt(uid, tree)
         if not receipt or batch.unit_verdict(receipt.get("result"))[0] != "ok":
             continue
         # The receipt can supply an input waveform independently of a launch
-        # summary. Honor completion flags in a matching report when present.
-        run = reported_unit(uid, tree, receipt, reports)
-        if run is not None and batch.unit_verdict(run)[0] != "ok":
+        # summary. A launch that lists the unit holds it to the same checks
+        # as a graded one, those of the launch that ran it included.
+        unit = reported_unit(uid, tree, receipt, {uid: listed})
+        if unit is not None and batch.unit_verdict(unit)[0] != "ok":
             continue
+        rows = [unit]
         try:
-            verified_stdout(tree, receipt, run)
+            if not local and unit is None:
+                check_worker_pdk(receipt, launch_pin("line", attempt))
+            elif not local:
+                rows += check_execution(receipt, execution(history, uid, receipt))
+            verified_stdout(tree, receipt, *rows)
             data = verified_output(tree, receipt, "pin.txt")
             digest = receipt["output_sha256"]["pin.txt"]
             if expected_digest is None or expected_digest == digest:
@@ -302,7 +313,7 @@ def stage() -> dict[str, Path]:
     is staged once they are in (`stage` again after `submit line`); those
     waveforms are read from the line benches' trees once the line decks are
     staged, since a tree counts only when it ran the deck staged for it."""
-    pdk = pdk_mod.find_pdk(SIM)
+    pdk = batch.pin_pdk_sources(pdk_mod.find_pdk(SIM))
     if pdk.variant != PDK_REL:
         raise SystemExit(f"the PDK found is {pdk.variant}, not {PDK_REL} as the request names")
     # A group omitted by this staging keeps no submit-ready request.
@@ -378,10 +389,10 @@ def stage() -> dict[str, Path]:
     for group, entries in decks.items():
         if not entries:
             continue
-        options = {"timeout_s": TIMEOUTS[group], "threads_per_worker": 1}
+        options = {"timeout_s": TIMEOUTS[group], "threads_per_worker": 1, "require_pdk_match": True}
         if group in POOL:
             options["max_workers"] = POOL[group]
-        request = {"backend": "batch", "models": {"pdk": PDK_REL}, "decks": entries, "options": options,
+        request = {"backend": "batch", "models": batch.request_models(pdk), "decks": entries, "options": options,
                    "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
         requests[group] = BUILD / f"{group}.request.json"
         requests[group].write_text(json.dumps(request, indent=1) + "\n")
@@ -429,7 +440,7 @@ def submit(group: str, resume: bool = False) -> int:
     request_path = BUILD / f"{group}.request.json"
     check_request(request_path)
     rotate(group)
-    launch = {"resume": resume, "request_sha256": request_identity(request_path)}
+    launch = {"resume": resume, "request_sha256": request_identity(request_path), "pdk_stamp": pinned_pdk(group)}
     (BUILD / f"{group}-launch.json").write_text(json.dumps(launch) + "\n")
     transcript = BUILD / f"{group}-transcript.log"
     code, _ = batch.run_fleet(
@@ -445,7 +456,7 @@ def submit(group: str, resume: bool = False) -> int:
 
 def run_local(uid: str) -> int:
     """One debug point locally (allowed: a single unit, never a grid)."""
-    return batch.run_grouped_local(BUILD, uid, cwd=REPO)
+    return batch.run_grouped_local(BUILD, uid, cwd=REPO, drop_pdk_match=True)
 
 
 # ---------------------------------------------------------------------------
@@ -484,7 +495,8 @@ def ran_decks(message: str) -> list[str] | None:
 def attach_job(group: str, job_id: str, request: Path) -> tuple[dict | None, int, dict]:
     """Collect one job's unit trees into the group's with ``klt sim --attach``
     (nothing staged, uploaded or launched): its deck report or None, klt's
-    exit, and the error envelope klt printed, or {}."""
+    exit, and klt's error envelope, or {}. klt may write that envelope to the
+    report path, alone or as well; it is no deck report."""
     report = ATTACH / f"{group}-{job_id}-report.json"
     report.unlink(missing_ok=True)
     done = subprocess.run([batch.KLT, "sim", str(request), "--backend", "batch", "--attach", job_id, "--format", "json",
@@ -492,16 +504,10 @@ def attach_job(group: str, job_id: str, request: Path) -> tuple[dict | None, int
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=REPO, check=False)
     (ATTACH / f"{group}-{job_id}-stdout.json").write_text(done.stdout or "")
     (ATTACH / f"{group}-{job_id}.log").write_text(done.stderr or "")
-    error = {}
-    for text in (done.stdout, done.stderr):
-        try:
-            envelope = json.loads(text[text.find("{"):text.rfind("}") + 1])
-        except ValueError:
-            continue
-        if isinstance(envelope, dict) and isinstance(envelope.get("error"), dict):
-            error = envelope["error"]
-            break
-    return read_report(report), done.returncode, error
+    found = read_report(report)
+    error = batch.error_envelope(report.read_text(errors="replace") if report.exists() else "", "")
+    return (found if found and isinstance(found.get("units"), list) else None, done.returncode,
+            error or batch.error_envelope(done.stdout or "", done.stderr or ""))
 
 
 def jobs_of(report: dict) -> list[tuple[dict, list[dict]]]:
@@ -520,11 +526,12 @@ def merge_jobs(results: list[tuple[dict, list[dict]]], order: list[str]) -> dict
     """One deck report from the jobs an attach collected. The units stand in
     request order, and a unit two jobs list is the later job's, whose tree
     is the one on disk; the counts are taken over those units, and every job
-    keeps its own shard entry with the units it ran."""
+    keeps its own shard entry with the units it ran. Each unit names the job
+    its entry came from, which a later merge keeps."""
     units: dict[str, dict] = {}
     shards: dict[str, dict] = {}
     for remote, job_units in results:
-        units.update({u["id"]: u for u in job_units})
+        units.update({u["id"]: {"job_id": remote.get("job_id"), **u} for u in job_units})
         shards.setdefault(remote.get("job_id"), {}).update({**remote, "unit_ids": [u["id"] for u in job_units]})
     listed = sorted(units, key=lambda uid: order.index(uid) if uid in order else len(order))
     counts = {s: sum(units[uid]["status"] == s for uid in listed) for s in ("pass", "error", "timeout")}
@@ -592,7 +599,7 @@ def attach(group: str, job_ids: list[str]) -> int:
     attached = merge_jobs(results, [d["id"] for d in request["decks"]])
     (BUILD / f"{group}-report.json").write_text(json.dumps(attached, indent=1) + "\n")
     (BUILD / f"{group}-transcript.log").write_text("\n".join(transcript) + "\n")
-    (BUILD / f"{group}-launch.json").write_text(json.dumps({"resume": False, "request_sha256": identity,
+    (BUILD / f"{group}-launch.json").write_text(json.dumps({"resume": False, "request_sha256": identity, "pdk_stamp": pinned_pdk(group),
                                                             "attach": attached["environment"]["remote"]["attached"]}) + "\n")
     print(f"{group}: {len(results)} job(s) in the report {BUILD / (group + '-report.json')}", flush=True)
     return worst
@@ -624,39 +631,28 @@ fleet_summary = batch.fleet_summary
 
 
 def refusal(*paths: Path) -> dict | None:
-    """The error envelope of a fleet launch that was refused (``klt sim`` exits
-    1 without a report), with the number of launch attempts, read from that
-    launch's stdout file and transcript."""
-    text = ""
-    transcript = paths[-1]
-    for path in paths:
-        if path.exists():
-            text = path.read_text(errors="replace")
-            start = text.find("{")
-            if start < 0:
-                continue
-            try:
-                envelope = json.loads(text[start:text.rfind("}") + 1])
-            except ValueError:
-                continue
-            error = envelope.get("error")
-            if isinstance(error, dict):
-                break
-    else:
-        log = transcript.read_text(errors="replace") if transcript.exists() else ""
+    """The error envelope of a fleet launch that left no units (``klt sim``
+    exits 1), with the number of launch attempts, read from that launch's
+    report path, stdout file and transcript (last). An outcome klt calls
+    unknown outranks any other, and only a launch without an envelope is
+    judged on how its transcript ends."""
+    texts = [path.read_text(errors="replace") if path.exists() else "" for path in paths]
+    log = texts[-1]
+    errors = [error for text in texts if (error := batch.error_envelope(text, ""))]
+    error = next((e for e in errors if e.get("code") == LAUNCH_UNKNOWN), errors[0] if errors else None)
+    if error is None:
         message = interrupted_outcome(log)
         if message is None:
             return None
-        return {"status": "refused", "code": None, "limit": None, "message": message,
-                "launch_attempts": log.count("waiting for capacity"), "capacity_wait_s": batch.CAPACITY_WAIT_S}
-    attempts = transcript.read_text(errors="replace").count("waiting for capacity") if transcript.exists() else 0
+        error = {"message": message}
     return {"status": "refused", "code": error.get("code"), "limit": error.get("limit"), "message": error.get("message"),
-            "launch_attempts": attempts, "capacity_wait_s": batch.CAPACITY_WAIT_S}
+            "launch_attempts": log.count("waiting for capacity"), "capacity_wait_s": batch.CAPACITY_WAIT_S,
+            **({"admitted": True} if ADMISSION.search(log) else {})}
 
 
 def interrupted_outcome(log: str) -> str | None:
     """A reported launch is conclusive. Otherwise use the last launch or wait event."""
-    if ADMISSION.search(log):
+    if ADMISSION.search(log) or LAUNCH_UNKNOWN in log:
         return UNKNOWN_OUTCOME
     for line in reversed(log.splitlines()):
         if "waiting for capacity" in line:
@@ -703,8 +699,8 @@ def attached_jobs(group: str, attempt: int | None = None) -> list[str]:
 
 
 def launch_refusal(group: str, attempt: int | None = None) -> dict | None:
-    outcome = refusal(launch_file(group, "stdout", attempt), launch_file(group, "transcript", attempt, ".log"))
-    if outcome is None and launch_file(group, "launch", attempt).exists() and not launch_file(group, "report", attempt).exists():
+    outcome = refusal(launch_file(group, "report", attempt), launch_file(group, "stdout", attempt), launch_file(group, "transcript", attempt, ".log"))
+    if outcome is None and launch_file(group, "launch", attempt).exists() and not has_report(launch_file(group, "report", attempt)):
         return {"status": "refused", "code": None, "limit": None, "message": UNRECORDED,
                 "launch_attempts": 0, "capacity_wait_s": batch.CAPACITY_WAIT_S}
     return outcome
@@ -719,6 +715,13 @@ def read_report(path: Path) -> dict | None:
     except (OSError, ValueError, TypeError):
         return None
     return fleet
+
+
+def has_report(path: Path) -> bool:
+    """Whether a launch left a report. ``klt`` may write its refusal to the
+    report path too: that error envelope is the refusal, not a report."""
+    fleet = read_report(path)
+    return path.exists() and not (fleet is not None and "units" not in fleet and isinstance(fleet.get("error"), dict))
 
 
 def capacity_refused_resume(group: str, request: str, attempt: int | None = None) -> bool:
@@ -741,13 +744,13 @@ def load_fleet(group: str) -> tuple[dict, dict, int | None]:
     inherits nothing. A status is worth grading only with the tree that earned
     it: :func:`select_tree` admits only a tree that ran the decks staged now."""
     path, attempt = BUILD / f"{group}-report.json", None
-    if not path.exists():
+    if not has_report(path):
         request = launch_identity(group).get("request_sha256")
         if request is None or not capacity_refused_resume(group, request):
             return {}, {}, None
         for k in reversed(attempts(group)):
             report_k = launch_file(group, "report", k)
-            if report_k.exists():
+            if has_report(report_k):
                 recorded = launch_identity(group, k).get("request_sha256")
                 # A damaged report that may be of this request is still the
                 # predecessor: its unreadable outcome carries forward.
@@ -773,7 +776,7 @@ def earlier_launches(group: str, upto: int | None = None) -> list[dict | None]:
         if upto is not None and k >= upto:
             break
         report = launch_file(group, "report", k)
-        if report.exists():
+        if has_report(report):
             fleet = read_report(report)
             out.append(UNREADABLE if fleet is None else fleet_summary(fleet))
         else:
@@ -803,6 +806,13 @@ def fleet_line(s: dict | None) -> str:
     if s.get("status") == "refused" and not s.get("code"):
         return (f"LAUNCH FAILED -- {s.get('message')}: no report came back; nothing from this launch is graded and "
                 "its points are pending, not passed.")
+    if s.get("status") == "refused" and s.get("code") == LAUNCH_UNKNOWN:
+        job = re.search(r"klt-sim-[0-9a-f]+", s.get("message") or "")
+        return (f"OUTCOME UNKNOWN -- `{LAUNCH_UNKNOWN}`: the fleet did not confirm the launch in time and it may have started"
+                + (f" as job {job[0]}" if job else "") + "; no report came back and nothing from this launch is graded.")
+    if s.get("status") == "refused" and (s["code"] not in CAPACITY_REFUSALS or s.get("admitted")):
+        return (f"LAUNCH FAILED -- `{s['code']}`: {s.get('message')}: no deck report came back, and this error does not say that nothing ran; "
+                "nothing from this launch is graded and its points are pending, not passed.")
     if s.get("status") == "refused":
         tail = (s.get("message") or "").partition("(capacity wait budget")[2]
         message = "capacity wait budget" + (tail[:-1] if tail.endswith(")") else tail)
@@ -824,16 +834,31 @@ def unit_trees(uid: str, group: str) -> list[Path]:
     return [*shipped, BUILD / f"local-{uid}" / uid]
 
 
-def read_receipt(tree: Path) -> dict:
+class Receipt(dict):
+    """klt's ``unit.json``, with the SHA-256 of the bytes it was parsed from,
+    for a replay the line stimulus its staging names, and the fleet job that
+    ran it with the PDK stamp it was held to, once :func:`select_tree` has
+    established them. Selection reads the file once; what the record says of
+    the run comes from this object."""
+    sha256: str | None = None
+    line: dict | None = None
+    job_id: str | None = None
+    pin: str | None = None
+
+
+def read_receipt(tree: Path) -> Receipt:
     """klt's ``unit.json`` in a tree; empty when absent or unreadable."""
     try:
-        record = json.loads((tree / "unit.json").read_text())
+        data = (tree / "unit.json").read_bytes()
+        record = json.loads(data)
     except (OSError, ValueError):
-        return {}
-    return record if isinstance(record, dict) else {}
+        return Receipt()
+    receipt = Receipt(record if isinstance(record, dict) else {})
+    receipt.sha256 = hashlib.sha256(data).hexdigest()
+    return receipt
 
 
-def staged_receipt(uid: str, tree: Path, dut_sha256: str | None = None) -> dict:
+def staged_receipt(uid: str, tree: Path, dut_sha256: str | None = None) -> Receipt:
     """Return the receipt if its unit, deck and inputs match this staging and
     checkout. DUT-dependent candidates must also name the pinned DUT digest."""
     record, name = read_receipt(tree), f"{uid}.spice"
@@ -842,31 +867,32 @@ def staged_receipt(uid: str, tree: Path, dut_sha256: str | None = None) -> dict:
         key, result = record["key"], record["result"]
         includes = dict(key["includes"])
         if result["id"] != uid or key["deck"] != name or key["deck_sha256"] != sha256_file(deck):
-            return {}
+            return Receipt()
         sources = json.loads((STAGE / SOURCES).read_text())
         inputs = json.loads((STAGE / INPUTS).read_text())[uid]
         if any(os.path.isabs(f) for f in (*sources.values(), *inputs["files"])):
-            return {}
+            return Receipt()
         if dut_sha256 is not None:
             dut_name = Path(DUT).name
             if sources.get(dut_name) != DUT or includes.get(dut_name) != dut_sha256:
-                return {}
+                return Receipt()
         if any(sha256_file(REPO / f) != digest for f, digest in inputs["files"].items()):
-            return {}
+            return Receipt()
         line = inputs.get("line")
         if line:
             if uid.startswith("line") or not isinstance(line["pin_sha256"], str):
-                return {}
+                return Receipt()
             if line_waveform(line["unit"], line["pin_sha256"]) is None:
-                return {}
+                return Receipt()
         targets = (t.strip("\"'") for t in batch._SPICE_INCLUDE.findall(deck.read_text()))
         if not {t for t in targets if not t.startswith(("$", "/"))} <= set(includes):
-            return {}
+            return Receipt()
         if any(sha256_file(STAGE / n) != digest or sha256_file(REPO / sources[n]) != digest for n, digest in includes.items()):
-            return {}
+            return Receipt()
+        record.line = line
         return record
     except (OSError, ValueError, KeyError, TypeError):
-        return {}
+        return Receipt()
 
 
 def verified_output(tree: Path, receipt: dict, name: str) -> bytes:
@@ -878,14 +904,14 @@ def verified_output(tree: Path, receipt: dict, name: str) -> bytes:
     return data
 
 
-def verified_stdout(tree: Path, receipt: dict, unit: dict | None) -> bytes:
+def verified_stdout(tree: Path, receipt: dict, *units: dict | None) -> bytes:
     """Read the streams once and check those bytes against every digest klt
-    recorded for them, in the receipt and in the launch's report. Records from
+    recorded for them, in the receipt and in the launches' reports. Records from
     before klt wrote stream digests carry none. Returns stdout, the bytes the
     measurements are read from."""
     streams = {}
     for stream in ("stdout", "stderr"):
-        recorded = {d for record in (receipt.get("result"), unit) if (d := (record or {}).get(f"{stream}_sha256")) is not None}
+        recorded = {d for record in (receipt.get("result"), *units) if (d := (record or {}).get(f"{stream}_sha256")) is not None}
         path = tree / f"{stream}.bin"
         streams[stream] = path.read_bytes() if recorded or stream == "stdout" else b""
         if recorded - {hashlib.sha256(streams[stream]).hexdigest()}:
@@ -924,6 +950,16 @@ def check_stop_time(uid: str, t_end: float) -> None:
         raise Ungradable(f"transient stopped at {t_end * 1e9:g} ns of the requested {float(match[1]):g} ns")
 
 
+def check_histories(m: dict[str, float]) -> None:
+    """Require every reduced device current to hold one value per time point.
+    A current ngspice was not told to save keeps its last value only, and
+    its extrema then read as that one point."""
+    points = m.get(gen.TIME_POINTS)
+    short = [f"{gen.CURRENT_HISTORIES[name]}: {fmt(m.get(name))}" for name in gen.CURRENT_HISTORIES if m.get(name) != points]
+    if points is None or short:
+        raise Ungradable(f"device current histories do not cover the {fmt(points, 9)} time points ({'; '.join(short[:3])})")
+
+
 def grade_tree(uid: str, meta: dict, tree: Path, measurements: dict[str, float],
                outputs: dict[str, bytes], checks: dict) -> dict:
     """What a unit's entry takes from a complete tree. Raises
@@ -942,6 +978,7 @@ def grade_tree(uid: str, meta: dict, tree: Path, measurements: dict[str, float],
             if END_TIME not in measurements:
                 raise Ungradable("no evidence that the transient reached its stop time")
             check_stop_time(uid, measurements[END_TIME])
+            check_histories(measurements)
             result["terminal"] = term_row(measurements, checks)
         elif meta["group"] == "line":
             parse_line_waveform(uid, tree, outputs["pin.txt"])
@@ -955,41 +992,186 @@ def grade_tree(uid: str, meta: dict, tree: Path, measurements: dict[str, float],
 
 
 def select_tree(uid: str, meta: dict, reports: dict[str, dict], checks: dict,
-                dut_sha256: str | None) -> tuple[Path | None, dict | None, dict]:
-    """Return the first gradable candidate with its own report and measurements.
-    If all fail, prefer the diagnostic from a completed run, then a reported run."""
+                dut_sha256: str | None, histories: dict[str, list[Launch]] | None = None) -> tuple[Path | None, dict | None, dict]:
+    """Return the first gradable candidate with its own report and evidence:
+    the measurements, the grades and the ``receipt`` they were verified against.
+    If all fail, prefer the diagnostic from a completed run, then a reported run.
+    The evidence's ``candidates`` says of every tree with a stream, by the name
+    of its launch's directory, whether it ran the decks staged now.
+    ``histories`` holds each group's :func:`launch_history` (default: read here)."""
     failures = []
-    for tree in unit_trees(uid, meta["group"]):
-        if not (tree / "stdout.bin").exists():
-            continue
-        receipt = staged_receipt(uid, tree, dut_sha256)
+    trees = [(tree, staged_receipt(uid, tree, dut_sha256)) for tree in unit_trees(uid, meta["group"]) if (tree / "stdout.bin").exists()]
+    candidates = {tree.parent.name: bool(receipt) for tree, receipt in trees}
+    for tree, receipt in trees:
         if not receipt:
             continue
+        group = tree.parent.name
+        local = group == f"local-{uid}"
+        run = None if local else execution(launch_history(group) if histories is None else histories.get(group, []), uid, receipt)
+        if run is not None:
+            receipt.job_id, receipt.pin = run.job_id, run.pin_for(receipt)
         unit = reported_unit(uid, tree, receipt, reports.get(tree.parent.name, {}))
         status, reason = batch.unit_verdict(unit)
         if status == "ok":
             status, reason = batch.unit_verdict(receipt.get("result"))
         measurements = {}
         try:
-            stdout = verified_stdout(tree, receipt, unit)
+            stdout = verified_stdout(tree, receipt, unit, *(row for row, _ in (run.rows if run else ())))
             measurements = runner.parse_measurements(stdout.decode("utf-8", errors="replace"))
             if status == "ok":
+                if not local:
+                    check_execution(receipt, run)
                 outputs = {name: verified_output(tree, receipt, name) for name in meta["outputs"]}
                 evidence = grade_tree(uid, meta, tree, measurements, outputs, checks)
-                return tree, unit, evidence
+                return tree, unit, {**evidence, "receipt": receipt, "candidates": candidates}
         except (Ungradable, OSError) as exc:
             reason = str(exc)
         priority = (status == "ok", unit is not None)
-        failures.append((priority, tree, unit, {"ungraded": reason, "measurements": measurements}))
+        failures.append((priority, tree, unit, {"ungraded": reason, "measurements": measurements, "receipt": receipt, "candidates": candidates}))
     if not failures:
-        return None, None, {}
+        return None, None, {"candidates": candidates}
     _, tree, unit, evidence = max(failures, key=lambda failure: failure[0])
     return tree, unit, evidence
 
 
-def stale_tree(uid: str, group: str, dut_sha256: str | None = None) -> bool:
-    """Whether a tree on disk with a stream ran another staging of its deck."""
-    return any((d / "stdout.bin").exists() and not staged_receipt(uid, d, dut_sha256) for d in unit_trees(uid, group))
+class Launch(NamedTuple):
+    """A fleet launch's report and the PDK stamp it pinned its workers to."""
+    report: dict
+    pin: str | None
+
+
+class Execution(NamedTuple):
+    """The run behind a receipt: its fleet job, and what every launch that
+    answers for it reported and pinned, newest first. The last ran the unit;
+    those before it kept its tree without running it."""
+    job_id: str
+    rows: list[tuple[dict, str | None]]
+
+    def pin_for(self, receipt: dict) -> str | None:
+        """The stamp to hold the worker to: the first it does not match, else
+        that of the launch that ran it."""
+        ran = (receipt.get("worker_pdk") or {}).get("stamp_sha256")
+        return next((pin for _, pin in self.rows if pin != ran), self.rows[-1][1])
+
+
+def earlier_reports(group: str, before: int | None = None) -> list[Launch]:
+    """The reported launches of a group before attempt ``before`` (default: all
+    the earlier ones), newest first. A damaged report ends the list: what ran
+    before it may have been run again by that launch."""
+    found = []
+    for k in reversed(attempts(group)):
+        path = launch_file(group, "report", k)
+        if (before is not None and k >= before) or not has_report(path):
+            continue
+        earlier = read_report(path)
+        if earlier is None:
+            break
+        found.append(Launch(earlier, launch_pin(group, k)))
+    return found
+
+
+def launch_history(group: str, graded: tuple[dict, int | None] | None = None) -> list[Launch]:
+    """The launch a group's units are graded under (``graded``: its report and
+    attempt, default :func:`load_fleet`'s), then those before it, newest first;
+    empty when that launch left no readable report."""
+    if graded is None:
+        fleet, _, attempt = load_fleet(group)
+    else:
+        fleet, attempt = graded
+    if not fleet or fleet == UNREADABLE:
+        return []
+    return [Launch(fleet, launch_pin(group, attempt)), *earlier_reports(group, attempt)]
+
+
+def execution(history: list[Launch], uid: str, receipt: dict) -> Execution | None:
+    """The run of the unit whose ``receipt`` is on disk: that of the newest
+    launch in ``history`` that ran it. A resume lists the units it kept without
+    running them, so those belong to an earlier launch. None when no single job
+    that lists the unit is named, or the launch reported another run than the
+    receipt's."""
+    rows: list[tuple[dict, str | None]] = []
+    for fleet, pin in history:
+        environment = fleet.get("environment") or {}
+        remote = environment.get("remote") or {}
+        shards = remote.get("shards") or []
+        unit = next((u for u in fleet.get("units", []) if u["id"] == uid), None)
+        if unit is None:
+            continue
+        rows.append((unit, pin))
+        ran = [sh.get("job_id") for sh in shards if uid in (sh.get("unit_ids") or [])]
+        kept = unit.get("resumed") is True or uid in ((environment.get("resume") or {}).get("resumed_ids") or [])
+        if kept and not ran:
+            continue
+        # klt adds fields to the report's entry but keeps the run's result.
+        if (unit.get("deck_sha256") not in (None, receipt["key"]["deck_sha256"])
+                or any(k in unit and unit[k] != v for k, v in receipt["result"].items() if k != "outputs")):
+            return None
+        jobs = ran if shards else [remote.get("job_id")]
+        job = unit["job_id"] if "job_id" in unit else jobs[0] if len(jobs) == 1 else None
+        return Execution(job, rows) if isinstance(job, str) and job.strip() and job in jobs else None
+    return None
+
+
+def check_execution(receipt: dict, run: Execution | None) -> list[dict]:
+    """Require the run behind a receipt to be known, and every launch that
+    answers for it to have reported it complete on the PDK that launch pinned:
+    a resume that kept the tree does not clear what the launch that ran it
+    said. Returns those launches' entries of the unit, whose stream digests
+    :func:`verified_stdout` checks."""
+    if run is None:
+        raise Ungradable("the fleet job that ran it cannot be established from the launch reports")
+    for row, pin in run.rows:
+        status, reason = batch.unit_verdict(row)
+        if status != "ok":
+            raise Ungradable(f"{reason}, as reported by {'the launch that ran it' if row is run.rows[-1][0] else 'a launch that kept it'}")
+        check_worker_pdk(receipt, pin)
+    return [row for row, _ in run.rows]
+
+
+def pinned_pdk(group: str) -> str | None:
+    """The PDK stamp the group's staged request pins the fleet workers to;
+    None unless the request names the campaign's PDK variant."""
+    try:
+        models = json.loads((BUILD / f"{group}.request.json").read_text())["models"]
+        return models["pdk_expect"]["stamp_sha256"] if models["pdk"] == PDK_REL else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def launch_pin(group: str, attempt: int | None = None) -> str | None:
+    """The PDK stamp a launch pinned its workers to: as ``submit`` or ``attach``
+    recorded it, else the staged request's when the launch recorded that it
+    submitted that request. A launch whose identity is lost has no pin."""
+    identity = launch_identity(group, attempt)
+    if "pdk_stamp" in identity:
+        return identity["pdk_stamp"]
+    request = BUILD / f"{group}.request.json"
+    if request.exists() and identity.get("request_sha256") == request_identity(request):
+        return pinned_pdk(group)
+    return None
+
+
+def check_worker_pdk(receipt: dict, pinned: str | None) -> None:
+    """Require a fleet unit to have run on the PDK its launch pinned. The
+    installed variants share one SOURCES stamp, so the variant counts too."""
+    worker = receipt.get("worker_pdk") or {}
+    ran = worker.get("stamp_sha256")
+    if worker.get("variant") != PDK_REL:
+        raise Ungradable(f"worker PDK variant {worker.get('variant') or 'not stated'} is not {PDK_REL}")
+    if not pinned or ran != pinned:
+        raise Ungradable(f"worker PDK stamp {ran or 'not stated'} is not the one the launch pinned ({pinned or 'none'})")
+
+
+def provenance(uid: str, tree: Path, receipt: Receipt, pinned: str | None) -> dict:
+    """What identifies the run behind a unit: its fleet job, klt's receipt and
+    the deck, inputs, outputs and worker PDK that receipt names, and for a
+    replay the line waveform its stimulus was written from. ``receipt`` is the
+    one the unit was selected on; the file is not read again."""
+    local = tree.parent.name == f"local-{uid}"
+    return {"job_id": receipt.job_id, "receipt_sha256": receipt.sha256,
+            "deck_sha256": receipt["key"]["deck_sha256"], "includes": receipt["key"]["includes"],
+            "output_sha256": receipt.get("output_sha256"), "worker_pdk": receipt.get("worker_pdk"),
+            "pinned_pdk_stamp": None if local else pinned, **({"stimulus": receipt.line} if receipt.line else {})}
 
 
 def ac_row(m: dict[str, float]) -> dict:
@@ -1007,6 +1189,19 @@ def search_ns(len_m: float) -> tuple[float, float]:
     return delay - 20.0, delay + 40.0
 
 
+def staged_control_code(uid: str) -> str:
+    """The boost code the staged deck gives its swapped-reference instance."""
+    bits = dict(re.findall(r"^\.param sab_(b[01])=([01])$", (STAGE / f"{uid}.spice").read_text(), re.MULTILINE))
+    return bits["b1"] + bits["b0"]
+
+
+def control_reference(transient: dict) -> tuple[str, int]:
+    """The control instance's boost code, and the errors of the instance that
+    has the same code and the right reference."""
+    code = transient["control"]["code"]
+    return code, transient["codes"][code]["sequence"]["errors"]
+
+
 def grade_transient(meta: dict, unit: Path, waveform: bytes) -> dict:
     names = [f"d{tag}" for tag in ("00", "01", "10", "11", "x")] + [f"vd{tag}" for tag in ("00", "01", "10", "11")]
     times, columns = eye.parse_wrdata(waveform.decode(), len(names), unit / "eye.txt")
@@ -1015,6 +1210,7 @@ def grade_transient(meta: dict, unit: Path, waveform: bytes) -> dict:
     levels = pat.scrambled_mlt3(pat.LAUNCHED_BITS)[pat.SCORED_BITS:]
     result = eye.grade_unit(times, dict(zip(names, columns)), levels, vdd, search_ns(meta["len_m"]),
                             t0_s=(pat.T0_NS + pat.SCORED_BITS * pat.UI_NS) * 1e-9)
+    result["control"]["code"] = staged_control_code(unit.name)
     result["window_ns"] = [times[0] * 1e9, times[-1] * 1e9]
     return result
 
@@ -1055,24 +1251,34 @@ def collect(note: str | None = None) -> int:
     results: dict[str, dict] = {}
     reports: dict[str, dict] = {}
     graded: dict[str, int | None] = {}
+    histories: dict[str, list[Launch]] = {}
+    current: dict[str, dict[str, bool]] = {}
+    pins: dict[str, str | None] = {}
     refused_since: dict[str, list[dict | None]] = {}
     # The grid's launches, then the one-job launch of the nominal replay decks.
     for group in (*EXPERIMENTS, NOMINAL):
         fleet, reports[group], graded[group] = load_fleet(group)
+        histories[group] = launch_history(group, (fleet, graded[group]))
+        pins[group] = launch_pin(group, graded[group])
         fleets[group] = UNREADABLE if fleet == UNREADABLE else fleet_summary(fleet) or launch_refusal(group)
         refused_since[group] = later_refusals(group, graded[group])
     for uid, meta in sorted(all_units.items()):
         group = meta["group"]
         expected_dut = None if group == "line" else dut_sha256
-        unit, run, evidence = select_tree(uid, meta, reports, checks, expected_dut)
+        unit, run, evidence = select_tree(uid, meta, reports, checks, expected_dut, histories)
+        candidates = evidence.pop("candidates")
+        for name, is_current in candidates.items():
+            current.setdefault(name, {})[uid] = is_current
         entry = {"group": group, "point": meta["point"], "len_m": meta.get("len_m"), "amp": meta.get("amp", 1.0),
                  "mode10": meta.get("mode10"), "full": bool(meta.get("full")), "status": "missing", "where": None, "measurements": {}}
         if unit is None:
-            if stale_tree(uid, group, expected_dut):
+            if candidates:
                 entry["tree"] = "another staging"
             results[uid] = entry
             continue
         entry["where"] = str(unit.relative_to(REPO))
+        receipt = evidence.pop("receipt")
+        entry["provenance"] = provenance(uid, unit, receipt, receipt.pin if receipt.job_id else pins.get(unit.parent.name))
         if unit.parent.name == f"local-{uid}":
             entry["status"] = f"local ({(run or {}).get('status', 'unknown')})"
         elif run is not None:
@@ -1082,10 +1288,10 @@ def collect(note: str | None = None) -> int:
         entry.update(evidence)
         results[uid] = entry
     # A launch may have passed on the fleet and still grade nothing here, when
-    # every tree it passed ran another staging of the decks.
+    # every tree it passed ran another staging of the decks, as selection saw them.
     for name, by_id in reports.items():
-        ran = [u for u, s in by_id.items() if s.get("status") == "pass" and (OUT / name / u / "stdout.bin").exists()]
-        if ran and not any(staged_receipt(u, OUT / name / u, None if name == "line" else dut_sha256) for u in ran):
+        ran = [is_current for u, is_current in current.get(name, {}).items() if by_id.get(u, {}).get("status") == "pass"]
+        if ran and not any(ran):
             fleets[name] = {**ANOTHER_STAGING, "launch": fleets[name]}
     md = write_record(fleets, results, note, dut_sha256=dut_sha256, graded=graded, refused_since=refused_since)
     print(f"wrote {md}")
@@ -1097,6 +1303,11 @@ def rerender(record_id: str, note: str | None = None) -> int:
     change to what the record says, not to what was simulated: nothing is
     re-graded, and the older record is left as it is."""
     old = json.loads((RECORDS / f"{record_id}.json").read_text())
+    # Records from before the control's code was kept: the 0 m full deck ran it
+    # at 00 and every other deck at 11.
+    for unit in old["units"].values():
+        if "transient" in unit:
+            unit["transient"]["control"].setdefault("code", "00" if unit.get("full") and not unit["len_m"] else "11")
     dut_sha256 = sha256_file(REPO / DUT)
     if old["dut_sha256_16"] != dut_sha256[:16]:
         sys.exit(f"{record_id} graded a different DUT netlist; it cannot be re-rendered on this one")
@@ -1142,7 +1353,7 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
         # Only a resume builds on what an earlier launch left behind.
         stands = (fleets.get(group) or {}).get("status") != ANOTHER_STAGING["status"]
         kept = (" The launch above kept its finished units and re-ran what it lost."
-                if since or (stands and launch_identity(group).get("resume") and (BUILD / f"{group}-report.json").exists()) else " No unit is graded from it.")
+                if since or (stands and launch_identity(group).get("resume") and has_report(BUILD / f"{group}-report.json")) else " No unit is graded from it.")
         for k, earlier in enumerate(earlier_launches(group, (graded or {}).get(group)), 1):
             what = "attach" if attached_jobs(group, k) else "launch"
             lines.append(f"  - earlier {what} {k}: {fleet_line(earlier)}{kept}")
@@ -1172,6 +1383,7 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
               "adjacent levels at the best phase, normalised to the outer-level amplitude A = (mean -1 level - mean +1 level) / 2; eye width = the contiguous "
               f"phase interval around the best phase on which the height stays positive; slicing margin = the worst distance of a scored sample to the slicer thresholds +/- {gen.THRESHOLD_MV} mV at the best phase for it; slicing width = the interval on which every UI clears them.", ""]
     lines += replay_section(results) + ac_section(results) + eye_section(results) + sequence_section(results) + one_fixed_setting(results) + control_section(results) + terminal_section(results)
+    lines += margin_section(results) + provenance_section(results, dut_sha256)
     lines += ["## Failures", ""] + (failures(results) or ["None."])
     lines += ["", "## Still missing for row 17 and row 26", "",
               "- The 45-point grid here is M45 (five MOS corners x three temperatures x three supplies), not row 17's M81: res_ff, res_ss, mimcap_ff and mimcap_ss "
@@ -1333,8 +1545,8 @@ def summary_section(results: dict[str, dict]) -> list[str]:
                    f"A positive margin smaller than the difference in magnitudes ({fmt(abs(abs(1e3 * dc['sp_eq_v']) - float(gen.THRESHOLD_MV)), 2)} mV) does not by itself clear the switching point.")
     controls = [(uid, r) for uid, r in results.items() if "transient" in r]
     if controls:
-        strong = sum(r["transient"]["control"]["errors"] > r["transient"]["codes"]["11"]["sequence"]["errors"] for _, r in controls)
-        out.append(f"- **Threshold control**: {strong} of {len(controls)} decks with a transient have more errors from the swapped reference than from code 11 with the right one"
+        strong = sum(r["transient"]["control"]["errors"] > control_reference(r["transient"])[1] for _, r in controls)
+        out.append(f"- **Threshold control**: {strong} of {len(controls)} decks with a transient have more errors from the swapped reference than from the same boost code with the right one"
                    + ("." if strong == len(controls) else "; every other deck is listed under Failures."))
     for mode, launch in ((0, "1.05 V peak MLT-3"), (1, "2.80 V peak Manchester")):
         units_here = [r for _, r in by_group(results, "term") if r.get("mode10") == mode and "terminal" in r]
@@ -1487,6 +1699,68 @@ def supply_section(results: dict[str, dict]) -> list[str]:
     return out + [""]
 
 
+def margin_section(results: dict[str, dict]) -> list[str]:
+    """Every graded transient deck's errors and slicing margin side by side,
+    each with the phase it was taken at, and the codes that have both zero
+    errors and a positive margin."""
+    decks = [(uid, r) for uid, r in sorted(results.items()) if "transient" in r]
+    if not decks:
+        return []
+    out = ["## Errors and slicing margin of every transient deck", "",
+           "Each code cell is: wrong UIs / scored UIs @ the sampling phase of the sequence check, then the slicing margin in mV @ its own phase. "
+           "Phases are in ns within the 8 ns UI; the two are chosen separately (Method: best phase), with the launched sequence known and no CDR. "
+           "The last column names the codes with zero errors and a positive margin.", "",
+           "| unit | deck | length | launch peak (V) | " + " | ".join(f"code {c}" for c in EYE_CODES) + " | zero errors and positive margin |",
+           "|---|---|---|---|" + "---|" * (len(EYE_CODES) + 1)]
+    # A phase a rounding error short of the whole UI is phase 0.
+    phase = lambda ns: fmt(None if ns is None else round(ns, 3) % pat.UI_NS, 3)  # noqa: E731
+    for uid, r in decks:
+        cells, both = [], []
+        for c in EYE_CODES:
+            s, e = r["transient"]["codes"][c]["sequence"], r["transient"]["codes"][c]["eye"]
+            cells.append(f"{s['errors']} / {s.get('uis', 'n/a')} @ {phase(s.get('phase_ns'))}; {1e3 * e['margin_v']:.1f} @ {phase(e.get('margin_phase_ns'))}")
+            if s["errors"] == 0 and e["margin_v"] > 0:
+                both.append(c)
+        out.append(f"| {uid} | {'full' if r.get('full') else 'replay'} | {r['len_m']:g} m | {r.get('amp', 1.0):g} | " + " | ".join(cells) + f" | {', '.join(both) or 'none'} |")
+    return out + [""]
+
+
+def provenance_section(results: dict[str, dict], dut_sha256: str) -> list[str]:
+    """Each expected unit's completion status and the run it was graded from."""
+    known = {uid: r["provenance"] for uid, r in sorted(results.items()) if r.get("provenance")}
+    if not known:
+        return []
+    out = ["## Identities, provenance and completion", "",
+           f"- **DUT**: {DUT}, sha256 {dut_sha256}; every unit graded from a deck with the DUT in it ran exactly this file (its receipt's include digest)."]
+    stamps: dict[tuple, int] = {}
+    for p in known.values():
+        worker = p.get("worker_pdk") or {}
+        key = (worker.get("variant"), worker.get("stamp_sha256"), p.get("pinned_pdk_stamp"))
+        stamps[key] = stamps.get(key, 0) + 1
+    for (variant, stamp, pinned), n in sorted(stamps.items(), key=str):
+        verdict = (f"the request pinned {PDK_REL}, so none of them is graded" if pinned and variant != PDK_REL else
+                   "the stamp the request pinned" if stamp and stamp == pinned else
+                   f"the request pinned {pinned}, so none of them is graded" if pinned else "the request pinned none")
+        out.append(f"- **Worker PDK** ({n} units): {variant or 'not stated'}, SOURCES stamp sha256 {stamp or 'not stated in the receipt'}; {verdict}.")
+    benches = {name: digest for p in known.values() for name, digest in p["includes"].items() if name != Path(DUT).name}
+    out += ["- **Bench files and models**, as the receipts name them: " + "; ".join(f"{n} {d[:16]}" for n, d in sorted(benches.items())) + ".", ""]
+    stimuli = {(r["len_m"], r["amp"], p["stimulus"]["unit"], p["stimulus"]["pin_sha256"], n, d)
+               for uid, p in known.items() if "stimulus" in p for r in (results[uid],)
+               for n, d in p["includes"].items() if n.startswith("rx_fe_replay")}
+    if stimuli:
+        out += ["Replay stimuli: the line unit whose `pin.txt` the replay was written from, and the staged fragment holding it with the five instances.", "",
+                "| length | launch peak (V) | line unit | pin.txt sha256 | replay fragment | fragment sha256 |", "|---|---|---|---|---|---|"]
+        out += [f"| {length:g} m | {amp:g} | {unit} | {pin} | {name} | {digest} |" for length, amp, unit, pin, name, digest in sorted(stimuli)] + [""]
+    out += ["Every expected unit, with the first 16 digits of its staged deck's and its receipt's (`unit.json`) sha256; the full digests, and each output's, are in the JSON beside this record.", "",
+            "| unit | group | completion | fleet job | deck sha256 | receipt sha256 |", "|---|---|---|---|---|---|"]
+    for uid, r in sorted(results.items(), key=lambda item: (item[1]["group"], item[0])):
+        p = known.get(uid)
+        status = r["status"] + ("; " + (r.get("tree") or "not run") if r["status"] == "missing" else f"; not graded: {r['ungraded']}" if "ungraded" in r else "; graded")
+        out.append(f"| {uid} | {r['group']} | {status} | "
+                   + (f"{p['job_id'] or 'none'} | {p['deck_sha256'][:16]} | {p['receipt_sha256'][:16]} |" if p else "-- | -- | -- |"))
+    return out + [""]
+
+
 def one_fixed_setting(results: dict[str, dict]) -> list[str]:
     out = ["## Does one fixed equalizer setting cover 0 to 100 m?", ""]
     table = {}
@@ -1550,21 +1824,22 @@ def control_section(results: dict[str, dict]) -> list[str]:
                 out.append(f"| {r['len_m']:g} m ({kind}) | {code} | {fmt(e['height_mv'], 4)} | {fmt(1e3 * e['amplitude_v'], 4)} | {fmt(e['height_norm'], 3)} | {fmt(e['eye_width_ns'], 2)} | {s['errors']} |")
     out += ["", "### One threshold moved to the wrong side of a level (control instance: reference pair swapped)", "",
             f"The control instance in every deck has vrefp / vrefn swapped, so `sp` fires while v(eqp) - v(eqn) is below +{gen.THRESHOLD_MV} mV and `sn` while it is above -{gen.THRESHOLD_MV} mV: each threshold "
-            "sits across the zero level. Its sequence comparison must fail wherever the same code (11) with the right reference passes.", "",
-            "| length | corner | T | VDD | control errors | errors of code 11 with the right reference | errors per phase (control) | verdict |", "|---|---|---|---|---|---|---|---|"]
+            "sits across the zero level. Its sequence comparison must fail wherever the same code with the right reference passes; the control code column is the code the deck gives it.", "",
+            "| length | corner | T | VDD | control code | control errors | errors of the same code with the right reference | errors per phase (control) | verdict |", "|---|---|---|---|---|---|---|---|---|"]
     for len_m in LENGTHS:
         for uid, r in transient_decks(results, len_m):
             if "transient" not in r:
                 continue
-            c, ref = r["transient"]["control"], r["transient"]["codes"]["11"]["sequence"]["errors"]
+            c, (code, ref) = r["transient"]["control"], control_reference(r["transient"])
             verdict = "fails as required" if c["errors"] > ref else ("uninformative: the reference already fails" if ref else "CONTROL PASSES")
             amp = r.get("amp", 1.0)
-            out.append(f"| {len_m} m{'' if abs(amp - 1.0) < 1e-9 else f' @ {amp:g} V peak'} | {pvt(r['point'])} | {c['errors']} | {ref} | {c['errors_by_phase']} | {verdict} |")
+            out.append(f"| {len_m} m{'' if abs(amp - 1.0) < 1e-9 else f' @ {amp:g} V peak'} | {pvt(r['point'])} | {code} | {c['errors']} | {ref} | {c['errors_by_phase']} | {verdict} |")
         for uid, r in full_decks(results, len_m):
             if "transient" not in r:
                 continue
-            c, ref = r["transient"]["control"], r["transient"]["codes"]["11"]["sequence"]["errors"]
-            out.append(f"| {len_m} m | {pvt(r['point'])} (full deck) | {c['errors']} | {ref} | {c['errors_by_phase']} | {'fails as required' if c['errors'] > ref else 'CONTROL PASSES'} |")
+            c, (code, ref) = r["transient"]["control"], control_reference(r["transient"])
+            verdict = "fails as required" if c["errors"] > ref else ("uninformative: the reference already fails" if ref else "CONTROL PASSES")
+            out.append(f"| {len_m} m | {pvt(r['point'])} (full deck) | {code} | {c['errors']} | {ref} | {c['errors_by_phase']} | {verdict} |")
     return out + [""]
 
 
@@ -1576,8 +1851,8 @@ def terminal_section(results: dict[str, dict]) -> list[str]:
            "6 V devices, 3.63 V for the 3.3 V devices; no body junction forward-biased beyond 0.3 V. Ideal pin peaks: 4.16 V (1.05 V) and 5.03 V (2.80 V).", ""]
     for mode, launch in ((0, "100BASE-TX, 1.05 V peak MLT-3"), (1, "10BASE-TX, 2.80 V peak Manchester")):
         out += [f"### {launch}", "",
-                "| corner | T | pin P min / max (V) | pin N min / max (V) | device | VGS min / max | VGD min / max | VGB min / max | VDS min / max | VBS min | VBD min | worst margin (V) | within limits |",
-                "|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+                "| corner | T | VDD | pin P min / max (V) | pin N min / max (V) | device | VGS min / max | VGD min / max | VGB min / max | VDS min / max | VBS min | VBD min | worst margin (V) | within limits |",
+                "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
         units_here = [r for _, r in by_group(results, "term") if r.get("mode10") == mode]
         missing = [r for r in units_here if "terminal" not in r]
         if missing:

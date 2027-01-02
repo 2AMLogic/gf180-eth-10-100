@@ -322,8 +322,13 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   voltages. `recheck` rebuilds the plan, repeats the receipt match and
   reproduces the Markdown. With `stage --ramps-only` the submission is
   limited to 166 ramps. The new record references the original fleet
-  JSON by digest for the unchanged sweeps and terminal units. Both
-  archives are needed to replay it.
+  JSON by digest for the unchanged sweeps and the 162 terminal units. Both
+  archives are needed to replay it. Those terminal units are historical:
+  their decks drove the high boost selects at 1 V, not AVDD (issue #224),
+  and a `--ramps-only` launch does not run them again. New summaries say so.
+  The [published one](bias-gen/records/20270101-211737-742af76-rx-reset.md)
+  does not, and `recheck` reproduces it as it stands. A full `stage` runs
+  the terminal decks with the selects at AVDD.
   `trace <unit-id>` checks the copied inputs and runs one committed
   sweep locally with one added line that writes the sweep out. It
   records which samples the solver replaced by a transient operating point
@@ -483,6 +488,34 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   points, the closest equalizer drain 37 mV below AVDD. The terminal bench
   now also records row 26's excursion duration and the pair's junction
   currents in the same decks.
+  [20270102-111149-b3ab0be](rx-front-end/records/20270102-111149-b3ab0be.md)
+  supersedes the results of boost codes 01, 10 and 11 in both of those
+  records (issue #224): their transient and terminal decks drove a select
+  set to 1 at 1 V, where the AC bench used AVDD, so the switches were only
+  partly on and the codes did little at the higher supplies. The benches
+  now drive a 1 at AVDD and a 0 at ground (`tests/test_rx_boost_drive.py`).
+  All 175 units are graded: the replay, full and terminal decks ran again,
+  and the AC grid and line benches, whose decks did not change, are
+  attached. At 100 m code 01 has zero errors at 39 of 45 points and code 10
+  at 34, with a positive slicing margin beside the zero errors at 17, all
+  code 01. At tt / 27 C / 3.30 V no code has both, and at 50 m every code
+  has errors. The terminal grid stays inside D10 at 15 of 15 points per
+  launch. The record also ties each unit to its fleet job, receipt, staged
+  deck and worker PDK stamp. The loaded-bias terminal results under
+  `bias-gen/records/` (`bias-rx-term*`) taken before it used the 1 V drive
+  and have not been re-run.
+  [20270102-121357-9d4861d](rx-front-end/records/20270102-121357-9d4861d.md)
+  supersedes that record's junction currents. Its terminal decks, and the
+  earlier ones, did not save the device currents before the transient, so
+  ngspice kept the last time point alone and the recorded extrema were that
+  point. The decks now save them, a unit is graded only when each history has
+  one value per time point, and the 30 terminal units ran again: the
+  equalizer pair's drain-body diodes carry at most 6.34 pA in reverse and its
+  source-body diodes 4.36 pA. The terminal voltages and the 145 attached
+  units repeat the earlier values. The record also adds the VDD header the
+  D10 tables lacked, compares each control instance with the boost code its
+  own deck gives it, and grades a fleet unit only when its worker's PDK stamp
+  is the one its launch pinned.
   `bias_reach_check.py` replays the 100 m pin waveform at the 21 provisioned
   points where the equalizer tail is below saturation (issue #222), on the
   bias generator and on 50 uA, at the three launch levels. At 1.00 V it adds
@@ -673,6 +706,11 @@ as the group's latest launch, which the record states as an attach rather
 than a launch. A tree is then graded as any other, on its receipt, outputs
 and report; `submit <group> --resume` re-runs only what the attach did not
 bring back. The job ids are in the earlier records' fleet lines.
+
+A fleet unit is graded only if its worker ran `gf180mcuD` with the PDK stamp
+its launch pinned, and only if the launch reports name the job that ran it. A
+unit a resume kept is credited to the earlier job, so keep the `.attempt<k>`
+files.
 
 The 45-point grids are not run on a dispatch worker. There, the same
 command with `--backend batch` ships the harness-composed decks to the

@@ -292,6 +292,9 @@ def rx_fragments() -> dict[str, tuple]:
     rx = load("bias_rx_gen", SIM / "rx-front-end" / "gen_benches.py")
     ac_lines, ac_analyses, ac_measure, ac_params = rx.fragment()
     t_lines, t_analyses, t_measure, _, t_params = rx.terminal_fragment()
+    # These decks do not reduce the device currents that bench saves, so they
+    # keep the default save list and the identity their archived runs name.
+    t_analyses = [line for line in t_analyses if not line.startswith("save ")]
     return {"ac": (ac_lines, ac_analyses, ac_measure, ac_params), "term": (t_lines, t_analyses, t_measure, t_params)}
 
 

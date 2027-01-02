@@ -39,8 +39,10 @@ scores no spec row.
   python3 sim/bias-gen/rx_check.py retrace <trace-record.json>
 
 ``stage --ramps-only`` submits only the 166 ramp decks on the next launch.
-Collection and replay take the unchanged sweeps and terminal units from
-the original fleet record, checking them against the same plan.
+Collection and replay take the unchanged sweeps and the terminal units from
+the original fleet record, checking the sweeps against the same plan and the
+terminal units against the fragment that launch ran: it drove the boost
+selects at 1 V (issue #224), which a new launch does not.
 ``local`` runs one staged unit on this host (a debug point, never a grid).
 ``probe`` limits a local ramp diagnostic to its zero-input op and ac.
 ``trace`` runs one staged committed-sweep unit on this host with one added
@@ -114,6 +116,16 @@ RAMP = [f"tran 20n {RAMP_US}u", "let deq = v(eqp00)-v(eqn00)",
 ORIGINAL_ID = "20270101-173554-f5c5fe0"
 ORIGINAL = c.RECORDS / f"{ORIGINAL_ID}-rx-reset.json"
 ORIGINAL_RAMP = "Vd vd 0 dc 0 ac 1 pwl(0 -0.5 200u 0.5)"
+#: The terminal bench of that launch drove a boost select set to 1 at 1 V, not
+#: AVDD (issue #224). ``(committed line, the line it ran)``: what turns the
+#: bench back into the fragment the archived terminal receipts name.
+ORIGINAL_TERM = (("* code_b1 / code_b0 (the instance's boost code, as bits: 1 drives the select to AVDD, 0 to ground).",
+                  "* code_b1 / code_b0 (the instance's boost code)."),
+                 ("Vb1 b1 0 {vdd_val*code_b1}", "Vb1 b1 0 {code_b1}"),
+                 ("Vb0 b0 0 {vdd_val*code_b0}", "Vb0 b0 0 {code_b0}"))
+#: The one record that carried those terminal units before their summary had to
+#: say so; `recheck` reproduces its Markdown as published.
+UNLABELLED_ID = "20270101-211737-742af76"
 #: Read from the real-bias DC/AC decks' final operating point, beside the bench's own scalars.
 REAL_EXTRA = {"irx_a": "@m.xd00.xmbn.m0[id]", "v_ibias": "v(ibias_00)",
               "vdsat_fol": "@m.xd00.xmtfp.m0[vdsat]", "vdsat_eq": "@m.xd00.xmteq.m0[vdsat]",
@@ -174,6 +186,16 @@ def optran(unit: dict) -> list[str]:
     return [] if unit["experiment"] == IDEAL or unit["variant"] == "dc" else [SETTLED_OPTRAN]
 
 
+def original_term(fragment: bytes) -> bytes:
+    """The terminal fragment as the original launch ran it."""
+    lines = fragment.decode().split("\n")
+    for now, then in ORIGINAL_TERM:
+        if lines.count(now) != 1:
+            raise SystemExit("the terminal bench's boost selects are not as expected")
+        lines[lines.index(now)] = then
+    return "\n".join(lines).encode()
+
+
 def check_deck(uid: str, meta: dict, deck: str) -> None:
     """The deck is the variant, fragment and reference code its unit is filed under."""
     lines = [line.strip() for line in deck.splitlines()]
@@ -190,14 +212,17 @@ def check_deck(uid: str, meta: dict, deck: str) -> None:
 
 
 def build(pdk, digest: str, refs: dict, stage_dir: Path | None = None, *, sim_dir: Path | None = None,
-          original: bool = False) -> dict[str, dict]:
-    """Compose every unit's relocated deck; write it and its includes when ``stage_dir`` is given."""
+          original: bool = False, carried_term: bool = False) -> dict[str, dict]:
+    """Compose every unit's relocated deck; write it and its includes when ``stage_dir`` is given.
+    ``carried_term`` plans the terminal units as the original launch ran them."""
     benches, files, blobs, units = {}, {}, {}, {}
     for uid, unit in planned(refs).items():
         exp = unit["experiment"]
         if exp not in benches:
             benches[exp] = tb = tb_mod.load((sim_dir or c.SIM) / exp / "testbench")
             for path, data in zip((tb.netlist, *tb.subckts), (tb.captured_netlist(), *tb.captured_subckts()), strict=True):
+                if carried_term and exp == TERM and path == tb.netlist:
+                    data = original_term(data)
                 if blobs.setdefault(path.name, data) != data:
                     raise SystemExit(f"two different inputs are both named {path.name}")
                 files[str(path)] = path.name
@@ -342,10 +367,10 @@ def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
     return {"measurements": scalars(meta, execution["outputs"][batch.SCALARS]), **counts, "execution": execution}
 
 
-def expected_units(stamp: str, *, original: bool = False) -> tuple[str, dict, dict]:
+def expected_units(stamp: str, *, original: bool = False, carried_term: bool = False) -> tuple[str, dict, dict]:
     """Rebuild the plan offline, beside the source record's units. Relocation removes the local PDK path."""
     digest, refs = r10.calibration(stamp)
-    return digest, build(c.pinned_pdk(), digest, refs, original=original), c.followup_source(r10.SOURCE, stamp)[1]
+    return digest, build(c.pinned_pdk(), digest, refs, original=original, carried_term=carried_term), c.followup_source(r10.SOURCE, stamp)[1]
 
 
 def op_bench_irx(source: dict, meta: dict, stamp: str) -> float | None:
@@ -602,10 +627,16 @@ def results(record: dict) -> str:
                      "Transient operating points could use the old ramp's −0.5 V start during DC and AC. "
                      f"The new JSON holds all ramp units. Sweeps and terminal units come from [{ORIGINAL.name}]({ORIGINAL.name}) "
                      f"(SHA-256 `{record['carried_sha256']}`). Counts below combine both launches.")
+    label_terms = "carried_sha256" in record and record["record_id"] != UNLABELLED_ID
+    if label_terms:
+        count = sum(u["variant"] == "term" for u in units.values())
+        lines.insert(3, f"- **The {count} carried terminal units are historical**: their `bias-rx-term` decks drove the high boost selects "
+                     "of code 11 at 1 V, not AVDD (issue #224), and were not run again for this record. Every terminal value below is from those decks.")
     for group in GROUPS:
         mine = [u for u in units.values() if u["group"] == group]
         ok = [u for u in mine if u["status"] == "pass"]
-        lines.append(f"| {group} | {WHAT[group]} | {len(mine)} | {len(ok)} | {sum(clean(u) for u in ok)} | "
+        what = WHAT[group] + (", high boost selects at 1 V (historical)" if label_terms and mine and mine[0]["variant"] == "term" else "")
+        lines.append(f"| {group} | {what} | {len(mine)} | {len(ok)} | {sum(clean(u) for u in ok)} | "
                      f"{sum(not clean(u) for u in ok)} | {len(mine) - len(ok)} |")
     lines += ["", "| temperature, C | planned | not verified | verified with a transient operating point |", "|---|---|---|---|"]
     for temp in sorted({u["point"]["temp_c"] for u in units.values()}):
@@ -652,6 +683,9 @@ def collect(note: str | None = None) -> int:
     stamp = c.followup_stamp(BUILD / REQUEST)
     digest, expected, source = expected_units(stamp)
     ramps_only = units.keys() == {uid for uid, u in expected.items() if u["variant"] == "ramp"}
+    if ramps_only:
+        # The terminal units come from the original launch, on the fragment it ran.
+        expected = expected_units(stamp, carried_term=True)[1]
     if not ramps_only and units.keys() != expected.keys():
         raise SystemExit("the staged units are not this check's plan: stage again")
     for uid, meta in units.items():
@@ -680,7 +714,8 @@ def recheck(path: Path) -> list[str]:
     """Problems with a committed record: its plan, its counted units' receipts, scalars and logs, and its Markdown."""
     record = json.loads(path.read_text())
     stamp = record.get("stamp_sha256")
-    digest, expected, source = expected_units(stamp, original=record.get("record_id") == ORIGINAL_ID)
+    original = record.get("record_id") == ORIGINAL_ID
+    digest, expected, source = expected_units(stamp, original=original, carried_term=original or "carried_sha256" in record)
     try:
         record = complete_record(record, expected)
     except (ValueError, KeyError, TypeError, OSError) as exc:

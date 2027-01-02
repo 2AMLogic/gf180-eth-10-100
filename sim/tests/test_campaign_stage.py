@@ -242,6 +242,20 @@ def test_local_runs_one_staged_unit_from_its_own_request(campaign_name, uid, own
     assert json.loads((module.BUILD / f"{own}.request.json").read_text()) == request
 
 
+def test_a_local_rx_point_drops_the_fleet_only_pdk_gate(monkeypatch, tmp_path):
+    """klt refuses ``require_pdk_match`` on a local backend."""
+    module = _campaign("rx-front-end", monkeypatch, tmp_path)
+    module.BUILD.mkdir(parents=True)
+    request, _ = _staged_unit(module, "ac_tt", "ac", None)
+    request["options"]["require_pdk_match"] = True
+    (module.BUILD / "ac.request.json").write_text(json.dumps(request))
+    (module.BUILD / "units.json").write_text(json.dumps({"ac_tt": {"group": "ac"}}))
+    monkeypatch.setattr(module.batch.subprocess, "run", lambda command, **kwargs: SimpleNamespace(
+        returncode=0, stderr="", stdout=json.dumps({"units": [{"id": "ac_tt", "status": "pass"}]})))
+    assert module.run_local("ac_tt") == 0
+    assert "require_pdk_match" not in json.loads((module.BUILD / "local-ac_tt.request.json").read_text())["options"]
+
+
 @pytest.mark.parametrize("campaign_name, own", [(campaign, own) for campaign, _, own, _ in LOCAL_CAMPAIGNS])
 def test_local_refuses_a_unit_that_was_not_staged(campaign_name, own, monkeypatch, tmp_path):
     module = _campaign(campaign_name, monkeypatch, tmp_path)
@@ -364,6 +378,8 @@ def test_rx_replay_decks_are_staged_from_line_trees_that_ran_the_staged_benches(
     module = _campaign("rx-front-end", monkeypatch, tmp_path)
     module.stage()
     assert not (module.BUILD / "replay.request.json").exists()
+    request = json.loads((module.BUILD / "line.request.json").read_text())
+    assert request["options"]["require_pdk_match"] is True and request["models"]["pdk"] == "gf180mcuD"
 
     def line_tree(len_m: int, *, ran: str | None = None, local: bool = False,
                   voltage: float = 0.001, stop_ns: int | None = None) -> Path:
@@ -382,10 +398,15 @@ def test_rx_replay_decks_are_staged_from_line_trees_that_ran_the_staged_benches(
         key = {"deck": f"{uid}.spice", "deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "inputs": {}, "includes": includes}
         result = {"id": uid, "status": "pass", "exit_code": 0}
         recorded = {"pin.txt": hashlib.sha256((tree / "pin.txt").read_bytes()).hexdigest()}
-        (tree / "unit.json").write_text(json.dumps({"record_version": 1, "key": key, "result": result, "output_sha256": recorded}))
+        (tree / "unit.json").write_text(json.dumps({"record_version": 1, "key": key, "result": result, "output_sha256": recorded,
+                                                  "worker_pdk": {"variant": "gf180mcuD", "stamp_sha256": pin}}))
 
         return tree
 
+    # The fleet trees are of a launch that pinned the PDK the workers report.
+    pin = module.pinned_pdk("line")
+    assert pin
+    (module.BUILD / "line-launch.json").write_text(json.dumps({"resume": False, "request_sha256": "x", "pdk_stamp": pin}))
     local = line_tree(0, local=True)
     line_tree(50, stop_ns=2)
     line_tree(100, ran="* a deck of another staging\n")
