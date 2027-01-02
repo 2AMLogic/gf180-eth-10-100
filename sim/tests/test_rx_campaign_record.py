@@ -972,6 +972,43 @@ def test_the_record_grades_attached_trees_on_their_receipts_and_says_nothing_was
     assert text.split("- **Units graded**")[0].count("no launch:") == 1 and "no launch: the trees are those" in newest(campaign).read_text()
 
 
+def test_the_record_ties_every_unit_to_its_job_receipt_and_worker(campaign, monkeypatch, tmp_path):
+    """Issue #224: each expected unit's completion, and for one that ran the
+    job, the deck, the receipt and the worker's PDK stamp against the pin."""
+    attached_collection(campaign, monkeypatch, tmp_path)
+    request = campaign.BUILD / "ac.request.json"
+    request.write_text(json.dumps(json.loads(request.read_text()) | {"models": {"pdk": "gf180mcuD", "pdk_expect": {"stamp_sha256": "51a3"}}}))
+    for uid, stamp in (("ac_a", "51a3"), ("ac_b", "0bad")):
+        receipt = campaign.OUT / "ac" / uid / "unit.json"
+        receipt.write_text(json.dumps(json.loads(receipt.read_text()) | {"worker_pdk": {"variant": "gf180mcuD", "stamp_sha256": stamp}}))
+    shutil.rmtree(campaign.OUT / "ac" / "ac_c")
+    assert campaign.collect() == 0
+    text = newest(campaign).read_text()
+    units = json.loads(newest(campaign).with_suffix(".json").read_text())["units"]
+    shards = campaign.read_report(campaign.BUILD / "ac-report.json")["environment"]["remote"]["shards"]
+    for uid in ("ac_a", "ac_b"):
+        kept = units[uid]["provenance"]
+        (job,) = [sh["job_id"] for sh in shards if uid in sh["unit_ids"]]
+        assert kept["job_id"] == job
+        assert kept["deck_sha256"] == campaign.sha256_file(campaign.STAGE / f"{uid}.spice")
+        assert kept["receipt_sha256"] == campaign.sha256_file(campaign.OUT / "ac" / uid / "unit.json")
+        assert f"| {uid} | ac | pass (exit 0); graded | {job} | {kept['deck_sha256'][:16]} | {kept['receipt_sha256'][:16]} |" in text
+    assert "| ac_c | ac | missing; not run | -- | -- | -- |" in text
+    assert "(1 units): gf180mcuD, SOURCES stamp sha256 51a3; the stamp the request pinned." in text
+    assert "(1 units): gf180mcuD, SOURCES stamp sha256 0bad; the request pinned 51a3." in text
+
+
+def test_the_margin_table_names_a_code_only_with_zero_errors_and_a_positive_margin(campaign):
+    good, no_margin = deck(100, [3, 0, 0, 5]), deck(100, [0, 1, 1, 1], margin_v=-0.02)
+    good["transient"]["codes"]["00"]["eye"]["margin_v"] = 0.05  # margin without a clean sequence
+    good["transient"]["codes"]["10"]["eye"]["margin_v"] = 0.05
+    good["transient"]["codes"]["10"]["sequence"] |= {"uis": 2047, "phase_ns": 3.0}
+    lines = campaign.margin_section({"good": good, "no_margin": no_margin, "missing": {"group": "replay", "status": "missing"}})
+    rows = {line.split(" | ")[0][2:]: line for line in lines if line.startswith(("| good", "| no_margin", "| missing"))}
+    assert set(rows) == {"good", "no_margin"}
+    assert "0 / 2047 @ 3; 50.0 @" in rows["good"] and rows["good"].endswith("| 10 |") and rows["no_margin"].endswith("| none |")
+
+
 def test_a_refused_resume_after_an_attach_keeps_its_units_under_it(campaign, monkeypatch, tmp_path):
     attached_collection(campaign, monkeypatch, tmp_path)
     real_run = campaign.subprocess.run

@@ -992,6 +992,38 @@ def stale_tree(uid: str, group: str, dut_sha256: str | None = None) -> bool:
     return any((d / "stdout.bin").exists() and not staged_receipt(uid, d, dut_sha256) for d in unit_trees(uid, group))
 
 
+def fleet_job(fleet: dict, uid: str) -> str | None:
+    """The fleet job that ran a unit: the one shard of its launch's report that
+    lists it, or the job of a report that was not split."""
+    remote = (fleet.get("environment") or {}).get("remote") or {}
+    shards = remote.get("shards") or []
+    if not shards:
+        return remote.get("job_id")
+    ran = [sh.get("job_id") for sh in shards if uid in (sh.get("unit_ids") or [])]
+    return ran[0] if len(ran) == 1 else None
+
+
+def pinned_pdk(group: str) -> str | None:
+    """The PDK stamp the group's staged request pins the fleet workers to."""
+    try:
+        return json.loads((BUILD / f"{group}.request.json").read_text())["models"]["pdk_expect"]["stamp_sha256"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def provenance(uid: str, tree: Path, fleet: dict) -> dict:
+    """What identifies the run behind a unit: its fleet job, klt's receipt and
+    the deck, inputs, outputs and worker PDK that receipt names, and for a
+    replay the line waveform its stimulus was written from."""
+    receipt, group = read_receipt(tree), tree.parent.name
+    local = group == f"local-{uid}"
+    return {"job_id": None if local else fleet_job(fleet, uid), "receipt_sha256": sha256_file(tree / "unit.json"),
+            "deck_sha256": receipt["key"]["deck_sha256"], "includes": receipt["key"]["includes"],
+            "output_sha256": receipt.get("output_sha256"), "worker_pdk": receipt.get("worker_pdk"),
+            "pinned_pdk_stamp": None if local else pinned_pdk(group),
+            **({"stimulus": line} if (line := json.loads((STAGE / INPUTS).read_text())[uid].get("line")) else {})}
+
+
 def ac_row(m: dict[str, float]) -> dict:
     gains = {code: {f: m.get(f"gain{code}_{f}_db") for f in ("1mhz", "31m25mhz", "62m5mhz")} for code in ("00", "01", "10", "11")}
     return {"gains_db": gains,
@@ -1055,10 +1087,12 @@ def collect(note: str | None = None) -> int:
     results: dict[str, dict] = {}
     reports: dict[str, dict] = {}
     graded: dict[str, int | None] = {}
+    raw: dict[str, dict] = {}
     refused_since: dict[str, list[dict | None]] = {}
     # The grid's launches, then the one-job launch of the nominal replay decks.
     for group in (*EXPERIMENTS, NOMINAL):
         fleet, reports[group], graded[group] = load_fleet(group)
+        raw[group] = fleet
         fleets[group] = UNREADABLE if fleet == UNREADABLE else fleet_summary(fleet) or launch_refusal(group)
         refused_since[group] = later_refusals(group, graded[group])
     for uid, meta in sorted(all_units.items()):
@@ -1073,6 +1107,7 @@ def collect(note: str | None = None) -> int:
             results[uid] = entry
             continue
         entry["where"] = str(unit.relative_to(REPO))
+        entry["provenance"] = provenance(uid, unit, raw.get(unit.parent.name, {}))
         if unit.parent.name == f"local-{uid}":
             entry["status"] = f"local ({(run or {}).get('status', 'unknown')})"
         elif run is not None:
@@ -1172,6 +1207,7 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
               "adjacent levels at the best phase, normalised to the outer-level amplitude A = (mean -1 level - mean +1 level) / 2; eye width = the contiguous "
               f"phase interval around the best phase on which the height stays positive; slicing margin = the worst distance of a scored sample to the slicer thresholds +/- {gen.THRESHOLD_MV} mV at the best phase for it; slicing width = the interval on which every UI clears them.", ""]
     lines += replay_section(results) + ac_section(results) + eye_section(results) + sequence_section(results) + one_fixed_setting(results) + control_section(results) + terminal_section(results)
+    lines += margin_section(results) + provenance_section(results, dut_sha256)
     lines += ["## Failures", ""] + (failures(results) or ["None."])
     lines += ["", "## Still missing for row 17 and row 26", "",
               "- The 45-point grid here is M45 (five MOS corners x three temperatures x three supplies), not row 17's M81: res_ff, res_ss, mimcap_ff and mimcap_ss "
@@ -1484,6 +1520,64 @@ def supply_section(results: dict[str, dict]) -> list[str]:
         zero_errors = sum(bool(margins) for margins in zero_error_margins)
         positive_margin = sum(any(margin > 0 for margin in margins) for margins in zero_error_margins)
         out.append(f"| {vdd:.2f} V | {len(zero_error_margins)} | {zero_errors} | {positive_margin} |")
+    return out + [""]
+
+
+def margin_section(results: dict[str, dict]) -> list[str]:
+    """Every graded transient deck's errors and slicing margin side by side,
+    each with the phase it was taken at, and the codes that have both zero
+    errors and a positive margin."""
+    decks = [(uid, r) for uid, r in sorted(results.items()) if "transient" in r]
+    if not decks:
+        return []
+    out = ["## Errors and slicing margin of every transient deck", "",
+           "Each code cell is: wrong UIs / scored UIs @ the sampling phase of the sequence check, then the slicing margin in mV @ its own phase. "
+           "Phases are in ns within the 8 ns UI; the two are chosen separately (Method: best phase), with the launched sequence known and no CDR. "
+           "The last column names the codes with zero errors and a positive margin.", "",
+           "| unit | deck | length | launch peak (V) | " + " | ".join(f"code {c}" for c in EYE_CODES) + " | zero errors and positive margin |",
+           "|---|---|---|---|" + "---|" * (len(EYE_CODES) + 1)]
+    for uid, r in decks:
+        cells, both = [], []
+        for c in EYE_CODES:
+            s, e = r["transient"]["codes"][c]["sequence"], r["transient"]["codes"][c]["eye"]
+            cells.append(f"{s['errors']} / {s.get('uis', 'n/a')} @ {fmt(s.get('phase_ns'), 3)}; {1e3 * e['margin_v']:.1f} @ {fmt(e.get('margin_phase_ns'), 3)}")
+            if s["errors"] == 0 and e["margin_v"] > 0:
+                both.append(c)
+        out.append(f"| {uid} | {'full' if r.get('full') else 'replay'} | {r['len_m']:g} m | {r.get('amp', 1.0):g} | " + " | ".join(cells) + f" | {', '.join(both) or 'none'} |")
+    return out + [""]
+
+
+def provenance_section(results: dict[str, dict], dut_sha256: str) -> list[str]:
+    """Each expected unit's completion status and the run it was graded from."""
+    known = {uid: r["provenance"] for uid, r in sorted(results.items()) if r.get("provenance")}
+    if not known:
+        return []
+    out = ["## Identities, provenance and completion", "",
+           f"- **DUT**: {DUT}, sha256 {dut_sha256}; every unit graded from a deck with the DUT in it ran exactly this file (its receipt's include digest)."]
+    stamps: dict[tuple, int] = {}
+    for p in known.values():
+        worker = p.get("worker_pdk") or {}
+        key = (worker.get("variant"), worker.get("stamp_sha256"), p.get("pinned_pdk_stamp"))
+        stamps[key] = stamps.get(key, 0) + 1
+    for (variant, stamp, pinned), n in sorted(stamps.items(), key=str):
+        verdict = "the stamp the request pinned" if stamp and stamp == pinned else f"the request pinned {pinned or 'none'}"
+        out.append(f"- **Worker PDK** ({n} units): {variant or 'not stated'}, SOURCES stamp sha256 {stamp or 'not stated in the receipt'}; {verdict}.")
+    benches = {name: digest for p in known.values() for name, digest in p["includes"].items() if name != Path(DUT).name}
+    out += ["- **Bench files and models**, as the receipts name them: " + "; ".join(f"{n} {d[:16]}" for n, d in sorted(benches.items())) + ".", ""]
+    stimuli = {(r["len_m"], r["amp"], p["stimulus"]["unit"], p["stimulus"]["pin_sha256"], n, d)
+               for uid, p in known.items() if "stimulus" in p for r in (results[uid],)
+               for n, d in p["includes"].items() if n.startswith("rx_fe_replay")}
+    if stimuli:
+        out += ["Replay stimuli: the line unit whose `pin.txt` the replay was written from, and the staged fragment holding it with the five instances.", "",
+                "| length | launch peak (V) | line unit | pin.txt sha256 | replay fragment | fragment sha256 |", "|---|---|---|---|---|---|"]
+        out += [f"| {length:g} m | {amp:g} | {unit} | {pin} | {name} | {digest} |" for length, amp, unit, pin, name, digest in sorted(stimuli)] + [""]
+    out += ["Every expected unit, with the first 16 digits of its staged deck's and its receipt's (`unit.json`) sha256; the full digests, and each output's, are in the JSON beside this record.", "",
+            "| unit | group | completion | fleet job | deck sha256 | receipt sha256 |", "|---|---|---|---|---|---|"]
+    for uid, r in sorted(results.items(), key=lambda item: (item[1]["group"], item[0])):
+        p = known.get(uid)
+        status = r["status"] + ("; " + (r.get("tree") or "not run") if r["status"] == "missing" else f"; not graded: {r['ungraded']}" if "ungraded" in r else "; graded")
+        out.append(f"| {uid} | {r['group']} | {status} | "
+                   + (f"{p['job_id'] or 'none'} | {p['deck_sha256'][:16]} | {p['receipt_sha256'][:16]} |" if p else "-- | -- | -- |"))
     return out + [""]
 
 
