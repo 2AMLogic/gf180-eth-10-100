@@ -205,6 +205,56 @@ The 5-bit range is provisional too. It rests on corner evidence with no
 mismatch Monte Carlo, with three codes of margin at `res_ss`; mismatch may
 require a different range.
 
+### R1 — Timing rule for the `rtrim` inputs
+
+Issue #221 takes the voltage-screen route with a rule on the driver. The
+netlist stays at `29b0838c`. Nothing here qualifies a current or a duration
+of forward bias, so the −0.30 V screen of DR-0001 D10 still applies as it is.
+
+**The rule.** At the bias generator's `rtrim[4:0]` ports, for every change of
+code while the supply is up:
+
+| Item | Limit |
+|---|---|
+| Edge | Each switching bit takes 10 to 20 ns rail to rail. At no point in its swing is it steeper than the 10 ns ramp, 0.363 V/ns at 3.63 V. |
+| Skew | Every switching bit starts within 10 ns after the commit, so the last has finished 30 ns after it. |
+| Order | Any, for rising and falling bits alike. |
+
+**What the driver must do.** The `rtrim` driver is the top-level level shifter
+and clamp of R4. It is not designed yet. It has to meet the rule by
+construction:
+
+- Each bit has the same output stage with its slew limited by a current or an
+  RC. A plain standard-cell output does not comply. Its edge is about 1 ns,
+  and 1 ns edges miss the screen ([fleet releases][release-fleet]).
+- All five bits are retimed on one clock edge, which is the commit, and have
+  matched paths to the ports. The code does not glitch between commits.
+- A reset or a clamp that forces `rtrim` to 0 while the supply is up is a
+  release like any other and goes through the same slew-limited stage.
+- The driver's own bench shows the limits at the ports, loaded by the gate
+  resistors and shunts, over M81 with mismatch and then extracted. It reports
+  the steepest slew, the longest edge and the largest spread between bits.
+
+Until that bench exists the rule is a requirement on the top level, not a
+demonstrated property of it. The supply ramp, where the gates must be held low
+(R4), is outside the rule.
+
+**Evidence.**
+
+The [timing-rule check](../../sim/bias-gen/release_rule.py) plans 432 fleet
+units of releases to 0 at 3.63 V, 486 of the transition walk and 1,944 of the
+first emission. Its records are not filed yet, so **the rule is proposed and
+not qualified**. It was chosen from local single-point probes at the two worst
+points of the [fleet releases][release-fleet], `ss` and `sf` at 125 °C / 3.63 V
+(debug, not evidence). At `ss`, on 10 ns edges the lowest shunt node over the
+orders and skews of the rule was −0.206 V, on 28 → 0 with bits 3 and 4 starting
+7.5 ns after bit 2. On 5 ns edges the same order reached −0.282 V.
+
+**Scope.** The check is of the merged schematic with ideal sources behind the
+gate resistors. Driver impedance, supply and ground bounce, mismatch and
+extracted parasitics are not modelled. Until the records are filed, the gate
+resistor and shunts stay unqualified at the maximum supply.
+
 ### R2 — One code per unit, held
 
 The selection is the reference's counterpart of section 6.3's rule for the

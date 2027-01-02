@@ -256,11 +256,12 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   the same netlists in three groups. `release` repeats the four releases to 0
   at 3.63 V over every order the rule allows, at the two tolerances and two
   maximum timesteps. `walk` is the transition walk above and `emit` the
-  first-emission check, both on the rule's edges. `stage`, `submit` and
-  `collect` take a group. `submit <group> --unlaunched` launches the shards
-  that the fleet refused for capacity, and `collect` merges the launches.
+  first-emission check, both on the rule's edges. Each group launches in
+  parts. `submit <group> <part>` starts one fleet job and returns,
+  `attach <group> <part> <job-id>` fetches it once finished, on any host that
+  ran `stage <group>`, and `collect <group>` files the attached parts.
   `recheck <record.json>` rebuilds the decks' digests and the Markdown of a
-  filed record. The [summary](@@SUMMARY@@) says what the three records show.
+  filed record. No record is filed yet.
   `python3 sim/bias-gen/signed_vgd.py` prints the [signed output-sink
   screen](bias-gen/records/20270101-123635-f9dee39-signed-vgd.md) from the
   archived trim sweeps. It needs the original Git history and matching
