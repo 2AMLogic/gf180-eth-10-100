@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import shutil
+import subprocess
 import sys
 from importlib import import_module
 
@@ -35,9 +37,12 @@ def readings(meta, **over):
     s, lobes = meta["timing"], fe.LOBES[meta["pattern"]]
     peak = 1.0 if meta["mode"] == "100" else 2.5
     m = dict(dis_max=1e-5, dis_min=-1e-5, armed_max=1e-7, armed_min=-1e-7, ref_pre=meta["before_a"], ref_at_en=meta["after_a"], ref_late=meta["after_a"],
-             t_ready=4.5e-7, t_emit=(s["pattern"] + 4) * 1e-9, enter_launch=(s["pattern"] + 5) * 1e-9, rest=1e-6, transient_end=s["end"] * 1e-9)
+             t_ready=4.5e-7, t_emit=(s["pattern"] + 4) * 1e-9, rest=1e-6, transient_end=s["end"] * 1e-9)
     for name, lobe in lobes.items():
         m.update({f"enter_{name}": (s["pattern"] + lobe.start + 5) * 1e-9, name: lobe.sign * peak})
+    for name, (_, a, b) in fe.IDLE_EDGES.items():
+        m.update({f"in_{name}": (s["pattern"] + a + 5) * 1e-9, f"out_{name}": (s["pattern"] + b + 5) * 1e-9})
+    m.update(emit_own=m["t_emit"], emit_back=m["out_n1"] + 1e-9, emit_other=m["in_p1"] - 1e-9)
     m.update(over)
     return {k: m[k] for k in fe.names(meta["pattern"])}
 
@@ -86,7 +91,17 @@ def test_idle_pins_follow_the_pcs_transmitter_including_short_runs(wait):
             assert any(a <= mid < b for a, b in pins[pin]) == (level == driven)
     # PCS +1 drives the TXP sink, so the first nonzero UI and the first qualifying hold are negative at the MDI.
     assert levels[0:2] == [1, 0]
-    assert f"enter_launch WHEN v(mdi)=-0.5 FALL=1 FROM={start:g}n TO={start + 8:g}n" in deck
+    # Each nonzero run through the late holds is one counted visit to its level.
+    runs, i = [], 0
+    while i < len(levels):
+        j = next((k for k in range(i, len(levels)) if levels[k] != levels[i]), len(levels))
+        if levels[i]:
+            runs.append((-levels[i], 8 * i, 8 * j))
+        i = j
+    assert list(fe.IDLE_EDGES.values()) == [r for r in runs if r[1] <= fe.LOBES["mlt3"]["late_p"].start]
+    end = meta["timing"]["end"]
+    for line in ("in_n1 WHEN v(mdi)=-0.5 FALL=1", "out_n1 WHEN v(mdi)=-0.5 RISE=1", "in_p6 WHEN v(mdi)=0.5 RISE=6", "out_p6 WHEN v(mdi)=0.5 FALL=6"):
+        assert f"meas tran {line} FROM={start:g}n TO={end:g}n" in deck
     for sign, suffix in ((-1, "n"), (1, "p")):
         holds = [i * 8 for i in range(len(levels) - 2)
                  if (not i or levels[i - 1] != -sign) and levels[i:i + 3] == [-sign] * 3]
@@ -160,7 +175,7 @@ def test_sample_points_are_the_committed_graders():
 def test_each_screen_fails_on_its_own_reading(pattern):
     meta, _, _ = unit("first", pattern)
     good = fe.grade(meta, fe.scalars(meta, text(readings(meta))))
-    assert fe.passes({"grade": good}) and good["settle_s"] == pytest.approx(350e-9) and good["enable_to_emit_s"] == pytest.approx(44e-9)
+    assert fe.passes({**meta, "grade": good}) and good["settle_s"] == pytest.approx(350e-9) and good["enable_to_emit_s"] == pytest.approx(44e-9)
     after = meta["after_a"]
     cases = [("inhibited", {"dis_max": 0.011}), ("inhibited", {"dis_min": -0.011}), ("ready", {"ref_at_en": 1.011 * after}),
              # in the band at enable, but leaving it again afterwards
@@ -170,7 +185,7 @@ def test_each_screen_fails_on_its_own_reading(pattern):
         cases += [("in_window", {name: -v}), ("in_window", {name: 0.8 * v}), ("in_window", {name: 1.2 * v})]
     for screen, over in cases:
         g = fe.grade(meta, fe.scalars(meta, text(readings(meta, **over))))
-        assert [k for k in fe.SCREENS if not g[k]] == [screen], over
+        assert [k for k in fe.screens(pattern) if not g[k]] == [screen], over
 
 
 @pytest.mark.parametrize("pattern", fe.PATTERNS)
@@ -181,13 +196,77 @@ def test_first_emission_must_belong_to_the_first_driven_edge(pattern):
                   {"armed_max": fe.EMIT_V}, {"armed_min": -fe.EMIT_V},
                   {"t_emit": (s["pattern"] - 0.1) * 1e-9},  # last ns beyond the extrema window
                   {"t_emit": (s["pattern"] + 6) * 1e-9}):  # after the measured first half-step
+        if pattern == "mlt3" and "t_emit" in fault:
+            fault = {**fault, "emit_own": fault["t_emit"]}
         g = fe.grade(meta, fe.scalars(meta, text(readings(meta, **fault))))
-        assert g["in_window"] and not g["on_time"] and not fe.passes({"grade": g})
+        assert g["in_window"] and not g["on_time"] and not fe.passes({**meta, "grade": g})
+
+
+def test_the_first_idle_excursion_keeps_its_sign_through_its_own_half_step():
+    meta, _, _ = unit(wait=600.0)
+    for fault in ({"emit_other": 741.075e-9, "t_emit": 741.075e-9},  # +50 mV first, then the requested negative level
+                  {"emit_back": 744.5e-9}):  # the first negative excursion ends before -0.5 V; a second one reaches it
+        g = fe.grade(meta, fe.scalars(meta, text(readings(meta, **fault))))
+        assert [k for k in fe.screens("mlt3") if not g[k]] == ["on_time"], fault
+
+
+def test_every_idle_crossing_must_belong_to_its_scheduled_edge():
+    meta, _, _ = unit(wait=600.0)
+    for name, (_, a, b) in fe.IDLE_EDGES.items():
+        for fault in ({f"in_{name}": (740 + a - 0.1) * 1e-9}, {f"in_{name}": (740 + a + 12.1) * 1e-9},
+                      {f"out_{name}": (740 + b - 0.1) * 1e-9}, {f"out_{name}": (740 + b + 12.1) * 1e-9}):
+            assert not fe.held(meta, readings(meta, **fault)), fault
+        if b - a == 24:  # both edges in their windows, but too short to sample under section 2.4
+            assert not fe.held(meta, readings(meta, **{f"in_{name}": (740 + a + 9) * 1e-9, f"out_{name}": (740 + b + 4) * 1e-9}))
+    assert fe.held(meta, readings(meta))
+
+
+def synthetic(tmp_path, points, wait=600.0):
+    """Grade an MDI waveform with this bench's own measurement lines in ngspice."""
+    meta, _, _ = unit(wait=wait)
+    pwl = " ".join(f"{t:g}n {v:g}" for t, v in [(0, 0), *points])
+    deck = "\n".join(["* synthetic MDI", f"Vp mdi_p 0 PWL({pwl})", "Vm mdi_m 0 0", "Rp mdi_p 0 1k", "Rm mdi_m 0 1k",
+                      "I100 0 live PWL(0 2e-3 100n 2e-3 400n 2.4e-3)", "Vi100 live 0 0", ".control", "set numdgt=10",
+                      *fe.analyses("mlt3", wait), "let transient_end = vecmax(time)",
+                      *(f"let m_{n} = {n}\nprint m_{n} >> scalars.txt" for n in fe.names("mlt3")), "quit 0", ".endc", ".end"])
+    (tmp_path / "deck.spice").write_text(deck)
+    (tmp_path / "scalars.txt").unlink(missing_ok=True)
+    subprocess.run(["ngspice", "-b", "deck.spice"], cwd=tmp_path, check=True, capture_output=True, timeout=120)
+    m = fe.scalars(meta, (tmp_path / "scalars.txt").read_text())
+    return meta, m, fe.grade(meta, m)
+
+
+def idle_trace(level=1.0, cut=None, start=745.0):
+    """±1 V IDLE at the MDI, 4 ns edges whose half-steps trail the inputs by 5 ns. ``cut`` replaces one scheduled run."""
+    points = []
+    for sign, a, b in fe.IDLE_RUNS:
+        for x, y in (cut or {}).get(a, [(start + a, start + b)]):
+            points += [(x - 2, 0), (x + 2, sign * level), (y - 2, sign * level), (y + 2, 0)]
+    return points
+
+
+@pytest.mark.simulator
+@pytest.mark.skipif(shutil.which("ngspice") is None, reason="ngspice is not installed")
+def test_synthetic_waveforms_reach_the_screens_through_ngspice(tmp_path):
+    failed = lambda g: [k for k in fe.screens("mlt3") if not g[k]]
+    _, m, g = synthetic(tmp_path, idle_trace())
+    assert failed(g) == [] and m["first_p"] == pytest.approx(1) and m["first_n"] == pytest.approx(-1)
+    # The first positive hold breaks up, yet the level has returned by the sample at 1003 ns.
+    split = {240.0: [(983, 991), (999, 1007)]}
+    _, m, g = synthetic(tmp_path, [(t, 0.93 if v > 0 and t > 1090 else v) for t, v in idle_trace(cut=split)])
+    assert m["first_p"] == pytest.approx(1, abs=0.01) and m["late_p"] == pytest.approx(0.93, abs=0.01)
+    assert failed(g) == ["held"]
+    # A positive visit precedes the requested negative launch.
+    _, m, g = synthetic(tmp_path, [(741, 0), (742.5, 1), (744, 0), (746, -1), *idle_trace()[2:]])
+    assert m["t_emit"] == pytest.approx(741.075e-9, abs=1e-12) and "on_time" in failed(g)
+    # A late level that crosses its half-step and is back at zero when sampled.
+    _, m, g = synthetic(tmp_path, idle_trace(cut={352.0: [(1095, 1107)]}))
+    assert m["late_p"] == 0 and failed(g) == ["held"]
 
 
 @pytest.mark.parametrize("over,why", [
     ({"ref_pre": 2.03e-3}, "ref_pre"), ({"ref_late": 2.35e-3}, "ref_late"), ({"transient_end": 1e-9}, "short"), ({"t_emit": 5.9e-7}, "t_emit"),
-    ({"enter_first_p": 7.0e-7}, "enter_first_p"), ({"enter_launch": 6.49e-7}, "enter_launch"), ({"first_n": float("nan")}, "not finite"),
+    ({"enter_first_p": 7.0e-7}, "enter_first_p"), ({"in_p3": float("nan")}, "not finite"), ({"first_n": float("nan")}, "not finite"),
 ])
 def test_a_run_must_start_and_end_on_the_walks_currents(over, why):
     meta, _, _ = unit()
@@ -274,6 +353,20 @@ def test_fresh_stage_collect_and_recheck_over_one_point(tmp_path, monkeypatch):
     assert "At **500 ns**, 8 of 9 planned units pass" in path.read_text()
     assert "At **600 ns**, 9 of 9 planned units pass" in path.read_text()
     assert "**The candidate wait is 600 ns from the first committed edge.**" in path.read_text()
+    # A sample that reads exactly zero has no ratio. The failure is published and replays.
+    faults = {submitted[0]: {"late_p": 0.0, "out_p7": 1107e-9}, submitted[1]: {"first_n": 0.0}}
+    for uid, over in faults.items():
+        data = text(readings(units[uid], **over))
+        (tmp_path / "out" / uid / "scalars.txt").write_text(data)
+        receipt = tmp_path / "out" / uid / "unit.json"
+        receipt.write_text(json.dumps({**json.loads(receipt.read_text()), "output_sha256": {"scalars.txt": hashlib.sha256(data.encode()).hexdigest()}}))
+    fe.collect()
+    fe.recheck(archive)
+    saved = json.loads(archive.read_text())
+    assert not [u for u, v in saved["units"].items() if "rejected" in v]
+    assert "undefined (1 of 1 read zero)" in path.read_text()
+    assert f"- `{submitted[0]}`: held not met" in path.read_text() and f"- `{submitted[1]}`: in_window not met" in path.read_text()
+    assert "**No candidate.**" in path.read_text()
     other = next(u for u in units if u not in submitted)
     for change in ({"measurements": {**saved["units"][other]["measurements"], "dis_max": 0.0}},
                    {"wait_ns": 1.0}, {"rejected": "x"}, {"carried_from": "another.json"}):
@@ -285,6 +378,15 @@ def test_fresh_stage_collect_and_recheck_over_one_point(tmp_path, monkeypatch):
         with pytest.raises(ValueError):
             fe.recheck(bad)
     fe.arrivals.cache_clear()
+
+
+def test_a_zero_second_link_pulse_is_reported_as_an_amplitude_failure():
+    meta, _, _ = unit(pattern="link")
+    m = fe.scalars(meta, text(readings(meta, pulse_2=0.0)))
+    g = fe.grade(meta, m)
+    assert [k for k in fe.screens("link") if not g[k]] == ["in_window"]
+    assert fe.apart([(m["pulse_1"], m["pulse_2"]), (2.5, 2.5)]) == "undefined (1 of 2 read zero)"
+    assert fe.apart([(2.5, 2.5), (2.5, 2.0)]) == "25.000 %"
 
 
 RECORD = campaign.RECORDS / "20270102-080505-ad7b18b-first-emission.json"
@@ -308,7 +410,7 @@ def test_original_two_launch_history_is_preserved():
     assert all(f["deck_sha256"] != units[uid]["deck_sha256"] for uid, f in record["first_launch"].items())
 
 
-def test_correction_keeps_10base_t_and_requires_every_scrambled_idle_unit():
+def test_first_restatement_is_preserved():
     path = campaign.RECORDS / "20270102-101155-d9dd170-first-emission-restated.json"
     record = json.loads(path.read_text())
     assert not record["git"]["dirty"]
@@ -319,7 +421,3 @@ def test_correction_keeps_10base_t_and_requires_every_scrambled_idle_unit():
     report = path.with_suffix(".md").read_text()
     assert "972 of 1458 planned" in report and "**No candidate.**" in report
     assert "486 units pending" in report and "0.9785–1.0198 V" in report
-    index = (campaign.SIM / "spec-coverage.md").read_text()
-    dr = (campaign.REPO / "spec/decision-records/DR-0006-tx-current-reference-trim.md").read_text()
-    assert all(path.stem in row for row in index.splitlines() if row.startswith(("| 9 |", "| 10 |", "| 14 |")))
-    assert path.stem in dr

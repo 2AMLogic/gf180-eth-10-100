@@ -23,7 +23,10 @@ Times count from the first committed edge. During the wait the driver's inputs
 request a 100 ns link pulse and then data, ending 56–70 ns before enable.
 The MDI extrema run from 20 ns to the start of the enable ramp, and the
 reference error is read there. Lobes are sampled at the section 2.4 points,
-timed from the entering edge at the MDI.
+timed from the entering edge at the MDI. In 100BASE-TX every ±0.5 V crossing is
+counted from the pattern through the late holds and must belong to its scheduled
+edge, so a hold that breaks up cannot pass on its sample. The first ±50 mV
+crossing there keeps its sign.
 
   python3 sim/bias-gen/first_emission_check.py stage
   python3 sim/bias-gen/first_emission_check.py submit [--resume]
@@ -69,10 +72,16 @@ import pcs_line_model as pcs  # noqa: E402
 BUILD = c.BUILD / "first-emission-idle"
 CARRIED = c.RECORDS / "20270102-080505-ad7b18b-first-emission.json"
 CARRIED_SHA256 = "50fb1b1407ece36a5dc3750f3a665dca741a9d019cde0437581999165e011bb8"
-CARRIED_MD_SHA256 = "8e70054be3cd79ca4b20946c560dae712de45075fa8aea24a85b476b30956072"
+#: Filed records whose plan or renderer has since changed: the revision that rebuilds each, and its digests.
+FROZEN = {
+    CARRIED.name: ("ad7b18b", CARRIED_SHA256, "8e70054be3cd79ca4b20946c560dae712de45075fa8aea24a85b476b30956072"),
+    "20270102-101155-d9dd170-first-emission-restated.json": (
+        "ed3c574", "23a85ce241a5037470647bb939854d77c9e44f79e438a824da953eeae817e9b5", "eb30e48aef74f10e57a15db779dc162943b73465ae2279ed8fdca793f5aaaa1d"),
+}
+RESTATED = "20270102-101155-d9dd170-first-emission-restated.md"
 REQUEST = "first_emission.request.json"
 OUTPUTS = [batch.SCALARS]
-MAX_UNITS = 122
+MAX_UNITS = 81
 UNIT_TIMEOUT_S = 900
 AMP_BITS = 6
 T_COMMIT_NS = 100.0
@@ -147,6 +156,33 @@ LOBES = {
 #: The lobes graded against the row 9 or row 14 window. Every one is a first emission or the burst's next pulse.
 GRADED = {"mlt3": ("first_p", "first_n"), "manchester": ("first_p", "first_n"), "link": ("pulse_1", "pulse_2")}
 SCREENS = ("inhibited", "ready", "on_time", "in_window")
+
+
+def idle_edges() -> dict[str, tuple[int, float, float]]:
+    """MDI visits as ``{name: (sign, start ns, end ns)}`` in order, through the last sampled hold.
+
+    The k-th visit to a level is entered and left by the k-th crossing of its
+    half-step in each direction, so one extra or missing crossing displaces
+    every later one.
+    """
+    last = max(l.start for l in LOBES["mlt3"].values())
+    seen, out = {1: 0, -1: 0}, {}
+    for sign, a, b in IDLE_RUNS:
+        if a <= last:
+            seen[sign] += 1
+            out[f"{'p' if sign > 0 else 'n'}{seen[sign]}"] = (sign, a, b)
+    return out
+
+
+IDLE_EDGES = idle_edges()
+#: Section 2.4 as tx_waveform.find_holds applies it: a hold of three UIs lasts at least 2.5 UI between half-steps.
+HOLD_NS = 2.5 * ct.UI_NS
+
+
+def screens(pattern: str) -> tuple[str, ...]:
+    return (*SCREENS, "held") if pattern == "mlt3" else SCREENS
+
+
 COMMON = ("dis_max", "dis_min", "armed_max", "armed_min", "ref_pre", "ref_at_en", "ref_late", "t_ready", "t_emit")
 DIS_LIMIT_V, EMIT_V = ct.DIS_LIMIT_V, ct.EMIT_V
 #: The skewed-edge walk's record, whose corrected maximum is quoted beside this bench's commits.
@@ -264,8 +300,16 @@ def analyses(pattern: str, wait: float) -> list[str]:
     for name, lobe in LOBES[pattern].items():
         lines += lobe_lines(name, lobe, t_p)
     if pattern == "mlt3":
-        # The first IDLE level lasts only one UI. Its entry precedes both amplitude probes.
-        lines += [f"meas tran enter_launch WHEN v(mdi)={-ct.HALF_V:g} FALL=1 FROM={t_p:g}n TO={t_p + ct.UI_NS:g}n"]
+        # Count every half-step crossing from the pattern. The first visit lasts one UI and precedes both amplitude probes.
+        for name, (sign, _, _) in IDLE_EDGES.items():
+            into, out = ("RISE", "FALL") if sign > 0 else ("FALL", "RISE")
+            lines += [f"meas tran {verb}_{name} WHEN v(mdi)={sign * ct.HALF_V:g} {edge}={name[1:]} FROM={t_p:g}n TO={end:g}n"
+                      for verb, edge in (("in", into), ("out", out))]
+        # The first excursion of each sign, and the return of the one the pattern asks for.
+        sign = IDLE_RUNS[0][0]
+        into, out = ("RISE", "FALL") if sign > 0 else ("FALL", "RISE")
+        lines += [f"meas tran {name} WHEN v(mdi)={side * EMIT_V:g} {edge}=1 FROM={t_en:g}n TO={end:g}n"
+                  for name, side, edge in (("emit_own", sign, into), ("emit_other", -sign, out), ("emit_back", sign, out))]
     if pattern == "link":  # what is left of the first pulse just before the next
         lines += [f"meas tran rest FIND v(mdi) AT={t_p + FLP_SPACING_NS - 10:g}n"]
     return [*lines,
@@ -280,7 +324,8 @@ def analyses(pattern: str, wait: float) -> list[str]:
 
 
 def names(pattern: str) -> list[str]:
-    extra = {"mlt3": ["enter_launch"], "manchester": [], "link": ["rest"]}
+    extra = {"mlt3": [*(f"{verb}_{name}" for name in IDLE_EDGES for verb in ("in", "out")), "emit_own", "emit_other", "emit_back"],
+             "manchester": [], "link": ["rest"]}
     return [*COMMON, *(x for name in LOBES[pattern] for x in (f"enter_{name}", name)), *extra[pattern], "transient_end"]
 
 
@@ -473,12 +518,22 @@ def scalars(meta: dict, text: str) -> dict:
             raise ValueError(f"{name} differs from the settled walk by more than 1 %")
     windows = {"t_ready": (s["commit"], s["end"]), "t_emit": (s["enable"], s["end"]),
                **{f"enter_{n}": (s["pattern"] + l.start, s["pattern"] + l.start + l.window) for n, l in LOBES[pattern].items()}}
-    if pattern == "mlt3":
-        windows["enter_launch"] = (s["pattern"], s["pattern"] + ct.UI_NS)
     for name, (low, high) in windows.items():
         if not low * 1e-9 - 1e-15 <= m[name] <= high * 1e-9 + 1e-15:
             raise ValueError(f"{name} lies outside its window")
     return m
+
+
+def held(meta: dict, m: dict) -> bool:
+    """Every counted half-step crossing belongs to its scheduled edge, and only the scheduled holds last as section 2.4 asks."""
+    t_p, slack = meta["timing"]["pattern"], 1e-6
+    for name, (_, a, b) in IDLE_EDGES.items():
+        entered, left = (1e9 * m[f"{verb}_{name}"] - t_p for verb in ("in", "out"))
+        if not (a - slack <= entered <= a + ct.ENTER_WINDOW_NS + slack and b - slack <= left <= b + ct.ENTER_WINDOW_NS + slack):
+            return False
+        if (left - entered >= HOLD_NS - slack) != (b - a >= 3 * ct.UI_NS):
+            return False
+    return True
 
 
 def grade(meta: dict, m: dict) -> dict:
@@ -489,17 +544,22 @@ def grade(meta: dict, m: dict) -> dict:
     peaks = {n: m[n] * LOBES[pattern][n].sign for n in GRADED[pattern]}
     margins = {n: min(v - low, high - v) for n, v in peaks.items()}
     error = abs(m["ref_at_en"] / m["ref_late"] - 1)
-    entry = {"mlt3": "enter_launch", "manchester": "enter_first_p", "link": "enter_pulse_1"}[pattern]
+    entry = {"mlt3": "in_" + next(iter(IDLE_EDGES)), "manchester": "enter_first_p", "link": "enter_pulse_1"}[pattern]
     # Search from enable, so a glitch anywhere before the first driven edge cannot hide behind a good lobe.
     on_time = max(m["armed_max"], -m["armed_min"]) < EMIT_V and s["pattern"] * 1e-9 <= m["t_emit"] <= m[entry]
+    extra = {}
+    if pattern == "mlt3":
+        # One excursion of the requested sign must come first and last through its own half-step.
+        on_time = on_time and s["pattern"] * 1e-9 <= m["emit_own"] <= m[entry] < m["emit_back"] and m["emit_own"] < m["emit_other"]
+        extra = {"held": held(meta, m)}
     return {"inhibited": max(m["dis_max"], -m["dis_min"]) <= DIS_LIMIT_V, "on_time": on_time,
             "ready": error <= tc.BAND and m["t_ready"] <= t_en, "ready_error": error,
-            "in_window": all(x >= 0 for x in margins.values()), "margins": margins,
+            "in_window": all(x >= 0 for x in margins.values()), "margins": margins, **extra,
             "settle_s": m["t_ready"] - t_c, "commit_to_emit_s": m["t_emit"] - t_c, "enable_to_emit_s": m["t_emit"] - t_en}
 
 
 def passes(unit: dict) -> bool:
-    return all(unit["grade"][k] for k in SCREENS)
+    return all(unit["grade"][k] for k in screens(unit["pattern"]))
 
 
 def reread(uid: str, unit: dict, stamp: str) -> dict:
@@ -527,6 +587,13 @@ def span(values: list[float], scale: float, digits: int) -> str:
     return f"{scale * min(values):.{digits}f} to {scale * max(values):.{digits}f}"
 
 
+def apart(pairs: list[tuple[float, float]]) -> str:
+    """The worst relative difference, or how many pairs have no ratio because the second reading is zero."""
+    if zero := sum(other == 0 for _, other in pairs):
+        return f"undefined ({zero} of {len(pairs)} read zero)"
+    return f"{100 * max(abs(x / other - 1) for x, other in pairs):.3f} %"
+
+
 def groups(units: dict):
     """``(kind, pattern, wait, planned units, verified units)`` in plan order."""
     for kind in KINDS:
@@ -548,6 +615,8 @@ def results(units: dict, stamp: str, git: dict) -> str:
          (f"New fleet jobs were {', '.join(jobs)}." if jobs else "No new fleet jobs counted."),
          f"- This corrects the [original report]({CARRIED.with_suffix('.md').name}). Its hand-picked MLT-3 pattern was not scrambled IDLE. "
          "The first-lobe magnitudes across both signs were 0.9785–1.0198 V. Those samples cannot establish the row 9 margin or the proposed 600 ns wait.",
+         f"- It follows the [first restatement]({RESTATED}), whose checker could accept a broken hold or a first excursion of the wrong sign. "
+         "That record counted no 100BASE-TX unit, and its 10BASE-T grades are unchanged here.",
          f"- {reused} matching executions regraded from [the original archive]({CARRIED.name}) (SHA-256 `{CARRIED_SHA256}`). "
          "Each counted execution matches the complete plan, including the deck, all includes, calibration, PVT and worker stamp."]
     if pending:
@@ -571,12 +640,18 @@ def results(units: dict, stamp: str, git: dict) -> str:
          "- **Inhibited** requires |MDI| at most 10 mV from 20 ns into the run to the start of the enable ramp.",
          "- **Ready** requires the live reference to stay within 1 % of its late value from the start of the enable ramp onward.",
          "- **On time** requires the first ±50 mV crossing after enable to fall between the first driven edge and its measured half-step crossing. "
-         "The MDI extrema from enable to 1 ns before the pattern must also stay below 50 mV in magnitude.",
+         "The MDI extrema from enable to 1 ns before the pattern must also stay below 50 mV in magnitude. In 100BASE-TX the excursion must have the "
+         "sign of the first driven level, precede any of the other sign and last through its half-step. "
+         "The 10BASE-T runs time |MDI|, so their first crossing carries no sign.",
          "- **In window** requires both graded lobes to have the driven sign and a magnitude in the row 9 (0.95–1.05 V) or row 14 (2.2–2.8 V) window "
          "at the section 2.4 point. Sample MLT-3 20 ns after ±0.5 V. Sample Manchester 25 ns after 1.25 V for the first half-bit from idle "
-         "and after the zero crossing for the next. Sample link pulses 50 ns after 1.25 V.", ""]
-    L += table(["Commit", "First emission", "Wait (ns)", "Planned", "Verified", "Inhibited", "Ready", "On time", "In window", "All four"],
+         "and after the zero crossing for the next. Sample link pulses 50 ns after 1.25 V.",
+         f"- **Held** (100BASE-TX) counts every ±0.5 V crossing from the pattern through the late holds, {2 * len(IDLE_EDGES)} in all. Each must follow its "
+         f"scheduled edge by 0 to {ct.ENTER_WINDOW_NS:g} ns, and only the scheduled holds of at least three UIs may last {HOLD_NS:g} ns or more. "
+         "The graded lobes are then the first qualifying holds at the MDI, unbroken from entry to exit.", ""]
+    L += table(["Commit", "First emission", "Wait (ns)", "Planned", "Verified", "Inhibited", "Ready", "On time", "In window", "Held", "All"],
                [[k, p, f"{w:g}", len(mine), len(good), *(sum(u["grade"][x] for u in good.values()) for x in SCREENS),
+                 sum(u["grade"]["held"] for u in good.values()) if "held" in screens(p) else "—",
                  sum(map(passes, good.values()))] for k, p, w, mine, good in groups(units)])
     L += ["## Inhibition and timing", "",
           "MDI extrema are in µV. The second range runs from enable to 1 ns before the pattern. Emission is the first ±50 mV crossing after enable.", ""]
@@ -603,13 +678,13 @@ def results(units: dict, stamp: str, git: dict) -> str:
             delay = [1e9 * u["measurements"][f"enter_{name}"] - u["timing"]["pattern"] - LOBES[p][name].start for u in good.values()]
             body.append([k, p, f"{w:g}", name, span(delay, 1, 2), span([x[name] for x in m], 1, 4),
                          f"{1e3 * good[worst]['grade']['margins'][name]:.1f} (`{worst.split('_', 1)[1]}`)",
-                         f"{100 * max(abs(x[name] / x[other] - 1) for x in m):.3f} %"])
+                         apart([(x[name], x[other]) for x in m])])
     L += table(["Commit", "First emission", "Wait (ns)", "Lobe", "Line delay (ns)", "MDI (V)", "Least margin (mV)", "Against the other, worst"], body)
     rest = [abs(u["measurements"]["rest"]) for u in ok.values() if u["pattern"] == "link"]
     if rest:
         L += [f"The MDI is within {1e3 * max(rest):.3f} mV of zero 10 ns before the second pulse of the burst.", ""]
     L += wait_section(units)
-    bad = [f"- `{uid}`: " + ", ".join(x for x in SCREENS if not u["grade"][x]) + " not met" for uid, u in sorted(ok.items()) if not passes(u)]
+    bad = [f"- `{uid}`: " + ", ".join(x for x in screens(u["pattern"]) if not u["grade"][x]) + " not met" for uid, u in sorted(ok.items()) if not passes(u)]
     L += ["## Failures", "", *(bad or ["None."]), "", "## Rejected units", "",
           *([f"- `{uid}`: {u['rejected']}" for uid, u in sorted(units.items()) if "rejected" in u] or ["None."]), ""]
     return "\n".join(L)
@@ -623,7 +698,7 @@ def wait_section(units: dict) -> list[str]:
     for w, yes in full.items():
         runs = [u for u in units.values() if u["wait_ns"] == w]
         count = sum(ct.verified(u) and passes(u) for u in runs)
-        L += [f"- At **{w:g} ns**, {count} of {len(runs)} planned units pass all four screens." +
+        L += [f"- At **{w:g} ns**, {count} of {len(runs)} planned units pass every screen." +
               ("" if yes else " Coverage is incomplete or a screen failed.")]
     for mode, label in (("100", "100BASE-TX"), ("10", "10BASE-T")):
         t, code, uid = arrivals(mode)
@@ -641,7 +716,8 @@ def wait_section(units: dict) -> list[str]:
             "- Skews above 100 ns, other bit orders with TX enabled, and a real register and level-shifter driver.",
             "- Loads other than the nominal section 4.2 network, mismatch and extraction.",
             "- A commit during the supply ramp or before the reference has settled at the held code.",
-            "- FLP pulses after the second. Each has the same width and spacing, and starts from the same idle line.",
+            "- FLP pulses after the second. Pulse positions are 62.5 µs apart, and a zero data bit leaves 125 µs between pulses.",
+            "- The sign of the first ±50 mV crossing in 10BASE-T. Those runs time |MDI| only, though the first lobe is sampled with its sign.",
             "- Junction voltages on a release at 3.63 V, which are in the [shunt summary](20270101-153748-ba509f6-shunts-summary.md).", ""]
 
 
@@ -687,25 +763,26 @@ def collect(*, archive_only: bool = False) -> int:
     return 0
 
 
-def check_original(path: Path) -> None:
-    """Verify the immutable two-launch record separately. Its original plan and renderer live at ad7b18b."""
-    if c.file_sha256(path) != CARRIED_SHA256 or c.file_sha256(path.with_suffix(".md")) != CARRIED_MD_SHA256:
-        raise ValueError("the original first-emission record changed")
-    record = carried_record()
-    for uid, u in record["units"].items():
+def check_frozen(path: Path) -> None:
+    """Verify an earlier record by its digests, and the receipts of any executions it holds."""
+    commit, *digests = FROZEN[path.name]
+    if [c.file_sha256(path), c.file_sha256(path.with_suffix(".md"))] != digests:
+        raise ValueError(f"the filed record {path.name} changed")
+    record = c.read_json(path)
+    for uid, u in record.get("units", {}).items():
         if issue := c.archived_execution_issue(uid, u, record["stamp_sha256"], OUTPUTS):
             raise ValueError(f"{uid}: {issue}")
         if runner.parse_measurements(u["execution"]["outputs"][batch.SCALARS]) != u["measurements"]:
             raise ValueError(f"{uid}: original scalars differ")
-    print(f"{path}: original two-launch archive, report digests and receipts checked")
+    print(f"{path}: digests and receipts checked; rebuild its report at {commit}")
 
 
 def recheck(path: Path) -> None:
     """Run at the recording revision, with the pinned PDK configuration but no host PDK."""
-    record = c.read_json(path)
-    if "first_launch" in record:
-        check_original(path)
+    if path.name in FROZEN:
+        check_frozen(path)
         return
+    record = c.read_json(path)
     stamp, expected = plan(c.pinned_pdk())
     commit = record["git"]["commit"]
     if (not re.fullmatch(r"[0-9a-f]{40}", commit) or not report.RECORD_ID_RE.fullmatch(record["record_id"])

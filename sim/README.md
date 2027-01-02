@@ -266,6 +266,10 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   the enable ramp. The first ±50 mV crossing must follow the first driven
   edge and precede its half-step crossing. The amplitude probes use each
   lobe's own entering edge.
+  In 100BASE-TX that first crossing must also have the sign of the first
+  driven level, and every ±0.5 V crossing through the late holds must belong
+  to its scheduled edge. A hold that breaks up fails even if its sample reads
+  well. The 10BASE-T runs time |MDI| without its sign.
   `stage` writes the decks to `bias-gen/_build/first-emission-idle` and
   requests only units without a matching archived execution. For the
   corrected IDLE sequence (PCS reset seed `0x7ff`), that means 486 units.
@@ -273,8 +277,9 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   already include it. Run `submit [--resume]` on a batch host, then `collect`
   once. `local <unit-id>` runs one requested debug point. `restate` checks the
   original archive alone and leaves changed units pending. `recheck <record.json>`
-  rebuilds a corrected report, or verifies the digests and receipts of the
-  original two-launch record. To rebuild the original decks use `ad7b18b`.
+  rebuilds a corrected report, or verifies the digests and receipts of an
+  earlier record. The original two-launch record rebuilds at `ad7b18b` and
+  its first restatement at `ed3c574`.
   The earlier `bias-gen/commit_tx_check.py` record covers 250 and 1000 ns.
   `bias-gen/rx_check.py` runs the loaded RX benches at the reset reference
   code 0 and at each process case's provisioned code over M81 (issue #155),
