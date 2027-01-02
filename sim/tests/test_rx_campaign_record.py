@@ -1026,9 +1026,11 @@ def test_the_margin_table_names_a_code_only_with_zero_errors_and_a_positive_marg
     good["transient"]["codes"]["00"]["eye"]["margin_v"] = 0.05  # margin without a clean sequence
     good["transient"]["codes"]["10"]["eye"]["margin_v"] = 0.05
     good["transient"]["codes"]["10"]["sequence"] |= {"uis": 2047, "phase_ns": 3.0}
+    good["transient"]["codes"]["01"]["sequence"] |= {"uis": 2047, "phase_ns": 7.9999999999}
     lines = campaign.margin_section({"good": good, "no_margin": no_margin, "missing": {"group": "replay", "status": "missing"}})
     rows = {line.split(" | ")[0][2:]: line for line in lines if line.startswith(("| good", "| no_margin", "| missing"))}
     assert set(rows) == {"good", "no_margin"}
+    assert "0 / 2047 @ 0; -100.0 @" in rows["good"], "a phase a rounding error below the UI is phase 0"
     assert "0 / 2047 @ 3; 50.0 @" in rows["good"] and rows["good"].endswith("| 10 |") and rows["no_margin"].endswith("| none |")
 
 

@@ -1549,11 +1549,13 @@ def margin_section(results: dict[str, dict]) -> list[str]:
            "The last column names the codes with zero errors and a positive margin.", "",
            "| unit | deck | length | launch peak (V) | " + " | ".join(f"code {c}" for c in EYE_CODES) + " | zero errors and positive margin |",
            "|---|---|---|---|" + "---|" * (len(EYE_CODES) + 1)]
+    # A phase a rounding error short of the whole UI is phase 0.
+    phase = lambda ns: fmt(None if ns is None else round(ns, 3) % pat.UI_NS, 3)  # noqa: E731
     for uid, r in decks:
         cells, both = [], []
         for c in EYE_CODES:
             s, e = r["transient"]["codes"][c]["sequence"], r["transient"]["codes"][c]["eye"]
-            cells.append(f"{s['errors']} / {s.get('uis', 'n/a')} @ {fmt(s.get('phase_ns'), 3)}; {1e3 * e['margin_v']:.1f} @ {fmt(e.get('margin_phase_ns'), 3)}")
+            cells.append(f"{s['errors']} / {s.get('uis', 'n/a')} @ {phase(s.get('phase_ns'))}; {1e3 * e['margin_v']:.1f} @ {phase(e.get('margin_phase_ns'))}")
             if s["errors"] == 0 and e["margin_v"] > 0:
                 both.append(c)
         out.append(f"| {uid} | {'full' if r.get('full') else 'replay'} | {r['len_m']:g} m | {r.get('amp', 1.0):g} | " + " | ".join(cells) + f" | {', '.join(both) or 'none'} |")
