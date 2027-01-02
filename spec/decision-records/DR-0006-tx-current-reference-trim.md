@@ -274,7 +274,43 @@ of skew and 0 ↔ 28 at 0.5, 5 and 50 ns. From the first changing bit's edge,
 the longest measured times are 0.4972 µs for edges and skews through 10 ns,
 0.4575 µs at 50 ns and 0.5401 µs at 100 ns. The other 984 ordered pairs
 have only simultaneous 1 ps measurements. The benches time the current
-only. The wait to first emission remains open.
+only.
+
+The [first-emission record][first-emission] enables the real driver into
+the section 4.2 load 250, 500 or 1000 ns after the commit, from reset and
+from code 31, in both modes at all 81 points (972 of 972 fleet units
+verified). The [restated report][first-emission-restated] places the MDI
+extrema from 20 ns to 1 ns before enable. Over that interval |MDI| stayed
+below 0.67 µV. The ±50 mV emission search starts with the enable ramp,
+leaving the final 1 ns of inhibition unchecked. The first crossings follow
+enable by 73.6–75.0 ns in 100BASE-TX and 42.0–43.7 ns in 10BASE-T.
+
+The reference error was sampled 1 ns before enable (349, 599 or 1099 ns
+from transient start). At the 250 ns wait, 36 of 324 samples exceed 1 %
+error, including 29 first commits at `ss` and `res_ss` and 7 recommits from
+31 at `ff` and `res_ff`. The worst error is 10.084 % at `ss` / 125 °C /
+2.97 V. At 500 and 1000 ns the worst errors round to 0.135 % and 0.001 %.
+Independently, the last entry into the final ±1 % band occurred by enable
+for the same 288, 324 and 324 units out of 324. The archive gives no error
+value at enable.
+
+The first +, − and NLP lobes as read lie inside the row 9 and row 14 windows
+at all three waits. The least margins round to 0.9 mV at 250 ns and 28.4 mV
+at 500 and 1000 ns. The 100BASE-TX samples followed the schedule. Spec
+section 2.4 calls for 20 ns after the entering edge. At two debug points,
+the first + lobe was read 14.8 and 17.0 ns after entry and the first − lobe
+18.8 and 21.0 ns after entry. Nothing bounds the difference, so the 0.9 mV
+at 250 ns supports no claim at the section 2.4 point. The
+10BASE-TX lobes were also read at fixed times, 25 ns after the scheduled
+half-bit boundary and 50 ns after the scheduled pulse start, so the line
+delay puts them earlier in each lobe than section 2.4 asks. That difference
+is unmeasured. The least margin as read is 150.8 mV at 250 ns and
+211.6 mV at 500 and 1000 ns.
+
+With TX enabled, the reference enters its final ±1 % band within 393.4 ns of
+a first commit and 302.8 ns of a recommit from 31. The walk's slowest steps,
+0 to 31 and the skewed commits to 0.5401 µs, were not run with TX enabled,
+and nothing between 500 and 1000 ns was. The wait is not fixed here.
 
 A later speed change activates the parked TX current mirror even when the
 committed reference code and both amplitude codes stay fixed. The speed
@@ -478,28 +514,43 @@ reference code is simply re-measured after it.
     where both converge by DC stepping. The 18 timeouts were all committed
     sweeps at code 0 and 27 °C. Both terminal modes ran over M81 at code 0.
   - During solver fallback the original ramp source could drive −0.5 V at
-    an operating point. Eight reset and three provisioned cases have
-    corrected local diagnostics only. Among the four provisioned campaign
-    timeouts, `tt` has a valid fleet comparison and the three `ss` cases
-    still need zero-input DC and AC measurements on the fleet.
-  - The equalizer tail device is out of saturation at 19 of the 78 retained
-    provisioned points (17 at 2.97 V and two at 3.30 V) and 3 of the 73
-    retained reset points. At `ss` / −40 °C / 2.97 V it carries 104.65 µA at
-    code 0 and 104.39 µA at code 27 while `irx` rises from 31.19 to 49.18 µA.
-    Limited headroom prevents reference trim from restoring the nominal
-    current. The record defines no limit for receive qualification.
+    an operating point, which left eleven ramp runs with local diagnostics
+    only. The [replacement ramps][rx-replacement] ran on the fleet at all 162
+    real-bias and four ideal points, each counted on its worker's receipt.
+    Every ramp read 0 V at both operating points. Eleven start from a settled
+    500 µs transient operating point where DC stepping fails, all at 27 °C.
+    The three `ss` campaign timeouts now have provisioned, reset and
+    ideal-current fleet readings at 2.97, 3.30 and 3.63 V. At `ss` / 27 °C
+    the provisioned code 11 gain at 62.5 MHz is 13.78, 14.92 and 15.51 dB
+    against 15.36, 15.63 and 15.86 dB on the ideal current.
+  - The equalizer tail device is out of saturation at 21 of 81 provisioned
+    points (18 at 2.97 V and three at 3.30 V) and 4 of 81 reset points, all at
+    2.97 V. At `ss` / −40 °C / 2.97 V it carries 104.6 µA at code 0 and
+    104.4 µA at code 27 while `irx` rises from 31.19 to 49.18 µA. Limited
+    headroom prevents reference trim from restoring the nominal current. The
+    record defines no limit for receive qualification.
   - The −0.4954 V `sn` threshold and the −1.314 V/V equalizer DC gain that
     record
     [`20270101-033940-702f662`](../../sim/bias-gen/records/20270101-033940-702f662.md)
     lists at code 0 are read from sweep samples the solver substituted, as a
     [local trace of that sweep][rx-trace] shows. The ramp reads −0.3226 V and
     −1.425 V/V.
-- Still open on that netlist are the eleven loaded RX fleet replacements,
-  a decision on the 3.63 V junction-screen misses with a current and
-  duration limit, the first permitted loaded-MDI
-  emission measured against a commit, and receive qualification where the
-  equalizer tail runs out of headroom. The length of the post-commit wait is
-  still not fixed here.
+- The [first emission after the commit][first-emission] is measured at the
+  loaded MDI over M81 (972 of 972 fleet units verified, from reset and from
+  code 31, both modes, waits of 250, 500 and 1000 ns). The [corrected
+  timings][first-emission-restated] show |MDI| below 0.67 µV from 20 ns to
+  1 ns before enable. At that endpoint 36 references exceed 1 % error for
+  the 250 ns wait. At 500 and 1000 ns all references are within 1 % and the
+  first lobes as read are inside the row 9 and row 14 windows.
+- Still open on that netlist are a decision on the 3.63 V junction-screen
+  misses with a current and duration limit, inhibition in the last 1 ns before
+  enable, reference error at enable, the first lobes in both modes at the
+  spec section 2.4 sample points, the first permitted loaded-MDI
+  emission after a skewed or slowed commit, between 500 and 1000 ns and from
+  the other 30 pre-codes, and receive qualification where the
+  equalizer tail runs out of headroom. The 18 committed zero-input sweeps at
+  code 0 and 27 °C still time out; the ramp replaces them. The length of the
+  post-commit wait is still not fixed here.
 - The row 16 return-loss bench uses the `tt` reference code (18) at every
   process corner. Results outside `tt` are diagnostic until the bench
   applies each process case's calibrated code.
@@ -521,3 +572,6 @@ reference code is simply re-measured after it.
 [rx-reset]: ../../sim/bias-gen/records/20270101-192421-f2a22f4-rx-zero-input.md
 [rx-reset-fleet]: ../../sim/bias-gen/records/20270101-173554-f5c5fe0-rx-reset.md
 [rx-trace]: ../../sim/bias-gen/records/20270101-182605-1efbfda-rx-sweep-trace.md
+[rx-replacement]: ../../sim/bias-gen/records/20270101-211737-742af76-rx-reset.md
+[first-emission]: ../../sim/bias-gen/records/20270101-223827-5c29a57-commit-tx.md
+[first-emission-restated]: ../../sim/bias-gen/records/20270102-053740-a4fae9d-commit-tx-restated.md
