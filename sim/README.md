@@ -452,6 +452,18 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   points, the closest equalizer drain 37 mV below AVDD. The terminal bench
   now also records row 26's excursion duration and the pair's junction
   currents in the same decks.
+  `bias_reach_check.py` replays the 100 m pin waveform at the 21 provisioned
+  points where the equalizer tail is below saturation (issue #222), on the
+  bias generator and on 50 uA, at the three launch levels. At 1.00 V it adds
+  an ideal full tail current, a split-tail candidate and the older benches'
+  1 V boost gates. Its commands are `stage main|split`,
+  `submit main|split [--resume]`, `collect [--note TEXT] [--findings FILE]`,
+  `recheck <record.json>` and `local <unit-id>` for one debug unit. `stage`
+  reads the 100 m line bench's waveform: run `campaign.py stage`, then
+  `campaign.py attach line klt-sim-d62101629386`. In the
+  [record](rx-front-end/records/20270102-093417-14c1026-bias-reach.md)
+  the two bias cases pass the same codes at all 63 pairs, and most misses are
+  overshoot of the zero level past the threshold, not the lost tail current.
 - `rx-signal-detect/` — the 100BASE-TX signal-detect bench (issue #67; spec
   row 18): `campaign.py` writes the decks (`stage`), runs them on the batch
   fleet (`submit`; `local` for one unit) and `collect.py` replays each
