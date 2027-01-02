@@ -31,7 +31,8 @@ Three groups of fleet units check it on the merged netlists:
   python3 sim/bias-gen/release_rule.py recheck <record.json>
   python3 sim/bias-gen/release_rule.py local <group> <unit-id>
 
-A group is cut into parts of a fixed size, in plan order. ``submit`` launches
+A group is cut into parts of a fixed size, in plan order. Part ``5r`` holds the
+units that the attached part 5 did not return, as after a job timeout. ``submit`` launches
 one part as one fleet job, prints the job and does not wait for it.
 ``attach`` brings a finished job's results back, on any host that has staged the
 group. ``collect`` reads every attached part. It counts a unit only on the worker's receipt of the staged deck, and
@@ -77,7 +78,7 @@ SETTLED_BAND = 1e-4
 TABLE = "release.txt"
 #: group: outputs, units per job, unit timeout in s. Few wide jobs: a fleet instance has 16 cores, and every
 #: shard costs this host a launcher.
-LAUNCH = {"release": ([TABLE], 72, 1800), "walk": (tc.OUTPUTS, 122, 900), "emit": (ct.OUTPUTS, 972, 900)}
+LAUNCH = {"release": ([TABLE], 72, 1800), "walk": (tc.OUTPUTS, 81, 900), "emit": (ct.OUTPUTS, 972, 900)}
 WORKERS = 16
 TITLE = {"release": "Reference shunt releases under the driver timing rule (#221)",
          "walk": "Every reference-code transition under the driver timing rule (#221)",
@@ -399,15 +400,21 @@ def stage(group: str) -> None:
     print(f"{len(units)} decks")
 
 
-def part_dir(group: str, part: int) -> Path:
+def part_dir(group: str, part: str) -> Path:
     """One part's request beside its own outputs and report, over the group's stage."""
     decks = c.read_json(request_path(group))["decks"]
     size = LAUNCH[group][1]
-    mine = decks[part * size:(part + 1) * size]
-    if part < 0 or not mine:
-        raise SystemExit(f"{group} has parts 0 to {(len(decks) - 1) // size}")
+    if not re.fullmatch(r"\d+r*", part) or int(part.rstrip("r")) * size >= len(decks):
+        raise SystemExit(f"{group} has parts 0 to {(len(decks) - 1) // size}, each with an r appended for what it did not return")
     here = BUILD / group / f"part-{part}"
     if not here.exists():
+        if part.endswith("r"):
+            lost = {u["id"] for u in c.read_json(part_dir(group, part[:-1]) / "report.json")["units"] if u["status"] != "pass"}
+            mine = [d for d in decks if d["id"] in lost]
+        else:
+            mine = decks[int(part) * size:(int(part) + 1) * size]
+        if not mine:
+            raise SystemExit(f"{group} part {part} is empty")
         here.mkdir()
         (here / "stage").symlink_to("../stage")
         request = {**c.read_json(request_path(group)), "decks": mine}
@@ -415,7 +422,7 @@ def part_dir(group: str, part: int) -> Path:
     return here
 
 
-def submit(group: str, part: int) -> int:
+def submit(group: str, part: str) -> int:
     here = part_dir(group, part)
     command = [batch.KLT, "sim", str(here / request_path(group).name), "--backend", "batch", "--wait-for-capacity",
                str(batch.CAPACITY_WAIT_S), "--max-units-per-job", str(LAUNCH[group][1]), "--submit-only", "--format", "json"]
@@ -425,7 +432,7 @@ def submit(group: str, part: int) -> int:
     return done.returncode
 
 
-def attach(group: str, part: int, job: str) -> int:
+def attach(group: str, part: str, job: str) -> int:
     here = part_dir(group, part)
     return c.attach_followup(here / request_path(group).name, here, job, LAUNCH[group][1])
 
@@ -668,9 +675,9 @@ if __name__ == "__main__":
     elif command == "stage" and len(args) == 1:
         stage(args[0])
     elif command == "submit" and len(args) == 2:
-        sys.exit(submit(args[0], int(args[1])))
+        sys.exit(submit(args[0], args[1]))
     elif command == "attach" and len(args) == 3:
-        sys.exit(attach(args[0], int(args[1]), args[2]))
+        sys.exit(attach(args[0], args[1], args[2]))
     elif command == "collect" and len(args) == 1:
         collect(args[0])
     elif command == "local" and len(args) == 2:
