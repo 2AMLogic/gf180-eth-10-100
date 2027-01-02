@@ -382,10 +382,15 @@ def test_rx_replay_decks_are_staged_from_line_trees_that_ran_the_staged_benches(
         key = {"deck": f"{uid}.spice", "deck_sha256": hashlib.sha256(deck.encode()).hexdigest(), "inputs": {}, "includes": includes}
         result = {"id": uid, "status": "pass", "exit_code": 0}
         recorded = {"pin.txt": hashlib.sha256((tree / "pin.txt").read_bytes()).hexdigest()}
-        (tree / "unit.json").write_text(json.dumps({"record_version": 1, "key": key, "result": result, "output_sha256": recorded}))
+        (tree / "unit.json").write_text(json.dumps({"record_version": 1, "key": key, "result": result, "output_sha256": recorded,
+                                                  "worker_pdk": {"stamp_sha256": pin}}))
 
         return tree
 
+    # The fleet trees are of a launch that pinned the PDK the workers report.
+    pin = module.pinned_pdk("line")
+    assert pin
+    (module.BUILD / "line-launch.json").write_text(json.dumps({"resume": False, "request_sha256": "x", "pdk_stamp": pin}))
     local = line_tree(0, local=True)
     line_tree(50, stop_ns=2)
     line_tree(100, ran="* a deck of another staging\n")
