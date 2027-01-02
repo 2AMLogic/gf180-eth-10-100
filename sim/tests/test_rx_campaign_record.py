@@ -972,6 +972,26 @@ def test_the_record_grades_attached_trees_on_their_receipts_and_says_nothing_was
     assert text.split("- **Units graded**")[0].count("no launch:") == 1 and "no launch: the trees are those" in newest(campaign).read_text()
 
 
+def test_a_refusal_written_as_the_report_is_still_a_refusal(campaign):
+    """klt writes its error envelope to the report path as well: the launch is
+    named as refused, and a resume so refused keeps the earlier report."""
+    envelope = json.dumps({"schema_version": 1, "error": {"code": "batch_no_capacity", "limit": "shared_vcpu_budget",
+                                                          "message": "no room (capacity wait budget of 600s exhausted after 2 launch attempt(s))"}})
+    write_request(campaign, "replay")
+    identity = {"resume": False, "request_sha256": campaign.request_identity(campaign.BUILD / "replay.request.json")}
+    (campaign.BUILD / "replay-report.attempt1.json").write_text(launch("error", 47, 48, []))
+    (campaign.BUILD / "replay-launch.attempt1.json").write_text(json.dumps(identity))
+    (campaign.BUILD / "replay-report.json").write_text(envelope)
+    (campaign.BUILD / "replay-transcript.log").write_text("klt sim: waiting for capacity\n" + envelope)
+    (campaign.BUILD / "replay-launch.json").write_text(json.dumps(identity | {"resume": True}))
+    assert campaign.launch_refusal("replay")["code"] == "batch_no_capacity"
+    fleet, _, attempt = campaign.load_fleet("replay")
+    assert (fleet["passed"], attempt) == (47, 1)
+    campaign.rotate("replay")
+    _, refused = campaign.earlier_launches("replay")
+    assert campaign.fleet_line(refused).startswith("REFUSED -- `batch_no_capacity` (shared_vcpu_budget)")
+
+
 def test_the_record_ties_every_unit_to_its_job_receipt_and_worker(campaign, monkeypatch, tmp_path):
     """Issue #224: each expected unit's completion, and for one that ran the
     job, the deck, the receipt and the worker's PDK stamp against the pin."""

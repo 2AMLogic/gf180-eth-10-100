@@ -704,7 +704,7 @@ def attached_jobs(group: str, attempt: int | None = None) -> list[str]:
 
 def launch_refusal(group: str, attempt: int | None = None) -> dict | None:
     outcome = refusal(launch_file(group, "stdout", attempt), launch_file(group, "transcript", attempt, ".log"))
-    if outcome is None and launch_file(group, "launch", attempt).exists() and not launch_file(group, "report", attempt).exists():
+    if outcome is None and launch_file(group, "launch", attempt).exists() and not has_report(launch_file(group, "report", attempt)):
         return {"status": "refused", "code": None, "limit": None, "message": UNRECORDED,
                 "launch_attempts": 0, "capacity_wait_s": batch.CAPACITY_WAIT_S}
     return outcome
@@ -719,6 +719,13 @@ def read_report(path: Path) -> dict | None:
     except (OSError, ValueError, TypeError):
         return None
     return fleet
+
+
+def has_report(path: Path) -> bool:
+    """Whether a launch left a report. ``klt`` may write its refusal to the
+    report path too: that error envelope is the refusal, not a report."""
+    fleet = read_report(path)
+    return path.exists() and not (fleet is not None and "units" not in fleet and isinstance(fleet.get("error"), dict))
 
 
 def capacity_refused_resume(group: str, request: str, attempt: int | None = None) -> bool:
@@ -741,13 +748,13 @@ def load_fleet(group: str) -> tuple[dict, dict, int | None]:
     inherits nothing. A status is worth grading only with the tree that earned
     it: :func:`select_tree` admits only a tree that ran the decks staged now."""
     path, attempt = BUILD / f"{group}-report.json", None
-    if not path.exists():
+    if not has_report(path):
         request = launch_identity(group).get("request_sha256")
         if request is None or not capacity_refused_resume(group, request):
             return {}, {}, None
         for k in reversed(attempts(group)):
             report_k = launch_file(group, "report", k)
-            if report_k.exists():
+            if has_report(report_k):
                 recorded = launch_identity(group, k).get("request_sha256")
                 # A damaged report that may be of this request is still the
                 # predecessor: its unreadable outcome carries forward.
@@ -773,7 +780,7 @@ def earlier_launches(group: str, upto: int | None = None) -> list[dict | None]:
         if upto is not None and k >= upto:
             break
         report = launch_file(group, "report", k)
-        if report.exists():
+        if has_report(report):
             fleet = read_report(report)
             out.append(UNREADABLE if fleet is None else fleet_summary(fleet))
         else:
@@ -1177,7 +1184,7 @@ def write_record(fleets: dict[str, dict | None], results: dict[str, dict], note:
         # Only a resume builds on what an earlier launch left behind.
         stands = (fleets.get(group) or {}).get("status") != ANOTHER_STAGING["status"]
         kept = (" The launch above kept its finished units and re-ran what it lost."
-                if since or (stands and launch_identity(group).get("resume") and (BUILD / f"{group}-report.json").exists()) else " No unit is graded from it.")
+                if since or (stands and launch_identity(group).get("resume") and has_report(BUILD / f"{group}-report.json")) else " No unit is graded from it.")
         for k, earlier in enumerate(earlier_launches(group, (graded or {}).get(group)), 1):
             what = "attach" if attached_jobs(group, k) else "launch"
             lines.append(f"  - earlier {what} {k}: {fleet_line(earlier)}{kept}")
