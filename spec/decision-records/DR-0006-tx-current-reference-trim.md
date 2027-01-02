@@ -571,9 +571,10 @@ reference code is simply re-measured after it.
   point. Its candidate wait is 600 ns from the first committed edge, for
   commits whose edges start within 100 ns.
 - Still open on that netlist are a decision on the 3.63 V junction-screen
-  misses with a current and duration limit, commits skewed by more than
-  100 ns or driven by the real register and level shifters, and receive
-  qualification where the equalizer tail runs out of headroom. The 18 committed zero-input sweeps at
+  misses with a current and duration limit (issue #221), commits skewed by
+  more than 100 ns or driven by the real register and level shifters, and
+  receive qualification where the equalizer tail runs out of headroom (issue
+  #222). The 18 committed zero-input sweeps at
   code 0 and 27 °C still time out; the ramp replaces them. The length of the
   post-commit wait is still not fixed here.
 - The row 16 return-loss bench uses the `tt` reference code (18) at every
