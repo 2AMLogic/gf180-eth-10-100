@@ -108,6 +108,8 @@ GROUP = {arm: "split" if arm == "splittail" else "main" for arm in ARMS}
 REAL = ("loaded", "splittail")
 TYPICAL_ARMS = ("ideal", "gate1v")
 EYE, OUTPUTS = "eye.txt", [batch.SCALARS, "eye.txt"]
+#: Codes as ``b1 b0``. Code 01 selects the weaker branch alone.
+EYE_CODE = "01"
 CODES = tuple(tag for tag, _, _ in gen.CODES)
 TAGS = (*CODES, gen.SABOTAGE)
 UNIT_TIMEOUT_S = 1800
@@ -627,10 +629,44 @@ def markdown(record: dict) -> str:
     for cid in points:
         lines.append(f"| {cid} | " + " | ".join(
             f"{listed(r['loaded'])} / {listed(r['ideal'])}" for r in rows if r["cid"] == cid) + " |")
-    lines += bias_lines(units, points) + settling_lines(units) + diagnostic_lines(units, points) + code_lines(units, points)
+    lines += miss_lines(units, points) + bias_lines(units, points) + settling_lines(units) + diagnostic_lines(units, points) + eye_lines(units, points) + code_lines(units, points)
     rejected = [f"- {u}: {v['status']}" for u, v in units.items() if u not in good]
     lines += ["", "## Missing or inconclusive units", "", *(rejected or ["None."])]
     return "\n".join(lines) + "\n"
+
+
+def closest(unit: dict) -> str:
+    """The code nearest to passing: fewest errors among those with the largest slicing margin first."""
+    codes = unit["grade"]["codes"]
+    return max(CODES, key=lambda t: (codes[t]["slicing_margin_mv"], -codes[t]["errors"]))
+
+
+def miss_lines(units: dict, points: list[str]) -> list[str]:
+    """Every loaded miss beside the control and, at 1.00 V, the two arms whose tail has its current."""
+    lines = ["", "## Where the loaded case misses", "",
+             "A miss is a point and launch where no code passes. The code shown is the one with the largest loaded slicing margin. Its margin is split into the "
+             "zero-level samples (room left inside the thresholds) and the outer-level samples (distance past them). Cells of the other arms are that arm's passing codes, "
+             "then errors / margin in mV of the same code. Headroom is implicated where an arm that restores the tail current passes and the loaded case does not.", "",
+             "| point | launch, V | code | errors | zero-level / outer-level margin, mV | ideal | fulltail | splittail | reading |", "|---|" + "---|" * 8]
+    count = 0
+    for cid in points:
+        for amp in AMPS:
+            u = unit_of(units, "loaded", cid, amp)
+            if u is None or passing(u):
+                continue
+            count += 1
+            t = closest(u)
+            g = u["grade"]["codes"][t]
+            others = {arm: unit_of(units, arm, cid, amp) for arm in ("ideal", "fulltail", "splittail")}
+            cells = ["not run" if arm in VARIANTS and amp != 1.0 else "not graded" if o is None else f"{listed(passing(o))}; {short(o, t)}"
+                     for arm, o in others.items()]
+            restored = [passing(others[arm]) for arm in VARIANTS]
+            reading = ("no diagnostic at this launch" if amp != 1.0 else "headroom implicated" if any(restored)
+                       else "incomplete" if None in restored else "headroom not implicated")
+            control = "incomplete" if others["ideal"] is None else "control also misses" if not passing(others["ideal"]) else "control passes"
+            lines.append(f"| {cid} | {amp:.2f} | {t} | {g['errors']} | {g['margin_by_level_mv']['zero']:+.1f} / {g['margin_by_level_mv']['outer']:+.1f} | "
+                         + " | ".join(cells) + f" | {control}; {reading} |")
+    return lines if count else [*lines[:2], "", "None."]
 
 
 def bias_lines(units: dict, points: list[str]) -> list[str]:
@@ -680,17 +716,19 @@ def mean_irx(unit: dict) -> float:
 
 
 def diagnostic_lines(units: dict, points: list[str]) -> list[str]:
-    lines = ["", "## Diagnostics at 1.00 V: full tail current and 1 V boost gates", "",
+    lines = ["", "## Diagnostics at 1.00 V: full tail current, split tail and 1 V boost gates", "",
              f"Cells are errors of {pat.SCORED_BITS} / slicing margin in mV, with ✓ where the code passes. `fulltail` replaces the tail device by an ideal 205 µA sink, "
-             "so its drain node may sit below ground. It is not a realizable circuit. `gate1v` is the ideal bias with selected boost gates at 1 V.", "",
-             "| point | fulltail drain, mV | arm | 00 | 01 | 10 | 11 |", "|---|---|---|---|---|---|---|"]
+             "so its drain node may sit below ground. It is not a realizable circuit. `splittail` is the loaded bias with the tail device split into two halves at the "
+             "sources of the pair, so the degeneration resistors carry no bias current. `gate1v` is the ideal bias with selected boost gates at 1 V. "
+             "The drain and tail columns are the operating point.", "",
+             "| point | arm | tail drain, mV | tail, µA | 00 | 01 | 10 | 11 |", "|---|" + "---|" * 7]
     for cid in (*points, TYP_ID):
         for arm in ARMS:
             if cid == TYP_ID and arm not in TYPICAL_ARMS:
                 continue
             u = unit_of(units, arm, cid, 1.0)
-            drain = f"{1e3 * u['measurements']['vst_op']:.0f}" if u and arm == "fulltail" else ""
-            lines.append(f"| {cid} | {drain} | {arm} | " + " | ".join(short(u, t) for t in CODES) + " |")
+            bias = f"{1e3 * u['measurements']['vst_op']:.1f} | {1e6 * u['measurements']['itail_op']:.1f}" if u else " | "
+            lines.append(f"| {cid} | {arm} | {bias} | " + " | ".join(short(u, t) for t in CODES) + " |")
     u = unit_of(units, "gate1v", TYP_ID, 1.0)
     if u:
         earlier = json.loads(EARLIER.read_text())["units"][EARLIER_UNIT]["transient"]["codes"]
@@ -700,18 +738,35 @@ def diagnostic_lines(units: dict, points: list[str]) -> list[str]:
     return lines
 
 
+def eye_lines(units: dict, points: list[str]) -> list[str]:
+    """What the tail current does to the eye of the one code that decodes everywhere, apart from the threshold."""
+    arms = ("loaded", "fulltail", "splittail")
+    lines = ["", f"## Code {EYE_CODE} at 1.00 V: the eye with and without the tail current", "",
+             "Eye height is the smaller opening between adjacent levels at its best phase and does not depend on the threshold. "
+             "Zero and outer are the two parts of the slicing margin at +/- 450 mV, as above. All in mV.", "",
+             "| point | " + " | ".join(f"{arm}: eye / amplitude | {arm}: zero / outer" for arm in arms) + " |", "|---|" + "---|" * 6]
+    for cid in points:
+        cells = []
+        for arm in arms:
+            u = unit_of(units, arm, cid, 1.0)
+            g = u and u["grade"]["codes"][EYE_CODE]
+            cells += [f"{g['eye_height_mv']:.0f} / {g['amplitude_mv']:.0f}", f"{g['margin_by_level_mv']['zero']:+.0f} / {g['margin_by_level_mv']['outer']:+.0f}"] if g else ["not graded", ""]
+        lines.append(f"| {cid} | " + " | ".join(cells) + " |")
+    return lines
+
+
 def code_lines(units: dict, points: list[str]) -> list[str]:
     def cells(u: dict | None, t: str) -> str:
         if u is None:
             return "not graded | | |"
         g = u["grade"]["codes"][t]
         return (f"{g['errors']} of {g['uis']} ({g['sequence_phase_ns']:g}, {g['timing_margin_ns']:g}) | "
-                f"{g['slicing_margin_mv']:+.1f} ({g['margin_phase_ns']:g}) | {g['amplitude_mv']:.0f} |")
+                f"{g['slicing_margin_mv']:+.1f} ({g['margin_phase_ns']:g}) | {g['eye_height_mv']:.0f} / {g['amplitude_mv']:.0f} |")
     controls = [u["grade"]["control_errors"] for u in units.values() if u["status"] == "pass"]
     lines = ["", "## Every point, launch and code", "",
-             "Errors of scored UIs (sampling phase in the UI in ns, timing margin in ns), slicing margin in mV (its phase in ns), and outer-level amplitude in mV. "
-             + (f"The swapped-reference instance makes {min(controls)} to {max(controls)} errors in every graded unit." if controls else ""), "",
-             "| point | launch, V | code | loaded errors | loaded margin | loaded amplitude | ideal errors | ideal margin | ideal amplitude |", "|---|" + "---|" * 8]
+             "Errors of scored UIs (sampling phase in the UI in ns, timing margin in ns), slicing margin in mV (its phase in ns), and eye height / outer-level amplitude in mV at the best eye phase. "
+             + (f"The swapped-reference instance makes {' to '.join(str(n) for n in sorted({min(controls), max(controls)}))} errors in every graded unit." if controls else ""), "",
+             "| point | launch, V | code | loaded errors | loaded margin | loaded eye / amplitude | ideal errors | ideal margin | ideal eye / amplitude |", "|---|" + "---|" * 8]
     for cid in points:
         for amp in AMPS:
             pair = [unit_of(units, arm, cid, amp) for arm in ("loaded", "ideal")]
