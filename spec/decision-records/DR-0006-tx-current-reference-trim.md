@@ -240,8 +240,8 @@ demonstrated property of it. The supply ramp, where the gates must be held low
 (R4), is outside the rule.
 
 **Evidence.** The [timing-rule check](../../sim/bias-gen/release_rule.py) ran
-four groups on the fleet, on the unchanged netlists. Every planned unit is
-verified against its worker's receipt.
+these four groups on the fleet, on the unchanged netlists. Every planned unit
+is verified against its worker's receipt.
 
 | Record | Units | What it shows |
 |---|---|---|
@@ -270,16 +270,19 @@ verified against its worker's receipt.
 - **First emission.** At 500 and 1000 ns all 1,296 units pass inhibition,
   readiness and the first-lobe windows. The worst reference error 1 ns before
   enable is 0.183 % and the least lobe margin 28.5 mV. The reference enters
-  ±1 % by 409.2 ns. At 250 ns, 91 of 648 units are not ready (up to
-  11.883 % error), and two of them also miss the row 9 window by up to
-  7.0 mV. The 1 ps commits failed at that wait too. The wait must stay above
+  ±1 % by 409.2 ns. At 250 ns, 91 of 648 units are outside ±1 % at 1 ns before
+  enable (up to 11.883 % error), and two of them also miss the row 9 window by
+  up to 7.0 mV. In 89 of the 91 the final ±1 % entry comes after enable. The 1 ps commits failed at that wait too. The wait must stay above
   250 ns, and R3's candidate does.
 
 **Between tested settings.** The lowest release has the fastest legal edges on
 bits 3 and 4, both late and together. Slowing them, or moving them apart,
 raises the minimum: with 20 ns edges on all bits the lowest is −0.0848 V. In 24 → 0
 the two bits are worst together. The scan moved the lowest minimum by 1.7 mV
-from the lattice's, against 92.7 mV of margin. This is sampled evidence and
+from the lattice's, against 92.7 mV of margin. The slew limit matters as much
+as the edge time. In a local debug replay reported in the review of PR #228, a
+28 → 0 release at `ss` / 125 °C / 3.63 V with 10 ns falls that take 98 % of
+the swing in 1 ns reached −0.339 V. The rule excludes that edge. This is sampled evidence and
 not a proof over every waveform the rule allows.
 
 **Earlier cases.** No netlist changed, so each earlier record still matches its
@@ -293,8 +296,13 @@ edges or skews the rule forbids, mostly 1 ps edges. They describe a driver
 without the rule, and the records above replace them for a driver that meets
 it. The [scrambled-IDLE first emission][first-emission-full]
 commits on 1 ps edges or over 100 ns of skew, both outside the rule. It was
-not repeated on the rule's edges. Its 100BASE-TX stimulus follows section 2.4,
-which the hand-picked MLT-3 runs of the emission check above do not.
+not repeated on the rule's edges by the emission check above. That check drives
+a hand-picked MLT-3 pattern instead of the IDLE of section 2.4, has no link
+pulse and no 600 ns wait, and samples 10BASE-T from the schedule. It does not
+establish the first emission of R3's candidate on the rule's edges. The
+`traffic` group of the same checker repeats the scrambled-IDLE bench at 500
+and 600 ns with only the reference edges moved to the rule. Until its record
+is filed, that first emission is open.
 
 **Scope.** The rule meets the voltage screen in the merged schematic, with ideal
 sources behind the gate resistors. It qualifies the releases tested here at
@@ -687,7 +695,8 @@ reference code is simply re-measured after it.
   screen on the lattice and 92.7 mV [between its points][rule-scan]. The
   top level must build a slew-limited, retimed driver and show that it meets
   the rule.
-- Still open on that netlist are commits skewed by
+- Still open on that netlist are the first emission with scrambled IDLE,
+  Manchester and link pulses on the timing rule's edges (R1), commits skewed by
   more than 100 ns or driven by the real register and level shifters, and
   receive qualification where the equalizer tail runs out of headroom (issue
   #222). The 18 committed zero-input sweeps at
