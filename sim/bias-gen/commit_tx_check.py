@@ -27,6 +27,10 @@ enable and the first crossing of ±50 mV from enable. The final 1 ns of
 inhibition is unmeasured. MLT-3 samples follow measured entries by 20 ns.
 Manchester and NLP samples follow scheduled edges by 25 and 50 ns.
 
+``first_emission_check.py`` measures through enable and samples every lobe
+from its own entering edge, over other commits. Use it for new runs. The
+staged 100BASE-TX rerun below was never executed on the fleet.
+
   python3 sim/bias-gen/commit_tx_check.py stage
   python3 sim/bias-gen/commit_tx_check.py submit [--resume]
   python3 sim/bias-gen/commit_tx_check.py local <unit-id>

@@ -25,15 +25,19 @@ The MDI extrema run from 20 ns to the start of the enable ramp, and the
 reference error is read there. Lobes are sampled at the section 2.4 points,
 timed from the entering edge at the MDI.
 
-  python3 sim/bias-gen/first_emission_check.py stage
-  python3 sim/bias-gen/first_emission_check.py submit [--resume]
+  python3 sim/bias-gen/first_emission_check.py stage [--restarts]
+  python3 sim/bias-gen/first_emission_check.py submit [--restarts] [--resume]
   python3 sim/bias-gen/first_emission_check.py local <unit-id>
   python3 sim/bias-gen/first_emission_check.py collect
   python3 sim/bias-gen/first_emission_check.py recheck <record.json>
 
 ``collect`` counts a unit only on the worker's receipt of the staged deck and
 requires the currents before the commit and at the end to agree within 1 % with
-the pairs walk at the same codes. ``recheck`` rebuilds the plan, repeats the
+the pairs walk at the same codes. The units of :data:`RESTARTS` failed that in
+the first launch, because DC stepping failed and ngspice started them from the
+end of its default 10 us transient operating point. Their decks allow 500 us.
+``--restarts`` stages or launches those units alone, and ``collect`` takes them
+from that launch and keeps the first launch's reason. ``recheck`` rebuilds the plan, repeats the
 receipt match and reproduces the Markdown, at the recording revision.
 """
 
@@ -56,7 +60,7 @@ from harness import batch, report, runner, testbench
 from measure.reference_trim import RT_BITS
 
 BUILD = c.BUILD / "first-emission"
-STAGE = BUILD / "stage"
+RESTART_BUILD = BUILD / "restarts"
 REQUEST = "first_emission.request.json"
 OUTPUTS = [batch.SCALARS]
 MAX_UNITS = 122
@@ -69,6 +73,9 @@ KINDS = ("first", "recommit", "skewed")
 EDGES = {"first": (0.001, 0.0), "recommit": (0.001, 0.0), "skewed": (10.0, 100.0)}
 #: First emission: the speed mode whose bench drives it.
 PATTERNS = {"mlt3": "100", "manchester": "10", "link": "10"}
+#: Units whose DC start fails, and the line that lets their transient operating point settle (as in rx_check.py).
+RESTARTS = tuple(f"fe-recommit-mlt3-w{w:g}_ss_-40c_3.63v" for w in WAITS_NS)
+RESTART_LINE = "optran 1 1 1 100n 500u 0"
 #: Enable to the pattern's first edge, and the last request's distance from enable.
 PATTERN_NS, REQUEST_END_NS = 40.0, 50.0
 #: Clause 28: FLP pulse positions are 62.5 us apart.
@@ -223,11 +230,11 @@ def names(pattern: str) -> list[str]:
     return [*COMMON, *(x for name in LOBES[pattern] for x in (f"enter_{name}", name)), *(["rest"] if pattern == "link" else []), "transient_end"]
 
 
-def bench(tb, pattern: str, wait: float, post: dict[str, int]):
+def bench(tb, uid: str, pattern: str, wait: float, post: dict[str, int]):
     measure = {n: f"tran1.{n}" for n in names(pattern)}
     measure["transient_end"] = "vecmax(tran1.time)"
     return dataclasses.replace(tb, params={**tb.params, "code100": post["code100"], "code10": post["code10"]},
-                               analyses=analyses(pattern, wait), measure=measure, checks={})
+                               analyses=[*([RESTART_LINE] if uid in RESTARTS else []), *analyses(pattern, wait)], measure=measure, checks={})
 
 
 def waveform(text: str, name: str) -> list[tuple[float, float]]:
@@ -278,6 +285,8 @@ def check_deck(uid: str, meta: dict, deck: str, text: str) -> None:
     want = [f'.include "{meta["fragment"]}"', *(f".param {k}={post[k]}" for k in ("code100", "code10")), *analyses(pattern, s["enable"] - s["commit"])]
     if missing := [line for line in want if lines.count(line) != 1]:
         raise ValueError(f"{uid}: the deck does not hold {missing[0]!r} once")
+    if [line for line in lines if line.startswith("optran")] != ([RESTART_LINE] if uid in RESTARTS else []):
+        raise ValueError(f"{uid}: the deck does not start as planned")
 
 
 @functools.cache
@@ -327,8 +336,8 @@ def plan(pdk, stage: Path | None = None) -> tuple[str, dict]:
                     mine = f"fe_{kind}_{pattern}_w{wait:g}_c{post['rtrim']}_a{post['code100']}_{post['code10']}.spice"
                     if mine not in blobs:
                         blobs[mine] = fragment(source, kind, pattern, wait, post).encode()
-                    variant = bench(tb, pattern, wait, post)
                     uid = unit_id(kind, pattern, wait, point.corner_id)
+                    variant = bench(tb, uid, pattern, wait, post)
                     deck, included = batch.relocate(batch.with_scalars(runner.compose_deck(variant, pdk, point, num_threads=1), variant.measure),
                                                     pdk, {str(p): p.name for p in (tb.netlist, *tb.subckts)})
                     if deck.count(f'"{tb.netlist.name}"') != 1 or set(included) != {tb.netlist.name, *includes}:
@@ -348,27 +357,29 @@ def plan(pdk, stage: Path | None = None) -> tuple[str, dict]:
     return stamp, units
 
 
-def stage() -> None:
+def stage(build: Path) -> None:
+    """Stage every unit, or the restarts alone in their own build."""
     pdk = c.staging_pdk()
     models = batch.request_models(pdk)
-    if STAGE.exists():
-        shutil.rmtree(STAGE)
-    STAGE.mkdir(parents=True)
-    stamp, units = plan(pdk, STAGE)
+    if (build / "stage").exists():
+        shutil.rmtree(build / "stage")
+    (build / "stage").mkdir(parents=True)
+    stamp, units = plan(pdk, build / "stage")
     if models["pdk_expect"]["stamp_sha256"] != stamp:
         raise ValueError("the staged PDK differs from the reference walk")
     request = {"backend": "batch", "models": models,
-               "decks": [{"id": uid, "deck": f"stage/{uid}.spice", "outputs": OUTPUTS, "timeout_s": UNIT_TIMEOUT_S} for uid in units],
+               "decks": [{"id": uid, "deck": f"stage/{uid}.spice", "outputs": OUTPUTS, "timeout_s": UNIT_TIMEOUT_S}
+                         for uid in (RESTARTS if build == RESTART_BUILD else units)],
                "options": {"timeout_s": UNIT_TIMEOUT_S, "max_workers": c.POOL, "require_pdk_match": True},
                "batch": {"job_timeout_s": c.JOB_TIMEOUT_S}}
-    (BUILD / REQUEST).write_text(json.dumps(request, indent=1) + "\n")
-    print(f"{len(units)} decks")
+    (build / REQUEST).write_text(json.dumps(request, indent=1) + "\n")
+    print(f"{len(request['decks'])} decks")
 
 
-def submit(resume: bool) -> int:
+def submit(build: Path, resume: bool) -> int:
     code, _ = batch.run_fleet(
-        BUILD / REQUEST, c.REPO, outdir=BUILD / "out", report_path=BUILD / "report.json",
-        transcript=BUILD / "transcript.log", stdout_path=BUILD / "stdout.json",
+        build / REQUEST, c.REPO, outdir=build / "out", report_path=build / "report.json",
+        transcript=build / "transcript.log", stdout_path=build / "stdout.json",
         job_flags=("--max-units-per-job", str(MAX_UNITS), "--max-concurrent-jobs", str(c.MAX_CONCURRENT_JOBS),
                    *(["--resume"] if resume else [])), append=True)
     return code
@@ -422,9 +433,20 @@ def reread(uid: str, unit: dict, stamp: str) -> dict:
     return {"measurements": m, "grade": grade(unit, m), "execution": unit["execution"]}
 
 
-def read_unit(uid: str, meta: dict, found: dict, stamp: str) -> dict:
-    data = c.verified_check_outputs(uid, meta, found, stamp, BUILD, OUTPUTS)
-    return reread(uid, {**meta, "execution": c.execution_evidence(uid, found, BUILD, data)}, stamp)
+def read_unit(uid: str, meta: dict, found: dict, stamp: str, build: Path) -> dict:
+    data = c.verified_check_outputs(uid, meta, found, stamp, build, OUTPUTS)
+    return reread(uid, {**meta, "execution": c.execution_evidence(uid, found, build, data)}, stamp)
+
+
+def first_start(uid: str, meta: dict, found: dict) -> dict:
+    """The first launch's run of a restarted unit: its job, deck and the start that disqualified it."""
+    receipt = c.read_json(BUILD / "out" / uid / "unit.json")
+    text = (BUILD / "out" / uid / batch.SCALARS).read_text()
+    if receipt["output_sha256"][batch.SCALARS] != hashlib.sha256(text.encode()).hexdigest() or receipt["key"]["deck_sha256"] == meta["deck_sha256"]:
+        raise ValueError(f"{uid}: no receipted first launch of another deck")
+    return {"job_id": c.unit_job(found, uid), "deck_sha256": receipt["key"]["deck_sha256"],
+            "ref_pre": runner.parse_measurements(text)["ref_pre"], "before_a": meta["before_a"],
+            "transient_op": b"Transient op started" in (BUILD / "out" / uid / "stderr.bin").read_bytes()}
 
 
 # ---------------------------------------------------------------------------
@@ -448,7 +470,7 @@ def groups(units: dict):
                 yield kind, pattern, wait, mine, {uid: u for uid, u in mine.items() if ct.verified(u)}
 
 
-def results(units: dict, stamp: str, git: dict) -> str:
+def results(units: dict, stamp: str, git: dict, first: dict) -> str:
     ok = {uid: u for uid, u in units.items() if ct.verified(u)}
     jobs = sorted({u["execution"]["job_id"] for u in ok.values()})
     L = ["# First emission after a commit, through enable and at the section 2.4 points (#155)", "",
@@ -472,19 +494,26 @@ def results(units: dict, stamp: str, git: dict) -> str:
     L += table(["Commit", "First emission", "Wait (ns)", "Planned", "Verified", "Inhibited", "Ready", "In window", "All three"],
                [[k, p, f"{w:g}", len(mine), len(good), *(sum(u["grade"][x] for u in good.values()) for x in ("inhibited", "ready", "in_window")),
                  sum(map(passes, good.values()))] for k, p, w, mine, good in groups(units)])
+    if first:
+        L += ["## Restarted units", "",
+              "In the first launch DC stepping failed for these units. ngspice started them from the end of its default 10 µs transient operating "
+              "point, where the reference had not settled, and the 1 % start check rejected them. Their decks now allow 500 µs "
+              f"(`{RESTART_LINE}`), and the tables count that second run. No other unit's deck carries that line.", "",
+              *(f"- `{uid}`: first launch {f['job_id']} started at {1e3 * f['ref_pre']:.3f} mA against {1e3 * f['before_a']:.3f} mA settled."
+                for uid, f in first.items()), ""]
     L += ["## Inhibition and timing", "",
-          "MDI extrema are in µV up to enable and in mV from enable to 1 ns before the pattern. Emission is the first ±50 mV crossing after enable.", ""]
+          "MDI extrema are in µV. The second range runs from enable to 1 ns before the pattern. Emission is the first ±50 mV crossing after enable.", ""]
     body = []
     for k, p, w, _, good in groups(units):
         if good:
             m, g = ([u[x] for u in good.values()] for x in ("measurements", "grade"))
             late = max(good, key=lambda uid: good[uid]["grade"]["settle_s"])
             body.append([k, p, f"{w:g}", f"{1e6 * min(x['dis_min'] for x in m):.3f} to {1e6 * max(x['dis_max'] for x in m):.3f}",
-                         f"{1e3 * min(x['armed_min'] for x in m):.3f} to {1e3 * max(x['armed_max'] for x in m):.3f}",
+                         f"{1e6 * min(x['armed_min'] for x in m):.3f} to {1e6 * max(x['armed_max'] for x in m):.3f}",
                          f"{1e9 * good[late]['grade']['settle_s']:.1f} (`{late.split('_', 1)[1]}`)", f"{w - 1e9 * good[late]['grade']['settle_s']:.1f}",
                          f"{100 * max(x['ready_error'] for x in g):.4f} %", span([x["commit_to_emit_s"] for x in g], 1e9, 1),
                          span([x["enable_to_emit_s"] for x in g], 1e9, 1)])
-    L += table(["Commit", "First emission", "Wait (ns)", "MDI while inhibited (µV)", "MDI, enable to pattern (mV)", "Slowest last entry into ±1 % (ns)",
+    L += table(["Commit", "First emission", "Wait (ns)", "MDI while inhibited (µV)", "MDI, enable to pattern (µV)", "Slowest last entry into ±1 % (ns)",
                 "Least settling margin (ns)", "Worst reference error at enable", "Commit to emission (ns)", "Enable to emission (ns)"], body)
     L += ["## First lobes", "", "Line delay is the entering edge at the MDI less its scheduled edge. The last column compares the first lobe with a "
           "later lobe of the same polarity, or the second link pulse with the first.", ""]
@@ -538,23 +567,25 @@ def metadata(stamp: str) -> dict:
 
 def collect() -> int:
     stamp, expected = plan(c.pinned_pdk())
-    if c.followup_stamp(BUILD / REQUEST) != stamp:
-        raise ValueError("staged worker stamp differs from the reference walk")
-    found = c.read_json(BUILD / "report.json")
-    if not found.get("units"):
-        raise ValueError("no fleet report with unit results")
-    if unexpected := {u["id"] for u in found["units"]} - expected.keys():
-        raise ValueError(f"unexpected units {sorted(unexpected)}")
-    units = {}
+    found = {build: c.read_json(build / "report.json") for build in (BUILD, RESTART_BUILD)}
+    for build, ids in ((BUILD, expected.keys()), (RESTART_BUILD, set(RESTARTS) & expected.keys())):
+        if c.followup_stamp(build / REQUEST) != stamp:
+            raise ValueError("staged worker stamp differs from the reference walk")
+        if {u["id"] for u in found[build].get("units") or []} - ids:
+            raise ValueError(f"{build.name}: unexpected units")
+    units, first = {}, {}
     for uid, meta in expected.items():
+        build = RESTART_BUILD if uid in RESTARTS else BUILD
+        if uid in RESTARTS:
+            first[uid] = first_start(uid, meta, found[BUILD])
         try:
-            units[uid] = {**meta, **read_unit(uid, meta, found, stamp)}
+            units[uid] = {**meta, **read_unit(uid, meta, found[build], stamp, build)}
         except (ValueError, KeyError, TypeError, OSError) as exc:
             units[uid] = {**meta, "rejected": f"{type(exc).__name__}: {exc}"}
     git = report.git_provenance(c.REPO)
-    text = results(units, stamp, git)
+    text = results(units, stamp, git, first)
     rid, bundle, path = c.reserve_record(git, "-first-emission")
-    c.publish_record(bundle, path, text, {**metadata(stamp), "record_id": rid, "git": git, "units": units})
+    c.publish_record(bundle, path, text, {**metadata(stamp), "record_id": rid, "git": git, "first_launch": first, "units": units})
     return 0
 
 
@@ -577,17 +608,18 @@ def recheck(path: Path) -> None:
                 raise ValueError(f"{uid} has ambiguous status")
         elif unit != {**meta, **reread(uid, unit, stamp)}:
             raise ValueError(f"{uid} does not re-read")
-    if results(units, stamp, record["git"]) != path.with_suffix(".md").read_text():
+    if results(units, stamp, record["git"], record["first_launch"]) != path.with_suffix(".md").read_text():
         raise ValueError("archive does not reproduce the filed results")
     print(f"{path}: plan, counted executions and report rechecked")
 
 
 if __name__ == "__main__":
     command, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
-    if command == "stage" and not args:
-        stage()
-    elif command == "submit" and args in ([], ["--resume"]):
-        sys.exit(submit(bool(args)))
+    build = RESTART_BUILD if "--restarts" in args else BUILD
+    if command == "stage" and args in ([], ["--restarts"]):
+        stage(build)
+    elif command == "submit" and args in ([], ["--resume"], ["--restarts"], ["--restarts", "--resume"]):
+        sys.exit(submit(build, "--resume" in args))
     elif command == "local" and len(args) == 1:
         sys.exit(batch.run_local(BUILD / REQUEST, args[0], cwd=c.REPO, drop_pdk_match=True))
     elif command == "collect" and not args:
