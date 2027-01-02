@@ -253,15 +253,20 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   [summary](bias-gen/records/20270101-153748-ba509f6-shunts-summary.md)
   says what the two launches show and leave open, above the `summary` tables.
   `bias-gen/release_rule.py` checks the driver timing rule of DR-0006 R1 on
-  the same netlists in three groups. `release` repeats the four releases to 0
+  the same netlists in four groups. `release` repeats the four releases to 0
   at 3.63 V over every order the rule allows, at the two tolerances and two
-  maximum timesteps. `walk` is the transition walk above and `emit` the
+  maximum timesteps. `scan` adds finer and seeded random releases between
+  those at one setting. `walk` is the transition walk above and `emit` the
   first-emission check, both on the rule's edges. Each group launches in
   parts. `submit <group> <part>` starts one fleet job and returns,
   `attach <group> <part> <job-id>` fetches it once finished, on any host that
-  ran `stage <group>`, and `collect <group>` files the attached parts.
+  ran `stage <group>`, and `collect <group> [--note TEXT]` files the attached parts.
   `recheck <record.json>` rebuilds the decks' digests and the Markdown of a
-  filed record. No record is filed yet.
+  filed record. All four records are complete:
+  [release](bias-gen/records/20270102-164719-f61b89b-rule-release.md),
+  [scan](bias-gen/records/20270102-170503-b012ebf-rule-scan.md),
+  [walk](bias-gen/records/20270102-170421-babb32d-rule-walk.md) and
+  [emit](bias-gen/records/20270102-171617-9627415-rule-emit.md).
   `python3 sim/bias-gen/signed_vgd.py` prints the [signed output-sink
   screen](bias-gen/records/20270101-123635-f9dee39-signed-vgd.md) from the
   archived trim sweeps. It needs the original Git history and matching

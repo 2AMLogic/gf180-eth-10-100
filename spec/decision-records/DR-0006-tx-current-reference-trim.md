@@ -120,8 +120,8 @@ misses at 20 and 19 points respectively. Neither order misses at 5 or 50 ns.
 These results establish no safe skew threshold. A local debug replay at 10 ns total
 skew missed when bits 3 and 4 fell together. Grouped and uneven releases
 over M81 are in the [fleet releases][release-fleet]. On 31 → 0 the ripple
-from bit 0 to bit 4 over 10 ns reaches −0.267 V. The present gate resistor
-remains unqualified at the maximum supply.
+from bit 0 to bit 4 over 10 ns reaches −0.267 V. The gate resistor alone does
+not hold the screen at the maximum supply.
 
 The [direct-release diagnostics][release-check] measure diode currents and
 duration at two points in both modes. On 28 → 0 at `sf` / 125 °C / 3.63 V,
@@ -149,10 +149,10 @@ order is the worst case measured, so total skew is not a usable limit. The
 largest peak model diode current is 81.58 nA and the longest time below the
 screen 2.213 ns, both at `ss` / 125 °C / 3.63 V. No current or duration limit
 is characterized. Edges between 1 ns and 10 ns, other release sequences, other
-starting codes under skew and a real driver were not run. The gate resistor
-stays unqualified at the maximum supply. Whether the answer is an ordered or
-slowed release in the driver, a larger gate resistor or a junction-current
-qualification is open.
+starting codes under skew and a real driver were not run. The answer chosen
+is a slowed release in the driver, in the [timing rule](#r1--timing-rule-for-the-rtrim-inputs)
+below. Without it the releases to 0 miss the screen at the maximum supply.
+
 The shunts are `nfet_06v0`, a departure from the device table of DR-0001 D10,
 which lists the 6 V devices for the TX output switches and the RXP/RXN inputs
 only. The thin-oxide shunts exceeded the 3.63 V screen during a mode change
@@ -239,21 +239,68 @@ Until that bench exists the rule is a requirement on the top level, not a
 demonstrated property of it. The supply ramp, where the gates must be held low
 (R4), is outside the rule.
 
-**Evidence.**
+**Evidence.** The [timing-rule check](../../sim/bias-gen/release_rule.py) ran
+four groups on the fleet, on the unchanged netlists. Every planned unit is
+verified against its worker's receipt.
 
-The [timing-rule check](../../sim/bias-gen/release_rule.py) plans 432 fleet
-units of releases to 0 at 3.63 V, 486 of the transition walk and 1,944 of the
-first emission. Its records are not filed yet, so **the rule is proposed and
-not qualified**. It was chosen from local single-point probes at the two worst
-points of the [fleet releases][release-fleet], `ss` and `sf` at 125 °C / 3.63 V
-(debug, not evidence). At `ss`, on 10 ns edges the lowest shunt node over the
-orders and skews of the rule was −0.206 V, on 28 → 0 with bits 3 and 4 starting
-7.5 ns after bit 2. On 5 ns edges the same order reached −0.282 V.
+| Record | Units | What it shows |
+|---|---|---|
+| [Releases][rule-release] | 432 of 432 | 24, 25, 26 and 28 → 0 from settled starts at the 27 points at 3.63 V in both modes, all 216 combinations. 5,184 releases on a 5 ns lattice of start times that covers every order, with finer starts and slow, mixed and bent edges. Each ran at two relative tolerances and two maximum timesteps. |
+| [Between the lattice points][rule-scan] | 216 of 216 | The same 216 combinations in 9,072 more releases: finer starts and low-bit edges around the lowest lattice release, and 32 seeded random legal releases per code. One solver setting. |
+| [Transition walk][rule-walk] | 486 of 486 | The first commit from reset and all 992 recommits over M81 in both modes, on one fast and two slow stimuli. |
+| [First emission][rule-emit] | 1,944 of 1,944 | TX enabled 250, 500 or 1000 ns after a commit from reset or from code 31, over M81 in both modes, on the two slow stimuli. |
 
-**Scope.** The check is of the merged schematic with ideal sources behind the
-gate resistors. Driver impedance, supply and ground bounce, mismatch and
-extracted parasitics are not modelled. Until the records are filed, the gate
-resistor and shunts stay unqualified at the maximum supply.
+- **Junctions.** All 51,840 junction comparisons of the lattice releases are
+  inside the −0.30 V screen with the solver spread added. None is uncertain.
+  The lowest is −0.2056 V, 94.4 mV inside, on 28 → 0 at `ss` / 125 °C with
+  bits 3 and 4 starting 7.5 ns after bit 2. The four solver settings move no
+  minimum by more than 0.054 mV. Between the lattice points the lowest is
+  −0.2073 V, 92.7 mV inside, with bits 3 and 4 starting 6 to 6.5 ns after
+  bit 2. The lowest random release reaches −0.1504 V. No junction spends time
+  below the screen, and the peak model diode current is 2.911 nA. Every other
+  shunt terminal stays inside its D10 screen.
+- **Other codes.** The walk finds no junction below −0.30 V on any of its
+  482,598 transitions (lowest −0.2050 V, 28 → 0). 30, 29 and 31 → 0 are within
+  8 mV of that. The walk ran at one solver setting, and the fast stimulus is
+  one skew, so these codes are less closely covered than the four above.
+- **Settling.** Timed from the commit, the reference current enters ±1 %
+  within 0.5192 µs (31 → 0, 100BASE-TX, `ss` / 125 °C / 2.97 V) and a first
+  commit from reset within 0.4378 µs. That leaves 80.8 ns at the candidate
+  600 ns wait of R3, and 500 ns is not enough.
+- **First emission.** At 500 and 1000 ns all 1,296 units pass inhibition,
+  readiness and the first-lobe windows. The worst reference error 1 ns before
+  enable is 0.183 % and the least lobe margin 28.5 mV. The reference enters
+  ±1 % by 409.2 ns. At 250 ns, 91 of 648 units are not ready (up to
+  11.883 % error), and two of them also miss the row 9 window by up to
+  7.0 mV. The 1 ps commits failed at that wait too. The wait must stay above
+  250 ns, and R3's candidate does.
+
+**Between tested settings.** The lowest release has the fastest legal edges on
+bits 3 and 4, both late and together. Slowing them, or moving them apart,
+raises the minimum: with 20 ns edges on all bits the lowest is −0.0848 V. In 24 → 0
+the two bits are worst together. The scan moved the lowest minimum by 1.7 mV
+from the lattice's, against 92.7 mV of margin. This is sampled evidence and
+not a proof over every waveform the rule allows.
+
+**Earlier cases.** No netlist changed, so each earlier record still matches its
+own inputs. Results with a held code do not depend on the commit edge and
+stand as they are: row 10, start-up before the commit, equilibria, speed
+changes and loaded RX. The simultaneous 10 ns edges of the
+[fleet releases][release-fleet] and the [edge walk][skew-correction] are inside
+the rule, and the new releases repeat the 119.0 mV. The other commits in those
+records, in the start-up bench and in the [first emission][first-emission] use
+edges or skews the rule forbids, mostly 1 ps edges. They describe a driver
+without the rule, and the records above replace them for a driver that meets
+it. The [scrambled-IDLE first emission][first-emission-full]
+commits on 1 ps edges or over 100 ns of skew, both outside the rule. It was
+not repeated on the rule's edges. Its 100BASE-TX stimulus follows section 2.4,
+which the hand-picked MLT-3 runs of the emission check above do not.
+
+**Scope.** The rule meets the voltage screen in the merged schematic, with ideal
+sources behind the gate resistors. It qualifies the releases tested here at
+3.63 V, not the shunt or gate-resistor devices. Driver impedance, supply and
+ground bounce, mismatch and extracted parasitics are not modelled. A driver
+that cannot meet the rule reopens this decision.
 
 ### R2 — One code per unit, held
 
@@ -634,8 +681,13 @@ reference code is simply re-measured after it.
   pulses pass inhibition, readiness, first-edge timing and lobe amplitude at
   all 81 points for all three commits. With the 0.5401 µs skew result this
   supports 600 ns as the candidate wait, not 500 ns.
-- Still open on that netlist are a decision on the 3.63 V junction-screen
-  misses with a current and duration limit (issue #221), commits skewed by
+- The 3.63 V junction-screen misses are answered by a timing rule on the
+  `rtrim` driver (R1, issue #221), with no netlist change. Within it
+  [all 216 releases to 0][rule-release] stay at least 94.4 mV inside the
+  screen on the lattice and 92.7 mV [between its points][rule-scan]. The
+  top level must build a slew-limited, retimed driver and show that it meets
+  the rule.
+- Still open on that netlist are commits skewed by
   more than 100 ns or driven by the real register and level shifters, and
   receive qualification where the equalizer tail runs out of headroom (issue
   #222). The 18 committed zero-input sweeps at
@@ -667,4 +719,8 @@ reference code is simply re-measured after it.
 [first-emission-restated]: ../../sim/bias-gen/records/20270102-053740-a4fae9d-commit-tx-restated.md
 [first-emission-edges]: ../../sim/bias-gen/records/20270102-080505-ad7b18b-first-emission.md
 [first-emission-idle]: ../../sim/bias-gen/records/20270102-101155-d9dd170-first-emission-restated.md
+[rule-release]: ../../sim/bias-gen/records/20270102-164719-f61b89b-rule-release.md
+[rule-scan]: ../../sim/bias-gen/records/20270102-170503-b012ebf-rule-scan.md
+[rule-walk]: ../../sim/bias-gen/records/20270102-170421-babb32d-rule-walk.md
+[rule-emit]: ../../sim/bias-gen/records/20270102-171617-9627415-rule-emit.md
 [first-emission-full]: ../../sim/bias-gen/records/20270102-134313-6145bfa-first-emission.md
