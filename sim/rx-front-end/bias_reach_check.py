@@ -85,6 +85,17 @@ finally:
     else:
         sys.modules["campaign"] = _outer
 
+_named_point = c.point_issue
+
+
+def _point_issue(uid: str, point: dict, expected: dict[str, dict]) -> str | None:
+    """Unit names here end in the launch level, after the point the shared check looks for."""
+    return _named_point(re.sub(r"_a[01]p\d\d$", "", uid), point, expected)
+
+
+# ``c`` is this script's own instance of the campaign, so no other user sees this.
+c.point_issue = _point_issue
+
 #: One fleet request, staging and output tree per group of arms.
 BUILDS = {"main": HERE / "_build" / "bias-reach", "split": HERE / "_build" / "bias-reach-split"}
 REQUEST = "reach.request.json"
@@ -476,7 +487,9 @@ def collect(note: str | None = None, findings: str | None = None) -> int:
               "loaded_record": LOADED.name, "loaded_record_sha256": c.file_sha256(LOADED), "line": source,
               "jobs": sorted(jobs), "units": units}
     c.publish_record(bundle, RECORDS / f"{record_id}{SUFFIX}.md", markdown(record), record)
-    return 0
+    graded = sum(u["status"] == "pass" for u in units.values())
+    print(f"{graded} of {len(units)} units graded")
+    return 0 if graded == len(units) else 1
 
 
 def unit_issue(uid: str, unit: dict, stamp: str) -> str | None:
