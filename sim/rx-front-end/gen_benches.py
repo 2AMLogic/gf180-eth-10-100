@@ -474,6 +474,26 @@ def write_replay(directory: Path, diff: list[tuple[float, float]], len_m: float,
                "The magnetics and termination are at their nominal section 4.1 / 4.3 values; no tolerance sweep."])
 
 
+def device_current(tag: str, quantity: str) -> str:
+    """ngspice's name for a current of a device of the terminal bench's DUT."""
+    return f"@m.xd00.xm{tag[1:]}.m0[{quantity}]"
+
+
+#: The device currents the terminal bench reduces over the run: the channel
+#: current of every measured device and the two body diodes of the equalizer
+#: pair, each under the measurement that counts its points. ngspice keeps a
+#: device current's history only when it is saved by name before the analysis;
+#: otherwise the vector holds the last point alone and its "extrema" are that
+#: point. The counts must equal ``TIME_POINTS`` (the campaign refuses a unit
+#: where they do not).
+TIME_POINTS = "points_time"
+CURRENT_HISTORIES = {
+    f"points_{quantity}_{tag}": device_current(tag, quantity)
+    for quantity, tags in (("id", ("mfp", "mfn", "mep", "men")), ("ibd", ("mep", "men")), ("ibs", ("mep", "men")))
+    for tag in tags
+}
+
+
 def terminal_measurements() -> tuple[dict[str, str], dict]:
     """Signed terminal extrema of the pin-facing followers (MFP / MFN, 6 V
     devices) and of the equalizer pair (MEP / MEN, 3.3 V devices), and the
@@ -503,9 +523,10 @@ def terminal_measurements() -> tuple[dict[str, str], dict]:
                 checks[f"{term}_{tag}_min"] = {"min": -limit, "description": f"{term.upper()} min of {what}: {rule}"}
     measure.update(PIN_EXTREMA)
     measure.update(MDI_EXTREMA)
-    measure.update({"i_mfp_max": "vecmax(abs(@m.xd00.xmfp.m0[id]))", "i_mfn_max": "vecmax(abs(@m.xd00.xmfn.m0[id]))",
-                    "i_mep_max": "vecmax(abs(@m.xd00.xmep.m0[id]))", "i_men_max": "vecmax(abs(@m.xd00.xmen.m0[id]))"})
+    measure.update({f"i_{tag}_max": f"vecmax(abs({device_current(tag, 'id')}))" for tag in devices})
     measure.update(excursions(("mep", "eqp"), ("men", "eqn")))
+    measure[TIME_POINTS] = "length(time)"
+    measure.update({name: f"length({vector})" for name, vector in CURRENT_HISTORIES.items()})
     return measure, checks
 
 
@@ -525,13 +546,13 @@ def excursions(*devices: tuple[str, str]) -> dict[str, str]:
     condition holds."""
     measure: dict[str, str] = {}
     for tag, drain in devices:
-        m = f"@m.xd00.xm{tag[1:]}.m0"
+        ibd, ibs = device_current(tag, "ibd"), device_current(tag, "ibs")
         measure.update({
             f"over_{tag}_max_v": f"vecmax(v({drain})-v(avdd))",
             f"over_{tag}_ns": f"vecmax(integ(v({drain}) > v(avdd)))*1e9",
             f"over_{tag}_stress_ns": f"vecmax(integ(v({drain})-v(avdd) > {EXCURSION_FLOOR_V:g}))*1e9",
-            f"ijbd_{tag}_min_a": f"vecmin({m}[ibd])", f"ijbd_{tag}_max_a": f"vecmax({m}[ibd])",
-            f"ijbs_{tag}_min_a": f"vecmin({m}[ibs])", f"ijbs_{tag}_max_a": f"vecmax({m}[ibs])",
+            f"ijbd_{tag}_min_a": f"vecmin({ibd})", f"ijbd_{tag}_max_a": f"vecmax({ibd})",
+            f"ijbs_{tag}_min_a": f"vecmin({ibs})", f"ijbs_{tag}_max_a": f"vecmax({ibs})",
         })
     return measure
 
@@ -578,7 +599,8 @@ def terminal_fragment() -> tuple[list[str], list[str], dict[str, str], dict, dic
               f"Iib_00 avdd ibias_00 {I_BIAS}",
               "Xd00 rxp rxn avdd vss vrefp vrefn b0 b1 eqp eqn sp sn ibias_00 eth_rx_fe"]
     measure, checks = terminal_measurements()
-    return lines, [f"tran 0.5n {tstop:g}n"], measure, checks, {"mode10": "0", "code_b1": "1", "code_b0": "1"}
+    save = " ".join(["save all", *CURRENT_HISTORIES.values()])
+    return lines, [save, f"tran 0.5n {tstop:g}n"], measure, checks, {"mode10": "0", "code_b1": "1", "code_b0": "1"}
 
 
 def generate_all(directory: Path | None = None) -> list[Path]:

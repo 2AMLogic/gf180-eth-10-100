@@ -16,6 +16,9 @@ import pytest
 SIM_DIR = Path(__file__).resolve().parents[1]
 CODES = ("00", "01", "10", "11")
 NOMINAL = {"corner": "tt", "temp_c": 27.0, "vdd": 3.3}
+#: The PDK stamp every synthetic request pins and every synthetic worker reports.
+PIN = "51a3"
+MODELS = {"pdk": "gf180mcuD", "pdk_expect": {"stamp_sha256": PIN}}
 
 
 @pytest.fixture
@@ -33,7 +36,7 @@ def code(errors: int, zero: int | None = None, height_mv: float = 100.0, norm: f
     """One boost code of a graded deck: ``errors`` wrong UIs, ``zero`` of them
     at the zero level and the rest at +1."""
     zero = errors if zero is None else zero
-    return {"eye": {"height_mv": height_mv, "height_norm": norm, "margin_v": margin_v},
+    return {"eye": {"height_mv": height_mv, "height_norm": norm, "margin_v": margin_v, "amplitude_v": 1.0, "eye_width_ns": 1.0},
             "sequence": {"errors": errors, "timing_margin_ns": 0.0,
                          "errors_by_level": {"1": errors - zero, "0": zero, "-1": 0}}}
 
@@ -42,7 +45,7 @@ def deck(len_m: float, errors: list[int], amp: float = 1.0, zero: int | None = N
     codes = {c: code(e, zero, height_mv=50.0 * (i + 1), norm=0.1 * (i + 1), margin_v=margin_v) for i, (c, e) in enumerate(zip(CODES, errors))}
     return {"group": "replay", "point": NOMINAL, "len_m": len_m, "amp": amp, "status": "pass (exit 0)", "measurements": {},
             "transient": {"latency_ns": 7.0 + 5.35 * len_m, "codes": codes,
-                          "control": {"errors": 1018, "errors_by_phase": [1018] * 8}, "window_ns": [0.0, 1.0]}}
+                          "control": {"errors": 1018, "errors_by_phase": [1018] * 8, "code": "11"}, "window_ns": [0.0, 1.0]}}
 
 
 def ac_point(boost10: float, boost11: float, boost11h: float) -> dict:
@@ -98,7 +101,7 @@ def write_request(campaign, group: str, netlist: str = "r1 a b 1") -> None:
     campaign.STAGE.mkdir(parents=True, exist_ok=True)
     (campaign.STAGE / "dut.spice").write_text(netlist)
     (campaign.STAGE / f"{group}0.spice").write_text(".include dut.spice\n")
-    (campaign.BUILD / f"{group}.request.json").write_text(json.dumps({"decks": [{"id": f"{group}0", "deck": f"stage/{group}0.spice"}]}))
+    (campaign.BUILD / f"{group}.request.json").write_text(json.dumps({"models": MODELS, "decks": [{"id": f"{group}0", "deck": f"stage/{group}0.spice"}]}))
 
 
 @pytest.mark.parametrize("launches, attempt, units", [
@@ -203,7 +206,7 @@ def test_the_summary_and_the_fixed_setting_verdict_are_counted_from_the_units(ca
             "while 4 of 8 code-points have a positive slicing margin at the +/- 450 mV thresholds (the tightest of those, 10 mV).") in summary
     assert "errors of codes 00 / 01 / 10 / 11 are 296 / 302 / 322 / 460." in summary
     assert "the bypassed equalizer (code 00) leaves 0.1 of the outer amplitude between adjacent levels against 0.2 and 0.3 for codes 01 and 10" in summary
-    assert "7 of 7 decks with a transient have more errors from the swapped reference than from code 11 with the right one." in summary
+    assert "7 of 7 decks with a transient have more errors from the swapped reference than from the same boost code with the right one." in summary
     assert "1.05 V peak MLT-3**: 1 of 1 points are inside the D10 limits." in summary
     assert "2.80 V peak Manchester**: 1 of 2 points are inside the D10 limits; the others fail on vbd_mep_min (see the table)." in summary
     assert campaign.summary_section({}) == ["## Summary", ""]
@@ -305,6 +308,7 @@ def test_the_complete_candidate_is_graded_whatever_the_other_launch_says(campaig
     monkeypatch.setattr(campaign, "grade_transient", lambda meta, tree, waveform: waveform.decode())
     picked, run, grade = campaign.select_tree("u", {"group": "replay", "outputs": ["eye.txt"]}, reports, {}, None)
     assert (picked, run) == (home, reports["nominal"]["u"])
+    assert grade.pop("receipt").sha256 == campaign.sha256_file(home / "unit.json")
     assert grade == {"measurements": {"m": 7}, "transient": "nominal waveform"}
 
 
@@ -373,7 +377,12 @@ def test_a_rerender_supersedes_without_touching_the_older_record(campaign, monke
 
 def staged(campaign, uid: str, netlist: str = "r1 a b 1") -> None:
     """A staged deck for ``uid`` that includes ``dut.spice``, copied from a
-    source file of the same text."""
+    source file of the same text, and requests that pin the PDK."""
+    campaign.BUILD.mkdir(parents=True, exist_ok=True)
+    for group in (*campaign.EXPERIMENTS, campaign.NOMINAL):
+        request = campaign.BUILD / f"{group}.request.json"
+        if not request.exists():
+            request.write_text(json.dumps({"models": MODELS, "decks": []}))
     source = campaign.BUILD / "src" / "dut.spice"
     for path in (source, campaign.STAGE / "dut.spice"):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -400,6 +409,7 @@ def tree(campaign, where: Path, uid: str, netlist: str = "r1 a b 1", record: boo
                "inputs": {}, "includes": {"dut.spice": hashlib.sha256(netlist.encode()).hexdigest()}}
         (where / "unit.json").write_text(json.dumps({
             "record_version": 1, "key": key, "result": {"id": uid, "status": "pass", "exit_code": 0},
+            "worker_pdk": {"variant": "gf180mcuD", "stamp_sha256": PIN},
             "output_sha256": {name: hashlib.sha256(data).hexdigest() for name, data in (outputs or {}).items()}}))
     return where
 
@@ -493,7 +503,7 @@ def graded_deck(len_m: float, full: bool = False) -> dict:
              for i, c in enumerate(CODES)}
     return {"group": "full" if full else "replay", "point": NOMINAL, "len_m": len_m, "amp": 1.0, "full": full, "status": "pass (exit 0)",
             "measurements": {"vpin_p_min": 2.78, "vpin_p_max": 3.82},
-            "transient": {"latency_ns": 6.0 + 5.35 * len_m, "codes": codes, "control": {"errors": 1018, "errors_by_phase": [1018] * 8}}}
+            "transient": {"latency_ns": 6.0 + 5.35 * len_m, "codes": codes, "control": {"errors": 1018, "errors_by_phase": [1018] * 8, "code": "11"}}}
 
 
 def test_the_replay_check_compares_every_quantity_of_the_full_deck(campaign):
@@ -790,7 +800,8 @@ def test_a_terminal_run_is_graded_only_over_the_whole_transient(campaign, t_end,
     """An interrupted ngspice analysis exits zero and prints every scalar."""
     staged(campaign, "u")
     (campaign.STAGE / "u.spice").write_text("  tran 0.5n 16608n\n")
-    measurements = {"m": 1.0} | ({} if t_end is None else {campaign.END_TIME: t_end})
+    histories = {name: 9.0 for name in (campaign.gen.TIME_POINTS, *campaign.gen.CURRENT_HISTORIES)}
+    measurements = {"m": 1.0} | histories | ({} if t_end is None else {campaign.END_TIME: t_end})
     args = ("u", {"group": "term"}, campaign.OUT / "term" / "u", measurements, {}, {})
     if reason is None:
         assert campaign.grade_tree(*args)["terminal"]["within_limits"]
@@ -878,7 +889,7 @@ def attached_request(campaign, uids: tuple[str, ...]) -> None:
     campaign.STAGE.mkdir(parents=True, exist_ok=True)
     for uid in uids:
         (campaign.STAGE / f"{uid}.spice").write_text(f"* {uid}\n")
-    (campaign.BUILD / "ac.request.json").write_text(json.dumps({"decks": [{"id": uid, "deck": f"stage/{uid}.spice"} for uid in uids]}))
+    (campaign.BUILD / "ac.request.json").write_text(json.dumps({"models": MODELS, "decks": [{"id": uid, "deck": f"stage/{uid}.spice"} for uid in uids]}))
 
 
 TWO_JOBS = ("klt-sim-a", "klt-sim-b")
@@ -995,30 +1006,148 @@ def test_a_refusal_written_as_the_report_is_still_a_refusal(campaign):
     assert unknown.startswith("OUTCOME UNKNOWN") and "klt-sim-8a084ab3f2d3" in unknown and "nothing ran" not in unknown
 
 
+def set_worker(receipt: Path, stamp: str | None) -> None:
+    receipt.write_text(json.dumps(json.loads(receipt.read_text()) | {"worker_pdk": stamp and {"variant": "gf180mcuD", "stamp_sha256": stamp}}))
+
+
 def test_the_record_ties_every_unit_to_its_job_receipt_and_worker(campaign, monkeypatch, tmp_path):
     """Issue #224: each expected unit's completion, and for one that ran the
-    job, the deck, the receipt and the worker's PDK stamp against the pin."""
+    job, the deck, the receipt and the worker's PDK stamp against the pin. A
+    worker on another PDK is named and its unit is not graded."""
     attached_collection(campaign, monkeypatch, tmp_path)
-    request = campaign.BUILD / "ac.request.json"
-    request.write_text(json.dumps(json.loads(request.read_text()) | {"models": {"pdk": "gf180mcuD", "pdk_expect": {"stamp_sha256": "51a3"}}}))
-    for uid, stamp in (("ac_a", "51a3"), ("ac_b", "0bad")):
-        receipt = campaign.OUT / "ac" / uid / "unit.json"
-        receipt.write_text(json.dumps(json.loads(receipt.read_text()) | {"worker_pdk": {"variant": "gf180mcuD", "stamp_sha256": stamp}}))
+    set_worker(campaign.OUT / "ac" / "ac_b" / "unit.json", "0bad")
     shutil.rmtree(campaign.OUT / "ac" / "ac_c")
     assert campaign.collect() == 0
     text = newest(campaign).read_text()
     units = json.loads(newest(campaign).with_suffix(".json").read_text())["units"]
     shards = campaign.read_report(campaign.BUILD / "ac-report.json")["environment"]["remote"]["shards"]
-    for uid in ("ac_a", "ac_b"):
+    why = f"worker PDK stamp 0bad is not the one the launch pinned ({PIN})"
+    for uid, completion in (("ac_a", "graded"), ("ac_b", f"not graded: {why}")):
         kept = units[uid]["provenance"]
         (job,) = [sh["job_id"] for sh in shards if uid in sh["unit_ids"]]
         assert kept["job_id"] == job
         assert kept["deck_sha256"] == campaign.sha256_file(campaign.STAGE / f"{uid}.spice")
         assert kept["receipt_sha256"] == campaign.sha256_file(campaign.OUT / "ac" / uid / "unit.json")
-        assert f"| {uid} | ac | pass (exit 0); graded | {job} | {kept['deck_sha256'][:16]} | {kept['receipt_sha256'][:16]} |" in text
+        assert f"| {uid} | ac | pass (exit 0); {completion} | {job} | {kept['deck_sha256'][:16]} | {kept['receipt_sha256'][:16]} |" in text
+    assert "**Units graded**: 1 of 3" in text and f"- ac_b: {why}" in text
+    assert "ac" not in units["ac_b"] and units["ac_b"]["measurements"], "kept as a diagnostic only"
     assert "| ac_c | ac | missing; not run | -- | -- | -- |" in text
-    assert "(1 units): gf180mcuD, SOURCES stamp sha256 51a3; the stamp the request pinned." in text
-    assert "(1 units): gf180mcuD, SOURCES stamp sha256 0bad; the request pinned 51a3." in text
+    assert f"(1 units): gf180mcuD, SOURCES stamp sha256 {PIN}; the stamp the request pinned." in text
+    assert f"(1 units): gf180mcuD, SOURCES stamp sha256 0bad; the request pinned {PIN}, so none of them is graded." in text
+
+
+@pytest.mark.parametrize("stamp", ["0bad", None])
+def test_a_line_stimulus_comes_only_from_the_pinned_pdk(campaign, stamp):
+    staged(campaign, "line0")
+    home = tree(campaign, campaign.OUT / "line" / "line0", "line0", outputs={"pin.txt": line_pin(32784)})
+    assert campaign.line_waveform("line0") is not None
+    set_worker(home / "unit.json", stamp)
+    assert campaign.line_waveform("line0") is None
+
+
+def test_a_unit_is_held_to_the_pin_of_its_own_launch(campaign, monkeypatch):
+    """The launch records its pin; the request staged later does not replace it,
+    and a launch of another request without a recorded pin has none."""
+    write_request(campaign, "ac")
+    fleet_stub(campaign, monkeypatch, "ac", ["ac0"], False)
+    request = campaign.BUILD / "ac.request.json"
+    request.write_text(request.read_text().replace(PIN, "0new"))
+    assert (campaign.pinned_pdk("ac"), campaign.launch_pin("ac")) == ("0new", PIN)
+    identity = campaign.launch_identity("ac")
+    del identity["pdk_stamp"]
+    (campaign.BUILD / "ac-launch.json").write_text(json.dumps(identity))
+    assert campaign.launch_pin("ac") is None
+    with pytest.raises(campaign.Ungradable, match="launch pinned"):
+        campaign.check_worker_pdk({"worker_pdk": {"stamp_sha256": PIN}}, None)
+
+
+def test_the_record_names_the_receipt_the_unit_was_graded_on(campaign, monkeypatch, tmp_path):
+    """A receipt replaced after selection cannot lend the grade its identity."""
+    attached_collection(campaign, monkeypatch, tmp_path)
+    path = campaign.OUT / "ac" / "ac_a" / "unit.json"
+    graded, deck_digest = campaign.sha256_file(path), json.loads(path.read_text())["key"]["deck_sha256"]
+    select = campaign.select_tree
+
+    def replace_after_selection(uid, *args, **kwargs):
+        picked = select(uid, *args, **kwargs)
+        if uid == "ac_a":
+            other = json.loads(path.read_text())
+            other["key"]["deck_sha256"] = "f" * 64
+            other["result"] |= {"status": "error", "exit_code": 1}
+            path.write_text(json.dumps(other))
+        return picked
+
+    monkeypatch.setattr(campaign, "select_tree", replace_after_selection)
+    assert campaign.collect() == 0
+    unit = json.loads(newest(campaign).with_suffix(".json").read_text())["units"]["ac_a"]
+    assert "ac" in unit and (unit["provenance"]["receipt_sha256"], unit["provenance"]["deck_sha256"]) == (graded, deck_digest)
+
+
+@pytest.mark.parametrize("where", ["report", "stdout", "transcript"])
+def test_an_unknown_launch_never_authorizes_reuse(campaign, where):
+    """klt may leave its error in the report file alone. It is read before an
+    interrupted wait is inferred, and outranks a refusal beside it."""
+    (campaign.BUILD / "replay-report.attempt1.json").write_text(json.dumps({"units": [report_unit("u")]}))
+    (campaign.BUILD / "replay-launch.attempt1.json").write_text(json.dumps({"request_sha256": "x"}))
+    (campaign.BUILD / "replay-launch.json").write_text(json.dumps({"resume": True, "request_sha256": "x"}))
+    log = "klt sim: waiting for capacity: 2 of 2 shards pending, 2 waiting on a launch\n"
+    unknown = json.dumps({"error": {"code": "batch_launch_unknown", "message": "Job klt-sim-8a08 may still start."}})
+    files = {"report": "replay-report.json", "stdout": "replay-stdout.json"}
+    (campaign.BUILD / "replay-transcript.log").write_text(log + (unknown if where == "transcript" else ""))
+    if where in files:
+        (campaign.BUILD / files[where]).write_text(unknown)
+    for other in {"report", "stdout"} - {where}:
+        assert campaign.launch_refusal("replay")["code"] == "batch_launch_unknown"
+        assert campaign.load_fleet("replay") == ({}, {}, None)
+        (campaign.BUILD / files[other]).write_text(json.dumps(NO_CAPACITY))
+    assert campaign.launch_refusal("replay")["code"] == "batch_launch_unknown"
+    assert campaign.load_fleet("replay") == ({}, {}, None)
+
+
+def test_a_device_current_without_its_history_is_not_graded(campaign):
+    """ngspice keeps the last point alone of a device current it was not told
+    to save: the extrema it prints are then that one point."""
+    names = list(campaign.gen.CURRENT_HISTORIES)
+    whole = {campaign.gen.TIME_POINTS: 45421.0, **{name: 45421.0 for name in names}}
+    campaign.check_histories(whole)
+    for broken in ({names[-1]: 1.0}, {names[0]: None}):
+        with pytest.raises(campaign.Ungradable, match="do not cover the 45421 time points"):
+            campaign.check_histories(whole | broken)
+    with pytest.raises(campaign.Ungradable):
+        campaign.check_histories({})
+
+
+def test_the_control_is_compared_with_the_code_its_deck_gives_it(campaign):
+    """The 0 m full deck runs its control at 00, the others at 11."""
+    for uid, bits in (("full0m_tt", "00"), ("r0m_tt", "11"), ("x", "10")):
+        campaign.STAGE.mkdir(parents=True, exist_ok=True)
+        (campaign.STAGE / f"{uid}.spice").write_text(f".param sab_b1={bits[0]}\n.param sab_b0={bits[1]}\n")
+        assert campaign.staged_control_code(uid) == bits
+    full, replay = deck(0, [0, 168, 399, 402]) | {"group": "full", "full": True}, deck(0, [0, 168, 399, 402])
+    full["transient"]["control"] |= {"errors": 300, "code": "00"}
+    replay["transient"]["control"]["errors"] = 300
+    results = {"full0m_tt": full, "r0m_tt": replay}
+    table = campaign.control_section(results)
+    assert any("(full deck) | 00 | 300 | 0 |" in row and row.endswith("| fails as required |") for row in table)
+    assert any("| 3.3 V | 11 | 300 | 402 |" in row and "uninformative" in row for row in table)
+    assert "1 of 2 decks with a transient have more errors" in "\n".join(campaign.summary_section(results))
+
+
+def test_every_table_row_has_the_cells_its_header_names(campaign):
+    devices = {tag: {term: [-1.0, 0.1] for term in ("vgs", "vgd", "vgb", "vds", "vbs", "vbd")} for tag in ("mfp", "mfn", "mep", "men")}
+    excursion = {tag: {"over_v": -0.05, "over_ns": 0.0, "stress_ns": 0.0, "ijbd_a": [-6e-12, -4e-12], "ijbs_a": [-4e-12, -3e-12]} for tag in ("mep", "men")}
+    results = {"r0m": deck(0, [0, 1, 2, 3]), "full0m_tt": deck(0, [0, 1, 2, 3]) | {"group": "full", "full": True}}
+    for mode in (0, 1):
+        results[f"term{mode}"] = terminal(mode, True)
+        results[f"term{mode}"]["terminal"] |= {"devices": devices, "pin_p_v": [1.0, 2.0], "pin_n_v": [1.0, 2.0], "excursion": excursion}
+    lines = campaign.terminal_section(results) + campaign.control_section(results)
+    tables = [line for line in lines if line.startswith("|")]
+    assert sum("| within limits |" in line for line in tables) == 2
+    width = None
+    for before, line in zip(["", *lines], lines):
+        if line.startswith("|"):
+            width = width if before.startswith("|") else line.count("|")
+            assert line.count("|") == width, line
 
 
 def test_the_margin_table_names_a_code_only_with_zero_errors_and_a_positive_margin(campaign):
