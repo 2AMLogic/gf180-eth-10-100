@@ -421,3 +421,12 @@ def test_first_restatement_is_preserved():
     report = path.with_suffix(".md").read_text()
     assert "972 of 1458 planned" in report and "**No candidate.**" in report
     assert "486 units pending" in report and "0.9785–1.0198 V" in report
+
+
+def test_the_corrected_plan_still_matches_every_10base_t_execution():
+    stamp, expected = fe.plan(campaign.pinned_pdk())
+    units, data = fe.restated(stamp, expected)
+    assert data["pending"] == sorted(uid for uid, u in expected.items() if u["pattern"] == "mlt3") and len(data["pending"]) == 486
+    kept = [u for u in units.values() if "pending" not in u]
+    assert len(kept) == 972 and all(map(fe.passes, kept))
+    assert min(x for u in kept for x in u["grade"]["margins"].values()) == pytest.approx(0.2108, abs=5e-5)
