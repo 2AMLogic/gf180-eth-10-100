@@ -267,15 +267,19 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   edge and precede its half-step crossing. The amplitude probes use each
   lobe's own entering edge.
   In 100BASE-TX that first crossing must also have the sign of the first
-  driven level, and every ±0.5 V crossing through the late holds must belong
-  to its scheduled edge. A hold that breaks up fails even if its sample reads
-  well. The 10BASE-T runs time |MDI| without its sign.
+  driven level, and each of the 28 scheduled ±0.5 V crossings through the late
+  holds must follow its own edge. A graded hold that breaks up fails even if its
+  sample reads well. The 10BASE-T runs time |MDI| without its sign.
   `stage` writes the decks to `bias-gen/_build/first-emission-idle` and
   requests only units without a matching archived execution. For the
   corrected IDLE sequence (PCS reset seed `0x7ff`), that means 486 units.
   The two recommit decks that needed a longer transient operating point
-  already include it. Run `submit [--resume]` on a batch host, then `collect`
-  once. `local <unit-id>` runs one requested debug point. `restate` checks the
+  already include it. Run `submit` on a batch host, then `collect`
+  once. If the client was interrupted, run `attach <job-id>...` with every job of
+  that launch instead. It launches nothing, sets the earlier tree, shard map and
+  report aside and works on any batch host after `stage`. There is no
+  `submit --resume`, because klt returns the units it already holds without the
+  worker that ran them and `collect` cannot verify those. `local <unit-id>` runs one requested debug point. `restate` checks the
   original archive alone and leaves changed units pending. `recheck <record.json>`
   rebuilds a corrected report, or verifies the digests and receipts of an
   earlier record. The original two-launch record rebuilds at `ad7b18b` and

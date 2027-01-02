@@ -23,17 +23,24 @@ Times count from the first committed edge. During the wait the driver's inputs
 request a 100 ns link pulse and then data, ending 56–70 ns before enable.
 The MDI extrema run from 20 ns to the start of the enable ramp, and the
 reference error is read there. Lobes are sampled at the section 2.4 points,
-timed from the entering edge at the MDI. In 100BASE-TX every ±0.5 V crossing is
-counted from the pattern through the late holds and must belong to its scheduled
-edge, so a hold that breaks up cannot pass on its sample. The first ±50 mV
-crossing there keeps its sign.
+timed from the entering edge at the MDI. In 100BASE-TX the 28 scheduled ±0.5 V
+crossings through the late holds are measured and each must follow its own edge,
+so a graded hold that breaks up cannot pass on its sample. An extra excursion
+after the last of them is not seen. The first ±50 mV crossing there keeps its sign.
 
   python3 sim/bias-gen/first_emission_check.py stage
-  python3 sim/bias-gen/first_emission_check.py submit [--resume]
+  python3 sim/bias-gen/first_emission_check.py submit
+  python3 sim/bias-gen/first_emission_check.py attach <job-id>...
   python3 sim/bias-gen/first_emission_check.py local <unit-id>
   python3 sim/bias-gen/first_emission_check.py collect
   python3 sim/bias-gen/first_emission_check.py restate
   python3 sim/bias-gen/first_emission_check.py recheck <record.json>
+
+``attach`` collects every job of an interrupted or partly collected launch again,
+on any batch host with the same plan staged, and launches nothing. ``submit`` takes
+no ``--resume``: klt reports the units it already holds without the worker that ran
+them, so ``collect`` would have to reject them. Both set an earlier launch's tree,
+shard map and report aside first.
 
 ``collect`` counts a unit only on the worker's receipt of the staged deck and
 requires the currents before the commit and at the end to agree within 1 % with
@@ -55,6 +62,7 @@ import hashlib
 import json
 import re
 import shutil
+import subprocess
 import sys
 from itertools import groupby
 from pathlib import Path
@@ -493,13 +501,73 @@ def stage() -> None:
     print(f"{len(request['decks'])} decks")
 
 
-def submit(resume: bool) -> int:
+def set_aside() -> None:
+    """Keep an earlier launch's tree, shard map and report under the next free attempt number."""
+    names = ("out", "attached", "report.json", "stdout.json")
+    attempt = 1
+    while any((BUILD / f"attempt{attempt}" / n).exists() for n in names):
+        attempt += 1
+    for path in (BUILD / n for n in names):
+        if path.exists():
+            (BUILD / f"attempt{attempt}").mkdir(exist_ok=True)
+            path.rename(BUILD / f"attempt{attempt}" / path.name)
+
+
+def submit() -> int:
+    set_aside()
     code, _ = batch.run_fleet(
         BUILD / REQUEST, c.REPO, outdir=BUILD / "out", report_path=BUILD / "report.json",
         transcript=BUILD / "transcript.log", stdout_path=BUILD / "stdout.json",
-        job_flags=("--max-units-per-job", str(MAX_UNITS), "--max-concurrent-jobs", str(c.MAX_CONCURRENT_JOBS),
-                   *(["--resume"] if resume else [])), append=True)
+        job_flags=("--max-units-per-job", str(MAX_UNITS), "--max-concurrent-jobs", str(c.MAX_CONCURRENT_JOBS)), append=True)
     return code
+
+
+def job_decks(job: str, decks: list[str]) -> list[str]:
+    """The slice of the request that ``submit`` gave this fleet job. klt refuses the attach if the job ran any other."""
+    done = subprocess.run([batch.KLT, "sim", "--job-status", job, "--format", "json"], capture_output=True, text=True, cwd=c.REPO, check=False)
+    try:
+        status = json.loads(done.stdout)
+        first = MAX_UNITS * (status.get("shard_index") or 0)
+        mine = decks[first:first + MAX_UNITS]
+        if not mine or status["unit_count"] != len(mine):
+            raise ValueError("it did not run one slice of the staged request")
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise SystemExit(f"{job}: {exc!r} {done.stderr[-500:]}") from exc
+    return mine
+
+
+def attach(jobs: list[str]) -> int:
+    """Collect the fleet jobs of a launch into a fresh tree. Launches nothing.
+
+    Every job is read again, including those an interrupted client already
+    collected, so each unit keeps the worker and job that ran it. ``collect``
+    then ties each unit to its staged deck through the worker's receipt. A job
+    that returns no report leaves its units missing, and they are rejected.
+    """
+    if not jobs or len(set(jobs)) != len(jobs) or not all(re.fullmatch(r"klt-sim-[0-9a-f]+", job) for job in jobs):
+        raise SystemExit("attach needs each fleet job id once, klt-sim-<hex>")
+    decks = [d["id"] for d in c.read_json(BUILD / REQUEST).get("decks") or []]
+    slices = {job: job_decks(job, decks) for job in jobs}
+    set_aside()
+    (BUILD / "attached").mkdir()
+    worst, units, shards = 0, [], []
+    for job, mine in slices.items():
+        path = BUILD / "attached" / f"{job}.json"
+        code, _ = batch.run_fleet(
+            BUILD / REQUEST, c.REPO, outdir=BUILD / "out", report_path=path,
+            transcript=BUILD / "transcript.log", stdout_path=BUILD / "attached" / f"{job}-stdout.json",
+            job_flags=("--attach", job, *(flag for uid in mine for flag in ("--attach-deck", uid))), label=job, append=True)
+        found = c.read_json(path)
+        remote = (found.get("environment") or {}).get("remote") or {}
+        if remote.get("job_id") != job:
+            worst = worst or code or 1
+            continue
+        worst = worst or code
+        units += found.get("units") or []
+        shards.append({"job_id": job, "unit_ids": [u["id"] for u in found.get("units") or []], "remote": remote})
+    (BUILD / "report.json").write_text(json.dumps({"units": units, "environment": {"remote": {"shards": shards}}}, indent=1) + "\n")
+    print(f"{len(units)} of {len(decks)} requested units in {len(shards)} of {len(jobs)} jobs")
+    return worst
 
 
 # ---------------------------------------------------------------------------
@@ -646,9 +714,10 @@ def results(units: dict, stamp: str, git: dict) -> str:
          "- **In window** requires both graded lobes to have the driven sign and a magnitude in the row 9 (0.95–1.05 V) or row 14 (2.2–2.8 V) window "
          "at the section 2.4 point. Sample MLT-3 20 ns after ±0.5 V. Sample Manchester 25 ns after 1.25 V for the first half-bit from idle "
          "and after the zero crossing for the next. Sample link pulses 50 ns after 1.25 V.",
-         f"- **Held** (100BASE-TX) counts every ±0.5 V crossing from the pattern through the late holds, {2 * len(IDLE_EDGES)} in all. Each must follow its "
+         f"- **Held** (100BASE-TX) measures the {2 * len(IDLE_EDGES)} scheduled ±0.5 V crossings through the late holds. Each must follow its "
          f"scheduled edge by 0 to {ct.ENTER_WINDOW_NS:g} ns, and only the scheduled holds of at least three UIs may last {HOLD_NS:g} ns or more. "
-         "The graded lobes are then the first qualifying holds at the MDI, unbroken from entry to exit.", ""]
+         "The graded lobes are then the first qualifying holds at the MDI, unbroken from entry to exit. An extra excursion after the last scheduled "
+         "crossing of either sign is not seen.", ""]
     L += table(["Commit", "First emission", "Wait (ns)", "Planned", "Verified", "Inhibited", "Ready", "On time", "In window", "Held", "All"],
                [[k, p, f"{w:g}", len(mine), len(good), *(sum(u["grade"][x] for u in good.values()) for x in SCREENS),
                  sum(u["grade"]["held"] for u in good.values()) if "held" in screens(p) else "—",
@@ -822,8 +891,10 @@ if __name__ == "__main__":
     command, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
     if command == "stage" and not args:
         stage()
-    elif command == "submit" and args in ([], ["--resume"]):
-        sys.exit(submit("--resume" in args))
+    elif command == "submit" and not args:
+        sys.exit(submit())
+    elif command == "attach":
+        sys.exit(attach(args))
     elif command == "local" and len(args) == 1:
         sys.exit(batch.run_local(BUILD / REQUEST, args[0], cwd=c.REPO, drop_pdk_match=True))
     elif command == "collect" and not args:

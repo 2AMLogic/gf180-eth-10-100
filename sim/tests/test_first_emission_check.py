@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 from importlib import import_module
+from types import SimpleNamespace
 
 import pytest
 
@@ -281,6 +282,58 @@ def test_the_walk_arrives_at_the_provisioned_code_from_every_other_code():
     assert f"for 100 ns it remains {fe.SKEW_MAX_NS / 1e3:g} µs" in (campaign.RECORDS / fe.SKEW_RECORD).read_text()
 
 
+def fleet_stub(tmp_path, monkeypatch, jobs, submitted, rows, pdk, stamps=()):
+    """``klt`` for ``attach``: each of ``jobs`` ran its decks, and any other job is terminal without a report."""
+    def status(cmd, **kw):
+        job = cmd[cmd.index("--job-status") + 1]
+        ran = jobs.get(job, submitted[:3])
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"unit_count": len(ran), "shard_index": submitted.index(ran[0]) // fe.MAX_UNITS}), "")
+
+    def run_fleet(request, cwd, *, outdir, report_path, job_flags, **kw):
+        assert request == tmp_path / fe.REQUEST and "--resume" not in job_flags
+        job = job_flags[job_flags.index("--attach") + 1]
+        ran = [b for a, b in zip(job_flags, job_flags[1:]) if a == "--attach-deck"]
+        if job not in jobs:
+            return 1, "failed"
+        assert ran == jobs[job]
+        for uid in ran:
+            shutil.copytree(tmp_path / "fleet" / uid, outdir / uid)
+        worker = {**pdk, "stamp_sha256": dict(stamps).get(job, pdk["stamp_sha256"])}
+        report_path.write_text(json.dumps({"units": [u for u in rows if u["id"] in ran], "environment": {
+            "remote": {"job_id": job, "worker_environment": {"pdk": worker}}}}))
+        return 0, ""
+
+    monkeypatch.setattr(fe, "subprocess", SimpleNamespace(run=status))
+    monkeypatch.setattr(fe.batch, "run_fleet", run_fleet)
+
+
+def test_attach_checks_its_jobs_before_it_moves_anything(tmp_path, monkeypatch):
+    monkeypatch.setattr(fe, "BUILD", tmp_path)
+    (tmp_path / "out").mkdir()
+    (tmp_path / fe.REQUEST).write_text(json.dumps({"decks": [{"id": "a"}, {"id": "b"}]}))
+    for jobs in ([], ["--resume"], ["batch-shards.json"], ["klt-sim-1", "klt-sim-1"]):
+        with pytest.raises(SystemExit, match="job id"):
+            fe.attach(jobs)
+    for said in ("", '{"error": {}}', '{"unit_count": 1, "shard_index": 0}', '{"unit_count": 2, "shard_index": 1}'):
+        monkeypatch.setattr(fe, "subprocess", SimpleNamespace(run=lambda cmd, said=said, **kw: subprocess.CompletedProcess(cmd, 1, said, "why")))
+        with pytest.raises(SystemExit, match="klt-sim-1"):
+            fe.attach(["klt-sim-1"])
+    assert (tmp_path / "out").is_dir() and not (tmp_path / "attempt1").exists()
+
+
+def test_submit_keeps_an_earlier_launch_and_never_resumes(tmp_path, monkeypatch):
+    monkeypatch.setattr(fe, "BUILD", tmp_path)
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "batch-shards.json").write_text("map")
+    calls = []
+    monkeypatch.setattr(fe.batch, "run_fleet", lambda request, cwd, **kw: calls.append(kw["job_flags"]) or (0, ""))
+    assert fe.submit() == 0
+    assert (tmp_path / "attempt1" / "out" / "batch-shards.json").read_text() == "map" and not (tmp_path / "out").exists()
+    assert "--resume" not in calls[0]
+    done = subprocess.run([sys.executable, fe.__file__, "submit", "--resume"], capture_output=True, text=True)
+    assert done.returncode == 1 and "attach <job-id>..." in done.stderr
+
+
 def test_fresh_stage_collect_and_recheck_over_one_point(tmp_path, monkeypatch):
     point = next(p for p in campaign.points() if p.corner_id == "ss_-40c_3.63v")
     monkeypatch.setattr(fe, "BUILD", tmp_path)
@@ -315,8 +368,9 @@ def test_fresh_stage_collect_and_recheck_over_one_point(tmp_path, monkeypatch):
                                                     "output_sha256": {"scalars.txt": hashlib.sha256(data.encode()).hexdigest()}}))
         return result
 
-    (tmp_path / "report.json").write_text(json.dumps({"units": [returned(uid) for uid in submitted], "environment": {
-        "remote": {"job_id": "klt-sim-0123", "worker_environment": {"pdk": pdk}}}}))
+    report = {"units": [returned(uid) for uid in submitted], "environment": {
+        "remote": {"job_id": "klt-sim-0123", "worker_environment": {"pdk": pdk}}}}
+    (tmp_path / "report.json").write_text(json.dumps(report))
     path = tmp_path / "record.md"
     monkeypatch.setattr(fe.report, "git_provenance", lambda repo: {"commit": "a" * 40})
     monkeypatch.setattr(campaign, "reserve_record", lambda *args: ("20270102-012345-aaaaaaa", None, path))
@@ -341,6 +395,45 @@ def test_fresh_stage_collect_and_recheck_over_one_point(tmp_path, monkeypatch):
         assert saved["units"][uid]["execution"]["job_id"] == "klt-sim-0123"
     assert all(saved["units"][uid]["carried_from"] == fe.CARRIED.name for uid in units.keys() - set(submitted))
     assert saved["idle_seed"] == 0x7ff and saved["idle_ui"] == 60
+    # An interrupted launch: one job was collected, one was not. Both are attached into a fresh tree.
+    monkeypatch.setattr(fe, "MAX_UNITS", 3)
+    (tmp_path / "out" / "batch-shards.json").write_text("{}")
+    (tmp_path / "report.json").write_text(json.dumps({**report, "units": report["units"][:3]}))
+    (tmp_path / "fleet").mkdir()
+    for uid in submitted:
+        shutil.copytree(tmp_path / "out" / uid, tmp_path / "fleet" / uid)
+    jobs = {"klt-sim-b": submitted[3:], "klt-sim-a": submitted[:3]}
+    fleet_stub(tmp_path, monkeypatch, jobs, submitted, report["units"], pdk)
+    assert fe.attach(list(jobs)) == 0
+    assert (tmp_path / "attempt1" / "out" / "batch-shards.json").is_file() and not (tmp_path / "out" / "batch-shards.json").exists()
+    assert json.loads((tmp_path / "attempt1" / "report.json").read_text())["units"] == report["units"][:3]
+    fe.collect()
+    fe.recheck(archive)
+    saved = json.loads(archive.read_text())
+    assert all(fe.passes(v) for v in saved["units"].values())
+    assert {uid: saved["units"][uid]["execution"]["job_id"] for uid in submitted} == {uid: job for job, ran in jobs.items() for uid in ran}
+    assert "New fleet jobs were klt-sim-a, klt-sim-b." in path.read_text()
+    # A job that returns no report, a receipt of another deck and another worker model set each cost only their own units.
+    receipt = tmp_path / "fleet" / submitted[0] / "unit.json"
+    good = receipt.read_text()
+    receipt.write_text(good.replace(units[submitted[0]]["deck_sha256"], "0" * 64))
+    assert fe.attach([*jobs, "klt-sim-dead"]) == 1
+    assert (tmp_path / "attempt2" / "attached" / "klt-sim-a.json").is_file()
+    fe.collect()
+    rejected = {u: v["rejected"] for u, v in json.loads(archive.read_text())["units"].items() if "rejected" in v}
+    assert list(rejected) == [submitted[0]] and "not of the staged deck" in rejected[submitted[0]]
+    receipt.write_text(good)
+    fleet_stub(tmp_path, monkeypatch, jobs, submitted, report["units"], pdk, stamps={"klt-sim-a": "another"})
+    assert fe.attach(list(jobs)) == 0
+    fe.collect()
+    assert {u for u, v in json.loads(archive.read_text())["units"].items() if "worker PDK" in v.get("rejected", "")} == set(submitted[:3])
+    assert fe.attach(["klt-sim-a"]) == 0
+    fleet_stub(tmp_path, monkeypatch, jobs, submitted, report["units"], pdk)
+    assert fe.attach(["klt-sim-b"]) == 0
+    fe.collect()
+    fe.recheck(archive)
+    assert {u for u, v in json.loads(archive.read_text())["units"].items() if "rejected" in v} == set(submitted[:3])
+    assert fe.attach(list(jobs)) == 0
     # A corrupt receipt cannot be replaced by an old execution of a different stimulus.
     lost = submitted[0]
     (tmp_path / "out" / lost / "scalars.txt").write_text("m_dis_max = 0\n")
