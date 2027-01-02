@@ -123,6 +123,9 @@ ORIGINAL_TERM = (("* code_b1 / code_b0 (the instance's boost code, as bits: 1 dr
                   "* code_b1 / code_b0 (the instance's boost code)."),
                  ("Vb1 b1 0 {vdd_val*code_b1}", "Vb1 b1 0 {code_b1}"),
                  ("Vb0 b0 0 {vdd_val*code_b0}", "Vb0 b0 0 {code_b0}"))
+#: The one record that carried those terminal units before their summary had to
+#: say so; `recheck` reproduces its Markdown as published.
+UNLABELLED_ID = "20270101-211737-742af76"
 #: Read from the real-bias DC/AC decks' final operating point, beside the bench's own scalars.
 REAL_EXTRA = {"irx_a": "@m.xd00.xmbn.m0[id]", "v_ibias": "v(ibias_00)",
               "vdsat_fol": "@m.xd00.xmtfp.m0[vdsat]", "vdsat_eq": "@m.xd00.xmteq.m0[vdsat]",
@@ -624,10 +627,16 @@ def results(record: dict) -> str:
                      "Transient operating points could use the old ramp's −0.5 V start during DC and AC. "
                      f"The new JSON holds all ramp units. Sweeps and terminal units come from [{ORIGINAL.name}]({ORIGINAL.name}) "
                      f"(SHA-256 `{record['carried_sha256']}`). Counts below combine both launches.")
+    label_terms = "carried_sha256" in record and record["record_id"] != UNLABELLED_ID
+    if label_terms:
+        count = sum(u["variant"] == "term" for u in units.values())
+        lines.insert(3, f"- **The {count} carried terminal units are historical**: their `bias-rx-term` decks drove the high boost selects "
+                     "of code 11 at 1 V, not AVDD (issue #224), and were not run again for this record. Every terminal value below is from those decks.")
     for group in GROUPS:
         mine = [u for u in units.values() if u["group"] == group]
         ok = [u for u in mine if u["status"] == "pass"]
-        lines.append(f"| {group} | {WHAT[group]} | {len(mine)} | {len(ok)} | {sum(clean(u) for u in ok)} | "
+        what = WHAT[group] + (", high boost selects at 1 V (historical)" if label_terms and mine and mine[0]["variant"] == "term" else "")
+        lines.append(f"| {group} | {what} | {len(mine)} | {len(ok)} | {sum(clean(u) for u in ok)} | "
                      f"{sum(not clean(u) for u in ok)} | {len(mine) - len(ok)} |")
     lines += ["", "| temperature, C | planned | not verified | verified with a transient operating point |", "|---|---|---|---|"]
     for temp in sorted({u["point"]["temp_c"] for u in units.values()}):

@@ -660,7 +660,12 @@ def test_ramps_only_collect_and_recheck_never_substitute_an_old_ramp(tmp_path, m
     assert record["units"].keys() == ramps.keys()
     assert "nonzero differential input" in record["units"][bad]["status"]
     # Carry 247 unchanged units, including 18 timeouts, and count only 165 new ramps.
-    assert "**Units**: 394 of 413 verified" in path.with_suffix(".md").read_text()
+    text = path.with_suffix(".md").read_text()
+    assert "**Units**: 394 of 413 verified" in text
+    # The carried terminal units are named as 1 V drive, in the head and in their own rows (issue #224).
+    assert "**The 162 carried terminal units are historical**" in text and "at 1 V, not AVDD (issue #224)" in text
+    assert sum("high boost selects at 1 V (historical)" in line for line in text.splitlines() if line.startswith("| reset-term-m")) == 2
+    assert text.count("high boost selects at 1 V (historical)") == 2
     assert rx.recheck(path) == []
 
     record["units"][bad] = archive["units"][bad]
@@ -774,6 +779,7 @@ def test_the_replacement_ramps_ran_on_the_fleet_and_recheck():
     # The sweeps and terminal units are the original launch's, carried by the original archive's digest.
     assert record["carried_sha256"] == hashlib.sha256(RECORD.read_bytes()).hexdigest()
     summary = REPLACEMENT.with_suffix(".md").read_text()
+    assert "carried terminal units are historical" not in summary, "published before the label; kept as it stands"
     assert "395 of 413 verified" in summary and "This record supersedes the ramp results of" in summary
     # Where DC stepping fails the corrected deck starts from the settled 500 us transient; the eleven cases of the
     # zero-input correction are among them, now on the fleet.

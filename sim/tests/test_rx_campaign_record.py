@@ -316,7 +316,7 @@ def test_the_complete_candidate_is_graded_whatever_the_other_launch_says(campaig
     home = tree(campaign, campaign.OUT / "nominal" / "u", "u", outputs={"eye.txt": b"nominal waveform"})
     tree(campaign, campaign.OUT / "replay" / "u", "u", netlist="r1 a b 1" if grid_is_current else "r1 a b 9")
     reports = {"replay": {"u": report_unit("u", "error" if grid_is_current else "pass")}, "nominal": {"u": report_unit("u")}}
-    histories = {group: [job_report(list(by_id.values()))] for group, by_id in reports.items()}
+    histories = {group: [campaign.Launch(job_report(list(by_id.values())), PIN)] for group, by_id in reports.items()}
     # The streams carry distinct measurements so the winning tree is observable.
     (home / "stdout.bin").write_bytes(b"m_m = 7\n")
     monkeypatch.setattr(campaign, "grade_transient", lambda meta, tree, waveform: waveform.decode())
@@ -1131,6 +1131,132 @@ def test_a_resumed_unit_is_credited_to_the_job_that_ran_it(campaign, monkeypatch
     assert ("ac" in units["ac_b"]) == (fault is None)
     if fault:
         assert "fleet job that ran it cannot be established" in units["ac_b"]["ungraded"]
+
+
+def edit_json(path: Path, change) -> None:
+    content = json.loads(path.read_text())
+    change(content)
+    path.write_text(json.dumps(content))
+
+
+#: What the launch that ran a unit may have recorded against it, and why a
+#: resume that kept the unit's tree cannot clear it.
+ORIGINAL_FAULTS = {
+    "partial": "stdout_partial: completion not verified, as reported by the launch that ran it",
+    "digest": "stdout.bin does not match its recorded digest",
+    "no pin": "is not the one the launch pinned (none)",
+    "another pin": "is not the one the launch pinned (0bad)",
+}
+
+
+def spoil_original(campaign, group: str, uid: str, fault: str) -> None:
+    """Record ``fault`` against ``uid`` in the group's first launch alone."""
+    def row(content):
+        unit, = (u for u in content["units"] if u["id"] == uid)
+        unit.update({"stdout_partial": True} if fault == "partial" else {"stdout_sha256": "f" * 64})
+
+    if "pin" in fault:
+        (campaign.BUILD / f"{group}-launch.attempt1.json").write_text(json.dumps({} if fault == "no pin" else {"pdk_stamp": "0bad"}))
+    else:
+        edit_json(campaign.BUILD / f"{group}-report.attempt1.json", row)
+
+
+@pytest.mark.parametrize("resumes", [1, 2])
+@pytest.mark.parametrize("fault", ORIGINAL_FAULTS)
+def test_a_resume_does_not_clear_what_the_launch_that_ran_the_unit_said(campaign, monkeypatch, tmp_path, fault, resumes):
+    attached_collection(campaign, monkeypatch, tmp_path)
+    for k in range(resumes):
+        campaign.rotate("ac")
+        launched(campaign, "ac")
+        (campaign.BUILD / "ac-report.json").write_text(json.dumps(resumed_report(f"klt-sim-c{k}", ["ac_a", "ac_c"], ["ac_b"])))
+    spoil_original(campaign, "ac", "ac_b", fault)
+    assert campaign.collect() == 0
+    text = newest(campaign).read_text()
+    row = json.loads(newest(campaign).with_suffix(".json").read_text())["units"]["ac_b"]
+    assert "**Units graded**: 2 of 3" in text and "ac" not in row and ORIGINAL_FAULTS[fault] in row["ungraded"]
+    assert row["provenance"]["job_id"] == "klt-sim-a"
+    assert row["provenance"]["pinned_pdk_stamp"] == {"no pin": None, "another pin": "0bad"}.get(fault, PIN)
+
+
+@pytest.mark.parametrize("fault", [None, *ORIGINAL_FAULTS, "no earlier report"])
+@pytest.mark.parametrize("latest", ["resume", "refused"])
+def test_a_line_stimulus_is_held_to_the_launch_that_ran_it(campaign, latest, fault):
+    """Neither a resume that kept the tree nor a refused launch after it makes
+    a rejected line waveform usable for the replay."""
+    staged(campaign, "line0")
+    tree(campaign, campaign.OUT / "line" / "line0", "line0", outputs={"pin.txt": line_pin(32784)})
+    (campaign.BUILD / "line-report.json").write_text(json.dumps(job_report([report_unit("line0")])))
+    campaign.rotate("line")
+    launched(campaign, "line")
+    if latest == "resume":
+        (campaign.BUILD / "line-report.json").write_text(json.dumps(resumed_report("klt-sim-c", ["line50"], ["line0"])))
+    else:
+        (campaign.BUILD / "line-stdout.json").write_text(json.dumps(NO_CAPACITY))
+    if fault == "no earlier report":
+        (campaign.BUILD / "line-report.attempt1.json").unlink()
+    elif fault:
+        spoil_original(campaign, "line", "line0", fault)
+    # With no report that lists it at all, the receipt alone lends the waveform.
+    usable = fault is None or (fault, latest) == ("no earlier report", "refused")
+    assert (campaign.line_waveform("line0") is not None) == usable
+
+
+@pytest.mark.parametrize("job", [None, "", " ", "klt-sim-z", "klt-sim-b"])
+def test_a_unit_s_job_must_be_one_whose_shard_lists_it(campaign, monkeypatch, tmp_path, job):
+    attached_collection(campaign, monkeypatch, tmp_path)
+
+    def credit(content):
+        content["units"][0]["job_id"] = job
+
+    edit_json(campaign.BUILD / "ac-report.json", credit)
+    assert campaign.collect() == 0
+    units = json.loads(newest(campaign).with_suffix(".json").read_text())["units"]
+    assert "ac" not in units["ac_a"] and "cannot be established" in units["ac_a"]["ungraded"] and units["ac_a"]["provenance"]["job_id"] is None
+    assert "ac" in units["ac_b"] and "ac" in units["ac_c"]
+
+
+MISSING_OUTPUTS = {"error": {"code": "batch_outputs_missing", "message": "job klt-sim-b finished but its outputs could not be read"}}
+
+
+@pytest.mark.parametrize("order", [TWO_JOBS, TWO_JOBS[::-1]])
+def test_an_attach_keeps_the_other_jobs_when_one_left_only_an_error_report(campaign, monkeypatch, order):
+    """klt writes its error envelope to ``--report-out`` when a finished job's
+    outputs are missing. It is not a deck report."""
+    attached_request(campaign, ("ac_a", "ac_b", "ac_c"))
+    attach_stub(campaign, monkeypatch, dict.fromkeys(TWO_JOBS, "done"), TWO_SLICES)
+    run = campaign.subprocess.run
+
+    def outputs_missing(cmd, **kwargs):
+        if "--attach" in cmd and cmd[cmd.index("--attach") + 1] == "klt-sim-b":
+            Path(cmd[cmd.index("--report-out") + 1]).write_text(json.dumps(MISSING_OUTPUTS))
+            return campaign.subprocess.CompletedProcess(cmd, 1, "", "")
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(campaign.subprocess, "run", outputs_missing)
+    assert campaign.attach("ac", list(order)) == 1
+    _, by_id, _ = campaign.load_fleet("ac")
+    assert set(by_id) == {"ac_a", "ac_b"} and campaign.attached_jobs("ac") == ["klt-sim-a"]
+    assert "attach klt-sim-b: klt sim exit 1, no report (batch_outputs_missing)" in (campaign.BUILD / "ac-transcript.log").read_text()
+
+
+@pytest.mark.parametrize("error, log, nothing_ran", [
+    (NO_CAPACITY, "klt sim: waiting for capacity\n", True),
+    (NO_CAPACITY, "klt sim: shards 1/2 launched, 0 launching, 1 pending, 0 collected\n", False),
+    (MISSING_OUTPUTS, "klt sim: batch job klt-sim-b: done\n", False),
+    (MISSING_OUTPUTS, "", False),
+    (BAD_REQUEST, "", False),
+])
+def test_only_a_confirmed_capacity_refusal_says_that_nothing_ran(campaign, error, log, nothing_ran):
+    write_request(campaign, "ac")
+    (campaign.BUILD / "ac-launch.json").write_text(json.dumps({"resume": False, "request_sha256": "x"}))
+    (campaign.BUILD / "ac-report.json").write_text(json.dumps(error))
+    (campaign.BUILD / "ac-transcript.log").write_text(log)
+    assert campaign.load_fleet("ac") == ({}, {}, None)
+    line = campaign.fleet_line(campaign.launch_refusal("ac"))
+    assert error["error"]["code"] in line and "pending, not passed" in line
+    assert ("nothing ran on the fleet" in line, "every launch was refused" in line) == (nothing_ran, nothing_ran)
+    if not nothing_ran:
+        assert line.startswith("LAUNCH FAILED") and error["error"]["message"] in line
 
 
 def test_a_unit_two_attached_jobs_ran_is_the_later_job_s(campaign, monkeypatch, tmp_path):

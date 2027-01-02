@@ -292,8 +292,13 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   voltages. `recheck` rebuilds the plan, repeats the receipt match and
   reproduces the Markdown. With `stage --ramps-only` the submission is
   limited to 166 ramps. The new record references the original fleet
-  JSON by digest for the unchanged sweeps and terminal units. Both
-  archives are needed to replay it.
+  JSON by digest for the unchanged sweeps and the 162 terminal units. Both
+  archives are needed to replay it. Those terminal units are historical:
+  their decks drove the high boost selects at 1 V, not AVDD (issue #224),
+  and a `--ramps-only` launch does not run them again. New summaries say so.
+  The [published one](bias-gen/records/20270101-211737-742af76-rx-reset.md)
+  does not, and `recheck` reproduces it as it stands. A full `stage` runs
+  the terminal decks with the selects at AVDD.
   `trace <unit-id>` checks the copied inputs and runs one committed
   sweep locally with one added line that writes the sweep out. It
   records which samples the solver replaced by a transient operating point
