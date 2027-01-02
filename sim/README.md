@@ -671,6 +671,11 @@ than a launch. A tree is then graded as any other, on its receipt, outputs
 and report; `submit <group> --resume` re-runs only what the attach did not
 bring back. The job ids are in the earlier records' fleet lines.
 
+A fleet unit is graded only if its worker ran `gf180mcuD` with the PDK stamp
+its launch pinned, and only if the launch reports name the job that ran it. A
+unit a resume kept is credited to the earlier job, so keep the `.attempt<k>`
+files.
+
 The 45-point grids are not run on a dispatch worker. There, the same
 command with `--backend batch` ships the harness-composed decks to the
 batch fleet as one `klt sim` deck-list request (`harness/batch.py`,
