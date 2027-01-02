@@ -240,7 +240,7 @@ demonstrated property of it. The supply ramp, where the gates must be held low
 (R4), is outside the rule.
 
 **Evidence.** The [timing-rule check](../../sim/bias-gen/release_rule.py) ran
-these four groups on the fleet, on the unchanged netlists. Every planned unit
+these five groups on the fleet, on the unchanged netlists. Every planned unit
 is verified against its worker's receipt.
 
 | Record | Units | What it shows |
@@ -249,6 +249,7 @@ is verified against its worker's receipt.
 | [Between the lattice points][rule-scan] | 216 of 216 | The same 216 combinations in 9,072 more releases: finer starts and low-bit edges around the lowest lattice release, and 32 seeded random legal releases per code. One solver setting. |
 | [Transition walk][rule-walk] | 486 of 486 | The first commit from reset and all 992 recommits over M81 in both modes, on one fast and two slow stimuli. |
 | [First emission][rule-emit] | 1,944 of 1,944 | TX enabled 250, 500 or 1000 ns after a commit from reset or from code 31, over M81 in both modes, on the two slow stimuli. |
+| [Scrambled IDLE, Manchester and link pulses][rule-traffic] | 1,944 of 1,944 | The first emission again in the corrected #155 bench, 500 or 600 ns after a commit from reset or from code 31, over M81, on the same two stimuli. |
 
 - **Junctions.** All 51,840 junction comparisons of the lattice releases are
   inside the −0.30 V screen with the solver spread added. None is uncertain.
@@ -267,13 +268,25 @@ is verified against its worker's receipt.
   within 0.5192 µs (31 → 0, 100BASE-TX, `ss` / 125 °C / 2.97 V) and a first
   commit from reset within 0.4378 µs. That leaves 80.8 ns at the candidate
   600 ns wait of R3, and 500 ns is not enough.
-- **First emission.** At 500 and 1000 ns all 1,296 units pass inhibition,
+- **First emission, hand-picked pattern.** At 500 and 1000 ns all 1,296
+  units pass inhibition,
   readiness and the first-lobe windows. The worst reference error 1 ns before
   enable is 0.183 % and the least lobe margin 28.5 mV. The reference enters
   ±1 % by 409.2 ns. At 250 ns, 91 of 648 units are outside ±1 % at 1 ns before
   enable (up to 11.883 % error), and two of them also miss the row 9 window by
   up to 7.0 mV. In 89 of the 91 the final ±1 % entry comes after enable. The 1 ps commits failed at that wait too. The wait must stay above
   250 ns, and R3's candidate does.
+- **First emission, section 2.4 stimuli.** With scrambled IDLE, Manchester or
+  a link pulse first, all 1,944 units pass every screen at 500 and 600 ns:
+  inhibition up to enable, readiness from enable on, first-edge timing, both
+  graded lobes and, in 100BASE-TX, the scheduled holds. The reference makes
+  its last ±1 % entry within 409.1 ns of the commit (`ss` / 125 °C / 2.97 V).
+  Its error at enable is at most 0.178 % at 500 ns and 0.024 % at 600 ns. The first
+  ±50 mV crossing follows enable by 41.6 to 43.7 ns. Sampled from their own
+  entry at the MDI, the lobes keep at least 27.5 mV to the row 9 window and
+  210.8 mV to the row 14 window. These commits start at reset or code 31. The
+  slowest step of the walk, 31 → 0, was not run with TX enabled, and it is
+  what rules out 500 ns.
 
 **Between tested settings.** The lowest release has the fastest legal edges on
 bits 3 and 4, both late and together. Slowing them, or moving them apart,
@@ -295,14 +308,13 @@ records, in the start-up bench and in the [first emission][first-emission] use
 edges or skews the rule forbids, mostly 1 ps edges. They describe a driver
 without the rule, and the records above replace them for a driver that meets
 it. The [scrambled-IDLE first emission][first-emission-full]
-commits on 1 ps edges or over 100 ns of skew, both outside the rule. It was
-not repeated on the rule's edges by the emission check above. That check drives
-a hand-picked MLT-3 pattern instead of the IDLE of section 2.4, has no link
-pulse and no 600 ns wait, and samples 10BASE-T from the schedule. It does not
-establish the first emission of R3's candidate on the rule's edges. The
-`traffic` group of the same checker repeats the scrambled-IDLE bench at 500
-and 600 ns with only the reference edges moved to the rule. Until its record
-is filed, that first emission is open.
+commits on 1 ps edges or over 100 ns of skew, both outside the rule. The
+[repeat on the rule's edges][rule-traffic] keeps that bench, its readings and
+its screens and moves only the five reference bits, for the commits from reset
+and from code 31. The hand-picked emission check has no scrambled IDLE, no
+link pulse and no 600 ns wait, and samples 10BASE-T from the schedule. It stands
+only as the diagnostic of the 250 ns wait. The amplitude words still switch on
+1 ps edges at the commit, because the rule covers `rtrim` only.
 
 **Scope.** The rule meets the voltage screen in the merged schematic, with ideal
 sources behind the gate resistors. It qualifies the releases tested here at
@@ -694,10 +706,11 @@ reference code is simply re-measured after it.
   [all 216 releases to 0][rule-release] stay at least 94.4 mV inside the
   screen on the lattice and 92.7 mV [between its points][rule-scan]. The
   top level must build a slew-limited, retimed driver and show that it meets
-  the rule.
-- Still open on that netlist are the first emission with scrambled IDLE,
-  Manchester and link pulses on the timing rule's edges (R1), commits skewed by
-  more than 100 ns or driven by the real register and level shifters, and
+  the rule. On its edges the [first emission][rule-traffic] with scrambled
+  IDLE, Manchester and link pulses passes every screen in all 1,944 units at
+  500 and 600 ns.
+- Still open on that netlist are commits skewed by more than 100 ns or driven
+  by the real register and level shifters, and
   receive qualification where the equalizer tail runs out of headroom (issue
   #222). The 18 committed zero-input sweeps at
   code 0 and 27 °C still time out; the ramp replaces them. The length of the
@@ -732,4 +745,5 @@ reference code is simply re-measured after it.
 [rule-scan]: ../../sim/bias-gen/records/20270102-170503-b012ebf-rule-scan.md
 [rule-walk]: ../../sim/bias-gen/records/20270102-170421-babb32d-rule-walk.md
 [rule-emit]: ../../sim/bias-gen/records/20270102-171617-9627415-rule-emit.md
+[rule-traffic]: ../../sim/bias-gen/records/20270102-190109-8ccb185-rule-traffic.md
 [first-emission-full]: ../../sim/bias-gen/records/20270102-134313-6145bfa-first-emission.md

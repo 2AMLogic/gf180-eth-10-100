@@ -264,11 +264,12 @@ there; `tests/test_spec_coverage.py` holds the index to the spec table.
   `attach <group> <part> <job-id>` fetches it once finished, on any host that
   ran `stage <group>`, and `collect <group> [--note TEXT]` files the attached parts.
   `recheck <record.json>` rebuilds the decks' digests and the Markdown of a
-  filed record. The `traffic` record is pending. The other four are complete:
+  filed record. All five records are complete:
   [release](bias-gen/records/20270102-164719-f61b89b-rule-release.md),
   [scan](bias-gen/records/20270102-170503-b012ebf-rule-scan.md),
-  [walk](bias-gen/records/20270102-170421-babb32d-rule-walk.md) and
-  [emit](bias-gen/records/20270102-171617-9627415-rule-emit.md).
+  [walk](bias-gen/records/20270102-170421-babb32d-rule-walk.md),
+  [emit](bias-gen/records/20270102-171617-9627415-rule-emit.md) and
+  [traffic](bias-gen/records/20270102-190109-8ccb185-rule-traffic.md).
   `python3 sim/bias-gen/signed_vgd.py` prints the [signed output-sink
   screen](bias-gen/records/20270101-123635-f9dee39-signed-vgd.md) from the
   archived trim sweeps. It needs the original Git history and matching
