@@ -70,10 +70,7 @@ def test_deck_check_refuses_another_code_wait_or_mode():
         text = ct.fragment(committed(mode), mode, kind, t_en, 18, pair)
         s = ct.schedule(mode, wait)
         meta = {"kind": kind, "mode": mode, "code": 18, "code100": 30, "code10": 30, "timing": s, "fragment": "f.spice"}
-        deck = "\n".join(['.include "f.spice"', ".param code100=30", ".param code10=30", f"  tran 1p {s['end']:g}n 0 1p",
-                          *([x for a in ct.analyses(mode, wait) for x in [f"  {a}"] if "first_" in a or "late_" in a] if mode == "100"
-                            else [f"  meas tran first_p FIND v(mdi) AT={s['pattern'] + 25:g}n"]),
-                          f"  meas tran dis_pos MAX v(mdi) FROM=20n TO={t_en - 1:g}n"])
+        deck = "\n".join(['.include "f.spice"', ".param code100=30", ".param code10=30", *ct.analyses(mode, wait)])
         ct.check_deck("u", meta, deck, text)
         with pytest.raises(ValueError):  # a reference bit ends at the wrong level
             ct.check_deck("u", meta, deck, text.replace(f"100.001n {ct.level(18 >> 1 & 1)})", "100.001n 0", 1))
@@ -85,6 +82,10 @@ def test_deck_check_refuses_another_code_wait_or_mode():
             ct.check_deck("u", {**meta, "code": 17}, deck, text)
         with pytest.raises(ValueError):  # the deck measures elsewhere
             ct.check_deck("u", meta, deck.replace("meas tran first_p FIND v(mdi) AT=", "meas tran first_p FIND v(mdi) AT=1"), text)
+        for probe in ("dis_pos", "dis_neg", "ref_at_en"):
+            line = next(l for l in deck.splitlines() if l.startswith(f"meas tran {probe} "))
+            with pytest.raises(ValueError):
+                ct.check_deck("u", meta, deck.replace(line, line.replace(f"{t_en - 1:g}n", f"{t_en:g}n")), text)
         if mode == "100":
             with pytest.raises(ValueError):  # a lobe timed from another run's edge
                 ct.check_deck("u", meta, deck.replace(f"FROM={s['pattern'] + 72:g}n", f"FROM={s['pattern'] + 128:g}n"), text)
@@ -175,7 +176,16 @@ def test_screens_read_inhibition_readiness_and_each_first_lobe():
     assert ct.grade(meta10, m10)["first_in_window"]
     assert [n for n, l in ct.grade(meta10, {**m10, "nlp_v": 2.1})["lobes"].items() if not l["in_window"]] == ["nlp_v"]
     assert ct.grade(meta10, {**m10, "first_n": -2.1})["lobes"]["first_n"]["margin"] == pytest.approx(-0.1)
-    assert ct.grade(meta10, {**m10, "first_n": 2.4})["lobes"]["first_n"]["in_window"]  # the magnitude is scored
+
+
+@pytest.mark.parametrize("mode,lobe", [(mode, name) for mode, names in ct.LOBES.items() for name in names])
+def test_first_lobes_require_the_driven_polarity_even_if_both_emission_crossings_exist(mode, lobe):
+    meta, raw = sample(mode)
+    raw[lobe] *= -1
+    g = ct.grade(meta, ct.scalars(meta, text(raw)))
+    assert not g["first_in_window"]
+    assert [n for n, result in g["lobes"].items() if not result["in_window"]] == [lobe]
+    assert g["lobes"][lobe]["margin"] < 0
 
 
 @pytest.mark.parametrize("field,value", [
@@ -212,6 +222,11 @@ def test_plan_covers_m81_both_modes_transitions_and_waits(tmp_path, monkeypatch)
         assert f'.include "{meta["fragment"]}"' in deck
         assert (f"  tran 10p {meta['timing']['end']:g}n 0 50p" in deck) == (meta["mode"] == "100")
         assert f"  meas tran ref_pre FIND i(vi{meta['mode']}) AT=99n" in deck
+        # The extrema and the error sample stop one ns before the enable ramp.
+        last = meta["timing"]["enable"] - 1
+        assert f"  meas tran dis_pos MAX v(mdi) FROM=20n TO={last:g}n" in deck
+        assert f"  meas tran dis_neg MIN v(mdi) FROM=20n TO={last:g}n" in deck
+        assert f"  meas tran ref_at_en FIND i(vi{meta['mode']}) AT={last:g}n" in deck
         assert f"  meas tran t_emit_p WHEN v(mdi)=0.05 RISE=1 FROM={meta['timing']['enable']:g}n" in deck
         assert ("meas tran nlp_v" in deck) == (meta["mode"] == "10")
         fragment = (tmp_path / meta["fragment"]).read_text()
@@ -268,6 +283,20 @@ def test_collect_counts_receipted_units_and_recheck_reproduces_the_record(tmp_pa
     saved = json.loads(archive.read_text())
     assert list(saved["units"]) == list(units) and all("execution" in u for u in saved["units"].values())
     ct.recheck(archive)
+    report = path.read_text()
+    assert "from 20 ns to 1 ns before enable" in report and "final 1 ns" in report
+    assert "Reference 1 ns before enable, worst error" in report
+    assert "20 ns after the MDI crosses ±0.5 V" in report
+    assert "25 ns after the scheduled half-bit boundary" in report and "50 ns after the scheduled pulse start" in report
+    assert "at the section 2.4 sample points" not in report and "at the spec section 2.4 sample points" not in report
+    assert "All 2 verified units met the 10 mV inhibition limit" in report
+    # A verified run can fail a screen. Its summary must agree with its readings.
+    unit = next(iter(saved["units"].values()))
+    unit["measurements"].update(dis_pos=0.020, ready_error=0.02)
+    unit["grade"] = ct.grade(unit, unit["measurements"])
+    failed = ct.results(saved["units"], stamp, saved["git"])
+    assert "1 of 2 verified units exceeded the 10 mV inhibition limit" in failed and "20 mV" in failed
+    assert "neither" not in failed and "reference 2.000 % off 1 ns before enable" in failed
     # A unit whose start was not the walk's settled current is rejected, with its cause kept.
     uid = next(u for u, m in units.items() if m["mode"] == "10")
     tampered = re.sub(r"m_ref_pre = [^\n]+", f"m_ref_pre = {0.9 * units[uid]['baseline_a']!r}", texts[uid])
@@ -296,15 +325,59 @@ def test_collect_counts_receipted_units_and_recheck_reproduces_the_record(tmp_pa
         ct.recheck(archive)
 
 
+def test_rejected_unit_with_a_grade_cannot_pass_recheck_or_complete_a_wait(tmp_path, monkeypatch):
+    # A full M81 group with matching first-record decks and receipts.
+    monkeypatch.setattr(ct, "MODES", {"10": "10BASE-TX"})
+    monkeypatch.setattr(ct, "WAITS_NS", (500.0,))
+    monkeypatch.setattr(ct, "KINDS", ("first",))
+    stamp, plan = ct.plan(campaign.pinned_pdk())
+    units = {uid: {**meta, **ct.carried(uid, meta, stamp)} for uid, meta in plan.items()}
+    git = {"commit": "a" * 40}
+    record = {**ct.metadata(stamp), "record_id": "20270101-012345-aaaaaaa", "git": git, "units": units}
+    archive = tmp_path / "report.json"
+
+    def save():
+        archive.write_text(json.dumps(record))
+        markdown = ct.results(units, stamp, git)
+        archive.with_suffix(".md").write_text(markdown)
+        return markdown
+
+    assert "pass every screen is **500 ns**" in save()
+    ct.recheck(archive)
+    uid = "ct-first-10-w500_tt_27c_3.30v"
+    unit = units[uid]
+    del unit["execution"], unit["carried_from"]
+    unit["rejected"] = "no receipt"
+    markdown = save()  # matching Markdown must not excuse the stale measurements and grade
+    with pytest.raises(ValueError, match="ambiguous status"):
+        ct.recheck(archive)
+    assert "80 of 81 planned fleet units verified" in markdown
+    assert "| first | 10BASE-TX | 500 | 81 | 80 | 80 | 80 | 80 |" in markdown
+    assert "| first | 10BASE-TX | 500 | 80 | 80 | none |" in markdown
+    assert "No wait verified" in markdown and "80 units whose decks" in markdown
+    del unit["measurements"], unit["grade"]
+    assert save() == markdown
+    ct.recheck(archive)
+    unit["carried_from"] = ct.CARRIED.name
+    save()
+    with pytest.raises(ValueError, match="ambiguous status"):
+        ct.recheck(archive)
+
+
 RECORD = ct.CARRIED
 RESTATED = campaign.RECORDS / "20270101-232525-b5b9da5-commit-tx-restated.json"
 
 
-def test_the_restated_report_reproduces_and_separates_the_polarities():
+def test_the_restatement_corrects_the_timestamps_and_preserves_the_polarity_table():
     saved = json.loads(RESTATED.read_text())
     assert saved["corrects_sha256"] == ct.CARRIED_SHA256 and saved["git"]["dirty"] is False
-    text = RESTATED.with_suffix(".md").read_text()
-    assert ct.restated(saved["git"]) == text
+    text = ct.restated(saved["git"])
+    assert "from 20 ns to 1 ns before enable" in text and "final 1 ns of inhibition unchecked" in text
+    assert "| 250 | 350 | 349 | -0.6682 to 0.5002 | 10.084 % | 288 of 324 | 288 of 324 |" in text
+    assert "| 500 | 600 | 599 | -0.6682 to 0.5002 | 0.135 % | 324 of 324 | 324 of 324 |" in text
+    assert "| 1000 | 1100 | 1099 | -0.6682 to 0.5002 | 0.001 % | 324 of 324 | 324 of 324 |" in text
+    assert text.split("## Lobes as read")[1].split("## What stands")[0] == (
+        ct.FIRST_RESTATEMENT.read_text().split("## Lobes as read")[1].split("## What stands")[0])
     rows = {tuple(c.strip() for c in l.split("|")[1:4]): [c.strip() for c in l.split("|")[9:11]] for l in text.splitlines() if "BASE-TX | " in l}
     assert rows["first", "100BASE-TX", "250"] == ["1.488 %", "2.515 %"]
     assert rows["first", "100BASE-TX", "500"] == ["0.045 %", "0.400 %"]
@@ -317,7 +390,8 @@ def test_the_first_m81_record_rereads_and_smallest_passing_wait_is_500_ns():
     assert len(units) == 81 * 2 * 2 * 3 and all("execution" in u for u in units.values())
     assert all(u["execution"]["job_id"].startswith("klt-sim-") for u in units.values())
     assert all(u["grade"]["inhibited"] and u["grade"]["first_in_window"] for u in units.values())
-    # Readiness at enable separates the waits; the slow first commits are ss and res_ss, the slow recommits ff.
+    # The independent last-entry test at enable agrees with the sample taken 1 ns earlier for every unit.
+    assert all((u["measurements"]["t_ready"] <= u["timing"]["enable"] * 1e-9) == u["grade"]["ready"] for u in units.values())
     for wait, failing in ((250.0, 36), (500.0, 0), (1000.0, 0)):
         not_ready = [u for u in units.values() if u["wait_ns"] == wait and not u["grade"]["ready"]]
         assert len(not_ready) == failing
@@ -329,7 +403,7 @@ def test_the_first_m81_record_rereads_and_smallest_passing_wait_is_500_ns():
     text = RECORD.with_suffix(".md").read_text()
     assert "972 of 972 planned fleet units verified" in text
     assert "pass every screen is **500 ns**." in text and "## Rejected units\n\nNone." in text
-    # Every lobe is scored by its magnitude inside its window; the least margin at 250 ns is under 1 mV.
+    # Every lobe has the expected sign. The least margin at 250 ns is under 1 mV.
     worst = min((l["margin"], uid) for uid, u in units.items() for l in u["grade"]["lobes"].values())
     assert worst[1] == "ct-first-100-w250_ss_125c_2.97v" and worst[0] == pytest.approx(0.0008809)
 
