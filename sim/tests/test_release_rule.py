@@ -13,7 +13,7 @@ import pytest
 campaign = import_module("bias-gen.campaign")
 with pytest.MonkeyPatch.context() as imports:
     imports.setitem(sys.modules, "campaign", campaign)
-    for name in ("recommit10_check", "transition_check", "shunt_check", "commit_tx_check"):
+    for name in ("recommit10_check", "transition_check", "shunt_check", "commit_tx_check", "first_emission_check"):
         imports.setitem(sys.modules, name, import_module(f"bias-gen.{name}"))
     rr = import_module("bias-gen.release_rule")
 
@@ -53,7 +53,8 @@ def test_the_scan_is_legal_repeatable_and_off_the_lattice(code):
     assert not {str(s) for s in scan.values()} & {str(s) for s in rr.shapes(code).values()}
 
 
-@pytest.mark.parametrize("group,count", [("release", 27 * 2 * 4 * 2), ("scan", 27 * 2 * 4), ("walk", 81 * 2 * 3), ("emit", 81 * 2 * 2 * 3 * 2)])
+@pytest.mark.parametrize("group,count", [("release", 27 * 2 * 4 * 2), ("scan", 27 * 2 * 4), ("walk", 81 * 2 * 3), ("emit", 81 * 2 * 2 * 3 * 2),
+                                         ("traffic", 81 * 2 * 3 * 2 * 2)])
 def test_plan_covers_its_grid(group, count, tmp_path, monkeypatch):
     point = next(p for p in campaign.points() if p.corner_id == "ss_125c_3.63v")
     _, units, _ = full_plan(group)
@@ -98,6 +99,84 @@ def test_emit_moves_only_the_reference_edges():
             assert re.findall(r"\{vdd_val\}|(?<=n )0", old) == re.findall(r"\{vdd_val\}|(?<=n )0", new)
             ends.append(t1)
         assert max(ends) == 130
+
+
+def test_traffic_emits_the_section_2_4_stimuli_on_the_rules_edges():
+    from harness import testbench
+    ct, fe = rr.ct, rr.fe
+    post = {"rtrim": 18, "code100": 41, "code10": 30}
+    seen = set()
+    for unit in full_plan("traffic")[1].values():
+        seen.add((unit["kind"], unit["pattern"], unit["wait_ns"], unit["stimulus"]))
+    assert seen == set(itertools.product(("first", "recommit"), ("mlt3", "manchester", "link"), (500.0, 600.0), rr.EMIT_STIMULI))
+    for kind, pattern, wait, stimulus in seen:
+        source = testbench.load(campaign.SIM / ct.BENCH[fe.PATTERNS[pattern]][0] / "testbench").captured_netlist().decode()
+        before = fe.fragment(source, kind, pattern, wait, post)
+        after = rr.rule_edges(before, stimulus)
+        moved = [(a, b) for a, b in zip(before.splitlines(), after.splitlines(), strict=True) if a != b]
+        assert [new[:5] for _, new in moved] == [f"Vrt{k} " for k in range(5)]
+        for k in range(5):
+            (_, held), (start, low), (end, high) = fe.waveform(after, f"rt{k}")
+            assert start == 100 + rr.STIMULI[stimulus][1][k] / 1000 and end - start == 20
+            assert (held, low, high) == (fe.codes(kind, post)["rtrim"] >> k & 1,) * 2 + (18 >> k & 1,)
+        # The traffic is the scrambled IDLE of the PCS, Manchester data or one link pulse, never the hand-picked pattern.
+        first = 100 + wait + fe.PATTERN_NS
+        driven = {pin: [p for p in fe.highs(fe.waveform(after, pin)) if p[0] >= 100 + wait] for pin in ("pon", "non")}
+        if pattern == "mlt3":
+            assert driven == {pin: fe.idle_spans(pin, first) for pin in driven}
+        elif pattern == "link":
+            assert driven == {"pon": [], "non": [(first, first + 100), (first + 62500, first + 62600)]}
+        else:
+            assert driven["non"][0][0] == first and driven["pon"][0][0] == first + 50
+
+
+def test_rule_edges_refuses_a_bench_that_does_not_step_at_the_commit():
+    with pytest.raises(ValueError, match="five reference-code sources"):
+        rr.rule_edges("Vrt0 rt0 0 PWL(0 0 100n 0 110n {vdd_val})\n", rr.EMIT_STIMULI[0])
+
+
+def test_a_steep_segment_with_the_legal_area_is_refused():
+    """10 ns falls through 99 % and 1 % of the supply at 4.5 and 5.5 ns have the linear ramp's area and miss the screen."""
+    for shape in ((0, 4000, 6000), (0, 6000, 4000), (0, 10000, 10001), (10001, 5000, 5000)):
+        with pytest.raises(ValueError, match="breaks the rule"):
+            rr.check_legal({"steep": {2: shape}})
+    for code in rr.CODES:
+        rr.check_legal(rr.shapes(code))
+        rr.check_legal(rr.scan_shapes(code))
+
+
+def traffic_scalars(meta):
+    """Scalars of an emission that passes every screen, from the schedule alone."""
+    fe, t = rr.fe, meta["timing"]
+    m = {"dis_max": 1e-6, "dis_min": -1e-6, "armed_max": 1e-6, "armed_min": -1e-6, "ref_pre": meta["before_a"], "ref_at_en": meta["after_a"],
+         "ref_late": meta["after_a"], "t_ready": (t["commit"] + 400) * 1e-9, "t_emit": (t["pattern"] + 1) * 1e-9, "transient_end": t["end"] * 1e-9}
+    for name, lobe in fe.LOBES[meta["pattern"]].items():
+        m[f"enter_{name}"] = (t["pattern"] + lobe.start + 3) * 1e-9
+        m[name] = lobe.sign * (1.0 if meta["mode"] == "100" else 2.5)
+    for name, (_, a, b) in fe.IDLE_EDGES.items():
+        m[f"in_{name}"], m[f"out_{name}"] = (t["pattern"] + a + 3) * 1e-9, (t["pattern"] + b + 3) * 1e-9
+    m.update(emit_own=(t["pattern"] + 1) * 1e-9, emit_other=(t["pattern"] + 30) * 1e-9, emit_back=(t["pattern"] + 9) * 1e-9, rest=0.0)
+    return {k: m[k] for k in fe.names(meta["pattern"])}
+
+
+def test_traffic_reader_and_tables():
+    units = {uid: u for uid, u in full_plan("traffic")[1].items() if uid.endswith("_ss_125c_2.97v") and u["wait_ns"] == 600}
+    assert len(units) == 12
+
+    def read(meta, **edit):
+        m = {**traffic_scalars(meta), **edit}
+        return rr.read_traffic(meta, {rr.batch.SCALARS: "".join(f"m_{k} = {v!r}\n" for k, v in m.items())})
+
+    found = {uid: read(meta) for uid, meta in units.items()}
+    text = "\n".join(rr.traffic_text(units, found))
+    assert text.count("| 1 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |") == 4 and text.count("| 1 | 1 | 1 | 1 | 1 | 1 | — | 1 |") == 8
+    assert text.rstrip().endswith("None.")
+    uid = next(uid for uid, u in units.items() if u["pattern"] == "mlt3")
+    # A last entry after enable fails readiness even when the sample at enable is inside the band.
+    late = {**found, uid: read(units[uid], first_n=-0.943, t_ready=701e-9)}
+    assert f"- `{uid}`: ready, in_window not met." in "\n".join(rr.traffic_text(units, late))
+    with pytest.raises(ValueError, match="settled walk"):
+        read(units[uid], ref_pre=units[uid]["before_a"] * 1.02)
 
 
 def test_walk_times_from_the_commit_and_takes_every_pair():

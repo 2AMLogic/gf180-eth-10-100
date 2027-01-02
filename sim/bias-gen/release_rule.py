@@ -9,7 +9,7 @@ The rule, at the bias generator's `rtrim` ports, for every commit:
          one has finished 30 ns after it
   order  any
 
-Four groups of fleet units check it on the merged netlists:
+Five groups of fleet units check it on the merged netlists:
 
   release  24, 25, 26 and 28 to 0 from a settled start at the 27 points at
            3.63 V, in both modes, at two relative tolerances and two maximum
@@ -26,6 +26,11 @@ Four groups of fleet units check it on the merged netlists:
   emit     the first emission at the loaded MDI after a commit
            (commit_tx_check.py's circuit, measurements and screens) on the
            slowest edge with the whole skew window in both orders (1,944 units)
+  traffic  the first emission again in first_emission_check.py's circuit, with
+           its measurements and screens: scrambled IDLE, Manchester or a link
+           pulse first, 500 and 600 ns after a commit from reset or from code
+           31, on the edges of ``emit`` (1,944 units). It corrects ``emit``,
+           whose bench has none of that traffic
 
   python3 sim/bias-gen/release_rule.py stage <group>
   python3 sim/bias-gen/release_rule.py submit <group> <part>
@@ -60,6 +65,7 @@ from pathlib import Path
 
 import campaign as c
 import commit_tx_check as ct
+import first_emission_check as fe
 import recommit10_check as r10
 import shunt_check as sc
 import transition_check as tc
@@ -67,7 +73,7 @@ from harness import batch, report, runner, testbench
 from measure.reference_trim import RT_BITS, SHUNT_VOLTAGE_LIMITS
 
 BUILD = c.BUILD / "release-rule"
-GROUPS = ("release", "scan", "walk", "emit")
+GROUPS = ("release", "scan", "walk", "emit", "traffic")
 BITS = range(RT_BITS)
 #: The rule, in ps.
 FAST_PS, SLOW_PS, SKEW_PS = 10000, 20000, 10000
@@ -82,12 +88,14 @@ SETTLED_BAND = 1e-4
 TABLE = "release.txt"
 #: group: outputs, units per job, unit timeout in s. Few wide jobs: a fleet instance has 16 cores, and every
 #: shard costs this host a launcher.
-LAUNCH = {"release": ([TABLE], 72, 1800), "scan": ([TABLE], 108, 1800), "walk": (tc.OUTPUTS, 81, 900), "emit": (ct.OUTPUTS, 486, 900)}
+LAUNCH = {"release": ([TABLE], 72, 1800), "scan": ([TABLE], 108, 1800), "walk": (tc.OUTPUTS, 81, 900), "emit": (ct.OUTPUTS, 486, 900),
+          "traffic": (fe.OUTPUTS, 162, 900)}
 WORKERS = 16
 TITLE = {"release": "Reference shunt releases under the driver timing rule (#221)",
          "scan": "Reference shunt releases between the lattice points of the driver timing rule (#221)",
          "walk": "Every reference-code transition under the driver timing rule (#221)",
-         "emit": "First emission after a commit under the driver timing rule (#221)"}
+         "emit": "First emission after a commit under the driver timing rule (#221)",
+         "traffic": "First emission with scrambled IDLE, Manchester and link pulses under the driver timing rule (#221)"}
 
 
 # ---------------------------------------------------------------------------
@@ -161,6 +169,14 @@ def scan_shapes(code: int) -> dict[str, dict[int, tuple[int, int, int]]]:
     return out
 
 
+def check_legal(every: dict[str, dict[int, tuple[int, int, int]]]) -> None:
+    """Refuse a stimulus outside the rule. The reader's input areas cannot tell a steep segment from a linear ramp."""
+    for name, shape in every.items():
+        for at, a, b in shape.values():
+            if not 0 <= at <= SKEW_PS or min(a, b) < FAST_PS / 2 or a + b > SLOW_PS:
+                raise ValueError(f"{name} breaks the rule's start, slew or edge limit")
+
+
 def release_fragment(source: str, mode: str, code: int) -> str:
     """shunt_check's fragment with a start and two half-swing times per falling bit."""
     text = sc.fragment(source, mode, code)
@@ -215,6 +231,7 @@ def release_plan(pdk, stage: Path | None, group: str = "release") -> tuple[str, 
             name = f"rule_release_{mode}_{code}.spice"
             blobs[name] = release_fragment(tb.captured_netlist().decode(), mode, code).encode()
             params = {"rtrim": code, **{f"{p}{k}": f"{v}p" for k in BITS for p, v in (("at", START_PS), ("a", FAST_PS // 2), ("b", FAST_PS // 2))}}
+            check_legal(SHAPES[group](code))
             every = list(SHAPES[group](code).values())
             for tol in tols:
                 bench = dataclasses.replace(tb, params=params, analyses=release_analyses(mode, every, tol, steps_ps), measure={}, checks={},
@@ -352,8 +369,8 @@ def read_walk(meta: dict, outputs: dict[str, str]) -> dict:
     return {"steps": out, "spread": spread, "extrema": {k: m[k] for k in tc.EXTREMA}}
 
 
-def emit_fragment(source: str, mode: str, kind: str, t_en: float, code: int, pair: dict, stimulus: str) -> str:
-    """commit_tx_check's fragment with each reference bit on the rule's edge. The amplitude words still switch at the commit."""
+def rule_edges(text: str, stimulus: str) -> str:
+    """A bench fragment whose five reference bits step at the commit, with each bit on the rule's edge instead."""
     edge, delays = STIMULI[stimulus]
     old = f"{ct.T_COMMIT_NS + ct.EDGE_NS:g}n"
 
@@ -361,11 +378,15 @@ def emit_fragment(source: str, mode: str, kind: str, t_en: float, code: int, pai
         at = ct.T_COMMIT_NS + delays[int(m[1])] / 1000
         return f"Vrt{m[1]} rt{m[1]} 0 PWL(0 {m[2]} {at:g}n {m[2]} {at + edge / 1000:g}n {m[3]})"
 
-    text, count = re.subn(rf"(?m)^Vrt(\d) rt\d 0 PWL\(0 (\S+) {ct.T_COMMIT_NS:g}n \S+ {re.escape(old)} (\S+)\)$", slowed,
-                          ct.fragment(source, mode, kind, t_en, code, pair))
+    text, count = re.subn(rf"(?m)^Vrt(\d) rt\d 0 PWL\(0 (\S+) {ct.T_COMMIT_NS:g}n \S+ {re.escape(old)} (\S+)\)$", slowed, text)
     if count != RT_BITS:
         raise ValueError("expected five reference-code sources")
     return text
+
+
+def emit_fragment(source: str, mode: str, kind: str, t_en: float, code: int, pair: dict, stimulus: str) -> str:
+    """commit_tx_check's fragment with each reference bit on the rule's edge. The amplitude words still switch at the commit."""
+    return rule_edges(ct.fragment(source, mode, kind, t_en, code, pair), stimulus)
 
 
 def emit_plan(pdk, stage: Path | None) -> tuple[str, dict, dict[str, bytes]]:
@@ -406,12 +427,57 @@ def read_emit(meta: dict, outputs: dict[str, str]) -> dict:
     return {"m": m, "grade": ct.grade(meta, m)}
 
 
+#: The commits of first_emission_check.py whose codes all step at the commit. Its `skewed` one has a 100 ns skew of its own.
+TRAFFIC_KINDS = ("first", "recommit")
+
+
+def traffic_plan(pdk, stage: Path | None) -> tuple[str, dict, dict[str, bytes]]:
+    """first_emission_check's units with only the reference bits' edges changed. Its own deck check runs before they move."""
+    stamp = ct.pairs_walk()["stamp_sha256"]
+    source_digest, refs = r10.calibration(stamp)
+    pairs, blobs, before, benches, units = ct.words(), {}, {}, {}, {}
+    for mode in ct.MODES:
+        tb = testbench.load(c.SIM / ct.BENCH[mode][0] / "testbench")
+        for path, data in zip(tb.subckts, tb.captured_subckts(), strict=True):
+            if blobs.setdefault(path.name, data) != data:
+                raise ValueError(f"two different inputs are both named {path.name}")
+        benches[mode] = (tb, tb.captured_netlist().decode(), {p.name: digest(blobs[p.name]) for p in tb.subckts})
+    for point in c.points():
+        ref = refs[point.corner.name]
+        post = {"rtrim": ref["code"], **pairs[point.corner.name]}
+        for kind, pattern, wait, stimulus in itertools.product(TRAFFIC_KINDS, fe.PATTERNS, fe.WAITS_NS, EMIT_STIMULI):
+            mode, pre, short = fe.PATTERNS[pattern], fe.codes(kind, post), SHORT[stimulus]
+            tb, source, includes = benches[mode]
+            held = {key: ct.walk_settled(mode, point, codes["rtrim"], includes) for key, codes in (("before_a", pre), ("after_a", post))}
+            name = f"rule_traffic_{kind}_{pattern}_{short}_w{wait:g}_c{post['rtrim']}_a{post['code100']}_{post['code10']}.spice"
+            if name not in blobs:
+                before[name] = fe.fragment(source, kind, pattern, wait, post)
+                blobs[name] = rule_edges(before[name], stimulus).encode()
+            # The earlier bench's ID selects its longer start where DC stepping failed.
+            earlier = fe.unit_id(kind, pattern, wait, point.corner_id)
+            bench = fe.bench(tb, earlier, pattern, wait, post)
+            deck, included = batch.relocate(batch.with_scalars(runner.compose_deck(bench, pdk, point, num_threads=1), bench.measure),
+                                            pdk, {str(p): p.name for p in (tb.netlist, *tb.subckts)})
+            uid = f"traffic-{kind}-{pattern}-{short}-w{wait:g}_{point.corner_id}"
+            meta = {"point": point.as_dict(), "mode": mode, "kind": kind, "pattern": pattern, "wait_ns": wait, "stimulus": stimulus,
+                    "from": pre, "codes": post, "timing": fe.schedule(pattern, wait), **held, "source_sha256": source_digest,
+                    "words_sha256": ct.WORDS_SHA256, "fragment": name}
+            fe.check_deck(earlier, meta, deck.replace(f'"{tb.netlist.name}"', f'"{name}"'), before[name])
+            units[uid] = {**meta, **write(stage, uid, deck, included, tb.netlist.name, name, blobs)}
+    return stamp, units, blobs
+
+
+def read_traffic(meta: dict, outputs: dict[str, str]) -> dict:
+    m = fe.scalars(meta, outputs[batch.SCALARS])
+    return {"m": m, "grade": fe.grade(meta, m)}
+
+
 # ---------------------------------------------------------------------------
 # staging, submission and collection
 # ---------------------------------------------------------------------------
 
-PLAN = {"release": release_plan, "scan": scan_plan, "walk": walk_plan, "emit": emit_plan}
-READ = {"release": read_release, "scan": read_scan, "walk": read_walk, "emit": read_emit}
+PLAN = {"release": release_plan, "scan": scan_plan, "walk": walk_plan, "emit": emit_plan, "traffic": traffic_plan}
+READ = {"release": read_release, "scan": read_scan, "walk": read_walk, "emit": read_emit, "traffic": read_traffic}
 
 
 def digest(data: bytes) -> str:
@@ -496,7 +562,8 @@ def metadata(group: str, stamp: str) -> dict:
                 "shapes": {str(code): {name: {str(k): v for k, v in shape.items()} for name, shape in every(code).items()} for code in CODES}}
 
     own = {"release": releases(STEPS_PS, shapes), "scan": {**releases(SCAN_STEPS_PS, scan_shapes), "seed": SCAN_SEED},
-           "walk": {"stimuli": STIMULI}, "emit": {"stimuli": {name: STIMULI[name] for name in EMIT_STIMULI}}}[group]
+           "walk": {"stimuli": STIMULI}, "emit": {"stimuli": {name: STIMULI[name] for name in EMIT_STIMULI}},
+           "traffic": {"stimuli": {name: STIMULI[name] for name in EMIT_STIMULI}, "idle_seed": fe.IDLE_SEED, "idle_ui": fe.IDLE_UI}}[group]
     rule = {"edge_ps": [FAST_PS, SLOW_PS], "skew_ps": SKEW_PS}
     return json.loads(json.dumps({"group": group, "rule": rule, "pdk_variant": c.PDK_VARIANT, "stamp_sha256": stamp,
                                   "walk_sha256": tc.SLOT_TIMED_SHA256, **own}))
@@ -528,7 +595,7 @@ def render(group: str, units: dict, stamp: str, git: dict, note: str) -> str:
          f"- The rule: each switching bit takes {FAST_PS / 1000:g} to {SLOW_PS / 1000:g} ns rail to rail and never slews faster than the "
          f"{FAST_PS / 1000:g} ns ramp, starts within {SKEW_PS / 1000:g} ns after the commit, in any order.", "", *([note, ""] if note else [])]
     if found:
-        L += {"release": release_text, "scan": scan_text, "walk": walk_text, "emit": emit_text}[group](units, found)
+        L += {"release": release_text, "scan": scan_text, "walk": walk_text, "emit": emit_text, "traffic": traffic_text}[group](units, found)
     return "\n".join([*L, "## Rejected units", "", *(refused or ["None."]), ""])
 
 
@@ -747,6 +814,50 @@ def emit_text(units: dict, found: dict) -> list[str]:
     bad = [f"- `{uid}`: reference error {100 * r['m']['ready_error']:.3f} %, lobe margins "
            + ", ".join(f"{name} {1e3 * lobe['margin']:.1f} mV" for name, lobe in r["grade"]["lobes"].items())
            for uid, r in found.items() if not all(r["grade"][k] for k in ("inhibited", "ready", "first_in_window"))]
+    return [*L, "## Units that miss a screen", "", *(bad or ["None."]), ""]
+
+
+def traffic_text(units: dict, found: dict) -> list[str]:
+    first = fe.LOBES["mlt3"]
+    L = ["This corrects the `emit` group, whose bench drives a hand-picked MLT-3 pattern or Manchester data, samples 10BASE-T from the "
+         "schedule and stops its reference reading 1 ns before enable. The circuit, schedule, readings and screens here are "
+         "`first_emission_check.py`'s (#155). Only the reference bits' edges differ from its `first` and `recommit` commits. The amplitude words still "
+         "switch at the commit on 1 ps edges. Waits count from the commit, and the last reference bit finishes 30 ns after it when bits 0 to 4 "
+         "all switch. During the wait the inputs request a link pulse and data. The first driven edge follows enable by 40 ns.", "",
+         f"`mlt3` is {fe.IDLE_UI} UIs of scrambled IDLE from seed `{fe.IDLE_SEED:#05x}`, whose first holds of three UIs start {first['first_n'].start:g} ns "
+         f"(negative) and {first['first_p'].start:g} ns (positive) into it. `link` is two 100 ns link pulses 62.5 µs apart.", "",
+         "Inhibited: |MDI| at most 10 mV from 20 ns into the run to the start of enable. Ready: the reference stays within 1 % of its late value from the start of enable on. "
+         "On time: the first ±50 mV crossing lies between the first driven edge and its half-step crossing, with nothing above 50 mV between enable and the pattern. "
+         "In window: both graded lobes, sampled from their own entry at the MDI, lie in the row 9 or row 14 window. Held (100BASE-TX): every scheduled "
+         "±0.5 V crossing through the late holds follows its own edge.", "", "## Screens", ""]
+    screens, times, lobes = [], [], []
+    for kind, pattern, stimulus, wait in itertools.product(TRAFFIC_KINDS, fe.PATTERNS, EMIT_STIMULI, fe.WAITS_NS):
+        key = (kind, pattern, stimulus, wait)
+        planned = [uid for uid, u in units.items() if (u["kind"], u["pattern"], u["stimulus"], u["wait_ns"]) == key]
+        mine = {uid: found[uid] for uid in planned if uid in found}
+        if not mine:
+            continue
+        label, grades, ms = [kind, pattern, stimulus, f"{wait:g}"], [r["grade"] for r in mine.values()], [r["m"] for r in mine.values()]
+        screens.append([*label, len(planned), len(mine), *(sum(g[k] for g in grades) for k in fe.SCREENS),
+                        sum(g["held"] for g in grades) if "held" in fe.screens(pattern) else "—",
+                        sum(all(g[k] for k in fe.screens(pattern)) for g in grades)])
+        late = max(mine, key=lambda uid: mine[uid]["grade"]["settle_s"])
+        slowest = 1e9 * mine[late]["grade"]["settle_s"]
+        times.append([*label, f"{1e6 * max(max(m['dis_max'], -m['dis_min']) for m in ms):.3f}", f"{slowest:.1f} ({units[late]['point']['corner_id']})",
+                      f"{wait - slowest:.1f}", f"{100 * max(g['ready_error'] for g in grades):.4f}",
+                      *(fe.span([g[k] for g in grades], 1e9, 1) for k in ("commit_to_emit_s", "enable_to_emit_s"))])
+        for name in fe.GRADED[pattern]:
+            low = min(mine, key=lambda uid: mine[uid]["grade"]["margins"][name])
+            lobes.append([*label, name, fe.span([m[name] for m in ms], 1, 4),
+                          f"{1e3 * mine[low]['grade']['margins'][name]:.1f} ({units[low]['point']['corner_id']})"])
+    head = ["Commit", "First emission", "Stimulus", "Wait (ns)"]
+    L += sc.table([*head, "Planned", "Verified", "Inhibited", "Ready", "On time", "In window", "Held", "All"], screens)
+    L += ["## Inhibition and timing", "", *sc.table([*head, "Largest |MDI| inhibited (µV)", "Slowest last entry into ±1 % (ns)", "Least settling margin (ns)",
+                                                     "Worst reference error at enable (%)", "Commit to first ±50 mV (ns)", "Enable to first ±50 mV (ns)"], times)]
+    L += ["## Graded lobes", "", *sc.table([*head, "Lobe", "MDI (V)", "Least margin (mV)"], lobes)]
+    bad = [f"- `{uid}`: " + ", ".join(k for k in fe.screens(units[uid]["pattern"]) if not r["grade"][k]) + f" not met. Reference error {100 * r['grade']['ready_error']:.3f} %, "
+           "lobe margins " + ", ".join(f"{name} {1e3 * margin:.1f} mV" for name, margin in r["grade"]["margins"].items())
+           for uid, r in found.items() if not all(r["grade"][k] for k in fe.screens(units[uid]["pattern"]))]
     return [*L, "## Units that miss a screen", "", *(bad or ["None."]), ""]
 
 
