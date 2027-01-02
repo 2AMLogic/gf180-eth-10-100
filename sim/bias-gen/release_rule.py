@@ -9,13 +9,16 @@ The rule, at the bias generator's `rtrim` ports, for every commit:
          one has finished 30 ns after it
   order  any
 
-Three groups of fleet units check it on the merged netlists:
+Four groups of fleet units check it on the merged netlists:
 
   release  24, 25, 26 and 28 to 0 from a settled start at the 27 points at
            3.63 V, in both modes, at two relative tolerances and two maximum
            timesteps (432 units). Start times on a 5 ns lattice over the skew
            window cover every order, with finer offsets, slower, mixed and
            bent edges where the lattice is lowest
+  scan     the same releases at the same points between the lattice: finer
+           starts and edges around its lowest release and seeded random
+           releases inside the rule, at one solver setting (216 units)
   walk     the first commit from reset and all 992 ordered pairs of codes over
            M81 (transition_check.py's circuit and measurements), on the fastest
            legal edge with bits 3 and 4 late and on the slowest edge with the
@@ -48,6 +51,7 @@ import hashlib
 import itertools
 import json
 import math
+import random
 import re
 import shutil
 import subprocess
@@ -63,7 +67,7 @@ from harness import batch, report, runner, testbench
 from measure.reference_trim import RT_BITS, SHUNT_VOLTAGE_LIMITS
 
 BUILD = c.BUILD / "release-rule"
-GROUPS = ("release", "walk", "emit")
+GROUPS = ("release", "scan", "walk", "emit")
 BITS = range(RT_BITS)
 #: The rule, in ps.
 FAST_PS, SLOW_PS, SKEW_PS = 10000, 20000, 10000
@@ -78,9 +82,10 @@ SETTLED_BAND = 1e-4
 TABLE = "release.txt"
 #: group: outputs, units per job, unit timeout in s. Few wide jobs: a fleet instance has 16 cores, and every
 #: shard costs this host a launcher.
-LAUNCH = {"release": ([TABLE], 72, 1800), "walk": (tc.OUTPUTS, 81, 900), "emit": (ct.OUTPUTS, 972, 900)}
+LAUNCH = {"release": ([TABLE], 72, 1800), "scan": ([TABLE], 108, 1800), "walk": (tc.OUTPUTS, 81, 900), "emit": (ct.OUTPUTS, 972, 900)}
 WORKERS = 16
 TITLE = {"release": "Reference shunt releases under the driver timing rule (#221)",
+         "scan": "Reference shunt releases between the lattice points of the driver timing rule (#221)",
          "walk": "Every reference-code transition under the driver timing rule (#221)",
          "emit": "First emission after a commit under the driver timing rule (#221)"}
 
@@ -120,6 +125,42 @@ def shapes(code: int) -> dict[str, dict[int, tuple[int, int, int]]]:
     return out
 
 
+#: The one solver setting of the scan, and its random draws. `release` moves no minimum by more than 0.06 mV over its four settings.
+SCAN_TOLS, SCAN_STEPS_PS, SCAN_RANDOM, SCAN_SEED = ("1e-3",), (40,), 32, 221
+
+
+def scan_shapes(code: int) -> dict[str, dict[int, tuple[int, int, int]]]:
+    """Legal releases off the lattice, as in :func:`shapes`: around its lowest one, then seeded random ones."""
+    bits = [k for k in BITS if code >> k & 1]
+    half = FAST_PS // 2
+    out = {}
+
+    def add(name, starts, low=(half, half)):
+        edges = [low, *[(half, half)] * (len(bits) - 1)]
+        out[name] = {k: (at, *edge) for k, at, edge in zip(bits, starts, edges, strict=True)}
+
+    if len(bits) == 2:
+        for s in ((0, 500), (500, 0), (0, 1000), (1000, 0)):
+            add("start " + "/".join(f"{at / 1000:g}" for at in s), s)
+    else:
+        for s in ((0, 6000, 6000), (0, 6500, 6500), (0, 7000, 7000), (0, 6000, 6500), (0, 6500, 6000)):
+            add("start " + "/".join(f"{at / 1000:g}" for at in s), s)
+        for edge, late in ((12500, 6000), (12500, 7500), (12500, 8750), (15000, 7500), (15000, 10000)):
+            add(f"low bit {edge / 1000:g} ns, start 0/{late / 1000:g}/{late / 1000:g}", (0, late, late), (edge // 2,) * 2)
+        for name, low in (("fast", (half, 2 * half)), ("slow", (2 * half, half))):
+            add(f"low bit bent, {name} first, start 0/8.75/8.75", (0, 8750, 8750), low)
+    draw = random.Random(f"{SCAN_SEED}-{code}")
+    for i in range(SCAN_RANDOM):
+        # Every other draw takes each start and half swing from the ends of its range half of the time.
+        ends = i % 2 == 1
+
+        def pick(lo, hi):
+            return draw.choice((lo, hi)) if ends and draw.random() < 0.5 else draw.randrange(lo, hi + 1)
+
+        out[f"random {i}"] = {k: (pick(0, SKEW_PS), pick(half, 2 * half), pick(half, 2 * half)) for k in bits}
+    return out
+
+
 def release_fragment(source: str, mode: str, code: int) -> str:
     """shunt_check's fragment with a start and two half-swing times per falling bit."""
     text = sc.fragment(source, mode, code)
@@ -137,9 +178,8 @@ def measured(mode: str) -> dict[str, str]:
     return {name: expr for name, expr in sc.measurements(mode).items() if not re.match(r"rt\d_vsb_", name)}
 
 
-def release_analyses(mode: str, code: int, tol: str) -> list[str]:
+def release_analyses(mode: str, every: list[dict], tol: str, steps_ps: tuple[int, ...]) -> list[str]:
     """One row per release and maximum timestep, each from a fresh operating point."""
-    every = list(shapes(code).values())
     lines = ["set wr_singlescale", "set appendwrite", "set noinit", "set numdgt=5", "foreach shape " + " ".join(map(str, range(len(every))))]
     for i, shape in enumerate(every):
         lines += [f"if $shape = {i}"]
@@ -149,7 +189,7 @@ def release_analyses(mode: str, code: int, tol: str) -> list[str]:
     saved = [tc.LIVE[mode]]
     for k in BITS:
         saved += [f"v(rt{k})", f"v(xb.rt{k})", f"v(xb.rg{k})", f"@m.xb.xmnrt{k}.m0[ibd]", f"@m.xb.xmnrt{k}.m0[ibs]"]
-    lines += ["reset", "foreach step " + " ".join(f"{ps}p" for ps in STEPS_PS), *START[tol], "save " + " ".join(saved),
+    lines += ["reset", "foreach step " + " ".join(f"{ps}p" for ps in steps_ps), *START[tol], "save " + " ".join(saved),
               f"tran 40p {STOP_PS}p 0 $step", "let stop = vecmax(time)", "let lastpt = length(time)-1",
               "let dt = time[1,lastpt]-time[0,lastpt-1]"]
     for k in BITS:  # Piecewise-linear time below the screen, as in shunt_check.
@@ -160,7 +200,8 @@ def release_analyses(mode: str, code: int, tol: str) -> list[str]:
             f"wrdata {TABLE} " + " ".join(f"q{i}" for i in range(len(names))), "destroy $curplot", "end", "end"]
 
 
-def release_plan(pdk, stage: Path | None) -> tuple[str, dict, dict[str, bytes]]:
+def release_plan(pdk, stage: Path | None, group: str = "release") -> tuple[str, dict, dict[str, bytes]]:
+    prefix, tols, steps_ps = ("scan", SCAN_TOLS, SCAN_STEPS_PS) if group == "scan" else ("rule", TOLS, STEPS_PS)
     pairs = sc.pairs_archive()
     tb = testbench.load(c.SIM / tc.EXPERIMENT / "testbench")
     files = {str(p): p.name for p in (tb.netlist, *tb.subckts)}
@@ -174,11 +215,12 @@ def release_plan(pdk, stage: Path | None) -> tuple[str, dict, dict[str, bytes]]:
             name = f"rule_release_{mode}_{code}.spice"
             blobs[name] = release_fragment(tb.captured_netlist().decode(), mode, code).encode()
             params = {"rtrim": code, **{f"{p}{k}": f"{v}p" for k in BITS for p, v in (("at", START_PS), ("a", FAST_PS // 2), ("b", FAST_PS // 2))}}
-            for tol in TOLS:
-                bench = dataclasses.replace(tb, params=params, analyses=release_analyses(mode, code, tol), measure={}, checks={},
+            every = list(SHAPES[group](code).values())
+            for tol in tols:
+                bench = dataclasses.replace(tb, params=params, analyses=release_analyses(mode, every, tol, steps_ps), measure={}, checks={},
                                             options=[*tb.options, f"reltol={tol}"])
                 for point in points:
-                    uid = f"rule-{mode}-{code}-{tol}_{point.corner_id}"
+                    uid = f"{prefix}-{mode}-{code}-{tol}_{point.corner_id}"
                     deck, included = batch.relocate(runner.compose_deck(bench, pdk, point, num_threads=1), pdk, files)
                     units[uid] = {"point": point.as_dict(), "mode": mode, "from": code, "reltol": tol,
                                   "baseline_a": currents[point.corner_id][code],
@@ -186,14 +228,21 @@ def release_plan(pdk, stage: Path | None) -> tuple[str, dict, dict[str, bytes]]:
     return pairs["stamp_sha256"], units, blobs
 
 
+def scan_plan(pdk, stage: Path | None) -> tuple[str, dict, dict[str, bytes]]:
+    return release_plan(pdk, stage, "scan")
+
+
+SHAPES = {"release": shapes, "scan": scan_shapes}
+
+
 def columns(mode: str) -> list[str]:
     return ["end_s", *measured(mode)]
 
 
-def read_release(meta: dict, outputs: dict[str, str]) -> dict:
+def read_release(meta: dict, outputs: dict[str, str], group: str = "release") -> dict:
     """Every transient's scalars by shape and maximum step. Reject partial tables, wrong edges and unsettled starts."""
-    names = columns(meta["mode"])
-    cases = [(name, ps) for name in shapes(meta["from"]) for ps in STEPS_PS]
+    names, stimuli = columns(meta["mode"]), SHAPES[group](meta["from"])
+    cases = [(name, ps) for name in stimuli for ps in (SCAN_STEPS_PS if group == "scan" else STEPS_PS)]
     lines = outputs[TABLE].splitlines()
     if len(lines) != len(cases):
         raise ValueError(f"expected {len(cases)} transients, found {len(lines)}")
@@ -206,7 +255,7 @@ def read_release(meta: dict, outputs: dict[str, str]) -> dict:
             raise ValueError("wrong transient end or maximum timestep")
         if abs(m["pre_a"] / meta["baseline_a"] - 1) > SETTLED_BAND:
             raise ValueError(f"starting current differs from the settled walk by more than {1e6 * SETTLED_BAND:g} ppm")
-        shape = shapes(meta["from"])[name]
+        shape = stimuli[name]
         for k in BITS:
             at, a, b = shape.get(k, (-START_PS, 0, 0))
             # The area under the input divided by the supply, for two linear half swings.
@@ -227,6 +276,10 @@ def read_release(meta: dict, outputs: dict[str, str]) -> dict:
                     raise ValueError(f"inconsistent rt{k} v{j}b excursion duration")
         rows[name, ps] = m
     return rows
+
+
+def read_scan(meta: dict, outputs: dict[str, str]) -> dict:
+    return read_release(meta, outputs, "scan")
 
 
 # ---------------------------------------------------------------------------
@@ -357,8 +410,8 @@ def read_emit(meta: dict, outputs: dict[str, str]) -> dict:
 # staging, submission and collection
 # ---------------------------------------------------------------------------
 
-PLAN = {"release": release_plan, "walk": walk_plan, "emit": emit_plan}
-READ = {"release": read_release, "walk": read_walk, "emit": read_emit}
+PLAN = {"release": release_plan, "scan": scan_plan, "walk": walk_plan, "emit": emit_plan}
+READ = {"release": read_release, "scan": read_scan, "walk": read_walk, "emit": read_emit}
 
 
 def digest(data: bytes) -> str:
@@ -438,8 +491,11 @@ def attach(group: str, part: str, job: str) -> int:
 
 
 def metadata(group: str, stamp: str) -> dict:
-    own = {"release": {"columns": columns("100"), "steps_ps": list(STEPS_PS),
-                       "shapes": {str(code): {name: {str(k): v for k, v in shape.items()} for name, shape in shapes(code).items()} for code in CODES}},
+    def releases(steps_ps, every):
+        return {"columns": columns("100"), "steps_ps": list(steps_ps),
+                "shapes": {str(code): {name: {str(k): v for k, v in shape.items()} for name, shape in every(code).items()} for code in CODES}}
+
+    own = {"release": releases(STEPS_PS, shapes), "scan": {**releases(SCAN_STEPS_PS, scan_shapes), "seed": SCAN_SEED},
            "walk": {"stimuli": STIMULI}, "emit": {"stimuli": {name: STIMULI[name] for name in EMIT_STIMULI}}}[group]
     rule = {"edge_ps": [FAST_PS, SLOW_PS], "skew_ps": SKEW_PS}
     return json.loads(json.dumps({"group": group, "rule": rule, "pdk_variant": c.PDK_VARIANT, "stamp_sha256": stamp,
@@ -472,7 +528,7 @@ def render(group: str, units: dict, stamp: str, git: dict) -> str:
          f"- The rule: each switching bit takes {FAST_PS / 1000:g} to {SLOW_PS / 1000:g} ns rail to rail and never slews faster than the "
          f"{FAST_PS / 1000:g} ns ramp, starts within {SKEW_PS / 1000:g} ns after the commit, in any order.", ""]
     if found:
-        L += {"release": release_text, "walk": walk_text, "emit": emit_text}[group](units, found)
+        L += {"release": release_text, "scan": scan_text, "walk": walk_text, "emit": emit_text}[group](units, found)
     return "\n".join([*L, "## Rejected units", "", *(refused or ["None."]), ""])
 
 
@@ -529,8 +585,8 @@ def recheck(path: Path) -> dict:
 # tables
 # ---------------------------------------------------------------------------
 
-def junctions(units: dict, found: dict) -> list[dict]:
-    """One entry per junction of each release that ran at all four solver settings."""
+def junctions(units: dict, found: dict, settings=sc.SETTINGS) -> list[dict]:
+    """One entry per junction of each release that ran at every solver setting."""
     groups = {}
     for uid, rows in found.items():
         unit = units[uid]
@@ -538,14 +594,14 @@ def junctions(units: dict, found: dict) -> list[dict]:
             groups.setdefault((unit["point"]["corner_id"], unit["mode"], unit["from"], shape), {})[unit["reltol"], ps] = m
     out = []
     for (point, mode, code, shape), runs in groups.items():
-        if len(runs) != len(sc.SETTINGS):
+        if len(runs) != len(settings):
             continue
         for k, j in sc.JUNCTIONS:
-            volts = [runs[s][f"rt{k}_v{j}b_min"] for s in sc.SETTINGS]
+            volts = [runs[s][f"rt{k}_v{j}b_min"] for s in settings]
             out.append({"case": (point, mode, code, shape), "point": point, "mode": sc.NAMES[mode], "code": code, "shape": shape,
                         "junction": f"MNrt{k} {j.upper()}", "volts": volts, "verdict": sc.compare(volts),
-                        "amps": [runs[s][f"rt{k}_ib{j}_max"] for s in sc.SETTINGS],
-                        "secs": [runs[s][f"rt{k}_v{j}b_below_s"] for s in sc.SETTINGS]})
+                        "amps": [runs[s][f"rt{k}_ib{j}_max"] for s in settings],
+                        "secs": [runs[s][f"rt{k}_v{j}b_below_s"] for s in settings]})
     return out
 
 
@@ -600,6 +656,34 @@ def release_text(units: dict, found: dict) -> list[str]:
           *sc.table(["Quantity", "All four settings", "Tolerance alone", "Step alone"],
                     [[name, *sc.spread(every, field, scale)] for name, field, scale in
                      (("minimum (mV)", "volts", 1e3), ("peak current (nA)", "amps", 1e9), ("time below (ps)", "secs", 1e12))])]
+    return L
+
+
+def scan_text(units: dict, found: dict) -> list[str]:
+    every = junctions(units, found, [(tol, ps) for tol in SCAN_TOLS for ps in SCAN_STEPS_PS])
+    planned = len({(u["point"]["corner_id"], u["mode"], u["from"]) for u in units.values()})
+    L = [f"{planned} transition, point and mode combinations planned at {VDD:g} V. {len({g['case'][:3] for g in every})} ran, "
+         f"in {len({g['case'] for g in every})} releases. The stimuli lie inside the rule and off the lattice of the `release` group. "
+         f"Each code has its own {SCAN_RANDOM} random releases (seed {SCAN_SEED}). Even ones draw every start from 0 to {SKEW_PS / 1000:g} ns and every half "
+         f"swing from {FAST_PS / 2000:g} to {SLOW_PS / 2000:g} ns. Odd ones take the ends of those ranges half of the time.", "",
+         f"One solver setting, `reltol` {SCAN_TOLS[0]} and a {SCAN_STEPS_PS[0]} ps maximum step, so no verdict here carries a solver margin. "
+         "The `release` group measures that spread.", "", "## Result", ""]
+    if not every:
+        return [*L, "No release ran.", ""]
+    L += sc.table(["Set", *FIGURES], [["All releases", *figures(every)],
+                                      *([name, *figures(some)] for name, some in
+                                        (("Around the lattice's lowest", [g for g in every if not g["shape"].startswith("random")]),
+                                         ("Random", [g for g in every if g["shape"].startswith("random")])) if some),
+                                      *([f"{code}→0", *figures([g for g in every if g["code"] == code])] for code in CODES if any(g["code"] == code for g in every))])
+    L += ["## By stimulus", "", "Each falling bit as start after the commit + first half swing + second half swing, in ns.", ""]
+    for code in CODES:
+        mine = [g for g in every if g["code"] == code]
+        if mine:
+            L += [f"### {code}→0", "", *sc.table(["Stimulus", *(f"Bit {k}" for k in BITS if code >> k & 1), "Releases", "Below −0.30 V", "Lowest (V)", "At"], [
+                [name, *(" + ".join(f"{x / 1000:g}" for x in part) for part in shape.values()), len({g["case"] for g in some}),
+                 sum(min(g["volts"]) < tc.JUNCTION_V for g in some), f"{min(low['volts']):.4f}", f"{low['point']}, {low['mode']}, {low['junction']}"]
+                for name, shape in scan_shapes(code).items() if (some := [g for g in mine if g["shape"] == name])
+                for low in [min(some, key=lambda g: min(g["volts"]))]])]
     return L
 
 

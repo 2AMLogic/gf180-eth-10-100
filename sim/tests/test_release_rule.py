@@ -41,12 +41,24 @@ def test_every_release_is_legal_and_every_order_is_covered(code):
     assert len(shapes) == (12 if code == 24 else 28) and len({str(s) for s in shapes.values()}) == len(shapes)
 
 
-@pytest.mark.parametrize("group,count", [("release", 27 * 2 * 4 * 2), ("walk", 81 * 2 * 3), ("emit", 81 * 2 * 2 * 3 * 2)])
+@pytest.mark.parametrize("code", rr.CODES)
+def test_the_scan_is_legal_repeatable_and_off_the_lattice(code):
+    scan = rr.scan_shapes(code)
+    assert scan == rr.scan_shapes(code) and len(scan) == (4 if code == 24 else 12) + rr.SCAN_RANDOM
+    for shape in scan.values():
+        assert list(shape) == [k for k in range(5) if code >> k & 1]
+        for at, a, b in shape.values():
+            assert 0 <= at <= rr.SKEW_PS and rr.FAST_PS <= a + b <= rr.SLOW_PS and min(a, b) >= rr.FAST_PS / 2
+    assert len({str(s) for s in scan.values()}) == len(scan)
+    assert not {str(s) for s in scan.values()} & {str(s) for s in rr.shapes(code).values()}
+
+
+@pytest.mark.parametrize("group,count", [("release", 27 * 2 * 4 * 2), ("scan", 27 * 2 * 4), ("walk", 81 * 2 * 3), ("emit", 81 * 2 * 2 * 3 * 2)])
 def test_plan_covers_its_grid(group, count, tmp_path, monkeypatch):
     point = next(p for p in campaign.points() if p.corner_id == "ss_125c_3.63v")
     _, units, _ = full_plan(group)
     assert len(units) == count
-    if group == "release":
+    if group in ("release", "scan"):
         assert {u["point"]["vdd"] for u in units.values()} == {3.63}
         assert len({(u["point"]["corner_id"], u["mode"], u["from"]) for u in units.values()}) == 216
     monkeypatch.setattr(campaign, "points", lambda: [point])
@@ -58,8 +70,8 @@ def test_plan_covers_its_grid(group, count, tmp_path, monkeypatch):
         mine = [name for name in meta["includes"] if name.startswith("rule_")]
         assert len(mine) == 1 and f'"{mine[0]}"' in deck
         assert {name: hashlib.sha256(blobs[name]).hexdigest() for name in meta["includes"]} == meta["includes"]
-        if group == "release":
-            assert f".options reltol={meta['reltol']}" in deck and "foreach step 40p 10p" in deck
+        if group in ("release", "scan"):
+            assert f".options reltol={meta['reltol']}" in deck and f"foreach step {'40p 10p' if group == 'release' else '40p'}\n" in deck
             assert ("optran 0 0 0 100n 200u 0" in deck) == (meta["reltol"] == "1e-5")
             text = blobs[mine[0]].decode()
             for k in range(5):
@@ -99,11 +111,11 @@ def test_walk_times_from_the_commit_and_takes_every_pair():
         assert f"{start:.6f}u 0 {start + edge * 1e-6:.6f}u {{vdd_val}}" in text.split("Vrt1 ")[1].split("Vrt2 ")[0]
 
 
-def sample(code=28):
+def sample(code=28, group="release"):
     meta = {"mode": "100", "point": {"vdd": 3.63, "corner_id": "ss_125c_3.63v"}, "from": code, "baseline_a": 0.0028}
     lines = []
-    for shape in rr.shapes(code).values():
-        for ps in rr.STEPS_PS:
+    for shape in rr.SHAPES[group](code).values():
+        for ps in rr.STEPS_PS if group == "release" else rr.SCAN_STEPS_PS:
             m = dict.fromkeys(rr.measured("100"), 0.0)
             m.update(tmax_s=ps * 1e-12, pre_a=meta["baseline_a"], rt3_vdb_min=-0.2, rt3_ibd_max=3e-9)
             for k in range(5):
@@ -122,6 +134,17 @@ def test_release_reader_names_each_transient_and_derives_the_sources():
     rows = rr.read_release(meta, raw(lines))
     assert list(rows) == [(name, ps) for name in rr.shapes(28) for ps in rr.STEPS_PS]
     assert all(m["rt4_vsb_min"] == -0.2 and m["rt0_vsb_min"] == 0 for m in rows.values())
+
+
+def test_scan_reader_and_tables():
+    meta, lines = sample(group="scan")
+    rows = rr.read_scan(meta, raw(lines))
+    assert list(rows) == [(name, 40) for name in rr.scan_shapes(28)]
+    with pytest.raises(ValueError):
+        rr.read_release(meta, raw(lines))
+    text = "\n".join(rr.scan_text({"u": {**meta, "reltol": "1e-3"}}, {"u": rows}))
+    assert "| All releases | 44 | 0 / 0 / 440 | -0.2000 |" in text and "| Random | 32 |" in text
+    assert "| start 0/6/6 | 0 + 5 + 5 | 6 + 5 + 5 | 6 + 5 + 5 | 1 | 0 | -0.2000 |" in text
 
 
 @pytest.mark.parametrize("field,value", [
