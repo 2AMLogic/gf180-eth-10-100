@@ -160,7 +160,7 @@ def traffic_scalars(meta):
 
 
 def test_traffic_reader_and_tables():
-    units = {uid: u for uid, u in full_plan("traffic")[1].items() if uid.endswith("_ss_125c_2.97v") and u["wait_ns"] == 600}
+    units = {uid: u for uid, u in full_plan("traffic")[1].items() if u["point"]["corner_id"] == "ss_125c_2.97v" and u["wait_ns"] == 600}
     assert len(units) == 12
 
     def read(meta, **edit):
