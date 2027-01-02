@@ -25,12 +25,16 @@ Three groups of fleet units check it on the merged netlists:
            slowest edge with the whole skew window in both orders (1,944 units)
 
   python3 sim/bias-gen/release_rule.py stage <group>
-  python3 sim/bias-gen/release_rule.py submit <group> [--resume]
+  python3 sim/bias-gen/release_rule.py submit <group> <part>
+  python3 sim/bias-gen/release_rule.py attach <group> <part> <job-id>
   python3 sim/bias-gen/release_rule.py collect <group>
   python3 sim/bias-gen/release_rule.py recheck <record.json>
   python3 sim/bias-gen/release_rule.py local <group> <unit-id>
 
-``collect`` counts a unit only on the worker's receipt of the staged deck, and
+A group is cut into parts of a fixed size, in plan order. ``submit`` launches
+one part as one fleet job, prints the job and does not wait for it.
+``attach`` brings a finished job's results back, on any host that has staged the
+group. ``collect`` reads every attached part. It counts a unit only on the worker's receipt of the staged deck, and
 keeps the receipt and the output text. ``recheck`` rebuilds the plan, repeats
 the receipt match and reproduces the Markdown. ``local`` runs one staged unit
 on this host (a debug point, never a grid).
@@ -45,6 +49,7 @@ import json
 import math
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -70,9 +75,10 @@ START_PS, STOP_PS = 2000, 40000
 START = {"1e-3": [], "1e-5": ["optran 0 0 0 100n 200u 0"]}
 SETTLED_BAND = 1e-4
 TABLE = "release.txt"
-#: group: outputs, units per job, unit timeout in s
-LAUNCH = {"release": ([TABLE], 24, 1800), "walk": (tc.OUTPUTS, 27, 900), "emit": (ct.OUTPUTS, 162, 900)}
-JOBS = {"release": 12, "walk": 6, "emit": 6}
+#: group: outputs, units per job, unit timeout in s. Few wide jobs: a fleet instance has 16 cores, and every
+#: shard costs this host a launcher.
+LAUNCH = {"release": ([TABLE], 72, 1800), "walk": (tc.OUTPUTS, 122, 900), "emit": (ct.OUTPUTS, 972, 900)}
+WORKERS = 16
 TITLE = {"release": "Reference shunt releases under the driver timing rule (#221)",
          "walk": "Every reference-code transition under the driver timing rule (#221)",
          "emit": "First emission after a commit under the driver timing rule (#221)"}
@@ -205,8 +211,8 @@ def read_release(meta: dict, outputs: dict[str, str]) -> dict:
             # The area under the input divided by the supply, for two linear half swings.
             if abs(m[f"rt{k}_area"] * 1e12 / meta["point"]["vdd"] - (START_PS + at + 0.75 * a + 0.25 * b)) > 0.5:
                 raise ValueError(f"wrong bit {k} release in {name}")
-            for name in ("min", "max", "below_s"):
-                m[f"rt{k}_vsb_{name}"] = m[f"rt{k - 1}_vdb_{name}"] if k else 0.0
+            for part in ("min", "max", "below_s"):
+                m[f"rt{k}_vsb_{part}"] = m[f"rt{k - 1}_vdb_{part}"] if k else 0.0
             for term in (*SHUNT_VOLTAGE_LIMITS, "ibd", "ibs"):
                 if m[f"rt{k}_{term}_min"] > m[f"rt{k}_{term}_max"]:
                     raise ValueError(f"inverted rt{k} {term} extrema")
@@ -387,20 +393,41 @@ def stage(group: str) -> None:
     outputs, _, timeout = LAUNCH[group]
     request = {"backend": "batch", "models": models,
                "decks": [{"id": uid, "deck": f"stage/{uid}.spice", "outputs": outputs, "timeout_s": timeout} for uid in units],
-               "options": {"timeout_s": timeout, "max_workers": c.POOL, "require_pdk_match": True},
+               "options": {"timeout_s": timeout, "max_workers": WORKERS, "require_pdk_match": True},
                "batch": {"job_timeout_s": c.JOB_TIMEOUT_S}}
     request_path(group).write_text(json.dumps(request, indent=1) + "\n")
     print(f"{len(units)} decks")
 
 
-def submit(group: str, resume: bool) -> int:
-    here = BUILD / group
-    code, _ = batch.run_fleet(
-        request_path(group), c.REPO, outdir=here / "out", report_path=here / "report.json", transcript=here / "transcript.log",
-        stdout_path=here / "stdout.json", append=True,
-        job_flags=("--max-units-per-job", str(LAUNCH[group][1]), "--max-concurrent-jobs", str(JOBS[group]),
-                   *(["--resume"] if resume else [])))
-    return code
+def part_dir(group: str, part: int) -> Path:
+    """One part's request beside its own outputs and report, over the group's stage."""
+    decks = c.read_json(request_path(group))["decks"]
+    size = LAUNCH[group][1]
+    mine = decks[part * size:(part + 1) * size]
+    if part < 0 or not mine:
+        raise SystemExit(f"{group} has parts 0 to {(len(decks) - 1) // size}")
+    here = BUILD / group / f"part-{part}"
+    if not here.exists():
+        here.mkdir()
+        (here / "stage").symlink_to("../stage")
+        request = {**c.read_json(request_path(group)), "decks": mine}
+        (here / request_path(group).name).write_text(json.dumps(request, indent=1) + "\n")
+    return here
+
+
+def submit(group: str, part: int) -> int:
+    here = part_dir(group, part)
+    command = [batch.KLT, "sim", str(here / request_path(group).name), "--backend", "batch", "--wait-for-capacity",
+               str(batch.CAPACITY_WAIT_S), "--max-units-per-job", str(LAUNCH[group][1]), "--submit-only", "--format", "json"]
+    done = subprocess.run(command, capture_output=True, text=True, cwd=c.REPO, check=False)
+    (here / "submit.log").write_text(done.stderr + done.stdout)
+    print(f"{group} part {part}: " + (json.loads(done.stdout)["job_id"] if done.returncode == 0 else f"not launched, see {here / 'submit.log'}"))
+    return done.returncode
+
+
+def attach(group: str, part: int, job: str) -> int:
+    here = part_dir(group, part)
+    return c.attach_followup(here / request_path(group).name, here, job, LAUNCH[group][1])
 
 
 def metadata(group: str, stamp: str) -> dict:
@@ -443,22 +470,26 @@ def render(group: str, units: dict, stamp: str, git: dict) -> str:
 
 
 def collect(group: str) -> None:
-    here = BUILD / group
     stamp, expected, _ = PLAN[group](c.pinned_pdk(), None)
     if c.followup_stamp(request_path(group)) != stamp:
         raise ValueError("staged worker stamp differs from the reference walk")
-    found = c.read_json(here / "report.json")
-    if unexpected := {u["id"] for u in found.get("units") or []} - expected.keys():
+    reports = [(here, c.read_json(here / "report.json")) for here in sorted((BUILD / group).glob("part-*")) if (here / "report.json").is_file()]
+    if unexpected := {u["id"] for _, found in reports for u in found.get("units") or []} - expected.keys():
         raise ValueError(f"unexpected units {sorted(unexpected)}")
     outputs, units = LAUNCH[group][0], {}
     for uid, meta in expected.items():
-        try:
-            execution = c.execution_evidence(uid, found, here, c.verified_check_outputs(uid, meta, found, stamp, here, outputs))
-            unit = {**meta, "execution": execution}
-            read_all(group, {uid: unit}, stamp)
-            units[uid] = unit
-        except (ValueError, KeyError, TypeError, OSError) as exc:
-            units[uid] = {**meta, "rejected": f"{type(exc).__name__}: {exc}"}
+        reasons = []
+        for here, found in reports:
+            try:
+                execution = c.execution_evidence(uid, found, here, c.verified_check_outputs(uid, meta, found, stamp, here, outputs))
+                unit = {**meta, "execution": execution}
+                read_all(group, {uid: unit}, stamp)
+                units[uid] = unit
+                break
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                reasons.append(f"{type(exc).__name__}: {exc}")
+        else:
+            units[uid] = {**meta, "rejected": "; ".join(reasons) or "no attached part holds this unit"}
     git = report.git_provenance(c.REPO)
     text = render(group, units, stamp, git)
     rid, bundle, path = c.reserve_record(git, f"-rule-{group}")
@@ -636,8 +667,10 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     elif command == "stage" and len(args) == 1:
         stage(args[0])
-    elif command == "submit" and args[1:] in ([], ["--resume"]):
-        sys.exit(submit(args[0], bool(args[1:])))
+    elif command == "submit" and len(args) == 2:
+        sys.exit(submit(args[0], int(args[1])))
+    elif command == "attach" and len(args) == 3:
+        sys.exit(attach(args[0], int(args[1]), args[2]))
     elif command == "collect" and len(args) == 1:
         collect(args[0])
     elif command == "local" and len(args) == 2:
