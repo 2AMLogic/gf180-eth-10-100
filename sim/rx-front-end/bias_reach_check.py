@@ -719,8 +719,8 @@ def settling_lines(units: dict) -> list[str]:
             f"- {len(have) - len(late)} of {len(have)} loaded units meet it. The largest difference is {100 * settling(have[worst]):.4f} % ({worst})."
             + (f" Not settled: {', '.join(late)}." if late else ""),
             f"- The largest shift of the scored mean from the operating point is {100 * (mean_irx(have[shift]) / have[shift]['measurements']['irx_op'] - 1):+.4f} % ({shift}).",
-            f"- Across the windows the bandgap reference moves by at most {1e6 * max(drift(u, 'vref') for u in have.values()):.1f} µV and the generator's gate line "
-            f"`pbias` by at most {1e6 * max(drift(u, 'pbias') for u in have.values()):.1f} µV.",
+            f"- Across the windows the bandgap reference moves by at most {1e6 * max(drift(u, 'vref') for u in have.values()):.0f} µV and the generator's gate line "
+            f"`pbias` by at most {1e6 * max(drift(u, 'pbias') for u in have.values()):.0f} µV. These window means carry seven digits, so they resolve 1 µV.",
             f"- {sum(u['transient_ops'] > 0 for u in have.values())} loaded units used a 500 µs transient operating point."]
 
 
