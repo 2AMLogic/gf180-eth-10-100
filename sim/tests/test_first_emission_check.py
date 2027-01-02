@@ -306,3 +306,20 @@ def test_original_two_launch_history_is_preserved():
     assert set(record["first_launch"]) == set(fe.RESTARTS)
     assert all(f["transient_op"] and abs(f["ref_pre"] / f["before_a"] - 1) > 1 for f in record["first_launch"].values())
     assert all(f["deck_sha256"] != units[uid]["deck_sha256"] for uid, f in record["first_launch"].items())
+
+
+def test_correction_keeps_10base_t_and_requires_every_scrambled_idle_unit():
+    path = campaign.RECORDS / "20270102-101155-d9dd170-first-emission-restated.json"
+    record = json.loads(path.read_text())
+    assert not record["git"]["dirty"]
+    assert record["carried_sha256"] == campaign.file_sha256(RECORD)
+    assert record["pending"] == sorted(fe.unit_id(k, "mlt3", w, p.corner_id)
+                                       for k in fe.KINDS for w in fe.WAITS_NS for p in campaign.points())
+    fe.recheck(path)
+    report = path.with_suffix(".md").read_text()
+    assert "972 of 1458 planned" in report and "**No candidate.**" in report
+    assert "486 units pending" in report and "0.9785–1.0198 V" in report
+    index = (campaign.SIM / "spec-coverage.md").read_text()
+    dr = (campaign.REPO / "spec/decision-records/DR-0006-tx-current-reference-trim.md").read_text()
+    assert all(path.stem in row for row in index.splitlines() if row.startswith(("| 9 |", "| 10 |", "| 14 |")))
+    assert path.stem in dr

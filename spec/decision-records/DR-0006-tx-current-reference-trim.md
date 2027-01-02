@@ -313,25 +313,30 @@ a first commit and 302.8 ns of a recommit from 31. The walk's slowest steps,
 and that record has no wait between 500 and 1000 ns.
 
 A [later run][first-emission-edges] reads the MDI and the reference up to the
-start of the enable ramp and times every lobe from its own entering edge, at
-waits of 500 and 600 ns from the first committed edge (1,458 of 1,458 fleet
-units verified). It commits all three codes from reset, from `rtrim` 31 with
-complementary amplitude words, and from the complement of all three codes
-with edges that start over 100 ns. The driver's inputs request a link pulse
-and data throughout the wait. |MDI| stays below 15 µV until enable. The
-reference enters its ±1 % band for good within 445.1 ns. The first MLT-3
-lobes, Manchester half-bits, link pulse and next FLP pulse all lie inside the
-row 9 and row 14 windows at the section 2.4 points, with least margins of
-28.5 mV in 100BASE-TX and 210.8 mV in 10BASE-T.
+start of the enable ramp at waits of 500 and 600 ns from the first committed
+edge. It commits all three codes from reset, from `rtrim` 31 with complementary
+amplitude words, and from the complement of all three codes with edge starts
+spread over 100 ns. The inputs request a link pulse and then data while TX is
+disabled. The last request ends 56 or 60 ns before enable in 100BASE-TX and
+70 ns before enable in 10BASE-T, measured at the input midpoints. In the
+original run |MDI| stays below 15 µV from 20 ns into the transient until
+enable. The reference settles within 445.1 ns of the first committed edge.
 
-For the codes that run does not start from, the walk bounds the arrival at
-the provisioned code from any of the other 31 codes at 0.4210 µs for
-simultaneous edges. Its longest time for the edges and skews through 100 ns
-it tested is 0.5401 µs. The candidate wait is therefore **600 ns from the
-first committed edge, for commits whose edges start within 100 ns**. It rests
-on the nominal section 4.2 load with no mismatch or extraction, and on ideal
-sources in place of the register and level shifters. The wait is not fixed
-here.
+The [correction][first-emission-idle] retains all 972 matching 10BASE-T fleet
+executions. The first ±50 mV crossing follows enable by 42.0–43.7 ns, after
+the first driven edge at 40 ns and before its 1.25 V crossing. Timed from each
+lobe's own entering edge, the first Manchester half-bits, link pulse and next
+FLP pulse meet the section 2.4 windows with at least 210.8 mV of margin.
+The original MLT-3 stimulus used hand-picked runs. Its 0.9785–1.0198 V
+magnitudes across both signs cannot establish the row 9 margin in scrambled
+IDLE. All 486 corrected 100BASE-TX units remain pending over M81.
+
+For simultaneous 1 ps edges the walk reaches the provisioned code from any
+of the other 31 codes within 0.4210 µs. The longest time for the edges and
+skews through 100 ns it tested is 0.5401 µs. That exceeds 500 ns and leaves
+59.9 ns at 600 ns. **The wait remains open** until the first emissions in
+both modes have been measured with the required patterns. The bench uses
+the nominal section 4.2 load, ideal code sources and no mismatch or extraction.
 
 A later speed change activates the parked TX current mirror even when the
 committed reference code and both amplitude codes stay fixed. The speed
@@ -563,13 +568,11 @@ reference code is simply re-measured after it.
   1 ns before enable. At that endpoint 36 references exceed 1 % error for
   the 250 ns wait. At 500 and 1000 ns all references are within 1 % and the
   first lobes as read are inside the row 9 and row 14 windows.
-- A [later run][first-emission-edges] reads the MDI and the reference up to the
-  start of the enable ramp and samples every lobe at the spec section 2.4
-  point (1,458 of 1,458 fleet units verified over M81). After a first commit,
-  a recommit of all three codes and a commit skewed over 100 ns, waits of 500
-  and 600 ns pass its inhibition, readiness and first-lobe screens at every
-  point. Its candidate wait is 600 ns from the first committed edge, for
-  commits whose edges start within 100 ns.
+- At 500 and 600 ns, the [corrected first-emission record][first-emission-idle]
+  covers 972 of 1,458 planned fleet units. The 10BASE-T units pass inhibition,
+  readiness, first-edge timing and lobe amplitude at all 81 points for all
+  three commits. The 486 scrambled-IDLE units are pending on #155, so the
+  record cannot yet support the 600 ns wait.
 - Still open on that netlist are a decision on the 3.63 V junction-screen
   misses with a current and duration limit (issue #221), commits skewed by
   more than 100 ns or driven by the real register and level shifters, and
@@ -602,3 +605,4 @@ reference code is simply re-measured after it.
 [first-emission]: ../../sim/bias-gen/records/20270101-223827-5c29a57-commit-tx.md
 [first-emission-restated]: ../../sim/bias-gen/records/20270102-053740-a4fae9d-commit-tx-restated.md
 [first-emission-edges]: ../../sim/bias-gen/records/20270102-080505-ad7b18b-first-emission.md
+[first-emission-idle]: ../../sim/bias-gen/records/20270102-101155-d9dd170-first-emission-restated.md
