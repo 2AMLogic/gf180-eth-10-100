@@ -227,3 +227,29 @@ def test_plan_collect_and_recheck_over_one_point(tmp_path, monkeypatch):
         with pytest.raises(ValueError):
             fe.recheck(bad)
     fe.arrivals.cache_clear()
+
+
+RECORD = campaign.RECORDS / "20270102-080505-ad7b18b-first-emission.json"
+
+
+def test_the_record_rereads_and_supports_its_candidate_wait():
+    record = json.loads(RECORD.read_text())
+    units = record["units"]
+    assert len(units) == 81 * 18 and record["git"]["dirty"] is False
+    for uid, u in units.items():
+        assert fe.reread(uid, u, record["stamp_sha256"]) == {k: u[k] for k in ("measurements", "grade", "execution")}
+        assert fe.passes(u)
+    grades = [u["grade"] for u in units.values()]
+    assert max(g["settle_s"] for g in grades) == pytest.approx(445.1e-9, abs=0.05e-9)
+    assert max(max(u["measurements"]["dis_max"], -u["measurements"]["dis_min"]) for u in units.values()) < 15e-6
+    least = {m: min(x for u in units.values() if u["mode"] == m for x in u["grade"]["margins"].values()) for m in ("100", "10")}
+    assert least == {"100": pytest.approx(0.0285, abs=5e-5), "10": pytest.approx(0.2108, abs=5e-5)}
+    # two units were rejected once for their start, not for a screen, and run again from a settled one
+    assert set(record["first_launch"]) == set(fe.RESTARTS)
+    assert all(f["transient_op"] and abs(f["ref_pre"] / f["before_a"] - 1) > 1 for f in record["first_launch"].values())
+    text = RECORD.with_suffix(".md").read_text()
+    assert fe.results(units, record["stamp_sha256"], record["git"], record["first_launch"]) == text
+    assert "**Candidate: 600 ns from the first committed edge.**" in text
+    index = (campaign.SIM / "spec-coverage.md").read_text()
+    dr = (campaign.REPO / "spec/decision-records/DR-0006-tx-current-reference-trim.md").read_text()
+    assert all(RECORD.stem in line for line in index.splitlines() if line.startswith(("| 9 |", "| 10 |", "| 14 |"))) and RECORD.stem in dr

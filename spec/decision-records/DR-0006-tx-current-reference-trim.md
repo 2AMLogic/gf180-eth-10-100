@@ -310,7 +310,28 @@ is unmeasured. The least margin as read is 150.8 mV at 250 ns and
 With TX enabled, the reference enters its final ±1 % band within 393.4 ns of
 a first commit and 302.8 ns of a recommit from 31. The walk's slowest steps,
 0 to 31 and the skewed commits to 0.5401 µs, were not run with TX enabled,
-and nothing between 500 and 1000 ns was. The wait is not fixed here.
+and that record has no wait between 500 and 1000 ns.
+
+A [later run][first-emission-edges] reads the MDI and the reference up to the
+start of the enable ramp and times every lobe from its own entering edge, at
+waits of 500 and 600 ns from the first committed edge (1,458 of 1,458 fleet
+units verified). It commits all three codes from reset, from `rtrim` 31 with
+complementary amplitude words, and from the complement of all three codes
+with edges that start over 100 ns. The driver's inputs request a link pulse
+and data throughout the wait. |MDI| stays below 15 µV until enable. The
+reference enters its ±1 % band for good within 445.1 ns. The first MLT-3
+lobes, Manchester half-bits, link pulse and next FLP pulse all lie inside the
+row 9 and row 14 windows at the section 2.4 points, with least margins of
+28.5 mV in 100BASE-TX and 210.8 mV in 10BASE-T.
+
+For the codes that run does not start from, the walk bounds the arrival at
+the provisioned code from any of the other 31 codes at 0.4210 µs for
+simultaneous edges. Its longest time for the edges and skews through 100 ns
+it tested is 0.5401 µs. The candidate wait is therefore **600 ns from the
+first committed edge, for commits whose edges start within 100 ns**. It rests
+on the nominal section 4.2 load with no mismatch or extraction, and on ideal
+sources in place of the register and level shifters. The wait is not fixed
+here.
 
 A later speed change activates the parked TX current mirror even when the
 committed reference code and both amplitude codes stay fixed. The speed
@@ -542,13 +563,17 @@ reference code is simply re-measured after it.
   1 ns before enable. At that endpoint 36 references exceed 1 % error for
   the 250 ns wait. At 500 and 1000 ns all references are within 1 % and the
   first lobes as read are inside the row 9 and row 14 windows.
+- A [later run][first-emission-edges] reads the MDI and the reference up to the
+  start of the enable ramp and samples every lobe at the spec section 2.4
+  point (1,458 of 1,458 fleet units verified over M81). After a first commit,
+  a recommit of all three codes and a commit skewed over 100 ns, waits of 500
+  and 600 ns pass its inhibition, readiness and first-lobe screens at every
+  point. Its candidate wait is 600 ns from the first committed edge, for
+  commits whose edges start within 100 ns.
 - Still open on that netlist are a decision on the 3.63 V junction-screen
-  misses with a current and duration limit, inhibition in the last 1 ns before
-  enable, reference error at enable, the first lobes in both modes at the
-  spec section 2.4 sample points, the first permitted loaded-MDI
-  emission after a skewed or slowed commit, between 500 and 1000 ns and from
-  the other 30 pre-codes, and receive qualification where the
-  equalizer tail runs out of headroom. The 18 committed zero-input sweeps at
+  misses with a current and duration limit, commits skewed by more than
+  100 ns or driven by the real register and level shifters, and receive
+  qualification where the equalizer tail runs out of headroom. The 18 committed zero-input sweeps at
   code 0 and 27 °C still time out; the ramp replaces them. The length of the
   post-commit wait is still not fixed here.
 - The row 16 return-loss bench uses the `tt` reference code (18) at every
@@ -575,3 +600,4 @@ reference code is simply re-measured after it.
 [rx-replacement]: ../../sim/bias-gen/records/20270101-211737-742af76-rx-reset.md
 [first-emission]: ../../sim/bias-gen/records/20270101-223827-5c29a57-commit-tx.md
 [first-emission-restated]: ../../sim/bias-gen/records/20270102-053740-a4fae9d-commit-tx-restated.md
+[first-emission-edges]: ../../sim/bias-gen/records/20270102-080505-ad7b18b-first-emission.md
