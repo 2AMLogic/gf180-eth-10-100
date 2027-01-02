@@ -302,7 +302,7 @@ def stage() -> dict[str, Path]:
     is staged once they are in (`stage` again after `submit line`); those
     waveforms are read from the line benches' trees once the line decks are
     staged, since a tree counts only when it ran the deck staged for it."""
-    pdk = pdk_mod.find_pdk(SIM)
+    pdk = batch.pin_pdk_sources(pdk_mod.find_pdk(SIM))
     if pdk.variant != PDK_REL:
         raise SystemExit(f"the PDK found is {pdk.variant}, not {PDK_REL} as the request names")
     # A group omitted by this staging keeps no submit-ready request.
@@ -381,7 +381,7 @@ def stage() -> dict[str, Path]:
         options = {"timeout_s": TIMEOUTS[group], "threads_per_worker": 1}
         if group in POOL:
             options["max_workers"] = POOL[group]
-        request = {"backend": "batch", "models": {"pdk": PDK_REL}, "decks": entries, "options": options,
+        request = {"backend": "batch", "models": batch.request_models(pdk), "decks": entries, "options": options,
                    "batch": {"job_timeout_s": JOB_TIMEOUT_S}}
         requests[group] = BUILD / f"{group}.request.json"
         requests[group].write_text(json.dumps(request, indent=1) + "\n")

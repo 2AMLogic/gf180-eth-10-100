@@ -704,7 +704,8 @@ Xterm rxp rxn avdd eth_ct_termination
 * reference vrefp / vrefn of every instance (see below).
 * Five instances of the front end share the pins and the bias: the four boost codes and one
 * negative control. Each instance's vrefp / vrefn is an IDEAL pair centred on that instance's
-* own equalizer output common mode at +/- 0.225 V.
+* own equalizer output common mode at +/- 0.225 V. A boost select set to 1 is driven to AVDD, one
+* set to 0 to ground.
 * Instance x is the control: its reference pair is swapped, so sp fires while v(eqp) - v(eqn) is
 * below +450 mV and sn while it is above -450 mV: each threshold sits on the wrong side of the
 * zero level, and a sequence comparison against it must fail.
@@ -715,25 +716,25 @@ Brefn_00 vrefn_00 0 V='0.5*(v(eqp00)+v(eqn00))-0.225'
 Iib_00 avdd ibias_00 50u
 Xd00 rxp rxn avdd vss vrefp_00 vrefn_00 b0_00 b1_00 eqp00 eqn00 sp00 sn00 ibias_00 eth_rx_fe
 Vb1_01 b1_01 0 0
-Vb0_01 b0_01 0 1
+Vb0_01 b0_01 0 {vdd_val}
 Brefp_01 vrefp_01 0 V='0.5*(v(eqp01)+v(eqn01))+0.225'
 Brefn_01 vrefn_01 0 V='0.5*(v(eqp01)+v(eqn01))-0.225'
 Iib_01 avdd ibias_01 50u
 Xd01 rxp rxn avdd vss vrefp_01 vrefn_01 b0_01 b1_01 eqp01 eqn01 sp01 sn01 ibias_01 eth_rx_fe
-Vb1_10 b1_10 0 1
+Vb1_10 b1_10 0 {vdd_val}
 Vb0_10 b0_10 0 0
 Brefp_10 vrefp_10 0 V='0.5*(v(eqp10)+v(eqn10))+0.225'
 Brefn_10 vrefn_10 0 V='0.5*(v(eqp10)+v(eqn10))-0.225'
 Iib_10 avdd ibias_10 50u
 Xd10 rxp rxn avdd vss vrefp_10 vrefn_10 b0_10 b1_10 eqp10 eqn10 sp10 sn10 ibias_10 eth_rx_fe
-Vb1_11 b1_11 0 1
-Vb0_11 b0_11 0 1
+Vb1_11 b1_11 0 {vdd_val}
+Vb0_11 b0_11 0 {vdd_val}
 Brefp_11 vrefp_11 0 V='0.5*(v(eqp11)+v(eqn11))+0.225'
 Brefn_11 vrefn_11 0 V='0.5*(v(eqp11)+v(eqn11))-0.225'
 Iib_11 avdd ibias_11 50u
 Xd11 rxp rxn avdd vss vrefp_11 vrefn_11 b0_11 b1_11 eqp11 eqn11 sp11 sn11 ibias_11 eth_rx_fe
-Vb1_x b1_x 0 {sab_b1}
-Vb0_x b0_x 0 {sab_b0}
+Vb1_x b1_x 0 {vdd_val*sab_b1}
+Vb0_x b0_x 0 {vdd_val*sab_b0}
 Brefp_x vrefp_x 0 V='0.5*(v(eqpx)+v(eqnx))-0.225'
 Brefn_x vrefn_x 0 V='0.5*(v(eqpx)+v(eqnx))+0.225'
 Iib_x avdd ibias_x 50u

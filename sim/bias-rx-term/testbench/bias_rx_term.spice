@@ -2,7 +2,7 @@
 * pin-facing followers and the equalizer pair (issue #55; DR-0001 D9 and D10)
 * Netlist FRAGMENT: the harness supplies models, corners, .temp, the .control block and .end.
 * Harness parameters: vdd_val, vdd_nom, temp_c. Bench parameters: mode10 (0: 100BASE-TX, 1: 10BASE-TX),
-* code_b1 / code_b0 (the instance's boost code).
+* code_b1 / code_b0 (the instance's boost code, as bits: 1 drives the select to AVDD, 0 to ground).
 * Schematic evidence (spec section 2.3): no extraction, no mismatch; scores no row; row 26 is not claimed.
 * IDEAL elements: 50 uA into each instance's ibias port (standing for the bias generator, which
 * these benches leave out; the DUT's tails mirror it) and the threshold
@@ -402,8 +402,8 @@ Bin in 0 V='(1-mode10)*v(n100)+mode10*v(n10)'
 Xsrc mdi 0 in 0 eth_mdi_thevenin
 Xrx rxp rxn avdd mdi 0 eth_xfmr_ct
 Xterm rxp rxn avdd eth_ct_termination
-Vb1 b1 0 {code_b1}
-Vb0 b0 0 {code_b0}
+Vb1 b1 0 {vdd_val*code_b1}
+Vb0 b0 0 {vdd_val*code_b0}
 Brefp vrefp 0 V='0.5*(v(eqp)+v(eqn))+0.225'
 Brefn vrefn 0 V='0.5*(v(eqp)+v(eqn))-0.225'
 Xd00 rxp rxn avdd vss vrefp vrefn b0 b1 eqp eqn sp sn ibias_00 eth_rx_fe
